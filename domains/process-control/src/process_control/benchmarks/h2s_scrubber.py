@@ -23,7 +23,9 @@ Observation space (12D):
   [10] sump temperature     (°C)
   [11] step fraction of day (0–1, diurnal context)
 
-Reward: minimize OPEX subject to removal efficiency ≥ target.
+Reward: minimize OPEX subject to compliance, meaning outlet H₂S < outlet_h2s_limit_ppm
+or removal efficiency ≥ target_efficiency. The penalty hinges on the effective target
+min(target_efficiency, 1 - limit/inlet), which encodes that OR.
   reward = -efficiency_penalty - cost_weight × (
       caustic_cost × caustic_pump + bleach_cost × bleach_pump + makeup_cost × makeup_pump
   )
@@ -192,6 +194,7 @@ class H2SScrubberConfig:
 
     # ── Reward ────────────────────────────────────────────────────
     target_efficiency: float = 0.95  # compliance target
+    outlet_h2s_limit_ppm: float = 1.0  # compliant below this outlet H₂S even when η < target
     efficiency_penalty_weight: float = 100.0  # penalty for η < target
     cost_weight: float = 0.01
     caustic_unit_cost: float = 0.4536  # $/mL
@@ -245,6 +248,7 @@ def make_h2s_scrubber_benchmark(
     dt = jnp.array(config.dt)
     recirc_flow = jnp.array(config.recirc_flow)
     target_eff = jnp.array(config.target_efficiency)
+    outlet_limit = jnp.array(config.outlet_h2s_limit_ppm)
     eff_penalty_w = jnp.array(config.efficiency_penalty_weight)
     cost_w = jnp.array(config.cost_weight)
 
@@ -500,8 +504,10 @@ def make_h2s_scrubber_benchmark(
         )
 
         # ── 7. Reward ─────────────────────────────────────────────
+        # Outlet below the limit is the same as efficiency above 1 - limit/inlet, so either meets the OR goal.
+        effective_target = jnp.minimum(target_eff, 1.0 - outlet_limit / jnp.maximum(h2s_ppm, outlet_limit))
         # Efficiency penalty (soft constraint)
-        eff_deficit = jnp.maximum(target_eff - contactor_result.removal_efficiency, 0.0)
+        eff_deficit = jnp.maximum(effective_target - contactor_result.removal_efficiency, 0.0)
         eff_penalty = eff_penalty_w * eff_deficit
 
         # OPEX cost (per-step, proportional to pump outputs)
@@ -540,6 +546,7 @@ def make_h2s_scrubber_benchmark(
             "integration_status": sump.status,
             "opex": opex,
             "eff_penalty": eff_penalty,
+            "effective_target_efficiency": effective_target,
         }
 
         return new_state, obs, reward, done, info
