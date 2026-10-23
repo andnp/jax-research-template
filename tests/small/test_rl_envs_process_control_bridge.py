@@ -29,8 +29,8 @@ def test_h2s_env_exposes_per_setpoint_action_bounds() -> None:
     assert spec.action_shape == (3,)
     assert spec.action_low is not None
     assert spec.action_high is not None
-    assert jnp.array_equal(spec.action_low, jnp.array([8.0, 400.0, 10.0], dtype=jnp.float32))
-    assert jnp.array_equal(spec.action_high, jnp.array([9.8, 800.0, 30.0], dtype=jnp.float32))
+    assert jnp.array_equal(spec.action_low, jnp.array([9.4, 650.0, 10.0], dtype=jnp.float32))
+    assert jnp.array_equal(spec.action_high, jnp.array([10.0, 750.0, 30.0], dtype=jnp.float32))
 
 
 def test_h2s_env_tracks_configured_setpoint_bounds() -> None:

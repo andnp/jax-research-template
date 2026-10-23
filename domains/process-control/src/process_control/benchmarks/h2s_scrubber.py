@@ -99,13 +99,13 @@ class H2SScrubberConfig:
     scenario: H2SScenario = H2SScenario.NOMINAL
 
     # ── Action ranges (setpoint bounds) ───────────────────────────
-    ph_sp_min: float = 8.0
-    ph_sp_max: float = 9.8
-    ph_sp_default: float = 9.5
+    ph_sp_min: float = 9.4
+    ph_sp_max: float = 10.0
+    ph_sp_default: float = 9.8
 
-    orp_sp_min: float = 400.0  # mV
-    orp_sp_max: float = 800.0
-    orp_sp_default: float = 650.0
+    orp_sp_min: float = 650.0  # mV
+    orp_sp_max: float = 750.0
+    orp_sp_default: float = 700.0
 
     makeup_flow_sp_min: float = 10.0  # L/min
     makeup_flow_sp_max: float = 30.0
