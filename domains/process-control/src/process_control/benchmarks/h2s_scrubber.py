@@ -168,7 +168,7 @@ class H2SScrubberConfig:
     # since-corrected old defaults (0.1 meq/mg and 0.5 respectively).
     sump_alkalinity_consumption: float = 0.0293
     sump_caustic_yield: float = 0.019
-    sump_ph_amplitude: float = 3.0
+    sump_ph_amplitude: float = 4.0
     sump_orp_ph_slope: float = 59.2
 
     # ── Contactor ─────────────────────────────────────────────────

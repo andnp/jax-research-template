@@ -79,7 +79,7 @@ class ScrubberSumpParams:
     # Only un-ionized H2S(aq), not HS-, has a gas-phase vapor pressure to
     # strip against; see contactor's f_ph (same Henderson-Hasselbalch split).
     h2s_pka1: float | jax.Array = 7.0  # aqueous pKa1, NIST/EPA IRIS range 6.97-7.06 at 25°C
-    ph_amplitude: float | jax.Array = 3.0  # must match H2SScrubberConfig.sump_ph_amplitude
+    ph_amplitude: float | jax.Array = 4.0  # must match H2SScrubberConfig.sump_ph_amplitude
 
     # ── Temperature ───────────────────────────────────────────────
     ambient_temp: float | jax.Array = 25.0  # °C
@@ -295,7 +295,7 @@ def step(
 # ── Derived quantities ────────────────────────────────────────────────
 
 
-def compute_ph(state: ScrubberSumpState, amplitude: float | jax.Array = 3.0) -> jax.Array:
+def compute_ph(state: ScrubberSumpState, amplitude: float | jax.Array = 4.0) -> jax.Array:
     """Approximate sump pH from alkalinity state.
 
     Simple sigmoid mapping: low alkalinity → acidic, high → basic.
