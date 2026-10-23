@@ -277,6 +277,39 @@ class TestReward:
         _, _, compliant_reward, _, compliant_info = compliant_step(compliant_state, jnp.zeros(3), rng)
         assert jnp.isclose(compliant_reward, -0.01 * compliant_info["opex"])
 
+    def test_outlet_limit_above_inlet_waives_efficiency_penalty(self, rng: jax.Array) -> None:
+        """Count outlet H₂S under a limit at or above the inlet as compliant at any efficiency."""
+        config = H2SScrubberConfig(target_efficiency=1.0, outlet_h2s_limit_ppm=1e6, efficiency_penalty_weight=100.0)
+        reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
+        state, _ = reset_fn(rng)
+        _, _, _, _, info = step_fn(state, jnp.zeros(3), rng)
+
+        assert float(info["removal_efficiency"]) < 1.0
+        assert float(info["eff_penalty"]) == 0.0
+
+    def test_zero_outlet_limit_keeps_pure_efficiency_hinge(self, rng: jax.Array) -> None:
+        """Disable outlet compliance so the penalty is the weighted deficit to target alone."""
+        config = H2SScrubberConfig(target_efficiency=1.0, outlet_h2s_limit_ppm=0.0, efficiency_penalty_weight=100.0)
+        reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
+        state, _ = reset_fn(rng)
+        _, _, _, _, info = step_fn(state, jnp.zeros(3), rng)
+
+        expected = 100.0 * max(1.0 - float(info["removal_efficiency"]), 0.0)
+        assert jnp.isclose(info["eff_penalty"], expected)
+
+    def test_intermediate_outlet_limit_lowers_effective_target(self, rng: jax.Array) -> None:
+        """Lower the efficiency target to the level that keeps outlet H₂S under the limit at this inlet."""
+        limit = 5.0
+        config = H2SScrubberConfig(outlet_h2s_limit_ppm=limit, efficiency_penalty_weight=100.0)
+        reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
+        state, _ = reset_fn(rng)
+        _, _, _, _, info = step_fn(state, jnp.zeros(3), rng)
+
+        effective_target = min(config.target_efficiency, 1.0 - limit / float(info["inlet_h2s_ppm"]))
+        expected = 100.0 * max(effective_target - float(info["removal_efficiency"]), 0.0)
+        assert float(info["eff_penalty"]) > 0.0
+        assert jnp.isclose(info["eff_penalty"], expected)
+
     def test_reward_is_negative(self, scrubber_benchmark: tuple[_H2SResetFn, _H2SStepFn], rng: jax.Array) -> None:
         """Reward should be negative (minimizing cost + penalty)."""
         reset_fn, step_fn = scrubber_benchmark
