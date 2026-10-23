@@ -267,7 +267,7 @@ class TestReward:
         state, _ = reset_fn(rng)
         _, _, reward, _, info = step_fn(state, jnp.zeros(3), rng)
 
-        expected = -100.0 * max(0.95 - float(info["removal_efficiency"]), 0.0)
+        expected = -100.0 * max(config.target_efficiency - float(info["removal_efficiency"]), 0.0)
         expected -= 0.01 * float(info["opex"])
         assert jnp.isclose(reward, expected)
 

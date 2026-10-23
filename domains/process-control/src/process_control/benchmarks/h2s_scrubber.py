@@ -193,7 +193,7 @@ class H2SScrubberConfig:
     steps_per_day: int = 288
 
     # ── Reward ────────────────────────────────────────────────────
-    target_efficiency: float = 0.95  # compliance target
+    target_efficiency: float = 0.85  # Scrubber 4 ARC0879C median target (85%)
     outlet_h2s_limit_ppm: float = 1.0  # compliant below this outlet H₂S even when η < target
     efficiency_penalty_weight: float = 100.0  # penalty for η < target
     cost_weight: float = 0.01
