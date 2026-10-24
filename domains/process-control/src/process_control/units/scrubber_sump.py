@@ -151,7 +151,7 @@ class SumpInputs:
     bleach_flow: jax.Array  # mL/min – bleach pump output
     caustic_flow: jax.Array  # mL/min – caustic pump output
     makeup_flow: jax.Array  # L/min  – makeup water flow
-    sulfide_load: jax.Array  # mg/min – dissolved sulfide entering from contactor
+    sulfide_load: jax.Array  # mg/min – net sulfide absorbed from the gas (negative when stripped)
 
 
 # ── Reset ─────────────────────────────────────────────────────────────

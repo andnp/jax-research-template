@@ -183,15 +183,10 @@ class H2SScrubberConfig:
     sump_orp_ph_slope: float = 59.2
 
     # ── Contactor ─────────────────────────────────────────────────
-    contactor_base_efficiency: float = 0.99
-    contactor_max_efficiency: float = 0.99
-    contactor_recirc_weight: float = 0.02
-    contactor_recirc_half_sat: float = 5.0
-    contactor_gas_flow_exponent: float = -0.005
-    contactor_temp_reference: float = 15.0
-    contactor_temp_coefficient: float = 0.98
-    contactor_h2s_pka1: float = 7.0
-    contactor_loading_half_sat: float = 10.0
+    contactor_ntu_ref: float = 3.0
+    contactor_gas_flow_exponent: float = -0.3
+    contactor_liquid_flow_exponent: float = 0.3
+    contactor_liquid_resistance: float = 0.5
     recirc_flow: float = 50.0  # m³/h, fixed recirculation rate
 
     # ── Gas source ────────────────────────────────────────────────
@@ -289,15 +284,10 @@ def make_h2s_scrubber_benchmark(
     )
 
     contactor_params = ContactorParams(
-        base_efficiency=config.contactor_base_efficiency,
-        max_efficiency=config.contactor_max_efficiency,
-        recirc_weight=config.contactor_recirc_weight,
-        recirc_half_sat=config.contactor_recirc_half_sat,
+        ntu_ref=config.contactor_ntu_ref,
         gas_flow_exponent=config.contactor_gas_flow_exponent,
-        temp_reference=config.contactor_temp_reference,
-        temp_coefficient=config.contactor_temp_coefficient,
-        h2s_pka1=config.contactor_h2s_pka1,
-        loading_half_sat=config.contactor_loading_half_sat,
+        liquid_flow_exponent=config.contactor_liquid_flow_exponent,
+        liquid_resistance=config.contactor_liquid_resistance,
     )
 
     caustic_params = DosingSystemParams(

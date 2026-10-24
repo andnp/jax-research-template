@@ -299,14 +299,16 @@ class TestReward:
 
     def test_intermediate_outlet_limit_lowers_effective_target(self, rng: jax.Array) -> None:
         """Lower the efficiency target to the level that keeps outlet H₂S under the limit at this inlet."""
-        limit = 5.0
-        config = H2SScrubberConfig(outlet_h2s_limit_ppm=limit, efficiency_penalty_weight=100.0)
+        limit = 15.0
+        # Weak contactor so removal sits below the lowered target.
+        config = H2SScrubberConfig(outlet_h2s_limit_ppm=limit, efficiency_penalty_weight=100.0, contactor_ntu_ref=0.5)
         reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
         state, _ = reset_fn(rng)
         _, _, _, _, info = step_fn(state, jnp.zeros(3), rng)
 
         effective_target = min(config.target_efficiency, 1.0 - limit / float(info["inlet_h2s_ppm"]))
         expected = 100.0 * max(effective_target - float(info["removal_efficiency"]), 0.0)
+        assert effective_target < config.target_efficiency
         assert float(info["eff_penalty"]) > 0.0
         assert jnp.isclose(info["eff_penalty"], expected)
 
