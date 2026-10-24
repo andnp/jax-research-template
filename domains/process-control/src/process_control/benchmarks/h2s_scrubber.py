@@ -17,8 +17,8 @@ Observation space (12D):
   [4]  outlet H₂S          (ppmv, direct measurement)
   [5]  gas flow             (m³/h, direct measurement)
   [6]  removal efficiency   (0–1)
-  [7]  caustic pump output  (mL/min)
-  [8]  bleach pump output   (mL/min)
+  [7]  caustic pump speed   (rpm)
+  [8]  bleach pump speed    (rpm)
   [9]  makeup pump output   (L/min)
   [10] sump temperature     (°C)
   [11] step fraction of day (0–1, diurnal context)
@@ -95,6 +95,12 @@ H2S_SCENARIO_CONTRACTS = MappingProxyType({
 })
 
 
+# caustic pump PDP-65322: 1.008 L/h per rpm
+_CAUSTIC_ML_PER_MIN_PER_RPM = 1.008 * 1000.0 / 60.0
+# bleach pumps PDP-65313/14: 1.632 L/h per rpm
+_BLEACH_ML_PER_MIN_PER_RPM = 1.632 * 1000.0 / 60.0
+
+
 @dataclass(frozen=True)
 class H2SScrubberConfig:
     dt: float = 1.0 / 12.0  # hours (5-min steps)
@@ -115,33 +121,36 @@ class H2SScrubberConfig:
 
     # ── Caustic dosing loop (pH control) ──────────────────────────
     caustic_control_mode: int = SUPERVISORY
+    caustic_ml_per_min_per_rpm: float = _CAUSTIC_ML_PER_MIN_PER_RPM
     caustic_sensor_noise: float = 0.05
     caustic_sensor_lag: float = 0.85
     caustic_sensor_drift: float = 0.001
-    caustic_kp: float = 5.0
-    caustic_ki: float = 1.0
-    caustic_ff: float = 15.0  # resting pump speed (mL/min)
+    caustic_kp: float = 5.0 / _CAUSTIC_ML_PER_MIN_PER_RPM  # rpm per pH
+    caustic_ki: float = 1.0 / _CAUSTIC_ML_PER_MIN_PER_RPM  # rpm per (pH·h)
+    caustic_ff: float = 15.0 / _CAUSTIC_ML_PER_MIN_PER_RPM  # resting pump speed (rpm)
     caustic_pump_min: float = 0.0
-    caustic_pump_max: float = 60.0  # mL/min
+    caustic_pump_max: float = 60.0 / _CAUSTIC_ML_PER_MIN_PER_RPM  # rpm
     caustic_max_integral: float = 100.0
-    caustic_max_ramp: float = 30.0  # mL/min per hour
+    caustic_max_ramp: float = 30.0 / _CAUSTIC_ML_PER_MIN_PER_RPM  # rpm per hour
 
     # ── Bleach dosing loop (ORP control) ──────────────────────────
     bleach_control_mode: int = SUPERVISORY
+    bleach_ml_per_min_per_rpm: float = _BLEACH_ML_PER_MIN_PER_RPM
     bleach_sensor_noise: float = 5.0  # mV
     bleach_sensor_lag: float = 0.80
     bleach_sensor_drift: float = 0.5
-    bleach_kp: float = 0.1  # mV → mL/min (small gain, ORP range is large)
-    bleach_ki: float = 0.02
-    bleach_ff: float = 20.0  # resting pump speed
+    bleach_kp: float = 0.1 / _BLEACH_ML_PER_MIN_PER_RPM  # mV → rpm (small gain, ORP range is large)
+    bleach_ki: float = 0.02 / _BLEACH_ML_PER_MIN_PER_RPM  # rpm per (mV·h)
+    bleach_ff: float = 20.0 / _BLEACH_ML_PER_MIN_PER_RPM  # resting pump speed (rpm)
     bleach_pump_min: float = 0.0
-    bleach_pump_max: float = 80.0  # mL/min
-    # Sized so ki * max_integral covers the full actuator authority
-    # max(output_max - ff, ff - output_min) = max(80 - 20, 20 - 0) = 60
+    bleach_pump_max: float = 80.0 / _BLEACH_ML_PER_MIN_PER_RPM  # rpm
+    # Sized so ki * max_integral covers the full actuator authority in rpm
+    # max(output_max - ff, ff - output_min) = max(80 - 20, 20 - 0) / f = 60 / f
+    # with f = _BLEACH_ML_PER_MIN_PER_RPM (ki carries the same 1/f, max_integral is in mV·h).
     # (Åström & Murray, Feedback Systems, ch. 10 "Integrator Windup",
     # https://www.cds.caltech.edu/~murray/books/AM08/pdf/am08-pid_04Mar10.pdf).
     bleach_max_integral: float = 3000.0
-    bleach_max_ramp: float = 40.0
+    bleach_max_ramp: float = 40.0 / _BLEACH_ML_PER_MIN_PER_RPM  # rpm per hour
 
     # ── Makeup flow loop (level control) ──────────────────────────
     makeup_control_mode: int = SUPERVISORY
@@ -197,9 +206,9 @@ class H2SScrubberConfig:
     outlet_h2s_limit_ppm: float = 1.0  # compliant below this outlet H₂S even when η < target
     efficiency_penalty_weight: float = 100.0  # penalty for η < target
     cost_weight: float = 0.01
-    caustic_unit_cost: float = 0.4536  # $/mL
-    bleach_unit_cost: float = 1.355  # $/mL (3× caustic)
-    makeup_unit_cost: float = 0.084  # $/L
+    caustic_unit_cost: float = 0.4536  # $/h per rpm (1.008 L/h per rpm × $0.45/L)
+    bleach_unit_cost: float = 1.355  # $/h per rpm (1.632 L/h per rpm × $0.83/L)
+    makeup_unit_cost: float = 0.084  # $/h per L/min (plant OPEX tag coefficient)
 
 
 # ── Plant State ───────────────────────────────────────────────────────
@@ -251,6 +260,8 @@ def make_h2s_scrubber_benchmark(
     outlet_limit = jnp.array(config.outlet_h2s_limit_ppm)
     eff_penalty_w = jnp.array(config.efficiency_penalty_weight)
     cost_w = jnp.array(config.cost_weight)
+    caustic_ml_per_rpm = jnp.array(config.caustic_ml_per_min_per_rpm)
+    bleach_ml_per_rpm = jnp.array(config.bleach_ml_per_min_per_rpm)
 
     # Build sub-module params
     gas_params = GasSourceParams(
@@ -475,9 +486,10 @@ def make_h2s_scrubber_benchmark(
         )
 
         # ── 5. Sump chemistry: advance with dosing + sulfide load ─
+        # Pumps are speeds in rpm; the sump takes mL/min.
         sump_inputs = SumpInputs(
-            bleach_flow=bleach_pump,
-            caustic_flow=caustic_pump,
+            bleach_flow=bleach_pump * bleach_ml_per_rpm,
+            caustic_flow=caustic_pump * caustic_ml_per_rpm,
             makeup_flow=makeup_pump,
             sulfide_load=contactor_result.sulfide_load,
         )
