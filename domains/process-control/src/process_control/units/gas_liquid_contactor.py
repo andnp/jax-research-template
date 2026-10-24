@@ -48,6 +48,12 @@ import jax
 import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
+from process_control.chemistry.aqueous import DEFAULT_REGISTRY
+from process_control.chemistry.solubility import equilibrium_partial_pressure, henry_hcp
+
+_H2S_KA1 = DEFAULT_REGISTRY.get_family("sulfide").log_ka[0]
+_H2S_MOLAR_MASS = DEFAULT_REGISTRY.get_species("H2S").molar_mass_g_per_mol
+_H2S_HENRY = DEFAULT_REGISTRY.get_henry("H2S")
 
 
 @jax_dataclass
@@ -197,3 +203,20 @@ def compute_removal(
         outlet_h2s_ppm=outlet_h2s,
         sulfide_load=sulfide_load,
     )
+
+
+def h2s_equilibrium_ppmv(
+    sulfide: jax.Array,
+    ph: jax.Array,
+    temperature_c: jax.Array,
+    pressure_pa: float | jax.Array,
+) -> jax.Array:
+    """Gas-phase H₂S (ppmv) in equilibrium with dissolved total sulfide (mg/L) at the liquid's pH and temperature."""
+    temperature_k = temperature_c + 273.15
+    log_ka1 = _H2S_KA1.evaluate(temperature_k).value
+    unionized_fraction = 1.0 / (1.0 + jnp.power(10.0, ph + log_ka1))
+    # mg/L equals g/m³, so this is mol/m³; sulfide is on an mg-H₂S basis like the sump's sulfide state.
+    molecular_h2s = sulfide / _H2S_MOLAR_MASS * unionized_fraction
+    hcp = henry_hcp(_H2S_HENRY, temperature_k).value
+    partial_pressure = equilibrium_partial_pressure(hcp, molecular_h2s)
+    return partial_pressure / pressure_pa * 1e6
