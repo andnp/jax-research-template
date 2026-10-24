@@ -428,6 +428,26 @@ class TestStability:
         assert jnp.isfinite(reward)
 
 
+class TestEfficiencyHeadroom:
+    @pytest.mark.parametrize(
+        ("setpoints", "floor"),
+        [("default", 0.85), ("maximum", 0.90)],
+    )
+    def test_nominal_efficiency_clears_plant_target(self, setpoints: str, floor: float, rng: jax.Array) -> None:
+        """The scrubber must be able to beat the plant's 85% target, with more headroom at maximum setpoints."""
+        config = _noise_free_config(H2SScenario.NOMINAL)
+        reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
+        state, _ = reset_fn(rng)
+        ph_sp = config.ph_sp_default if setpoints == "default" else config.ph_sp_max
+        orp_sp = config.orp_sp_default if setpoints == "default" else config.orp_sp_max
+        action = jnp.array([ph_sp, orp_sp, config.makeup_flow_sp_default])
+
+        _, _, _, infos = _rollout_infos(step_fn, state, lambda _: action, rng, 2 * config.steps_per_day)
+        last_day = infos["removal_efficiency"][-config.steps_per_day :]
+
+        assert float(jnp.mean(last_day)) >= floor
+
+
 class TestControlModes:
     def test_direct_mode_benchmark(self, rng: jax.Array) -> None:
         """Benchmark should work with DIRECT control mode."""
