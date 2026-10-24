@@ -4,10 +4,12 @@ from dataclasses import replace
 
 import jax.numpy as jnp
 import pytest
+from process_control.chemistry.aqueous import DEFAULT_REGISTRY
 from process_control.units.gas_liquid_contactor import (
     ContactorParams,
     GasInlet,
     compute_removal,
+    h2s_equilibrium_ppmv,
 )
 
 
@@ -376,3 +378,41 @@ def test_zero_dissolved_sulfide_does_not_throttle_removal(params: ContactorParam
     f_loading = params.loading_half_sat / (params.loading_half_sat + 0.0)
     assert f_loading == pytest.approx(1.0)
     assert float(result.removal_efficiency) > 0.0
+
+
+def _pka1_at(celsius: float) -> float:
+    log_ka1 = DEFAULT_REGISTRY.get_family("sulfide").log_ka[0].evaluate(jnp.float32(celsius + 273.15)).value
+    return -float(log_ka1)
+
+
+def test_h2s_equilibrium_matches_hand_calculation_at_pka1():
+    """At pH = pKa1 half the sulfide is H2S(aq), so y* = C/Hcp/P at 25 C."""
+    hcp = DEFAULT_REGISTRY.get_henry("H2S").hcp_ref_mol_per_m3_pa
+    molar_mass = DEFAULT_REGISTRY.get_species("H2S").molar_mass_g_per_mol
+    result = h2s_equilibrium_ppmv(
+        sulfide=jnp.float32(molar_mass),
+        ph=jnp.float32(_pka1_at(25.0)),
+        temperature_c=jnp.float32(25.0),
+        pressure_pa=101325.0,
+    )
+    assert float(result) == pytest.approx(0.5 / hcp / 101325.0 * 1e6, rel=1e-5)
+
+
+def test_h2s_equilibrium_falls_tenfold_per_ph_unit_above_pka1():
+    """Well above pKa1 the un-ionised fraction scales as 10^-pH, so y* drops about 10x per pH unit."""
+    low_ph = h2s_equilibrium_ppmv(jnp.float32(10.0), jnp.float32(9.0), jnp.float32(25.0), 101325.0)
+    high_ph = h2s_equilibrium_ppmv(jnp.float32(10.0), jnp.float32(10.0), jnp.float32(25.0), 101325.0)
+    assert float(low_ph / high_ph) == pytest.approx(10.0, rel=0.03)
+
+
+def test_h2s_equilibrium_is_higher_when_cooler_at_fixed_sulfide_and_ph():
+    """Cooler liquid has a higher pKa1 (more H2S(aq)), which outweighs its higher Henry solubility here."""
+    cool = h2s_equilibrium_ppmv(jnp.float32(10.0), jnp.float32(9.0), jnp.float32(10.0), 101325.0)
+    warm = h2s_equilibrium_ppmv(jnp.float32(10.0), jnp.float32(9.0), jnp.float32(25.0), 101325.0)
+    assert float(cool) > float(warm)
+
+
+def test_h2s_equilibrium_is_zero_without_dissolved_sulfide():
+    """An empty liquid exerts no H2S back-pressure."""
+    result = h2s_equilibrium_ppmv(jnp.float32(0.0), jnp.float32(9.8), jnp.float32(15.0), 101325.0)
+    assert float(result) == 0.0
