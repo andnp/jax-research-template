@@ -75,11 +75,6 @@ class ScrubberSumpParams:
 
     # ── Sulfide kinetics ──────────────────────────────────────────
     oxidation_rate: float | jax.Array = 5.0  # mg-sulfide/h per (mg/L oxidant) — first-order-ish
-    stripping_rate: float | jax.Array = 0.5  # h⁻¹  – dissolved H2S(aq) re-stripped to gas
-    # Only un-ionized H2S(aq), not HS-, has a gas-phase vapor pressure to
-    # strip against; see contactor's f_ph (same Henderson-Hasselbalch split).
-    h2s_pka1: float | jax.Array = 7.0  # aqueous pKa1, NIST/EPA IRIS range 6.97-7.06 at 25°C
-    ph_amplitude: float | jax.Array = 4.0  # must match H2SScrubberConfig.sump_ph_amplitude
 
     # ── Temperature ───────────────────────────────────────────────
     ambient_temp: float | jax.Array = 25.0  # °C
@@ -216,15 +211,9 @@ def _derivatives(
     d_alkalinity = caustic_addition - alk_consumed - alk_consumed_by_oxidation - dilution_alk
 
     # ── Sulfide balance ───────────────────────────────────────────
-    # Only un-ionized H2S(aq) has a vapor pressure to strip against; HS-
-    # stays in solution (Henderson-Hasselbalch, same form as the contactor's
-    # f_ph — see module docstring there).
-    ph = compute_ph(state, params.ph_amplitude)
-    h2s_aq_fraction = 1.0 / (1.0 + jnp.power(10.0, ph - params.h2s_pka1))
     sulfide_oxidised = oxidation
-    sulfide_stripped = params.stripping_rate * state.sulfide * h2s_aq_fraction
     dilution_sulfide = makeup_m3_h / vol * state.sulfide
-    d_sulfide = sulfide_addition - sulfide_oxidised - sulfide_stripped - dilution_sulfide
+    d_sulfide = sulfide_addition - sulfide_oxidised - dilution_sulfide
 
     # ── Temperature balance ───────────────────────────────────────
     heat_loss = params.temp_exchange_rate * (state.temperature - params.ambient_temp)

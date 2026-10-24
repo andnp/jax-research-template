@@ -278,9 +278,6 @@ def make_h2s_scrubber_benchmark(
         alkalinity_consumption=config.sump_alkalinity_consumption,
         caustic_yield=config.sump_caustic_yield,
         orp_ph_slope=config.sump_orp_ph_slope,
-        # Must match dynamic.ph_amplitude below so the sump's internal
-        # pH-gated stripping agrees with the pH reported everywhere else.
-        ph_amplitude=config.sump_ph_amplitude,
     )
 
     contactor_params = ContactorParams(

@@ -1,6 +1,5 @@
 """Tests for the scrubber sump chemistry model."""
 
-from dataclasses import replace
 
 import jax
 import jax.numpy as jnp
@@ -156,28 +155,6 @@ def test_sulfide_load_increases_sulfide(params: ScrubberSumpParams, rng: jax.Arr
         state = _accepted(step(state, loading_inputs, params, dt))
 
     assert state.sulfide > 0.1, "Sulfide load should increase dissolved sulfide"
-
-
-def test_stripping_throttled_at_high_ph(params: ScrubberSumpParams, rng: jax.Array):
-    """Only un-ionized H2S(aq) strips; at high pH almost all sulfide is HS-, so stripping stalls."""
-    no_oxidation = replace(params, oxidation_rate=0.0)
-    dt = jnp.array(1.0 / 12.0)
-    zero = SumpInputs(
-        bleach_flow=jnp.array(0.0),
-        caustic_flow=jnp.array(0.0),
-        makeup_flow=jnp.array(0.0),
-        sulfide_load=jnp.array(0.0),
-    )
-
-    low_ph_state = ScrubberSumpState.create(sulfide=5.0, alkalinity=0.0, oxidant=0.0)
-    high_ph_state = ScrubberSumpState.create(sulfide=5.0, alkalinity=50.0, oxidant=0.0)
-    for _ in range(20):
-        low_ph_state = _accepted(step(low_ph_state, zero, no_oxidation, dt))
-        high_ph_state = _accepted(step(high_ph_state, zero, no_oxidation, dt))
-
-    assert low_ph_state.sulfide < high_ph_state.sulfide, (
-        "Low-pH (more un-ionized H2S) sulfide should strip out faster than high-pH sulfide"
-    )
 
 
 def test_oxidation_consumes_alkalinity_independent_of_absorption(params: ScrubberSumpParams, rng: jax.Array):
