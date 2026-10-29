@@ -371,6 +371,19 @@ def test_gas_trajectory_replay_replaces_generated_influent() -> None:
     assert final_info["inlet_h2s_ppm"] == 22.0
 
 
+def test_synthetic_gas_temperature_is_independent_of_sump_temperature() -> None:
+    """Keep the synthetic gas-temperature assumption separate from liquid state."""
+    config = H2SScrubberConfig(synthetic_gas_temperature_c=12.0)
+    reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
+    state, _ = reset_fn(jax.random.key(0))
+    state = replace(state, sump=replace(state.sump, temperature=jnp.array(40.0)))
+
+    _, _, _, _, info = step_fn(state, jnp.zeros(3), jax.random.key(1))
+
+    assert info["gas_temperature_c"] == 12.0
+    assert abs(float(info["sump_temperature_c"]) - 40.0) < 0.2
+
+
 def test_h2s_analyzer_ranges_clip_values_and_derive_efficiency() -> None:
     """Clip AI0879A/B to configured ranges and derive efficiency from those readings."""
     trajectory = GasSourceTrajectory(

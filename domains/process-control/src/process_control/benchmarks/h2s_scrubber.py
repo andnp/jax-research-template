@@ -271,6 +271,7 @@ class H2SScrubberConfig:
     gas_flow_amplitude: float = 100.0
     mean_h2s_ppm: float = 50.0
     h2s_amplitude: float = 20.0
+    synthetic_gas_temperature_c: float = 25.0
     steps_per_day: int = 288
 
     # ── Reward ────────────────────────────────────────────────────
@@ -334,6 +335,8 @@ def make_h2s_scrubber_benchmark(
         raise ValueError("process and supervisory periods must be finite")
     if config.dt <= 0.0 or config.supervisory_period_hours <= 0.0:
         raise ValueError("process and supervisory periods must be positive")
+    if not isfinite(config.synthetic_gas_temperature_c):
+        raise ValueError("synthetic gas temperature must be finite")
     if (
         not isfinite(config.objective.target_efficiency)
         or not 0.0 <= config.objective.target_efficiency <= 1.0
@@ -634,9 +637,7 @@ def make_h2s_scrubber_benchmark(
                 gas_params,
                 k_gas,
             )
-            # No measured ambient temperature exists for the synthetic
-            # scenario, so fall back to the sump's own liquid temperature.
-            gas_temperature = state.sump.temperature
+            gas_temperature = jnp.array(config.synthetic_gas_temperature_c)
         else:
             new_gas = state.gas_source
             gas_flow, h2s_ppm, gas_temperature = trajectory_step(gas_trajectory, state.step_count)
@@ -867,6 +868,8 @@ def make_h2s_scrubber_benchmark(
             "true_outlet_h2s_ppm": contactor_result.outlet_h2s_ppm,
             "true_removal_efficiency": contactor_result.removal_efficiency,
             "gas_flow": gas_flow,
+            "gas_temperature_c": gas_temperature,
+            "sump_temperature_c": new_sump.temperature,
             "true_ph": true_ph,
             "true_orp": true_orp,
             "ph_analyzer_a": ph_a,
