@@ -34,6 +34,7 @@ min(target_efficiency, 1 - limit/inlet), which encodes that OR.
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
+from math import isclose, isfinite
 from types import MappingProxyType
 
 import jax
@@ -57,6 +58,7 @@ from process_control.scenarios.gas_source import (
 )
 from process_control.scenarios.gas_source import reset as gas_reset
 from process_control.scenarios.gas_source import step as gas_step
+from process_control.scheduling import periodic_event, sample_and_hold
 from process_control.units.gas_liquid_contactor import (
     ContactorParams,
     GasInlet,
@@ -104,6 +106,7 @@ _BLEACH_ML_PER_MIN_PER_RPM = 1.632 * 1000.0 / 60.0
 @dataclass(frozen=True)
 class H2SScrubberConfig:
     dt: float = 1.0 / 12.0  # hours (5-min steps)
+    supervisory_period_hours: float = 0.5
     scenario: H2SScenario = H2SScenario.NOMINAL
 
     # ── Action ranges (setpoint bounds) ───────────────────────────
@@ -212,6 +215,7 @@ class H2SScrubberConfig:
 @jax_dataclass
 class H2SScrubberState:
     step_count: jax.Array
+    supervisory_action: jax.Array
     gas_source: GasSourceState
     sump: ScrubberSumpState
     caustic_loop: DosingSystemState
@@ -248,6 +252,15 @@ def make_h2s_scrubber_benchmark(
     Callable[..., tuple[H2SScrubberState, jax.Array]],
     Callable[..., tuple[H2SScrubberState, jax.Array, jax.Array, jax.Array, dict[str, jax.Array]]],
 ]:
+    if not isfinite(config.dt) or not isfinite(config.supervisory_period_hours):
+        raise ValueError("process and supervisory periods must be finite")
+    if config.dt <= 0.0 or config.supervisory_period_hours <= 0.0:
+        raise ValueError("process and supervisory periods must be positive")
+    period_steps_float = config.supervisory_period_hours / config.dt
+    supervisory_period_steps = int(round(period_steps_float))
+    if not isclose(period_steps_float, supervisory_period_steps):
+        raise ValueError("supervisory period must be a multiple of the process step")
+
     scenario = H2S_SCENARIO_CONTRACTS[config.scenario]
     dt = jnp.array(config.dt)
     recirc_flow = jnp.array(config.recirc_flow)
@@ -389,6 +402,9 @@ def make_h2s_scrubber_benchmark(
 
         plant = H2SScrubberState(
             step_count=jnp.array(0, dtype=jnp.int32),
+            supervisory_action=jnp.array(
+                [config.ph_sp_default, config.orp_sp_default, config.makeup_flow_sp_default]
+            ),
             gas_source=gas_state,
             sump=sump_state,
             caustic_loop=caustic_state,
@@ -407,8 +423,9 @@ def make_h2s_scrubber_benchmark(
     ) -> tuple[H2SScrubberState, jax.Array, jax.Array, jax.Array, dict[str, jax.Array]]:
         k_gas, k_caustic, k_bleach, k_makeup = jax.random.split(rng_key, 4)
 
-        # The public action-normalization wrapper converts [-1, 1] to setpoints.
-        ph_sp, orp_sp, makeup_flow_sp = action
+        supervisor_due = periodic_event(state.step_count, supervisory_period_steps)
+        held_action = sample_and_hold(state.supervisory_action, action, supervisor_due)
+        ph_sp, orp_sp, makeup_flow_sp = held_action
 
         # ── 2. Gas source ─────────────────────────────────────────
         if gas_trajectory is None:
@@ -490,6 +507,7 @@ def make_h2s_scrubber_benchmark(
         obs = _build_obs(
             H2SScrubberState(
                 step_count=state.step_count + 1,
+                supervisory_action=held_action,
                 gas_source=new_gas,
                 sump=new_sump,
                 caustic_loop=new_caustic,
@@ -516,6 +534,7 @@ def make_h2s_scrubber_benchmark(
         # ── 8. New state ──────────────────────────────────────────
         advanced = H2SScrubberState(
             step_count=state.step_count + 1,
+            supervisory_action=held_action,
             gas_source=new_gas,
             sump=new_sump,
             caustic_loop=new_caustic,

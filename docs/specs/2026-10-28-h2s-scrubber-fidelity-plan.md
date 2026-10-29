@@ -59,7 +59,8 @@ The sequence is dependency-driven. Do not start multiseason calibration until th
 - [x] Write this plan and the reusable design principles.
 - [ ] Resolve the caustic OPEX coefficient conflict and finalize a signal/unit table.
 - [x] Add and check the reusable sample-hold scheduler primitive.
-- [ ] Fix sample/hold timing and cascade/mode behavior.
+- [x] Apply a 30-minute sample/hold cadence to H₂S supervisory actions.
+- [ ] Add operator/AI cascade mode behavior from documented selector values.
 - [ ] Calibrate pump and makeup valve boundaries.
 - [ ] Implement conservative liquid holdup and overflow.
 - [ ] Compose the injection manifold and contactor boundary.

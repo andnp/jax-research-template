@@ -148,6 +148,30 @@ class TestStep:
 
 
 class TestActions:
+    def test_supervisory_period_must_align_with_process_steps(self) -> None:
+        """The benchmark rejects a supervisory period between process boundaries."""
+        with pytest.raises(ValueError, match="must be a multiple of the process step"):
+            make_h2s_scrubber_benchmark(H2SScrubberConfig(dt=0.07))
+
+    def test_supervisory_action_is_held_between_decision_periods(self, rng: jax.Array) -> None:
+        """The agent's setpoint remains held across intervening process steps.
+
+        A new action is accepted again after the configured 30-minute period.
+        """
+        config = H2SScrubberConfig()
+        reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
+        state, _ = reset_fn(rng)
+        first_action = jnp.array([config.ph_sp_min, config.orp_sp_min, config.makeup_flow_sp_min])
+        next_action = jnp.array([config.ph_sp_max, config.orp_sp_max, config.makeup_flow_sp_max])
+
+        state, _, _, _, _ = step_fn(state, first_action, rng)
+        for index in range(5):
+            state, _, _, _, _ = step_fn(state, next_action, jax.random.fold_in(rng, index))
+        assert jnp.allclose(state.supervisory_action, first_action)
+
+        state, _, _, _, _ = step_fn(state, next_action, jax.random.fold_in(rng, 5))
+        assert jnp.allclose(state.supervisory_action, next_action)
+
     def test_benchmark_consumes_physical_setpoints(self, config: H2SScrubberConfig, rng: jax.Array) -> None:
         """Accept physical setpoints because normalization belongs to the bridge."""
         reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
