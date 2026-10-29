@@ -49,6 +49,7 @@ from process_control.actuators.dosing_system import reset as dosing_reset
 from process_control.actuators.dosing_system import step as dosing_step
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.controllers.cascade_selector import select_cascade_setpoint
+from process_control.controllers.hysteresis import hysteresis_state
 from process_control.fields import Phase
 from process_control.integration_records import AdvanceStatus, unless_failed
 from process_control.scenarios.gas_source import (
@@ -230,6 +231,10 @@ class H2SScrubberConfig:
     makeup_valve_max_position_pct: float = 100.0
     makeup_valve_position_knots_pct: tuple[float, ...] = (0.0, 100.0)
     makeup_valve_flow_knots_l_per_min: tuple[float, ...] = (0.0, 40.0)
+    sump_level_area_m2: float | None = None
+    sump_level_zero_volume_m3: float = 0.0
+    makeup_valve_close_level_mm: float = 695.0
+    makeup_valve_reopen_level_mm: float = 600.0
     makeup_flow_max_l_per_min: float = 40.0
     makeup_max_integral: float = 55.0
     makeup_max_ramp: float = 50.0  # valve position percent per hour
@@ -290,6 +295,7 @@ class H2SScrubberState:
     caustic_loop: DosingSystemState
     bleach_loop: DosingSystemState
     makeup_loop: DosingSystemState
+    makeup_valve_closed: jax.Array
 
 
 @jax_dataclass
@@ -346,6 +352,17 @@ def make_h2s_scrubber_benchmark(
     )
     if any(not isfinite(low) or not isfinite(high) or low >= high for low, high in analyzer_ranges):
         raise ValueError("H₂S analyzer ranges must be finite and increasing")
+    if config.sump_level_area_m2 is not None and (
+        not isfinite(config.sump_level_area_m2) or config.sump_level_area_m2 <= 0.0
+    ):
+        raise ValueError("sump level area must be finite and positive when provided")
+    if (
+        not isfinite(config.sump_level_zero_volume_m3)
+        or not isfinite(config.makeup_valve_reopen_level_mm)
+        or not isfinite(config.makeup_valve_close_level_mm)
+        or config.makeup_valve_reopen_level_mm >= config.makeup_valve_close_level_mm
+    ):
+        raise ValueError("makeup valve level thresholds must be finite and increasing")
     if any(
         mode not in (config.operator_mode_value, config.agent_mode_value)
         for mode in (
@@ -524,10 +541,22 @@ def make_h2s_scrubber_benchmark(
             dynamic.bleach.ff,
             k4,
         )
-        makeup_initial_flow = makeup_valve_model.deliver(dynamic.makeup.ff, 0).flow
+        if config.sump_level_area_m2 is None:
+            makeup_valve_closed = jnp.array(False)
+        else:
+            initial_level_mm = (
+                config.sump_nominal_volume - config.sump_level_zero_volume_m3
+            ) * 1000.0 / config.sump_level_area_m2
+            makeup_valve_closed = jnp.asarray(initial_level_mm >= config.makeup_valve_close_level_mm)
+        makeup_initial_position = jnp.where(
+            makeup_valve_closed,
+            dynamic.makeup.output_min,
+            dynamic.makeup.ff,
+        )
+        makeup_initial_flow = makeup_valve_model.deliver(makeup_initial_position, 0).flow
         makeup_state = dosing_reset(
             makeup_initial_flow,
-            dynamic.makeup.ff,
+            makeup_initial_position,
             k5,
         )
 
@@ -552,6 +581,7 @@ def make_h2s_scrubber_benchmark(
             caustic_loop=caustic_state,
             bleach_loop=bleach_state,
             makeup_loop=makeup_state,
+            makeup_valve_closed=makeup_valve_closed,
         )
 
         obs = _build_obs(plant, jnp.array(0.0), jnp.array(0.0), jnp.array(0.0), jnp.array(1.0))
@@ -601,7 +631,24 @@ def make_h2s_scrubber_benchmark(
         sensed_ph = select_redundant_measurement(jnp.stack((ph_a, ph_b)), config.ph_analyzer_selection)
         sensed_orp = select_redundant_measurement(jnp.stack((orp_a, orp_b)), config.orp_analyzer_selection)
         true_level = state.sump.volume
-        true_makeup_flow = makeup_valve_model.deliver(state.makeup_loop.actuator_output, 0).flow
+        if config.sump_level_area_m2 is None:
+            makeup_valve_closed = state.makeup_valve_closed
+        else:
+            level_mm = (
+                state.sump.volume - config.sump_level_zero_volume_m3
+            ) * 1000.0 / config.sump_level_area_m2
+            makeup_valve_closed = hysteresis_state(
+                state.makeup_valve_closed,
+                level_mm,
+                config.makeup_valve_reopen_level_mm,
+                config.makeup_valve_close_level_mm,
+            )
+        true_makeup_position = jnp.where(
+            makeup_valve_closed,
+            dynamic.makeup.output_min,
+            state.makeup_loop.actuator_output,
+        )
+        true_makeup_flow = makeup_valve_model.deliver(true_makeup_position, 0).flow
 
         new_caustic, sensed_ph, caustic_pump, caustic_pi = dosing_step(
             state.caustic_loop,
@@ -629,8 +676,14 @@ def make_h2s_scrubber_benchmark(
             dt,
             k_makeup,
         )
+        makeup_valve_position = jnp.where(
+            makeup_valve_closed,
+            dynamic.makeup.output_min,
+            makeup_valve_position,
+        )
         makeup_valve_delivery = makeup_valve_model.deliver(makeup_valve_position, 0)
         makeup_valve_position = makeup_valve_delivery.realized_command
+        new_makeup = replace(new_makeup, actuator_output=makeup_valve_position)
 
         caustic_delivery = caustic_pump_model.deliver(caustic_pump, 0)
         bleach_delivery = bleach_pump_model.deliver(bleach_pump, 0)
@@ -737,6 +790,7 @@ def make_h2s_scrubber_benchmark(
                 caustic_loop=new_caustic,
                 bleach_loop=new_bleach,
                 makeup_loop=new_makeup,
+                makeup_valve_closed=makeup_valve_closed,
             ),
             measured_inlet_h2s,
             measured_outlet_h2s,
@@ -773,6 +827,7 @@ def make_h2s_scrubber_benchmark(
             caustic_loop=new_caustic,
             bleach_loop=new_bleach,
             makeup_loop=new_makeup,
+            makeup_valve_closed=makeup_valve_closed,
         )
         # A sump that could not complete the step holds the whole plant: nothing advances by dt.
         new_state = unless_failed(sump.status, advanced, state)
@@ -804,6 +859,7 @@ def make_h2s_scrubber_benchmark(
             "caustic_flow": sump_inputs.caustic_flow,
             "bleach_flow": sump_inputs.bleach_flow,
             "makeup_valve_position": makeup_valve_position,
+            "makeup_valve_closed": makeup_valve_closed,
             "makeup_flow": makeup_valve_delivery.flow,
             "caustic_setpoint": ph_sp,
             "bleach_setpoint": orp_sp,

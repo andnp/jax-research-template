@@ -118,6 +118,36 @@ class TestReset:
 
 
 class TestStep:
+    def test_makeup_valve_hysteresis_uses_explicit_level_geometry(self, rng: jax.Array) -> None:
+        """Close and reopen the makeup valve at documented levels when geometry is configured."""
+        config = H2SScrubberConfig(
+            sump_volume_max=15.0,
+            sump_nominal_volume=5.0,
+            sump_level_area_m2=10.0,
+            caustic_sensor_noise=0.0,
+            caustic_sensor_drift=0.0,
+            bleach_sensor_noise=0.0,
+            bleach_sensor_drift=0.0,
+            makeup_sensor_noise=0.0,
+            makeup_sensor_drift=0.0,
+        )
+        reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
+        state, _ = reset_fn(rng)
+
+        high_level = replace(state, sump=replace(state.sump, volume=jnp.array(6.95)))
+        closed_state, _, _, _, closed_info = step_fn(high_level, jnp.zeros(3), rng)
+        assert bool(closed_info["makeup_valve_closed"])
+        assert float(closed_info["makeup_valve_position"]) == 0.0
+        assert float(closed_info["makeup_flow"]) == 0.0
+
+        middle_level = replace(closed_state, sump=replace(closed_state.sump, volume=jnp.array(6.5)))
+        held_state, _, _, _, held_info = step_fn(middle_level, jnp.zeros(3), rng)
+        assert bool(held_info["makeup_valve_closed"])
+
+        low_level = replace(held_state, sump=replace(held_state.sump, volume=jnp.array(6.0)))
+        _, _, _, _, reopened_info = step_fn(low_level, jnp.zeros(3), rng)
+        assert not bool(reopened_info["makeup_valve_closed"])
+
     def test_step_returns_correct_shapes(self, scrubber_benchmark: tuple[_H2SResetFn, _H2SStepFn], rng: jax.Array) -> None:
         reset_fn, step_fn = scrubber_benchmark
         state, _ = reset_fn(rng)
