@@ -32,7 +32,7 @@ min(target_efficiency, 1 - limit/inlet), which encodes that OR.
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from enum import StrEnum
-from functools import partial
+from functools import cache, partial
 from math import exp, isclose, isfinite, pi
 from types import MappingProxyType
 
@@ -81,11 +81,11 @@ from process_control.units.hydraulics import LevelGeometry, PrismaticGeometry, R
 from process_control.units.scrubber_liquid import (
     LIQUID_BASIS,
     LIQUID_SCHEMA,
-    OXIDATION,
     caustic_stock,
     hydroxide_mol_per_m3,
     hypochlorite_stock,
     orp_mv,
+    oxidation,
     speciate,
 )
 
@@ -266,6 +266,8 @@ class H2SScrubberConfig:
     hypochlorite_available_cl2_g_per_l: float = 150.0
     hypochlorite_density_kg_per_l: float = 1.2
     hypochlorite_excess_naoh_g_per_l: float = 0.0
+    # Share of absorbed sulfide hypochlorite takes to sulfate; the rest stops at elemental sulfur.
+    sulfate_fraction: float = 1.0
 
     # ── ORP electrode ─────────────────────────────────────────────
     # Placeholder to be fitted: an Ag/AgCl reference sits about -197 mV from SHE, and a Pt electrode's
@@ -382,22 +384,25 @@ def scrubber_liquid_params(config: H2SScrubberConfig) -> ScrubberLiquidParams:
     )
 
 
-SCRUBBER_SUMP = VariableHoldup(
-    LIQUID_SCHEMA,
-    ("makeup", "caustic", "bleach"),
-    (),
-    "overflow",
-    chart=OXIDATION,
-    loads=("absorbed",),
-    context=PrescribedContext(pressure_pa=_PRESSURE_PA),
-)
-# Float32 inventories of tens of mol cannot locate the oxidant/sulfide crossing to the default 1e-9 mol.
-_SUMP_POLICY = holdup_policy(SCRUBBER_SUMP, HoldupTolerance(time_h=1e-6, amount=1e-5))
+@cache
+def scrubber_sump(sulfate_fraction: float):
+    """The reactive sump unit for a sulfur oxidation split, with its integration policy."""
+    unit = VariableHoldup(
+        LIQUID_SCHEMA,
+        ("makeup", "caustic", "bleach"),
+        (),
+        "overflow",
+        chart=oxidation(sulfate_fraction),
+        loads=("absorbed",),
+        context=PrescribedContext(pressure_pa=_PRESSURE_PA),
+    )
+    # Float32 inventories of tens of mol cannot locate the oxidant/sulfide crossing to the default 1e-9 mol.
+    return unit, holdup_policy(unit, HoldupTolerance(time_h=1e-6, amount=1e-5))
 
 
-def sump_concentrations(sump: HoldupState):
+def sump_concentrations(sump: HoldupState, sulfate_fraction: float):
     """Physical liquor concentrations (mol/m3 over `LIQUID_SCHEMA`) of a sump state."""
-    return reconstruct(OXIDATION, sump).concentrations
+    return reconstruct(oxidation(sulfate_fraction), sump).concentrations
 
 
 def liquor_readings(concentrations: jax.Array, temperature_c: jax.Array, liquid: ScrubberLiquidParams):
@@ -416,10 +421,10 @@ def initial_sump(config: H2SScrubberConfig, free_chlorine_mol_per_m3: float) -> 
     }
     volume = config.sump_geometry.volume_m3(config.sump_nominal_level_m)
     amounts = jnp.array([concentrations.get(name, 0.0) for name in LIQUID_SCHEMA.names]) * volume
-    return HoldupState(jnp.asarray(volume), OXIDATION.coordinates(amounts))
+    return HoldupState(jnp.asarray(volume), oxidation(config.sulfate_fraction).coordinates(amounts))
 
 
-@partial(jax.jit, static_argnames=("substeps",))
+@partial(jax.jit, static_argnames=("substeps", "sulfate_fraction"))
 def advance_sump(
     sump: HoldupState,
     inlets: dict[str, Stream],
@@ -428,10 +433,12 @@ def advance_sump(
     params: HoldupParams,
     dt: jax.Array,
     substeps: int,
+    sulfate_fraction: float,
 ):
     """Advance the sump over dt with its inlets, absorbed gas load and temperature held constant."""
     inputs = {CONTEXT_TEMPERATURE: temperature_c + 273.15, load_signal("absorbed"): absorbed_mol_per_h}
-    return advance_unit(SCRUBBER_SUMP, sump, inlets, inputs, params, dt, substeps, _SUMP_POLICY)
+    unit, policy = scrubber_sump(sulfate_fraction)
+    return advance_unit(unit, sump, inlets, inputs, params, dt, substeps, policy)
 
 
 def make_h2s_scrubber_benchmark(
@@ -646,7 +653,7 @@ def make_h2s_scrubber_benchmark(
         gas_state = gas_reset(k1)
         sump_state = initial_sump(config, config.sump_initial_free_chlorine_mol_per_m3 * scenario.load_shift_multiplier)
         sump_temperature = jnp.array(config.sump_ambient_temperature_c)
-        init_ph, init_orp = liquor_readings(sump_concentrations(sump_state), sump_temperature, dynamic.liquid)
+        init_ph, init_orp = liquor_readings(sump_concentrations(sump_state, config.sulfate_fraction), sump_temperature, dynamic.liquid)
         caustic_state = dosing_reset(
             init_ph,
             dynamic.caustic.ff,
@@ -733,7 +740,7 @@ def make_h2s_scrubber_benchmark(
             gas_flow, h2s_ppm, gas_temperature = trajectory_step(gas_trajectory, state.step_count)
 
         # ── 3. Dosing loops: process true PVs from sump ──────────
-        liquor = sump_concentrations(state.sump)
+        liquor = sump_concentrations(state.sump, config.sulfate_fraction)
         true_ph, true_orp = liquor_readings(liquor, state.sump_temperature_c, dynamic.liquid)
         new_ph_a, ph_a = sensor_step(state.ph_analyzer_a, true_ph, ph_sensor_params, k_ph_a)
         new_ph_b, ph_b = sensor_step(state.ph_analyzer_b, true_ph, ph_sensor_params, k_ph_b)
@@ -817,7 +824,7 @@ def make_h2s_scrubber_benchmark(
         contactor_stream = mix_streams(
             recirculation_stream, caustic_stream, bleach_stream, temperature_k=liquid_temperature_k, pressure_pa=pressure_pa
         )
-        contactor_liquor = OXIDATION.transform_amounts(contactor_stream.components)[0]
+        contactor_liquor = oxidation(config.sulfate_fraction).transform_amounts(contactor_stream.components)[0]
         contactor_ph = speciate(contactor_liquor, liquid_temperature_k).ph
         contactor_hydroxide = hydroxide_mol_per_m3(contactor_ph, liquid_temperature_k)
         contactor_oxidant = contactor_liquor[_FREE_CHLORINE] * _NAOCL_G_PER_MOL
@@ -873,6 +880,7 @@ def make_h2s_scrubber_benchmark(
             dynamic.sump,
             dt,
             config.sump_substeps,
+            config.sulfate_fraction,
         )
         new_sump = sump.state
         new_sump_temperature = config.sump_ambient_temperature_c + (state.sump_temperature_c - config.sump_ambient_temperature_c) * heat_decay

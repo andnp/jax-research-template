@@ -701,7 +701,7 @@ class TestStability:
 
         assert jnp.all(jnp.isfinite(obs)), "Observation has NaN/Inf after 500 steps"
         assert jnp.isfinite(reward), "Reward has NaN/Inf after 500 steps"
-        assert jnp.all(sump_concentrations(state.sump) >= 0.0)
+        assert jnp.all(sump_concentrations(state.sump, config.sulfate_fraction) >= 0.0)
 
     def test_extreme_actions_stay_bounded(self, rng: jax.Array) -> None:
         """Random extreme actions should not cause numerical issues."""

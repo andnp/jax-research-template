@@ -6,10 +6,10 @@ import pytest
 from process_control.chemistry.redox import ElectrodeCalibration
 from process_control.units.scrubber_liquid import (
     LIQUID_SCHEMA,
-    OXIDATION,
     caustic_stock,
     hypochlorite_stock,
     orp_mv,
+    oxidation,
     speciate,
 )
 
@@ -42,7 +42,7 @@ class TestStocks:
 class TestFastOxidation:
     def test_one_sulfide_consumes_four_free_chlorine_into_one_sulfate(self):
         """Excess chlorine relaxes sulfide to zero with 4:1:4 chlorine:sulfate:chloride stoichiometry."""
-        relaxed, extent = OXIDATION.transform_amounts(_liquor(total_sulfide=1.0, free_chlorine=10.0, sodium=20.0))
+        relaxed, extent = oxidation(1.0).transform_amounts(_liquor(total_sulfide=1.0, free_chlorine=10.0, sodium=20.0))
         after = _named(relaxed)
         assert float(extent) == pytest.approx(1.0)
         assert after["total_sulfide"] == 0.0
@@ -52,7 +52,7 @@ class TestFastOxidation:
 
     def test_limiting_chlorine_leaves_the_sulfide_excess(self):
         """With 2 mol chlorine only half a mol sulfide is oxidised."""
-        after = _named(OXIDATION.transform_amounts(_liquor(total_sulfide=1.0, free_chlorine=2.0))[0])
+        after = _named(oxidation(1.0).transform_amounts(_liquor(total_sulfide=1.0, free_chlorine=2.0))[0])
         assert after["free_chlorine"] == 0.0
         assert after["total_sulfide"] == pytest.approx(0.5)
 

@@ -57,7 +57,7 @@ def _advance(state: HoldupState, inlets: dict[str, Stream], dt_h: float, n_steps
 
     @jax.jit
     def advance(current: HoldupState):
-        return advance_sump(current, inlets, no_load, TEMPERATURE_C, PARAMS, jnp.array(dt_h), CONFIG.sump_substeps)
+        return advance_sump(current, inlets, no_load, TEMPERATURE_C, PARAMS, jnp.array(dt_h), CONFIG.sump_substeps, CONFIG.sulfate_fraction)
 
     discharged = 0.0
     for _ in range(n_steps):

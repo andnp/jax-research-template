@@ -6,6 +6,7 @@ stored state (Choppin & Faulkenberry 1937, https://doi.org/10.1021/ja01290a033).
 """
 
 from fractions import Fraction
+from functools import cache
 
 import jax
 import jax.numpy as jnp
@@ -57,15 +58,21 @@ SULFIDE_TO_SULFUR = Reaction(
     "per mol S(-II) oxidised",
     sources=("Choppin & Faulkenberry 1937, https://doi.org/10.1021/ja01290a033",),
 )
-OXIDATION = make_fixed_yield_closure(
-    LIQUID_BASIS,
-    compile_reactions(DEFAULT_REGISTRY, (SULFIDE_TO_SULFATE, SULFIDE_TO_SULFUR)),
-    {SULFIDE_TO_SULFATE.name: 1.0, SULFIDE_TO_SULFUR.name: 0.0},
-    "total_sulfide",
-    "free_chlorine",
-    ("chloride",),
-    LIQUID_SCHEMA,
-)
+_OXIDATION_REACTIONS = compile_reactions(DEFAULT_REGISTRY, (SULFIDE_TO_SULFATE, SULFIDE_TO_SULFUR))
+
+
+@cache
+def oxidation(sulfate_fraction: float):
+    """Fast sulfide oxidation sending `sulfate_fraction` of the sulfide to sulfate and the rest to elemental sulfur."""
+    return make_fixed_yield_closure(
+        LIQUID_BASIS,
+        _OXIDATION_REACTIONS,
+        {SULFIDE_TO_SULFATE.name: sulfate_fraction, SULFIDE_TO_SULFUR.name: 1.0 - sulfate_fraction},
+        "total_sulfide",
+        "free_chlorine",
+        ("chloride",),
+        LIQUID_SCHEMA,
+    )
 
 # Keeps the Nernst logarithm finite where a couple's species is exactly absent.
 _REDOX_FLOOR_MOL_PER_M3 = 1e-9

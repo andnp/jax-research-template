@@ -42,18 +42,21 @@ def _sulfide_load(mol_per_h: float) -> jax.Array:
     return jnp.zeros(len(LIQUID_SCHEMA.names)).at[INDEX["total_sulfide"]].set(mol_per_h)
 
 
-def _below_crest(free_chlorine: float) -> HoldupState:
+def _below_crest(free_chlorine: float, sulfate_fraction: float = CONFIG.sulfate_fraction) -> HoldupState:
     """A closed sump under the overflow crest, so every mol stays in the inventory."""
     volume = CONFIG.sump_geometry.volume_m3(CONFIG.sump_overflow_crest_m - 0.1)
-    return replace(initial_sump(CONFIG, free_chlorine), volume_m3=jnp.asarray(volume))
+    sump = initial_sump(replace(CONFIG, sulfate_fraction=sulfate_fraction), free_chlorine)
+    return replace(sump, volume_m3=jnp.asarray(volume))
 
 
-def _amounts(state: HoldupState) -> dict[str, float]:
-    return {name: float(v) * float(state.volume_m3) for name, v in zip(LIQUID_SCHEMA.names, sump_concentrations(state), strict=True)}
+def _amounts(state: HoldupState, sulfate_fraction: float = CONFIG.sulfate_fraction) -> dict[str, float]:
+    concentrations = sump_concentrations(state, sulfate_fraction)
+    return {name: float(v) * float(state.volume_m3) for name, v in zip(LIQUID_SCHEMA.names, concentrations, strict=True)}
 
 
-def _absorb(state: HoldupState, mol_per_h: float, hours: float) -> HoldupState:
-    result = advance_sump(state, _no_flow(), _sulfide_load(mol_per_h), TEMPERATURE_C, scrubber_sump_params(CONFIG), jnp.asarray(hours), 10)
+def _absorb(state: HoldupState, mol_per_h: float, hours: float, sulfate_fraction: float = CONFIG.sulfate_fraction) -> HoldupState:
+    params = scrubber_sump_params(CONFIG)
+    result = advance_sump(state, _no_flow(), _sulfide_load(mol_per_h), TEMPERATURE_C, params, jnp.asarray(hours), 10, sulfate_fraction)
     assert int(result.status) == 0
     return result.state
 
@@ -70,6 +73,17 @@ class TestSulfideOxidation:
         assert end["total_sulfate"] - start["total_sulfate"] == pytest.approx(2.0, rel=1e-4)
         assert end["chloride"] - start["chloride"] == pytest.approx(8.0, rel=1e-4)
 
+    def test_partial_sulfur_pathway_consumes_between_one_and_four_chlorine_per_sulfide(self):
+        """A quarter-sulfate split takes 1.75 mol chlorine per sulfide and leaves the rest as elemental sulfur."""
+        before = _below_crest(free_chlorine=10.0, sulfate_fraction=0.25)
+        after = _absorb(before, mol_per_h=2.0, hours=1.0, sulfate_fraction=0.25)
+        start, end = _amounts(before, 0.25), _amounts(after, 0.25)
+
+        assert end["total_sulfide"] == pytest.approx(0.0, abs=1e-9)
+        assert start["free_chlorine"] - end["free_chlorine"] == pytest.approx(3.5, rel=1e-4)
+        assert end["total_sulfate"] - start["total_sulfate"] == pytest.approx(0.5, rel=1e-4)
+        assert end["elemental_sulfur"] - start["elemental_sulfur"] == pytest.approx(1.5, rel=1e-4)
+
     def test_exhausted_oxidant_lets_sulfide_accumulate_and_orp_fall(self):
         """Past the chlorine equivalence point the excess sulfide stays dissolved and ORP drops."""
         liquid = scrubber_liquid_params(CONFIG)
@@ -79,8 +93,8 @@ class TestSulfideOxidation:
 
         assert _amounts(after)["free_chlorine"] == pytest.approx(0.0, abs=1e-9)
         assert _amounts(after)["total_sulfide"] == pytest.approx(0.75 * free_chlorine_mol, rel=1e-4)
-        _, orp_before = liquor_readings(sump_concentrations(before), TEMPERATURE_C, liquid)
-        _, orp_after = liquor_readings(sump_concentrations(after), TEMPERATURE_C, liquid)
+        _, orp_before = liquor_readings(sump_concentrations(before, CONFIG.sulfate_fraction), TEMPERATURE_C, liquid)
+        _, orp_after = liquor_readings(sump_concentrations(after, CONFIG.sulfate_fraction), TEMPERATURE_C, liquid)
         assert float(orp_after) < float(orp_before) - 300.0
 
 
@@ -96,7 +110,7 @@ class TestChargeBalance:
             return step_fn(current, action, jax.random.fold_in(rng, i))[0], None
 
         state, _ = jax.lax.scan(body, state, jnp.arange(CONFIG.steps_per_day))
-        result = speciate(sump_concentrations(state.sump), state.sump_temperature_c + 273.15)
+        result = speciate(sump_concentrations(state.sump, CONFIG.sulfate_fraction), state.sump_temperature_c + 273.15)
 
         assert bool(result.converged)
         assert float(jnp.abs(result.residual_eq_per_m3)) < 1e-3
