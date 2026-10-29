@@ -40,7 +40,7 @@ This catalogue groups the identified model mismatches with the reusable fixes an
 | 14 | Startup permissives, pump/fan trips, level interlocks, mist-eliminator flush, and effluent pumping are incomplete or absent. | Reusable interlock/state-machine and auxiliary-flow components, composed only where documented. | Released permissive/trip rules, thresholds, timing, flush schedule, and effluent logic. | Planned; no plant-specific interlock behavior has been inferred. |
 | 15 | One synthetic pH/ORP path and direct H₂S values omit analyzer redundancy, voting, range handling, and known data faults. AI0879C is derived from inlet/outlet analyzers. | Independent lagged/noisy probes and selectable average/min/max voting feed the controller; derived measurements stay marked as dependent. | Released analyzer wiring, update cadence, voting/fault policy, and labeled quality periods. | pH/ORP voting plus configured AI0879A/B range clipping and dependent efficiency calculation implemented. Public 2019 daily pH/ORP data does not establish analyzer cadence or fault labels. |
 | 16 | Gas intake temperature is available in replay, but sump liquid temperature is unmeasured and must not be silently equated with it. | Separate gas and liquid thermal signals/states; configurable thermal closure for unmeasured liquid temperature. | TI-0880 location/range; liquid temperature measurement or bounded uncertainty. | Replay and synthetic gas temperatures are explicit and independent of the sump thermal state; synthetic gas temperature is an assumption, and liquid temperature remains unmeasured |
-| 17 | The model’s 85% ARC target and 1 ppm outlet limit coexist with other deployment goals (>90% or 95%). | Named objective profiles and unit-aware reward components. | Source/version for each objective and whether it is a plant target, deployment goal, or case-study result. | Named 85%, 90%, and historical 95% objective profiles implemented with distinct provenance notes; primary deployment-source reconciliation remains open |
+| 17 | The model’s 85% ARC target and 1 ppm outlet limit coexist with a deployment goal above 90% and a legacy 95% profile. | Named objective profiles and unit-aware reward components. | Keep each threshold tied to its source and distinguish targets from reported outcomes. | A public case study reports a ≥90% target and 90.2% median efficiency in 2025; the legacy 95% profile remains an unverified benchmark scenario |
 | 18 | The observed ~73% default-condition efficiency result is sometimes described as a global cap. | Test attainable efficiency across explicit conditions; keep efficiency as an outcome, not a clipping parameter. | Validate against seasonal held-out data and independent operating periods. | No global removal cap; attainable-efficiency checks implemented, seasonal validation open |
 
 ## Implementation sequence
@@ -90,7 +90,7 @@ Each row is a separate reviewable commit. The implementation may split a row fur
 - [x] Compose the reduced-order injection manifold before the contactor.
 - [ ] Add analyzer ranges/faults, supported chemistry, and interlock fidelity.
 - [x] Apply AI0879A/B configured ranges and derive efficiency from the clipped measurements.
-- [x] Add named ARC, deployment, and historical objective profiles with source notes.
+- [x] Add named ARC, deployment, and historical objective profiles with source notes; the public source supports the 90% deployment target.
 - [x] Keep synthetic gas temperature explicit and separate from the unmeasured sump temperature.
 - [x] Run focused core scrubber/holdup and project H₂S tests (120 core tests, 42 project tests).
 - [x] Remove customer names, embedded credentials, and fixed private-source identifiers from executable H₂S project code.
@@ -106,7 +106,9 @@ The focused core scrubber, sump, contactor, hysteresis, and holdup suites passed
 
 - A City of Edmonton public filing describes four wet scrubbers, the fermenter scrubber's service, upward foul-air flow through plastic media, and 16% sodium hypochlorite / 50% sodium hydroxide solutions. It does not give Scrubber 4 dimensions, packing type, flow, pressure, chemistry assay basis, or interlock behavior.
 - The public 2019 annual report publishes historical daily pH/ORP averages for the Fermenter Scrubber. It does not establish analyzer cadence or fault labels.
+- A public deployment case study states a ≥90% removal target and reports a 90.2% median for 2025. These are published operating outcomes, not independent process-model validation.
 
 - [City of Edmonton, 2022–2024 PBR Wastewater Treatment Application](https://www.edmonton.ca/public-files/assets/document?path=PDF%2F2022-2024-PBR-Wastewater-Treatment-Application.pdf)
 - [2019 Gold Bar Wastewater Treatment Annual Report](https://www-web2.epcor.com/content/dam/epcor/documents/water-quality-reports/2019_edmonton_wastewater-quality_annual-report.pdf)
+- [Public scrubber deployment case study](https://rlcore.ai/customers/epcor-gold-bar-wastewater-treatment-plant)
 The public sources reviewed here do not provide dimensions, sump geometry, a verified gas-flow basis, recirculation units, or chemical stock assays. Treat related parameters as unknown rather than inferred facts.
