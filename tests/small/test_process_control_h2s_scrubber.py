@@ -203,11 +203,33 @@ class TestActions:
         assert jnp.isclose(info["caustic_pump"], 125.0)
         assert jnp.isclose(info["bleach_pump"], 125.0)
         assert jnp.isclose(
-            info["caustic_flow"], 125.0 * config.caustic_ml_per_min_per_rpm
+            info["caustic_flow"], 125.0 * config.caustic_pump_flow_l_per_h_per_rpm[0] * 1000.0 / 60.0
         )
-        assert jnp.isclose(info["bleach_flow"], 125.0 * config.bleach_ml_per_min_per_rpm)
+        assert jnp.isclose(
+            info["bleach_flow"], 125.0 * config.bleach_pump_flow_l_per_h_per_rpm[0] * 1000.0 / 60.0
+        )
         assert info["contactor_oxidant"] > state.sump.oxidant
         assert info["contactor_alkalinity"] > state.sump.alkalinity
+
+    def test_selected_standby_caustic_pump_uses_its_own_curve(self, rng: jax.Array) -> None:
+        """Select pump B explicitly and deliver its lower documented caustic rate."""
+        config = H2SScrubberConfig(
+            caustic_control_mode=DIRECT,
+            caustic_pump_device="B",
+            caustic_max_ramp=2_000.0,
+        )
+        reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
+        state, _ = reset_fn(rng)
+
+        _, _, _, _, info = step_fn(
+            state,
+            jnp.array([125.0, config.orp_sp_default, config.makeup_flow_sp_default]),
+            rng,
+        )
+
+        expected_flow = 125.0 * config.caustic_pump_flow_l_per_h_per_rpm[1] * 1000.0 / 60.0
+        assert info["caustic_pump"] == pytest.approx(125.0)
+        assert info["caustic_flow"] == pytest.approx(expected_flow)
 
     def test_cascade_selector_uses_each_loops_mode(self, rng: jax.Array) -> None:
         """Each loop consumes its operator or agent setpoint according to its mode."""

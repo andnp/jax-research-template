@@ -145,6 +145,7 @@ H2S_SCENARIO_CONTRACTS = MappingProxyType({
 _CAUSTIC_ML_PER_MIN_PER_RPM = 1.008 * 1000.0 / 60.0
 # bleach pumps PDP-65313/14: 1.632 L/h per rpm
 _BLEACH_ML_PER_MIN_PER_RPM = 1.632 * 1000.0 / 60.0
+_PUMP_DEVICE_NAMES = ("A", "B")
 _H2S_LIQUID_SCHEMA = ComponentSchema(
     names=("oxidant", "alkalinity", "sulfide"),
     particulate=(False, False, False),
@@ -193,7 +194,8 @@ class H2SScrubberConfig:
 
     # ── Caustic dosing loop (pH control) ──────────────────────────
     caustic_control_mode: int = SUPERVISORY
-    caustic_ml_per_min_per_rpm: float = _CAUSTIC_ML_PER_MIN_PER_RPM
+    caustic_pump_flow_l_per_h_per_rpm: tuple[float, float] = (1.008, 0.576)
+    caustic_pump_device: str = "A"
     caustic_sensor_noise: float = 0.05
     caustic_sensor_lag: float = 0.85
     caustic_sensor_drift: float = 0.001
@@ -207,7 +209,8 @@ class H2SScrubberConfig:
 
     # ── Bleach dosing loop (ORP control) ──────────────────────────
     bleach_control_mode: int = SUPERVISORY
-    bleach_ml_per_min_per_rpm: float = _BLEACH_ML_PER_MIN_PER_RPM
+    bleach_pump_flow_l_per_h_per_rpm: tuple[float, float] = (1.632, 1.632)
+    bleach_pump_device: str = "A"
     bleach_sensor_noise: float = 5.0  # mV
     bleach_sensor_lag: float = 0.80
     bleach_sensor_drift: float = 0.5
@@ -346,6 +349,13 @@ def make_h2s_scrubber_benchmark(
         raise ValueError("supervisory period must be a multiple of the process step")
     if config.operator_mode_value == config.agent_mode_value:
         raise ValueError("operator and agent mode values must differ")
+    if config.caustic_pump_device not in _PUMP_DEVICE_NAMES or config.bleach_pump_device not in _PUMP_DEVICE_NAMES:
+        raise ValueError("selected chemical pump must be A or B")
+    pump_rates = (*config.caustic_pump_flow_l_per_h_per_rpm, *config.bleach_pump_flow_l_per_h_per_rpm)
+    if len(config.caustic_pump_flow_l_per_h_per_rpm) != 2 or len(config.bleach_pump_flow_l_per_h_per_rpm) != 2:
+        raise ValueError("chemical pump curves must define A and B flow rates")
+    if any(not isfinite(rate) or rate <= 0.0 for rate in pump_rates):
+        raise ValueError("chemical pump flow rates must be finite and positive")
     analyzer_ranges = (
         (config.inlet_h2s_analyzer_min_ppm, config.inlet_h2s_analyzer_max_ppm),
         (config.outlet_h2s_analyzer_min_ppm, config.outlet_h2s_analyzer_max_ppm),
@@ -381,20 +391,30 @@ def make_h2s_scrubber_benchmark(
     eff_penalty_w = jnp.array(config.objective.efficiency_penalty_weight)
     cost_w = jnp.array(config.cost_weight)
     caustic_pump_model = CalibratedFlowActuator(
-        names=("duty",),
-        command_knots=jnp.array([[0.0, config.caustic_pump_max]]),
-        flow_knots=jnp.array([[0.0, config.caustic_pump_max * config.caustic_ml_per_min_per_rpm * 60.0 / 1000.0]]),
-        min_command=jnp.array([config.caustic_pump_min]),
-        max_command=jnp.array([config.caustic_pump_max]),
+        names=_PUMP_DEVICE_NAMES,
+        command_knots=jnp.array([[0.0, config.caustic_pump_max], [0.0, config.caustic_pump_max]]),
+        flow_knots=jnp.array(
+            [
+                [0.0, config.caustic_pump_max * rate]
+                for rate in config.caustic_pump_flow_l_per_h_per_rpm
+            ]
+        ),
+        min_command=jnp.array([config.caustic_pump_min, config.caustic_pump_min]),
+        max_command=jnp.array([config.caustic_pump_max, config.caustic_pump_max]),
         command_unit="rpm",
         flow_unit="L/h",
     )
     bleach_pump_model = CalibratedFlowActuator(
-        names=("duty",),
-        command_knots=jnp.array([[0.0, config.bleach_pump_max]]),
-        flow_knots=jnp.array([[0.0, config.bleach_pump_max * config.bleach_ml_per_min_per_rpm * 60.0 / 1000.0]]),
-        min_command=jnp.array([config.bleach_pump_min]),
-        max_command=jnp.array([config.bleach_pump_max]),
+        names=_PUMP_DEVICE_NAMES,
+        command_knots=jnp.array([[0.0, config.bleach_pump_max], [0.0, config.bleach_pump_max]]),
+        flow_knots=jnp.array(
+            [
+                [0.0, config.bleach_pump_max * rate]
+                for rate in config.bleach_pump_flow_l_per_h_per_rpm
+            ]
+        ),
+        min_command=jnp.array([config.bleach_pump_min, config.bleach_pump_min]),
+        max_command=jnp.array([config.bleach_pump_max, config.bleach_pump_max]),
         command_unit="rpm",
         flow_unit="L/h",
     )
@@ -685,8 +705,14 @@ def make_h2s_scrubber_benchmark(
         makeup_valve_position = makeup_valve_delivery.realized_command
         new_makeup = replace(new_makeup, actuator_output=makeup_valve_position)
 
-        caustic_delivery = caustic_pump_model.deliver(caustic_pump, 0)
-        bleach_delivery = bleach_pump_model.deliver(bleach_pump, 0)
+        caustic_delivery = caustic_pump_model.deliver(
+            caustic_pump,
+            _PUMP_DEVICE_NAMES.index(config.caustic_pump_device),
+        )
+        bleach_delivery = bleach_pump_model.deliver(
+            bleach_pump,
+            _PUMP_DEVICE_NAMES.index(config.bleach_pump_device),
+        )
         caustic_pump = caustic_delivery.realized_command
         bleach_pump = bleach_delivery.realized_command
 
