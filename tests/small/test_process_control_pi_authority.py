@@ -1,19 +1,10 @@
-"""PI integral-authority contracts and closed-loop tracking for the dosing benchmarks.
-
-For a conditional-integration PI (process_control.controllers.pi_controller),
-the integral term can contribute at most ``ki * max_integral`` to the output.
-If that is smaller than the actuator's authority — ``max(output_max - ff, ff
-- output_min)`` — the loop can never fully correct a sustained error and
-settles with a permanent offset (Åström & Murray, *Feedback Systems*, ch. 10
-"Integrator Windup", https://www.cds.caltech.edu/~murray/books/AM08/pdf/am08-pid_04Mar10.pdf).
-"""
+"""Closed-loop PI tracking for the dosing benchmarks."""
 
 from collections.abc import Callable
 from typing import Any
 
 import jax
 import jax.numpy as jnp
-import pytest
 from process_control.actuators.dosing_system import SUPERVISORY
 from process_control.benchmarks.chlorine import ChlorineBenchmarkConfig, make_chlorine_benchmark
 from process_control.benchmarks.equalization_tank import (
@@ -62,25 +53,6 @@ def _run_self_driven(
 
     _, infos = jax.lax.scan(jax.jit(body), (state, initial_action, key), None, length=n_steps)
     return infos
-
-
-class TestPIIntegralAuthorityContract:
-    """Every PI loop's integral clamp must cover the actuator's full authority."""
-
-    @pytest.mark.parametrize("loop", ["caustic", "bleach", "makeup"])
-    def test_h2s_scrubber(self, loop: str) -> None:
-        c = H2SScrubberConfig()
-        ki, ff, out_min, out_max = {
-            "caustic": (c.caustic_ki, c.caustic_ff, c.caustic_pump_min, c.caustic_pump_max),
-            "bleach": (c.bleach_ki, c.bleach_ff, c.bleach_pump_min, c.bleach_pump_max),
-            "makeup": (c.makeup_ki, c.makeup_ff, c.makeup_valve_min_position_pct, c.makeup_valve_max_position_pct),
-        }[loop]
-        max_integral = {
-            "caustic": c.caustic_max_integral,
-            "bleach": c.bleach_max_integral,
-            "makeup": c.makeup_max_integral,
-        }[loop]
-        assert ki * max_integral >= _authority(ff, out_min, out_max)
 
 
 class TestClosedLoopTracking:

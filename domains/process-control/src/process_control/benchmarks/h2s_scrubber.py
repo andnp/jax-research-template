@@ -205,7 +205,6 @@ class H2SScrubberConfig:
     caustic_ff: float = 15.0 / _CAUSTIC_ML_PER_MIN_PER_RPM  # resting pump speed (rpm)
     caustic_pump_min: float = 0.0
     caustic_pump_max: float = 125.0  # rpm
-    caustic_max_integral: float = 100.0
     caustic_max_ramp: float = 30.0 / _CAUSTIC_ML_PER_MIN_PER_RPM  # rpm per hour
 
     # ── Bleach dosing loop (ORP control) ──────────────────────────
@@ -220,7 +219,6 @@ class H2SScrubberConfig:
     bleach_ff: float = 20.0 / _BLEACH_ML_PER_MIN_PER_RPM  # resting pump speed (rpm)
     bleach_pump_min: float = 0.0
     bleach_pump_max: float = 125.0  # rpm
-    bleach_max_integral: float = 3000.0
     bleach_max_ramp: float = 40.0 / _BLEACH_ML_PER_MIN_PER_RPM  # rpm per hour
 
     # ── Makeup flow loop (level control) ──────────────────────────
@@ -238,7 +236,6 @@ class H2SScrubberConfig:
     makeup_valve_close_level_mm: float = 695.0
     makeup_valve_reopen_level_mm: float = 600.0
     makeup_flow_max_l_per_min: float = 40.0
-    makeup_max_integral: float = 55.0
     makeup_max_ramp: float = 50.0  # valve position percent per hour
 
     # ── Sump chemistry ────────────────────────────────────────────
@@ -481,7 +478,6 @@ def make_h2s_scrubber_benchmark(
         ff=config.caustic_ff,
         output_min=config.caustic_pump_min,
         output_max=config.caustic_pump_max,
-        max_integral=config.caustic_max_integral,
         max_ramp_up=config.caustic_max_ramp,
         max_ramp_down=config.caustic_max_ramp,
     )
@@ -497,7 +493,6 @@ def make_h2s_scrubber_benchmark(
         ff=config.bleach_ff,
         output_min=config.bleach_pump_min,
         output_max=config.bleach_pump_max,
-        max_integral=config.bleach_max_integral,
         max_ramp_up=config.bleach_max_ramp,
         max_ramp_down=config.bleach_max_ramp,
     )
@@ -513,7 +508,6 @@ def make_h2s_scrubber_benchmark(
         ff=config.makeup_ff,
         output_min=config.makeup_valve_min_position_pct,
         output_max=config.makeup_valve_max_position_pct,
-        max_integral=config.makeup_max_integral,
         max_ramp_up=config.makeup_max_ramp,
         max_ramp_down=config.makeup_max_ramp,
     )
