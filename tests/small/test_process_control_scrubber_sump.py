@@ -215,51 +215,48 @@ def test_makeup_dilutes_concentrations(params: ScrubberSumpParams, rng: jax.Arra
     assert state.alkalinity < 5.0, "Makeup should dilute alkalinity"
 
 
-def test_volume_overflow(params: ScrubberSumpParams, rng: jax.Array):
-    """At capacity, overflow equals makeup and holds sump volume at its boundary."""
-    state = ScrubberSumpState.create(volume=params.geometry.volume_m3(params.level_max_m))
+def _makeup_only(makeup_l_per_min: float) -> SumpInputs:
+    return SumpInputs(
+        bleach_flow=jnp.array(0.0),
+        caustic_flow=jnp.array(0.0),
+        makeup_flow=jnp.array(makeup_l_per_min),
+        sulfide_load=jnp.array(0.0),
+    )
+
+
+def test_below_the_overflow_crest_all_makeup_is_stored(params: ScrubberSumpParams):
+    """With the level under the crest nothing spills, so volume rises by the makeup volume."""
+    dt = 1.0 / 12.0
+    state = ScrubberSumpState.create(volume=params.geometry.volume_m3(params.overflow_weir.crest_m) - 1.0)
+
+    result = step(state, _makeup_only(20.0), params, jnp.array(dt))
+
+    assert float(result.state.volume) == pytest.approx(float(state.volume) + 20.0 * 60.0 / 1000.0 * dt)
+
+
+def test_above_the_overflow_crest_the_sump_spills_toward_the_crest(params: ScrubberSumpParams):
+    """A level well above the crest drains over it faster than 20 L/min refills, without dropping below the crest."""
     dt = jnp.array(1.0 / 12.0)
+    state = ScrubberSumpState.create(volume=params.geometry.volume_m3(params.overflow_weir.crest_m + 0.2))
 
-    high_makeup = SumpInputs(
-        bleach_flow=jnp.array(0.0),
-        caustic_flow=jnp.array(0.0),
-        makeup_flow=jnp.array(1000.0),  # very high makeup
-        sulfide_load=jnp.array(0.0),
-    )
+    result = step(state, _makeup_only(20.0), params, dt)
 
-    state = _run(state, high_makeup, params, dt, 50)
-
-    assert state.volume == pytest.approx(params.geometry.volume_m3(params.level_max_m))
-
-    no_overflow_inputs = SumpInputs(
-        bleach_flow=jnp.array(0.0),
-        caustic_flow=jnp.array(0.0),
-        makeup_flow=jnp.array(0.0),
-        sulfide_load=jnp.array(0.0),
-    )
-    capacity = params.geometry.volume_m3(params.level_max_m)
-    assert step(ScrubberSumpState.create(volume=capacity), no_overflow_inputs, params, dt).state.volume == pytest.approx(capacity)
+    assert float(result.state.volume) < float(state.volume)
+    assert float(result.state.volume) > float(params.geometry.volume_m3(params.overflow_weir.crest_m))
 
 
-def test_capacity_overflow_dilutes_concentrations_with_makeup():
-    """At capacity, makeup replaces overflow at the tank concentration and dilutes the sump."""
+def test_overflow_removes_oxidant_at_the_sump_concentration():
+    """Makeup is oxidant-free and overflow carries sump liquor, so oxidant mass falls by concentration times spilled volume."""
     params = ScrubberSumpParams(oxidant_decay=0.0, oxidation_rate=0.0)
-    state = ScrubberSumpState.create(oxidant=10.0, alkalinity=5.0, sulfide=3.0, volume=params.geometry.volume_m3(params.level_max_m))
-    inputs = SumpInputs(
-        bleach_flow=jnp.array(0.0),
-        caustic_flow=jnp.array(0.0),
-        makeup_flow=jnp.array(20.0),
-        sulfide_load=jnp.array(0.0),
-    )
+    dt = 1.0 / 12.0
+    state = ScrubberSumpState.create(oxidant=10.0, volume=params.geometry.volume_m3(params.overflow_weir.crest_m + 0.2))
 
-    result = step(state, inputs, params, jnp.array(1.0 / 12.0))
+    result = step(state, _makeup_only(20.0), params, jnp.array(dt))
 
     assert int(result.status) == AdvanceStatus.SUCCESS
-    assert result.state.volume == pytest.approx(params.geometry.volume_m3(params.level_max_m))
-    dilution = jnp.exp(-20.0 * 60.0 / 1000.0 / params.geometry.volume_m3(params.level_max_m) / 12.0)
-    assert result.state.oxidant == pytest.approx(10.0 * float(dilution))
-    assert result.state.alkalinity == pytest.approx(5.0 * float(dilution))
-    assert result.state.sulfide == pytest.approx(3.0 * float(dilution))
+    spilled = float(state.volume) + 20.0 * 60.0 / 1000.0 * dt - float(result.state.volume)
+    mass_change = float(result.state.oxidant * result.state.volume - state.oxidant * state.volume)
+    assert mass_change == pytest.approx(-10.0 * spilled, rel=0.05)
 
 
 def test_non_negative_concentrations(params: ScrubberSumpParams, rng: jax.Array):

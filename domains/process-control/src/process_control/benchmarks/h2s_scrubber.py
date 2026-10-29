@@ -32,7 +32,7 @@ min(target_efficiency, 1 - limit/inlet), which encodes that OR.
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from enum import StrEnum
-from math import isclose, isfinite
+from math import isclose, isfinite, pi
 from types import MappingProxyType
 
 import jax
@@ -72,7 +72,7 @@ from process_control.units.gas_liquid_contactor import (
     GasInlet,
     compute_removal,
 )
-from process_control.units.hydraulics import LevelGeometry, PrismaticGeometry
+from process_control.units.hydraulics import LevelGeometry, PrismaticGeometry, RectangularWeir
 from process_control.units.scrubber_sump import (
     ScrubberSumpParams,
     ScrubberSumpState,
@@ -246,6 +246,9 @@ class H2SScrubberConfig:
     sump_level_min_m: float = 0.05
     sump_level_max_m: float = 0.5
     sump_nominal_level_m: float = 0.5
+    sump_overflow_crest_m: float = 0.5
+    sump_overflow_pipe_diameter_m: float = 0.075
+    sump_overflow_discharge_coefficient: float = 0.6
     sump_bleach_yield: float = 150.0
     sump_initial_oxidant: float = 200.0
     sump_initial_alkalinity: float = 20.0
@@ -442,6 +445,12 @@ def make_h2s_scrubber_benchmark(
         level_min_m=config.sump_level_min_m,
         level_max_m=config.sump_level_max_m,
         nominal_level_m=config.sump_nominal_level_m,
+        overflow_weir=RectangularWeir(
+            crest_m=config.sump_overflow_crest_m,
+            # A vertical pipe inlet at low head behaves as a weir around its circumference.
+            width_m=pi * config.sump_overflow_pipe_diameter_m,
+            discharge_coefficient=config.sump_overflow_discharge_coefficient,
+        ),
         bleach_yield=config.sump_bleach_yield,
         oxidation_rate=config.sump_oxidation_rate,
         alkalinity_consumption=config.sump_alkalinity_consumption,

@@ -20,6 +20,7 @@ enough to reproduce the real couplings that make scrubber control hard:
 Integrated by the guarded RK4 advance for numerical stability.
 """
 
+import math
 from dataclasses import dataclass
 
 import jax
@@ -29,7 +30,7 @@ from process_control._jax_dataclass import jax_dataclass
 from process_control.integration import advance_ode
 from process_control.integration_records import AdvanceResult
 from process_control.inventory import HoldupState, IdentityChart, Inventory, inventory_balance
-from process_control.units.hydraulics import LevelGeometry, PrismaticGeometry
+from process_control.units.hydraulics import LevelGeometry, PrismaticGeometry, RectangularWeir, weir_overflow_m3_per_h
 
 # ── Parameters ────────────────────────────────────────────────────────
 
@@ -41,8 +42,9 @@ class ScrubberSumpParams:
     # ── Geometry ──────────────────────────────────────────────────
     geometry: LevelGeometry = PrismaticGeometry(area_m2=10.0)
     level_min_m: float | jax.Array = 0.1  # m  – low-level alarm / clamp
-    level_max_m: float | jax.Array = 1.0  # m  – overflow level
+    level_max_m: float | jax.Array = 1.0  # m  – top of the level range
     nominal_level_m: float | jax.Array = 0.5  # m  – design operating level
+    overflow_weir: RectangularWeir = RectangularWeir(crest_m=1.0, width_m=math.pi * 0.075, discharge_coefficient=0.6)
 
     # ── Oxidant (bleach) kinetics ─────────────────────────────────
     # `oxidant` and `sulfide` are both tracked on a mg-NaOCl-equivalent /
@@ -182,10 +184,9 @@ def _derivatives(
     )
 
     # ── Conservative variable-volume material balance ─────────────
-    # Makeup flow is L/min → m³/h. At the stated capacity, the sump spills
-    # the net inflow; the level-volume curve remains a configurable evidence gap.
+    # Makeup flow is L/min → m³/h.
     makeup_m3_h = inputs.makeup_flow * 60.0 / 1000.0
-    overflow_rate = jnp.where(params.geometry.level_m(vol) >= params.level_max_m, jnp.maximum(makeup_m3_h, 0.0), 0.0)
+    overflow_rate = weir_overflow_m3_per_h(vol, params.geometry, params.overflow_weir)
 
     # ── Oxidant balance ───────────────────────────────────────────
     # bleach_flow is mL/min → mL/h: × 60
@@ -243,21 +244,14 @@ def _derivatives(
 
 
 def _clamp(state: ScrubberSumpState, params: ScrubberSumpParams) -> ScrubberSumpState:
-    """Enforce physical bounds (non-negative concentrations, volume limits)."""
+    """Enforce physical bounds (non-negative concentrations, minimum volume)."""
     return ScrubberSumpState(
         oxidant=jnp.maximum(state.oxidant, 0.0),
         alkalinity=jnp.maximum(state.alkalinity, 0.0),
-        volume=jnp.clip(
-            state.volume,
-            params.geometry.volume_m3(params.level_min_m),
-            params.geometry.volume_m3(params.level_max_m) * 1.5,
-        ),
+        volume=jnp.maximum(state.volume, params.geometry.volume_m3(params.level_min_m)),
         sulfide=jnp.maximum(state.sulfide, 0.0),
         temperature=jnp.clip(state.temperature, 5.0, 60.0),
     )
-
-
-CLAMP_OVERFLOW = "clamp_overflow_m3"
 
 
 def step(
@@ -277,10 +271,6 @@ def step(
     stable without changing the external step interval or ever handing a
     negative concentration to a term with a pole there (e.g. the contactor's
     Monod-saturation factors).
-
-    The result's `quadratures["projection"][CLAMP_OVERFLOW]` sums, over the
-    sub-steps, the raw volume the clamp removed above 1.5 * the volume at level_max_m. That
-    is a record of numerical clipping, not a conservative overflow.
     """
 
     def derivatives(current: ScrubberSumpState) -> ScrubberSumpState:
@@ -289,10 +279,7 @@ def step(
     def clamp(current: ScrubberSumpState) -> ScrubberSumpState:
         return _clamp(current, params)
 
-    def clipped(raw: ScrubberSumpState, projected: ScrubberSumpState) -> dict[str, jax.Array]:
-        return {CLAMP_OVERFLOW: jnp.maximum(raw.volume - params.geometry.volume_m3(params.level_max_m) * 1.5, 0.0)}
-
-    return advance_ode(derivatives, clamp, state, dt, substeps, observe_projection=clipped)
+    return advance_ode(derivatives, clamp, state, dt, substeps)
 
 
 # ── Derived quantities ────────────────────────────────────────────────

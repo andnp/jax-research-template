@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from dataclasses import replace
 from functools import cache
+from math import pi
 
 import jax
 import jax.numpy as jnp
@@ -20,7 +21,7 @@ from process_control.benchmarks.h2s_scrubber import (
 )
 from process_control.scenarios.gas_source import GasSourceTrajectory
 from process_control.sensors.redundant import SensorSelection
-from process_control.units.hydraulics import PrismaticGeometry
+from process_control.units.hydraulics import PrismaticGeometry, RectangularWeir
 
 _H2SResetFn = Callable[[jax.Array], tuple[H2SScrubberState, jax.Array]]
 _H2SStepFn = Callable[
@@ -476,18 +477,28 @@ class TestReward:
         _, _, compliant_reward, _, compliant_info = compliant_step(compliant_state, jnp.zeros(3), rng)
         assert jnp.isclose(compliant_reward, -compliant_config.cost_weight * compliant_info["opex_cost"])
 
-    def test_overflow_diagnostic_matches_makeup_volume_balance(self, rng: jax.Array) -> None:
-        """Report the liquid volume discharged while makeup replaces sump overflow."""
+    def test_overflow_diagnostic_reports_liquid_spilled_above_the_crest(self, rng: jax.Array) -> None:
+        """Report no discharge well below the crest and, above it, no more than the initial weir flow."""
         config = H2SScrubberConfig()
+        weir = RectangularWeir(
+            config.sump_overflow_crest_m,
+            pi * config.sump_overflow_pipe_diameter_m,
+            config.sump_overflow_discharge_coefficient,
+        )
         reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
         state, _ = reset_fn(rng)
-        state = replace(state, sump=replace(state.sump, volume=config.sump_geometry.volume_m3(config.sump_level_max_m)))
 
-        next_state, _, _, _, info = step_fn(state, jnp.zeros(3), rng)
+        def discharged(level_m: float) -> float:
+            volume = config.sump_geometry.volume_m3(level_m)
+            start = replace(state, sump=replace(state.sump, volume=volume))
+            _, _, _, _, info = step_fn(start, jnp.zeros(3), rng)
+            return float(info["sump_volume_overflow"])
 
-        expected_overflow = info["makeup_flow"] * (60.0 / 1000.0) * config.dt
-        assert next_state.sump.volume == pytest.approx(float(config.sump_geometry.volume_m3(config.sump_level_max_m)))
-        assert jnp.isclose(info["sump_volume_overflow"], expected_overflow, atol=1e-6)
+        above_level = config.sump_overflow_crest_m + 0.02
+        initial_weir_volume = float(weir.flow_m3_per_h(jnp.asarray(above_level))) * config.dt
+
+        assert discharged(config.sump_overflow_crest_m - 0.1) == 0.0
+        assert 0.0 < discharged(above_level) <= initial_weir_volume
 
     def test_outlet_limit_above_inlet_waives_efficiency_penalty(self, rng: jax.Array) -> None:
         """Count outlet H₂S under a limit at or above the inlet as compliant at any efficiency."""
