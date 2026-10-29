@@ -1,18 +1,18 @@
-# EPCOR Scrubber 4 Model Fidelity Plan
+# H₂S Scrubber Model Fidelity Plan
 
 **Date:** 2026-10-28  
 **Status:** In progress; control timing, cascade selection, pump delivery, reduced-order injection mixing, OPEX integration, analyzer voting/ranges, named objective profiles, and a conservative reduced-sump material balance are implemented. Plant-specific holdup geometry, explicit return-flow composition, and field-resolution evidence remain open.
-**Scope:** Improve the H₂S scrubber benchmark using reusable process-control building blocks, with EPCOR Scrubber 4 represented as a plant-specific composition.
+**Scope:** Improve the H₂S scrubber benchmark using reusable process-control building blocks, with the target scrubber represented as a plant-specific composition.
 
 ## Goal
 
-Improve control-relevant fidelity to Scrubber 4 while keeping the process-control toolkit reusable. The benchmark should compose generic material-flow units, chemistry, controllers, sensors, and scenarios. EPCOR-specific tags, calibration values, operating modes, and interlocks belong in the Scrubber 4 composition/profile.
+Improve control-relevant fidelity to the target scrubber while keeping the process-control toolkit reusable. The benchmark should compose generic material-flow units, chemistry, controllers, sensors, and scenarios. Plant-specific tags, calibration values, operating modes, and interlocks belong in the plant composition/profile.
 
 This is a research benchmark plan, not a commitment to a validated digital twin. Unknown plant quantities remain explicit uncertainties until supported by a drawing, measurement, or operator source.
 
 ## Design principles
 
-1. **Compose; do not grow a plant monolith.** Keep `h2s_scrubber.py` as a thin plant/environment assembly. Promote a block when it has a stable, reusable contract; put EPCOR tag maps and tuning in the plant profile.
+1. **Compose; do not grow a plant monolith.** Keep `h2s_scrubber.py` as a thin plant/environment assembly. Promote a block when it has a stable, reusable contract; put plant tag maps and tuning in the plant profile.
 2. **Separate material, signal, and control boundaries.** Pump RPM, delivered stock flow, measured process flow, controller output, and setpoint are different signals with explicit units and conversions.
 3. **Preserve material and charge.** Unit operations exchange typed streams and maintain inventories. Overflow, transfer, dosing, and reaction products are accounted for at their physical boundaries.
 4. **Separate physical state from instrumentation.** Sensors add cadence, lag, range, noise, bias, faults, and selection. Controllers consume measurements, not latent truth.
@@ -20,12 +20,13 @@ This is a research benchmark plan, not a commitment to a validated digital twin.
 6. **Keep assumptions visible.** Missing gas flow, sump geometry, stock assays, and liquid temperature are parameters or scenario uncertainty, not facts inferred from a good fit.
 7. **Add fidelity only when evidence or a control question requires it.** Start with conservative reusable contracts and simple closures; add richer chemistry or geometry when their inputs can be supported.
 8. **Validate components before calibration.** Check units, limiting cases, conservation, interlocks, and held-out behavior before fitting model parameters.
+9. **Keep source identity out of executable code.** Supply credentials and data-source identifiers at runtime; cite public evidence in shared project documents.
 
 ## Deviation-to-fix catalogue
 
 Audit numbers below refer to the prior 18-item review. The user-provided P&ID example is illustrative and explicitly says its routing is typical practice; it is not treated as construction evidence.
 
-| Audit item | Current mismatch or uncertainty | Intended reusable fix | EPCOR-specific configuration / evidence needed | Status |
+| Audit item | Current mismatch or uncertainty | Intended reusable fix | Plant-specific configuration / evidence needed | Status |
 |---|---|---|---|---|
 | 1–2 | Model actions advance every five minutes; plant supervisory actions are every 30 minutes. Operator/AI cascade modes are absent. | Scheduler with sample-and-hold signals; reusable mode selector and cascade controller boundary. | 5-minute process step, 30-minute supervisory cadence, mode values 16/32, operator and AI setpoint tags. | Implemented in the benchmark |
 | 3–5 | Gas flow and H₂S defaults are synthetic; fan ΔP loop is absent; recirculation is fixed at 50 m³/h. Gas-flow and FI-0872 units/basis are unverified. | Gas boundary with measured, scheduled, or explicitly synthetic disturbances; compose fan/pressure and recirculation units when data supports them. | Source flow, pressure basis, FI-0872 calibration, fan curve and operating mode. Keep unknowns as scenario parameters. | Public filings confirm fan-drawn foul air and the fermenter gas-space service, but give no unit-specific flow, pressure, or recirculation measurements. |
@@ -92,6 +93,7 @@ Each row is a separate reviewable commit. The implementation may split a row fur
 - [x] Add named ARC, deployment, and historical objective profiles with source notes.
 - [x] Keep synthetic gas temperature explicit and separate from the unmeasured sump temperature.
 - [x] Run focused core scrubber/holdup and project H₂S tests (120 core tests, 42 project tests).
+- [x] Remove customer names, embedded credentials, and fixed private-source identifiers from executable H₂S project code.
 - [ ] Validate component behavior against independent physical evidence before starting Experiment 015 fitting.
 
 ## Source documents
