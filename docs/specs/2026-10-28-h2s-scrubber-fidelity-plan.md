@@ -53,6 +53,20 @@ The sequence is dependency-driven. Do not start multiseason calibration until th
 5. **Instrumentation and operations:** Compose analyzer profiles, faults, mode logic, interlocks, and auxiliary flows from documented values.
 6. **Calibration:** Update the Scrubber 4 composition and fit only after component checks pass. Use Experiment 015’s screened segments, chronological validation, and locked months; preserve Experiment 009 as a historical baseline.
 
+## Remaining commit sequence
+
+Each row is a separate reviewable commit. The implementation may split a row further if it remains independently valid; evidence gates are not replaced by fitted assumptions.
+
+| Order | Proposed commit | Scope | Required gate |
+|---:|---|---|---|
+| 1 | `feat(process-control): compose scrubber return holdup` | Connect sump, recirculation return, manifold, contactor, and effluent through shared streams and variable holdup. | Level-volume relation, overflow/weir curve, return-flow boundary, and effluent destination. |
+| 2 | `feat(process-control): model scrubber startup interlocks` | Compose fan/recirculation permissives, low-level trip, dosing permissives, and documented auxiliary flows. | Trip reset/restart rules, timing, thresholds, flush schedule, and fan/recirculation operating data. |
+| 3 | `feat(process-control): add scrubber aqueous chemistry` | Replace proxy alkalinity/oxidant/sulfide state with declared transported totals, stock recipes, carbonate/CO₂ closure, and reaction pathways. | Stock assays and strengths, makeup-water composition, CO₂ basis, and supported sulfur products. |
+| 4 | `feat(process-control): model scrubber analyzer quality` | Add H₂S analyzer cadence, lag, stale/flatline handling, and quality-aware derived efficiency. | Verified update cadence, fault rules, and labeled fault periods; retain current range boundaries meanwhile. |
+| 5 | `fix(process-control): reconcile scrubber operating cost` | Resolve the caustic coefficient conflict and finalize the dated, unit-aware cost table. | Authoritative pump identity, price date, unit conversion, and source calculation. |
+| 6 | `feat(process-control): calibrate scrubber transfer profile` | Replace illustrative contactor references with a documented plant profile and held-out checks. | Packing dimensions/type, pressure, gas-flow basis, recirculation measurements, and independent transfer validation. |
+| 7 | `test(process-control-baselines): validate multiseason scrubber model` | Revalidate Experiment 015’s screened segments and write a durable calibration/validation diary. | All structural gates above resolved or explicitly bounded, component checks passing, and the current calibration report schema. |
+
 ## Checklist
 
 - [x] Complete the source/model deviation audit and collect the current evidence map.
