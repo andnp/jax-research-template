@@ -1,4 +1,4 @@
-"""Stock recipes and calibrated pump conversion; EPCOR figures appear only as example calibrations."""
+"""Stock recipes and calibrated pump conversion for example calibration values."""
 
 import jax
 import jax.numpy as jnp
@@ -204,7 +204,7 @@ class TestCarrierConversion:
         assert float(jax.grad(chlorine_rate)(jnp.float32(150.0))) == pytest.approx(40.0 / 70.90, rel=1e-5)
 
 
-# EPCOR example calibrations in L/h per RPM.
+# Example calibrations in L/h per RPM.
 PUMP = CalibratedFlowActuator(
     names=("bleach", "caustic_duty", "caustic_standby"),
     command_knots=jnp.array([[0.0, 60.0], [0.0, 60.0], [0.0, 60.0]]),
