@@ -104,6 +104,7 @@ def step(
     params: DosingSystemParams,
     dt: jax.Array,
     rng_key: jax.Array,
+    measured_pv: jax.Array | None = None,
 ) -> tuple[DosingSystemState, jax.Array, jax.Array, jax.Array]:
     """Run one cycle of the dosing loop.
 
@@ -117,17 +118,22 @@ def step(
         - sensed_pv:   what the sensor reports (noisy, lagged, drifted)
         - pump_output: actual pump command after ramp limiting
         - pi_output:   raw PI controller output (before ramp limiting)
+
+    ``measured_pv`` lets a composed sensor subsystem provide the controller input.
     """
-    k_drift, k_noise = jax.random.split(rng_key)
-
     # ── 1. Sensor: noise + drift + first-order lag ────────────────
-    drift_step = jax.random.normal(k_drift) * params.sensor_drift_rate
-    new_drift = state.sensor_drift + drift_step
+    if measured_pv is None:
+        k_drift, k_noise = jax.random.split(rng_key)
+        drift_step = jax.random.normal(k_drift) * params.sensor_drift_rate
+        new_drift = state.sensor_drift + drift_step
 
-    noise = jax.random.normal(k_noise) * params.sensor_noise_std
-    raw = true_pv + noise + new_drift
+        noise = jax.random.normal(k_noise) * params.sensor_noise_std
+        raw = true_pv + noise + new_drift
 
-    sensed_pv = params.sensor_lag * state.sensor_value + (1.0 - params.sensor_lag) * raw
+        sensed_pv = params.sensor_lag * state.sensor_value + (1.0 - params.sensor_lag) * raw
+    else:
+        new_drift = state.sensor_drift
+        sensed_pv = measured_pv
 
     # ── 2. PI controller (always runs) ────────────────────────────
     # In SUPERVISORY mode: action is the setpoint

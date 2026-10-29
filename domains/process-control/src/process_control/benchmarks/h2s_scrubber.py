@@ -61,6 +61,10 @@ from process_control.scenarios.gas_source import (
 from process_control.scenarios.gas_source import reset as gas_reset
 from process_control.scenarios.gas_source import step as gas_step
 from process_control.scheduling import periodic_event, sample_and_hold
+from process_control.sensors.lagged import LaggedSensorParams, LaggedSensorState
+from process_control.sensors.lagged import reset as sensor_reset
+from process_control.sensors.lagged import step as sensor_step
+from process_control.sensors.redundant import SensorSelection, select_redundant_measurement
 from process_control.streams import Stream
 from process_control.streams import mix as mix_streams
 from process_control.units.gas_liquid_contactor import (
@@ -127,6 +131,8 @@ class H2SScrubberConfig:
     caustic_selector_mode: int = 32
     bleach_selector_mode: int = 32
     makeup_selector_mode: int = 32
+    ph_analyzer_selection: SensorSelection = SensorSelection.AVERAGE
+    orp_analyzer_selection: SensorSelection = SensorSelection.AVERAGE
     operator_ph_sp: float = 9.8
     operator_orp_sp: float = 670.0
     operator_makeup_flow_sp: float = 19.0
@@ -235,6 +241,10 @@ class H2SScrubberState:
     supervisory_action: jax.Array
     operator_setpoints: jax.Array
     selector_modes: jax.Array
+    ph_analyzer_a: LaggedSensorState
+    ph_analyzer_b: LaggedSensorState
+    orp_analyzer_a: LaggedSensorState
+    orp_analyzer_b: LaggedSensorState
     gas_source: GasSourceState
     sump: ScrubberSumpState
     caustic_loop: DosingSystemState
@@ -343,9 +353,9 @@ def make_h2s_scrubber_benchmark(
     caustic_params = DosingSystemParams(
         control_mode=config.caustic_control_mode,
         base_setpoint=config.ph_sp_default,
-        sensor_noise_std=config.caustic_sensor_noise,
-        sensor_lag=config.caustic_sensor_lag,
-        sensor_drift_rate=config.caustic_sensor_drift,
+        sensor_noise_std=0.0,
+        sensor_lag=0.0,
+        sensor_drift_rate=0.0,
         kp=config.caustic_kp,
         ki=config.caustic_ki,
         ff=config.caustic_ff,
@@ -359,9 +369,9 @@ def make_h2s_scrubber_benchmark(
     bleach_params = DosingSystemParams(
         control_mode=config.bleach_control_mode,
         base_setpoint=config.orp_sp_default,
-        sensor_noise_std=config.bleach_sensor_noise,
-        sensor_lag=config.bleach_sensor_lag,
-        sensor_drift_rate=config.bleach_sensor_drift,
+        sensor_noise_std=0.0,
+        sensor_lag=0.0,
+        sensor_drift_rate=0.0,
         kp=config.bleach_kp,
         ki=config.bleach_ki,
         ff=config.bleach_ff,
@@ -409,12 +419,22 @@ def make_h2s_scrubber_benchmark(
     h2s_scale = jnp.array(config.mean_h2s_ppm * 2.0)
     flow_scale = jnp.array(config.mean_gas_flow)
     steps_per_day = jnp.array(config.steps_per_day, dtype=jnp.float32)
+    ph_sensor_params = LaggedSensorParams(
+        noise_std=config.caustic_sensor_noise,
+        lag_coefficient=config.caustic_sensor_lag,
+        drift_rate=config.caustic_sensor_drift,
+    )
+    orp_sensor_params = LaggedSensorParams(
+        noise_std=config.bleach_sensor_noise,
+        lag_coefficient=config.bleach_sensor_lag,
+        drift_rate=config.bleach_sensor_drift,
+    )
 
     def reset(
         rng_key: jax.Array,
         dynamic: H2SDynamicParams = default_dynamic,
     ) -> tuple[H2SScrubberState, jax.Array]:
-        k1, k3, k4, k5 = jax.random.split(rng_key, 4)
+        k1, k3, k4, k5, k6, k7, k8, k9 = jax.random.split(rng_key, 8)
 
         gas_state = gas_reset(k1)
         sump_state = ScrubberSumpState.create(
@@ -452,6 +472,10 @@ def make_h2s_scrubber_benchmark(
                 [config.caustic_selector_mode, config.bleach_selector_mode, config.makeup_selector_mode],
                 dtype=jnp.int32,
             ),
+            ph_analyzer_a=sensor_reset(init_ph, k6),
+            ph_analyzer_b=sensor_reset(init_ph, k7),
+            orp_analyzer_a=sensor_reset(init_orp, k8),
+            orp_analyzer_b=sensor_reset(init_orp, k9),
             gas_source=gas_state,
             sump=sump_state,
             caustic_loop=caustic_state,
@@ -468,7 +492,7 @@ def make_h2s_scrubber_benchmark(
         rng_key: jax.Array,
         dynamic: H2SDynamicParams = default_dynamic,
     ) -> tuple[H2SScrubberState, jax.Array, jax.Array, jax.Array, dict[str, jax.Array]]:
-        k_gas, k_caustic, k_bleach, k_makeup = jax.random.split(rng_key, 4)
+        k_gas, k_caustic, k_bleach, k_makeup, k_ph_a, k_ph_b, k_orp_a, k_orp_b = jax.random.split(rng_key, 8)
 
         supervisor_due = periodic_event(state.step_count, supervisory_period_steps)
         held_action = sample_and_hold(state.supervisory_action, action, supervisor_due)
@@ -499,6 +523,12 @@ def make_h2s_scrubber_benchmark(
         # ── 3. Dosing loops: process true PVs from sump ──────────
         true_ph = compute_ph(state.sump, dynamic.ph_amplitude)
         true_orp = compute_orp(state.sump, true_ph, dynamic.sump)
+        new_ph_a, ph_a = sensor_step(state.ph_analyzer_a, true_ph, ph_sensor_params, k_ph_a)
+        new_ph_b, ph_b = sensor_step(state.ph_analyzer_b, true_ph, ph_sensor_params, k_ph_b)
+        new_orp_a, orp_a = sensor_step(state.orp_analyzer_a, true_orp, orp_sensor_params, k_orp_a)
+        new_orp_b, orp_b = sensor_step(state.orp_analyzer_b, true_orp, orp_sensor_params, k_orp_b)
+        sensed_ph = select_redundant_measurement(jnp.stack((ph_a, ph_b)), config.ph_analyzer_selection)
+        sensed_orp = select_redundant_measurement(jnp.stack((orp_a, orp_b)), config.orp_analyzer_selection)
         true_level = state.sump.volume
         true_makeup_flow = state.makeup_loop.pump_output
 
@@ -509,6 +539,7 @@ def make_h2s_scrubber_benchmark(
             dynamic.caustic,
             dt,
             k_caustic,
+            measured_pv=sensed_ph,
         )
         new_bleach, sensed_orp, bleach_pump, bleach_pi = dosing_step(
             state.bleach_loop,
@@ -517,6 +548,7 @@ def make_h2s_scrubber_benchmark(
             dynamic.bleach,
             dt,
             k_bleach,
+            measured_pv=sensed_orp,
         )
         new_makeup, sensed_makeup_flow, makeup_pump, makeup_pi = dosing_step(
             state.makeup_loop,
@@ -603,6 +635,10 @@ def make_h2s_scrubber_benchmark(
                 supervisory_action=held_action,
                 operator_setpoints=state.operator_setpoints,
                 selector_modes=state.selector_modes,
+                ph_analyzer_a=new_ph_a,
+                ph_analyzer_b=new_ph_b,
+                orp_analyzer_a=new_orp_a,
+                orp_analyzer_b=new_orp_b,
                 gas_source=new_gas,
                 sump=new_sump,
                 caustic_loop=new_caustic,
@@ -632,6 +668,10 @@ def make_h2s_scrubber_benchmark(
             supervisory_action=held_action,
             operator_setpoints=state.operator_setpoints,
             selector_modes=state.selector_modes,
+            ph_analyzer_a=new_ph_a,
+            ph_analyzer_b=new_ph_b,
+            orp_analyzer_a=new_orp_a,
+            orp_analyzer_b=new_orp_b,
             gas_source=new_gas,
             sump=new_sump,
             caustic_loop=new_caustic,
@@ -649,6 +689,12 @@ def make_h2s_scrubber_benchmark(
             "gas_flow": gas_flow,
             "true_ph": true_ph,
             "true_orp": true_orp,
+            "ph_analyzer_a": ph_a,
+            "ph_analyzer_b": ph_b,
+            "ph_pv": sensed_ph,
+            "orp_analyzer_a": orp_a,
+            "orp_analyzer_b": orp_b,
+            "orp_pv": sensed_orp,
             "true_level": true_level,
             "contactor_ph": contactor_ph,
             "contactor_oxidant": contactor_sump.oxidant,

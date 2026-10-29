@@ -1,7 +1,7 @@
 # EPCOR Scrubber 4 Model Fidelity Plan
 
 **Date:** 2026-10-28  
-**Status:** Audit and plan complete; implementation not started  
+**Status:** In progress; control timing, cascade selection, pump delivery, injection mixing, OPEX integration, and analyzer redundancy are implemented.
 **Scope:** Improve the H₂S scrubber benchmark using reusable process-control building blocks, with EPCOR Scrubber 4 represented as a plant-specific composition.
 
 ## Goal
@@ -37,7 +37,7 @@ Audit numbers below refer to the prior 18-item review. The user-provided P&ID ex
 | 12 | Reduced oxidant/alkalinity/sulfide states omit full aqueous basis, carbonate/CO₂, and an explicitly selected sulfur product pathway. | Reusable species registry, reaction records, independent transported basis, speciation/charge closure, and stock recipes. | Chemical assays, gas CO₂ basis, makeup-water composition, product/solid measurements. | Planned; measurements evidence-gated |
 | 13 | Contactor uses an NTU-style reduced closure with assumed flow references and no verified packing geometry. | Reusable gas-liquid column with conservative interphase transfer and pluggable film/packing closures. | Tower dimensions, packing, pressure, gas/liquid flow, temperature, and transfer validation. | Planned; geometry evidence-gated |
 | 14 | Startup permissives, pump/fan trips, level interlocks, mist-eliminator flush, and effluent pumping are incomplete or absent. | Reusable interlock/state-machine and auxiliary-flow components, composed only where documented. | Narrative-confirmed permissives, thresholds, delays, flush schedule, and effluent logic. | Planned |
-| 15 | One synthetic pH/ORP path and direct H₂S values omit analyzer redundancy, voting, range handling, and known data faults. AI0879C is derived from inlet/outlet analyzers. | Sensor profiles and selection/quality logic separate from process state; derived measurements stay marked as dependent. | Analyzer mapping, voting policy, cadence, ranges, fault/flatline evidence. | Planned |
+| 15 | One synthetic pH/ORP path and direct H₂S values omit analyzer redundancy, voting, range handling, and known data faults. AI0879C is derived from inlet/outlet analyzers. | Independent lagged/noisy probes and selectable average/min/max voting feed the controller; derived measurements stay marked as dependent. | Analyzer mapping and voting policy are supported by operator Q&A; ranges, cadence, fault/flatline evidence, and H₂S analyzer quality remain open. | pH/ORP redundancy and voting implemented; ranges and fault handling open |
 | 16 | Gas intake temperature is available in replay, but sump liquid temperature is unmeasured and must not be silently equated with it. | Separate gas and liquid thermal signals/states; configurable thermal closure for unmeasured liquid temperature. | TI-0880 location/range; liquid temperature measurement or bounded uncertainty. | Planned |
 | 17 | The model’s 85% ARC target and 1 ppm outlet limit coexist with other deployment goals (>90% or 95%). | Named objective profiles and unit-aware reward components. | Source/version for each objective and whether it is a plant target, deployment goal, or case-study result. | Planned |
 | 18 | The observed ~73% default-condition efficiency result is sometimes described as a global cap. | Test attainable efficiency across explicit conditions; keep efficiency as an outcome, not a clipping parameter. | Validate against seasonal held-out data and independent operating periods. | Planned |
@@ -58,6 +58,7 @@ The sequence is dependency-driven. Do not start multiseason calibration until th
 - [x] Complete the source/model deviation audit and collect the current evidence map.
 - [x] Write this plan and the reusable design principles.
 - [x] Integrate the OPEX rate over each process-step duration.
+- [x] Compose redundant pH/ORP analyzer signals with selectable average/min/max voting.
 - [ ] Resolve the caustic OPEX coefficient conflict and finalize the source/unit table.
 - [x] Add and check the reusable sample-hold scheduler primitive.
 - [x] Apply a 30-minute sample/hold cadence to H₂S supervisory actions.
@@ -66,7 +67,7 @@ The sequence is dependency-driven. Do not start multiseason calibration until th
 - [ ] Model duty/standby selection and the makeup valve/flow boundary from plant evidence.
 - [ ] Implement conservative liquid holdup and overflow.
 - [x] Compose the reduced-order injection manifold before the contactor.
-- [ ] Add supported chemistry, instrumentation, and interlock fidelity.
+- [ ] Add analyzer ranges/faults, supported chemistry, and interlock fidelity.
 - [ ] Revalidate component behavior before starting Experiment 015 fitting.
 
 ## Source documents

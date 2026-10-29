@@ -15,6 +15,7 @@ from process_control.benchmarks.h2s_scrubber import (
     make_h2s_scrubber_benchmark,
 )
 from process_control.scenarios.gas_source import GasSourceTrajectory
+from process_control.sensors.redundant import SensorSelection
 
 _H2SResetFn = Callable[[jax.Array], tuple[H2SScrubberState, jax.Array]]
 _H2SStepFn = Callable[
@@ -447,6 +448,12 @@ class TestInfo:
             "gas_flow",
             "true_ph",
             "true_orp",
+            "ph_analyzer_a",
+            "ph_analyzer_b",
+            "ph_pv",
+            "orp_analyzer_a",
+            "orp_analyzer_b",
+            "orp_pv",
             "true_level",
             "contactor_ph",
             "contactor_oxidant",
@@ -470,6 +477,44 @@ class TestInfo:
         ]
         for key in expected_keys:
             assert key in info, f"Missing info key: {key}"
+
+
+class TestAnalyzerSelection:
+    @pytest.mark.parametrize(
+        ("selection", "expected"),
+        [
+            (SensorSelection.AVERAGE, 3.0),
+            (SensorSelection.MINIMUM, 2.0),
+            (SensorSelection.MAXIMUM, 4.0),
+        ],
+    )
+    def test_ph_analyzer_selection_drives_controller_measurement(
+        self,
+        selection: SensorSelection,
+        expected: float,
+        rng: jax.Array,
+    ) -> None:
+        """Route the chosen redundant pH reading to the dosing controller."""
+        config = H2SScrubberConfig(
+            caustic_sensor_noise=0.0,
+            caustic_sensor_lag=1.0,
+            caustic_sensor_drift=0.0,
+            ph_analyzer_selection=selection,
+        )
+        reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
+        state, _ = reset_fn(rng)
+        state = replace(
+            state,
+            ph_analyzer_a=replace(state.ph_analyzer_a, held_value=jnp.array(2.0)),
+            ph_analyzer_b=replace(state.ph_analyzer_b, held_value=jnp.array(4.0)),
+        )
+
+        next_state, _, _, _, info = step_fn(state, jnp.zeros(3), rng)
+
+        assert jnp.isclose(info["ph_analyzer_a"], 2.0)
+        assert jnp.isclose(info["ph_analyzer_b"], 4.0)
+        assert jnp.isclose(info["ph_pv"], expected)
+        assert jnp.isclose(next_state.caustic_loop.sensor_value, expected)
 
 
 class TestStability:
