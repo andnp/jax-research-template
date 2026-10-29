@@ -276,7 +276,7 @@ class H2SScrubberConfig:
 
     # ── Reward ────────────────────────────────────────────────────
     cost_weight: float = 0.12  # Preserves the prior tradeoff for 5-minute steps after integrating $/h.
-    caustic_unit_cost: float = 0.4536  # $/h per rpm (1.008 L/h per rpm × $0.45/L)
+    caustic_unit_cost: float = 0.4536  # $/h per rpm.
     bleach_unit_cost: float = 1.355  # $/h per rpm (1.632 L/h per rpm × $0.83/L)
     makeup_unit_cost: float = 0.084  # $/h per L/min (plant OPEX tag coefficient)
 

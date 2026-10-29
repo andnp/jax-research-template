@@ -447,6 +447,7 @@ class TestReward:
 
     def test_efficiency_penalty_is_linear_one_sided_hinge(self, rng: jax.Array) -> None:
         """Penalize each unit of deficit linearly, but never reward compliance."""
+        assert H2SScrubberConfig().caustic_unit_cost == pytest.approx(0.4536)
         objective = replace(ARC0879C_OBJECTIVE, outlet_h2s_limit_ppm=0.0)
         config = H2SScrubberConfig(objective=objective)
         reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
