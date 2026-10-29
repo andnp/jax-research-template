@@ -21,7 +21,7 @@ This is a research benchmark plan, not a commitment to a validated digital twin.
 7. **Add fidelity only when evidence or a control question requires it.** Start with conservative reusable contracts and simple closures; add richer chemistry or geometry when their inputs can be supported.
 8. **Validate components before calibration.** Check units, limiting cases, conservation, interlocks, and held-out behavior before fitting model parameters.
 9. **Keep source identity out of executable code.** Supply credentials and data-source identifiers at runtime.
-10. **Use public evidence for shared model claims.** Keep unsupported plant values unknown rather than importing values whose basis cannot be cited publicly.
+10. **Resolve unknowns in evidence order.** Take structure, wiring, and uncertainty bounds from plant documentation first (internal documents included); fall back to first principles where documentation is silent; fit what remains from plant data within those bounds. Executable code never names the plant operator or its internal documents.
 
 ## Deviation-to-fix catalogue
 
@@ -116,4 +116,4 @@ The focused core scrubber, sump, contactor, hysteresis, and holdup suites passed
 - [Public scrubber deployment case study](https://rlcore.ai/customers/epcor-gold-bar-wastewater-treatment-plant)
 - [City of Edmonton Wastewater Services Bylaw No. 20865](https://www.edmonton.ca/sites/default/files/public-files/BL20865.pdf?cb=1744555601)
 - [2017–2019 wastewater performance-based rate progress reports](https://www.edmonton.ca/sites/default/files/public-files/assets/PDF/AppendixE-2017-2019-PBR-Progress-Reports.pdf)
-The public sources reviewed here do not provide dimensions, sump geometry, a verified gas-flow basis, recirculation units, or chemical stock assays. Treat related parameters as unknown rather than inferred facts.
+The public sources reviewed here do not provide dimensions, sump geometry, a verified gas-flow basis, recirculation units, or chemical stock assays. Under principle 10 these come next from internal plant documentation, then first principles, then bounded fits to plant data.
