@@ -1,0 +1,81 @@
+# EPCOR Scrubber 4 Model Fidelity Plan
+
+**Date:** 2026-10-28  
+**Status:** Audit and plan complete; implementation not started  
+**Scope:** Improve the H₂S scrubber benchmark using reusable process-control building blocks, with EPCOR Scrubber 4 represented as a plant-specific composition.
+
+## Goal
+
+Improve control-relevant fidelity to Scrubber 4 while keeping the process-control toolkit reusable. The benchmark should compose generic material-flow units, chemistry, controllers, sensors, and scenarios. EPCOR-specific tags, calibration values, operating modes, and interlocks belong in the Scrubber 4 composition/profile.
+
+This is a research benchmark plan, not a commitment to a validated digital twin. Unknown plant quantities remain explicit uncertainties until supported by a drawing, measurement, or operator source.
+
+## Design principles
+
+1. **Compose; do not grow a plant monolith.** Keep `h2s_scrubber.py` as a thin plant/environment assembly. Promote a block when it has a stable, reusable contract; put EPCOR tag maps and tuning in the plant profile.
+2. **Separate material, signal, and control boundaries.** Pump RPM, delivered stock flow, measured process flow, controller output, and setpoint are different signals with explicit units and conversions.
+3. **Preserve material and charge.** Unit operations exchange typed streams and maintain inventories. Overflow, transfer, dosing, and reaction products are accounted for at their physical boundaries.
+4. **Separate physical state from instrumentation.** Sensors add cadence, lag, range, noise, bias, faults, and selection. Controllers consume measurements, not latent truth.
+5. **Represent timing explicitly.** Process integration, analyzer sampling, local control, supervisory control, and setpoint holds have separate cadences.
+6. **Keep assumptions visible.** Missing gas flow, sump geometry, stock assays, and liquid temperature are parameters or scenario uncertainty, not facts inferred from a good fit.
+7. **Add fidelity only when evidence or a control question requires it.** Start with conservative reusable contracts and simple closures; add richer chemistry or geometry when their inputs can be supported.
+8. **Validate components before calibration.** Check units, limiting cases, conservation, interlocks, and held-out behavior before fitting model parameters.
+
+## Deviation-to-fix catalogue
+
+Audit numbers below refer to the prior 18-item review. The user-provided P&ID example is illustrative and explicitly says its routing is typical practice; it is not treated as construction evidence.
+
+| Audit item | Current mismatch or uncertainty | Intended reusable fix | EPCOR-specific configuration / evidence needed | Status |
+|---|---|---|---|---|
+| 1–2 | Model actions advance every five minutes; plant supervisory actions are every 30 minutes. Operator/AI cascade modes are absent. | Scheduler with sample-and-hold signals; reusable mode selector and cascade controller boundary. | 5-minute process step, 30-minute supervisory cadence, mode values 16/32, operator and AI setpoint tags. | Planned |
+| 3–5 | Gas flow and H₂S defaults are synthetic; fan ΔP loop is absent; recirculation is fixed at 50 m³/h. Gas-flow and FI-0872 units/basis are unverified. | Gas boundary with measured, scheduled, or explicitly synthetic disturbances; compose fan/pressure and recirculation units when data supports them. | Source flow, pressure basis, FI-0872 calibration, fan curve and operating mode. Keep unknowns as scenario parameters. | Evidence-gated |
+| 6 | Model sends bleach and caustic directly to the sump; plant narrative places both in recirculation-pump discharge upstream of the tower. | Generic stock-feed manifold/mixer between pump and tower. | Pump discharge connection and stock concentration/temperature. | Planned |
+| 7 | Pump RPM-to-flow factors match cited duty pumps, but modeled maximum feed rates (60/80 mL/min) are below cited plant medians (~211/448 mL/min); duty/standby selection is absent. | Calibrated pump boundary separating speed, volumetric flow, stock assay, and pump availability. | Duty and standby pump curves, valid speed range, changeover/interlock behavior. | Planned |
+| 8 | Model applies caustic/bleach hourly cost coefficients to RPM, but the caustic coefficient differs across sources (0.4536 vs. 0.5455 $/h/RPM). OPEX is an hourly rate added each model step. | Typed cost-rate calculation plus time integration to cost per interval. | Resolve coefficient provenance, price date, pump identity, and whether the objective is rate or accumulated cost. | Evidence-gated |
+| 9 | Makeup output is treated as flow and reused as its own PV; plant measures flow and drives valve position. | Flow controller, valve actuator, and measured-flow signal as separate composable components. | FI-0887 range/units, FV-3734 characteristic, supply pressure, and 695/600 mm valve hysteresis. | Planned |
+| 10–11 | Sump volume is assumed to be 1–10 m³ with nominal volume 10 m³; soft drainage/clipping does not represent continuous overflow. Plant level is in mm and level-volume/weir geometry is unknown. | Variable-volume inventory holdup, explicit level-volume relation, continuous overflow/weir, and conservative discharged material ledger. | LI-3734 calibration, sump geometry, overflow elevation/curve, effluent destination. Do not infer geometry from level thresholds. | Planned; geometry evidence-gated |
+| 12 | Reduced oxidant/alkalinity/sulfide states omit full aqueous basis, carbonate/CO₂, and an explicitly selected sulfur product pathway. | Reusable species registry, reaction records, independent transported basis, speciation/charge closure, and stock recipes. | Chemical assays, gas CO₂ basis, makeup-water composition, product/solid measurements. | Planned; measurements evidence-gated |
+| 13 | Contactor uses an NTU-style reduced closure with assumed flow references and no verified packing geometry. | Reusable gas-liquid column with conservative interphase transfer and pluggable film/packing closures. | Tower dimensions, packing, pressure, gas/liquid flow, temperature, and transfer validation. | Planned; geometry evidence-gated |
+| 14 | Startup permissives, pump/fan trips, level interlocks, mist-eliminator flush, and effluent pumping are incomplete or absent. | Reusable interlock/state-machine and auxiliary-flow components, composed only where documented. | Narrative-confirmed permissives, thresholds, delays, flush schedule, and effluent logic. | Planned |
+| 15 | One synthetic pH/ORP path and direct H₂S values omit analyzer redundancy, voting, range handling, and known data faults. AI0879C is derived from inlet/outlet analyzers. | Sensor profiles and selection/quality logic separate from process state; derived measurements stay marked as dependent. | Analyzer mapping, voting policy, cadence, ranges, fault/flatline evidence. | Planned |
+| 16 | Gas intake temperature is available in replay, but sump liquid temperature is unmeasured and must not be silently equated with it. | Separate gas and liquid thermal signals/states; configurable thermal closure for unmeasured liquid temperature. | TI-0880 location/range; liquid temperature measurement or bounded uncertainty. | Planned |
+| 17 | The model’s 85% ARC target and 1 ppm outlet limit coexist with other deployment goals (>90% or 95%). | Named objective profiles and unit-aware reward components. | Source/version for each objective and whether it is a plant target, deployment goal, or case-study result. | Planned |
+| 18 | The observed ~73% default-condition efficiency result is sometimes described as a global cap. | Test attainable efficiency across explicit conditions; keep efficiency as an outcome, not a clipping parameter. | Validate against seasonal held-out data and independent operating periods. | Planned |
+
+## Implementation sequence
+
+The sequence is dependency-driven. Do not start multiseason calibration until the physical and unit-boundary work is ready.
+
+1. **Evidence and unit contract:** Resolve known source conflicts (especially caustic cost), document unresolved quantities, and define typed signal units and source provenance.
+2. **Control timing and actuator boundaries:** Add multi-rate sample/hold and mode semantics; separate pump RPM, delivered chemical flow, makeup flow PV, and valve position.
+3. **Plant topology and conservative hydraulics:** Compose sump → recirculation pump → stock manifold → tower → sump. Add variable-volume holdup and actual overflow accounting; keep level-volume mapping explicit.
+4. **Chemistry and transfer:** Follow the process-physics dependency plan: chemistry primitives (A), phase-aware fields (C), basis binding (B), holdup/manifold and guarded integration (D), then carbonate/CO₂ (F).
+5. **Instrumentation and operations:** Compose analyzer profiles, faults, mode logic, interlocks, and auxiliary flows from documented values.
+6. **Calibration:** Update the Scrubber 4 composition and fit only after component checks pass. Use Experiment 015’s screened segments, chronological validation, and locked months; preserve Experiment 009 as a historical baseline.
+
+## Checklist
+
+- [x] Complete the source/model deviation audit and collect the current evidence map.
+- [x] Write this plan and the reusable design principles.
+- [ ] Resolve the caustic OPEX coefficient conflict and finalize a signal/unit table.
+- [ ] Implement one approved slice at a time, with its contract and behavior checks.
+- [ ] Fix sample/hold timing and cascade/mode behavior.
+- [ ] Calibrate pump and makeup valve boundaries.
+- [ ] Implement conservative liquid holdup and overflow.
+- [ ] Compose the injection manifold and contactor boundary.
+- [ ] Add supported chemistry, instrumentation, and interlock fidelity.
+- [ ] Revalidate component behavior before starting Experiment 015 fitting.
+
+## Source documents
+
+- [Process-control toolkit architecture](../design/2026-05-16-process-control-modeling-toolkit.md)
+- [H₂S benchmark concept](../design/2026-05-16-process-control-modeling-toolkit/h2s-scrubber-benchmark-concept.md)
+- [Physics review and source coverage](2026-10-10-process-control-physics/01-physics-review.md)
+- [Scrubber liquid chemistry design](2026-10-10-process-control-physics/06-scrubber-liquid-chemistry.md)
+- [Holdup, fast closure, and injection manifold design](2026-10-10-process-control-physics/07-holdup-fast-closure-manifold.md)
+- [Experiment 015 plan](../../../projects/process-control-baselines/docs/experiments/015-h2s-multiseason-calibration/015-plan.md)
+- [Experiment 015 diary](../../../projects/process-control-baselines/docs/experiments/015-h2s-multiseason-calibration/015-diary.md)
+- Drive: [GB-PCA-NAR-ODR-001.doc](https://docs.google.com/document/d/1KkdNWzyqDohazWkZvpT0MSjVhHbjA9ml/edit)
+- Drive: [H₂S Scrubber #4 operator Q&A](https://docs.google.com/document/d/1su1UlIlplmaod9nvXoGdBnUoHrw4Jos4qc8FVo3rcBs/edit)
+
+The actual P&ID-ODR-400, sump geometry, verified gas-flow basis, FI-0872 units, and chemical stock assays were not available during this audit. Treat related parameters as unknown, not drawing-verified values.
