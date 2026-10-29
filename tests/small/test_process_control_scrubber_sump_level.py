@@ -6,10 +6,19 @@ from dataclasses import replace
 import jax
 import jax.numpy as jnp
 import pytest
-from process_control.benchmarks.h2s_scrubber import H2SScrubberConfig, make_h2s_scrubber_benchmark
+from process_control.benchmarks.h2s_scrubber import (
+    H2SScrubberConfig,
+    advance_sump,
+    initial_sump,
+    make_h2s_scrubber_benchmark,
+    scrubber_sump_params,
+)
+from process_control.fields import Phase
 from process_control.integration_records import AdvanceStatus
+from process_control.inventory import HoldupState
+from process_control.streams import Stream
 from process_control.units.hydraulics import GRAVITY_M_PER_S2, RectangularWeir
-from process_control.units.scrubber_sump import ScrubberSumpParams, ScrubberSumpState, SumpInputs, step
+from process_control.units.scrubber_liquid import LIQUID_SCHEMA
 
 CONFIG = H2SScrubberConfig(
     caustic_sensor_noise=0.0,
@@ -24,39 +33,39 @@ WEIR = RectangularWeir(
     math.pi * CONFIG.sump_overflow_pipe_diameter_m,
     CONFIG.sump_overflow_discharge_coefficient,
 )
-PARAMS = ScrubberSumpParams(
-    geometry=CONFIG.sump_geometry,
-    level_min_m=CONFIG.sump_level_min_m,
-    level_max_m=CONFIG.sump_level_max_m,
-    nominal_level_m=CONFIG.sump_nominal_level_m,
-    overflow_weir=WEIR,
-)
+PARAMS = scrubber_sump_params(CONFIG)
 MAKEUP_L_PER_MIN = 23.0
+TEMPERATURE_C = jnp.array(25.0)
 
 
-def _makeup_only(l_per_min: float) -> SumpInputs:
-    return SumpInputs(
-        bleach_flow=jnp.array(0.0),
-        caustic_flow=jnp.array(0.0),
-        makeup_flow=jnp.array(l_per_min),
-        sulfide_load=jnp.array(0.0),
-    )
+def _water(m3_per_h: float) -> Stream:
+    zeros = jnp.zeros(len(LIQUID_SCHEMA.names))
+    return Stream(jnp.asarray(m3_per_h), zeros, TEMPERATURE_C + 273.15, jnp.asarray(101325.0), LIQUID_SCHEMA, Phase.LIQUID)
 
 
-def _advance(state: ScrubberSumpState, inputs: SumpInputs, dt_h: float, n_steps: int) -> tuple[ScrubberSumpState, float]:
+def _makeup_only(l_per_min: float) -> dict[str, Stream]:
+    return {"makeup": _water(l_per_min * 60.0 / 1000.0), "caustic": _water(0.0), "bleach": _water(0.0)}
+
+
+def _at_level(level_m: float) -> HoldupState:
+    return replace(initial_sump(CONFIG, 1.0), volume_m3=jnp.asarray(CONFIG.sump_geometry.volume_m3(level_m)))
+
+
+def _advance(state: HoldupState, inlets: dict[str, Stream], dt_h: float, n_steps: int) -> tuple[HoldupState, float]:
     """Advance n_steps and return the final state with the weir volume discharged (m3, trapezoid in level)."""
+    no_load = jnp.zeros(len(LIQUID_SCHEMA.names))
 
     @jax.jit
-    def advance(current: ScrubberSumpState):
-        return step(current, inputs, PARAMS, jnp.array(dt_h))
+    def advance(current: HoldupState):
+        return advance_sump(current, inlets, no_load, TEMPERATURE_C, PARAMS, jnp.array(dt_h), CONFIG.sump_substeps)
 
     discharged = 0.0
     for _ in range(n_steps):
-        before = float(WEIR.flow_m3_per_h(PARAMS.geometry.level_m(state.volume)))
+        before = float(WEIR.flow_m3_per_h(CONFIG.sump_geometry.level_m(state.volume_m3)))
         result = advance(state)
         assert int(result.status) == AdvanceStatus.SUCCESS
         state = result.state
-        after = float(WEIR.flow_m3_per_h(PARAMS.geometry.level_m(state.volume)))
+        after = float(WEIR.flow_m3_per_h(CONFIG.sump_geometry.level_m(state.volume_m3)))
         discharged += 0.5 * (before + after) * dt_h
     return state, discharged
 
@@ -67,33 +76,33 @@ class TestOverflowLaw:
         inflow_m3_per_h = MAKEUP_L_PER_MIN * 60.0 / 1000.0
         weir_coefficient = 3600.0 * (2.0 / 3.0) * WEIR.discharge_coefficient * WEIR.width_m * math.sqrt(2.0 * GRAVITY_M_PER_S2)
         expected_head = (inflow_m3_per_h / weir_coefficient) ** (2.0 / 3.0)
-        start = ScrubberSumpState.create(volume=PARAMS.geometry.volume_m3(CONFIG.sump_nominal_level_m))
+        start = _at_level(CONFIG.sump_nominal_level_m)
 
         settled, _ = _advance(start, _makeup_only(MAKEUP_L_PER_MIN), 1.0 / 12.0, 300)
 
-        level = float(PARAMS.geometry.level_m(settled.volume))
+        level = float(CONFIG.sump_geometry.level_m(settled.volume_m3))
         assert level - CONFIG.sump_overflow_crest_m == pytest.approx(expected_head, rel=1e-3)
         assert 0.005 < expected_head < 0.015, "default crest should put the head near 1 cm at 23 L/min"
 
     def test_volume_is_conserved_when_spilling(self):
         """Inflow minus weir discharge equals the change in stored volume while draining from a high level."""
-        start = ScrubberSumpState.create(volume=PARAMS.geometry.volume_m3(CONFIG.sump_overflow_crest_m + 0.05))
+        start = _at_level(CONFIG.sump_overflow_crest_m + 0.05)
         dt_h, n_steps = 1.0 / 1200.0, 60
 
         end, discharged = _advance(start, _makeup_only(MAKEUP_L_PER_MIN), dt_h, n_steps)
 
         inflow = MAKEUP_L_PER_MIN * 60.0 / 1000.0 * dt_h * n_steps
         assert discharged > 0.0
-        assert inflow - discharged == pytest.approx(float(end.volume - start.volume), abs=1e-4)
+        assert inflow - discharged == pytest.approx(float(end.volume_m3 - start.volume_m3), abs=1e-4)
 
     def test_no_overflow_below_the_crest(self):
         """Below the crest every litre of makeup is stored."""
-        start = ScrubberSumpState.create(volume=PARAMS.geometry.volume_m3(CONFIG.sump_overflow_crest_m - 0.1))
+        start = _at_level(CONFIG.sump_overflow_crest_m - 0.1)
 
         end, discharged = _advance(start, _makeup_only(MAKEUP_L_PER_MIN), 1.0 / 12.0, 3)
 
         assert discharged == 0.0
-        assert float(end.volume - start.volume) == pytest.approx(MAKEUP_L_PER_MIN * 60.0 / 1000.0 / 12.0 * 3, rel=1e-4)
+        assert float(end.volume_m3 - start.volume_m3) == pytest.approx(MAKEUP_L_PER_MIN * 60.0 / 1000.0 / 12.0 * 3, rel=1e-4)
 
 
 class TestMakeupValveLevels:
@@ -104,7 +113,7 @@ class TestMakeupValveLevels:
         state, _ = reset_fn(rng)
         at_level = replace(
             state,
-            sump=replace(state.sump, volume=CONFIG.sump_geometry.volume_m3(level_m)),
+            sump=replace(state.sump, volume_m3=jnp.asarray(CONFIG.sump_geometry.volume_m3(level_m))),
             makeup_valve_closed=jnp.array(valve_closed),
         )
         _, _, _, _, info = step_fn(at_level, jnp.zeros(3), rng)

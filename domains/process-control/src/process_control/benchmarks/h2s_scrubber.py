@@ -32,7 +32,8 @@ min(target_efficiency, 1 - limit/inlet), which encodes that OR.
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from enum import StrEnum
-from math import isclose, isfinite, pi
+from functools import partial
+from math import exp, isclose, isfinite, pi
 from types import MappingProxyType
 
 import jax
@@ -47,11 +48,13 @@ from process_control.actuators.dosing_system import (
 )
 from process_control.actuators.dosing_system import reset as dosing_reset
 from process_control.actuators.dosing_system import step as dosing_step
-from process_control.components import ComponentBasis, ComponentSchema, Quantity
+from process_control.chemistry.redox import ElectrodeCalibration
 from process_control.controllers.cascade_selector import select_cascade_setpoint
 from process_control.controllers.hysteresis import hysteresis_state
-from process_control.fields import Phase
+from process_control.fields import CONTEXT_TEMPERATURE, Phase, PrescribedContext
+from process_control.flowsheet import advance_unit
 from process_control.integration_records import AdvanceStatus, unless_failed
+from process_control.inventory import HoldupState, reconstruct
 from process_control.scenarios.gas_source import (
     GasSourceParams,
     GasSourceState,
@@ -72,15 +75,17 @@ from process_control.units.gas_liquid_contactor import (
     GasInlet,
     compute_removal,
 )
+from process_control.units.holdup import HoldupParams, HoldupTolerance, VariableHoldup, holdup_policy, load_signal
 from process_control.units.hydraulics import LevelGeometry, PrismaticGeometry, RectangularWeir
-from process_control.units.scrubber_sump import (
-    ScrubberSumpParams,
-    ScrubberSumpState,
-    SumpInputs,
-    compute_orp,
-    compute_ph,
+from process_control.units.scrubber_liquid import (
+    LIQUID_BASIS,
+    LIQUID_SCHEMA,
+    OXIDATION,
+    caustic_stock,
+    hypochlorite_stock,
+    orp_mv,
+    speciate,
 )
-from process_control.units.scrubber_sump import step as sump_step
 
 # ── Configuration ─────────────────────────────────────────────────────
 
@@ -147,16 +152,12 @@ _CAUSTIC_ML_PER_MIN_PER_RPM = 1.008 * 1000.0 / 60.0
 # bleach pumps PDP-65313/14: 1.632 L/h per rpm
 _BLEACH_ML_PER_MIN_PER_RPM = 1.632 * 1000.0 / 60.0
 _PUMP_DEVICE_NAMES = ("A", "B")
-_H2S_LIQUID_SCHEMA = ComponentSchema(
-    names=("oxidant", "alkalinity", "sulfide"),
-    particulate=(False, False, False),
-    tss_factor=(0.0, 0.0, 0.0),
-    bases=(
-        ComponentBasis("mg/L", Quantity.PROXY, "NaOCl equivalent"),
-        ComponentBasis("meq/L", Quantity.EQUIVALENT, "OH- equivalent"),
-        ComponentBasis("mg/L", Quantity.PROXY, "H2S equivalent"),
-    ),
-)
+_PRESSURE_PA = 101325.0
+_H2S_G_PER_MOL = 34.08
+# The contactor's enhancement constants are on an mg-NaOCl/L oxidant basis.
+_NAOCL_G_PER_MOL = 74.44
+_SULFIDE = LIQUID_SCHEMA.index("total_sulfide")
+_FREE_CHLORINE = LIQUID_SCHEMA.index("free_chlorine")
 
 
 @dataclass(frozen=True)
@@ -246,18 +247,28 @@ class H2SScrubberConfig:
     sump_overflow_crest_m: float = 0.585  # puts the head near 1 cm at 23 L/min makeup
     sump_overflow_pipe_diameter_m: float = 0.075
     sump_overflow_discharge_coefficient: float = 0.6
-    sump_bleach_yield: float = 150.0
-    sump_initial_oxidant: float = 200.0
-    sump_initial_alkalinity: float = 20.0
-    sump_oxidation_rate: float = 0.5
-    # See ScrubberSumpParams.alkalinity_consumption / .caustic_yield for the
-    # sourced derivations of these two values (H2S+OH- stoichiometry; 50%
-    # NaOH normality) — kept in sync here rather than left at the unit's
-    # since-corrected old defaults (0.1 meq/mg and 0.5 respectively).
-    sump_alkalinity_consumption: float = 0.0293
-    sump_caustic_yield: float = 0.019
-    sump_ph_amplitude: float = 4.0
-    sump_orp_ph_slope: float = 59.2
+    sump_ambient_temperature_c: float = 25.0
+    sump_heat_exchange_per_h: float = 0.1
+    sump_substeps: int = 10
+    # Initial liquor: free chlorine near 200 mg/L as NaOCl, a chloride background and a small hydroxide excess.
+    sump_initial_free_chlorine_mol_per_m3: float = 2.7
+    sump_initial_chloride_mol_per_m3: float = 30.0
+    sump_initial_excess_base_mol_per_m3: float = 0.1
+
+    # ── Dosing stocks ─────────────────────────────────────────────
+    # 50 % NaOH at 1.515 kg/L (https://www.laboratorynotes.com/molarity-of-50-percent-sodium-hydroxide-naoh/).
+    caustic_mass_fraction: float = 0.5
+    caustic_density_kg_per_l: float = 1.515
+    # Trade-strength (12.5 %) sodium hypochlorite, about 150 g/L available Cl2 at 1.2 kg/L.
+    hypochlorite_available_cl2_g_per_l: float = 150.0
+    hypochlorite_density_kg_per_l: float = 1.2
+    hypochlorite_excess_naoh_g_per_l: float = 0.0
+
+    # ── ORP electrode ─────────────────────────────────────────────
+    # Placeholder to be fitted: an Ag/AgCl reference sits about -197 mV from SHE, and a Pt electrode's
+    # mixed potential in chlorinated liquor reads further below the ideal HOCl/Cl- couple.
+    orp_offset_mv: float = -400.0
+    orp_slope_factor: float = 1.0
 
     # ── Contactor ─────────────────────────────────────────────────
     contactor_ntu_ref: float = 3.0
@@ -295,11 +306,24 @@ class H2SScrubberState:
     orp_analyzer_a: LaggedSensorState
     orp_analyzer_b: LaggedSensorState
     gas_source: GasSourceState
-    sump: ScrubberSumpState
+    sump: HoldupState
+    sump_temperature_c: jax.Array
     caustic_loop: DosingSystemState
     bleach_loop: DosingSystemState
     makeup_loop: DosingSystemState
     makeup_valve_closed: jax.Array
+
+
+@jax_dataclass
+class ScrubberLiquidParams:
+    """Dosing-stock strengths and the ORP electrode calibration."""
+
+    caustic_mass_fraction: float | jax.Array
+    caustic_density_kg_per_l: float | jax.Array
+    hypochlorite_available_cl2_g_per_l: float | jax.Array
+    hypochlorite_density_kg_per_l: float | jax.Array
+    hypochlorite_excess_naoh_g_per_l: float | jax.Array
+    electrode: ElectrodeCalibration
 
 
 @jax_dataclass
@@ -313,36 +337,93 @@ class H2SDynamicParams:
     than rebuilding the benchmark (and retracing from scratch) on every call.
     """
 
-    sump: ScrubberSumpParams
+    sump: HoldupParams
+    liquid: ScrubberLiquidParams
     contactor: ContactorParams
     caustic: DosingSystemParams
     bleach: DosingSystemParams
     makeup: DosingSystemParams
-    ph_amplitude: jax.Array
 
 
 # ── Benchmark Factory ─────────────────────────────────────────────────
 
 
-def scrubber_sump_params(config: H2SScrubberConfig) -> ScrubberSumpParams:
-    """Sump geometry, overflow and chemistry parameters for a scrubber configuration."""
-    return ScrubberSumpParams(
+def scrubber_sump_params(config: H2SScrubberConfig) -> HoldupParams:
+    """Sump wet-domain floor, level geometry and overflow weir for a scrubber configuration."""
+    return HoldupParams(
+        v_min_m3=config.sump_geometry.volume_m3(config.sump_level_min_m),
         geometry=config.sump_geometry,
-        level_min_m=config.sump_level_min_m,
-        level_max_m=config.sump_level_max_m,
-        nominal_level_m=config.sump_nominal_level_m,
-        overflow_weir=RectangularWeir(
+        weir=RectangularWeir(
             crest_m=config.sump_overflow_crest_m,
             # A vertical pipe inlet at low head behaves as a weir around its circumference.
             width_m=pi * config.sump_overflow_pipe_diameter_m,
             discharge_coefficient=config.sump_overflow_discharge_coefficient,
         ),
-        bleach_yield=config.sump_bleach_yield,
-        oxidation_rate=config.sump_oxidation_rate,
-        alkalinity_consumption=config.sump_alkalinity_consumption,
-        caustic_yield=config.sump_caustic_yield,
-        orp_ph_slope=config.sump_orp_ph_slope,
     )
+
+
+def scrubber_liquid_params(config: H2SScrubberConfig) -> ScrubberLiquidParams:
+    """Stock strengths and ORP calibration for a scrubber configuration."""
+    return ScrubberLiquidParams(
+        caustic_mass_fraction=config.caustic_mass_fraction,
+        caustic_density_kg_per_l=config.caustic_density_kg_per_l,
+        hypochlorite_available_cl2_g_per_l=config.hypochlorite_available_cl2_g_per_l,
+        hypochlorite_density_kg_per_l=config.hypochlorite_density_kg_per_l,
+        hypochlorite_excess_naoh_g_per_l=config.hypochlorite_excess_naoh_g_per_l,
+        electrode=ElectrodeCalibration(config.orp_offset_mv, config.orp_slope_factor),
+    )
+
+
+SCRUBBER_SUMP = VariableHoldup(
+    LIQUID_SCHEMA,
+    ("makeup", "caustic", "bleach"),
+    (),
+    "overflow",
+    chart=OXIDATION,
+    loads=("absorbed",),
+    context=PrescribedContext(pressure_pa=_PRESSURE_PA),
+)
+# Float32 inventories of tens of mol cannot locate the oxidant/sulfide crossing to the default 1e-9 mol.
+_SUMP_POLICY = holdup_policy(SCRUBBER_SUMP, HoldupTolerance(time_h=1e-6, amount=1e-5))
+
+
+def sump_concentrations(sump: HoldupState):
+    """Physical liquor concentrations (mol/m3 over `LIQUID_SCHEMA`) of a sump state."""
+    return reconstruct(OXIDATION, sump).concentrations
+
+
+def liquor_readings(concentrations: jax.Array, temperature_c: jax.Array, liquid: ScrubberLiquidParams):
+    """True pH and electrode ORP (mV) of a liquor."""
+    temperature_k = temperature_c + 273.15
+    speciation = speciate(concentrations, temperature_k)
+    return speciation.ph, orp_mv(concentrations, speciation.ph, speciation.forms_mol_per_m3, temperature_k, liquid.electrode)
+
+
+def initial_sump(config: H2SScrubberConfig, free_chlorine_mol_per_m3: float) -> HoldupState:
+    """The configured initial liquor at the nominal level."""
+    concentrations = {
+        "sodium": free_chlorine_mol_per_m3 + config.sump_initial_chloride_mol_per_m3 + config.sump_initial_excess_base_mol_per_m3,
+        "chloride": config.sump_initial_chloride_mol_per_m3,
+        "free_chlorine": free_chlorine_mol_per_m3,
+    }
+    volume = config.sump_geometry.volume_m3(config.sump_nominal_level_m)
+    amounts = jnp.array([concentrations.get(name, 0.0) for name in LIQUID_SCHEMA.names]) * volume
+    return HoldupState(jnp.asarray(volume), OXIDATION.coordinates(amounts))
+
+
+@partial(jax.jit, static_argnames=("substeps",))
+def advance_sump(
+    sump: HoldupState,
+    inlets: dict[str, Stream],
+    absorbed_mol_per_h: jax.Array,
+    temperature_c: jax.Array,
+    params: HoldupParams,
+    dt: jax.Array,
+    substeps: int,
+):
+    """Advance the sump over dt with its inlets, absorbed gas load and temperature held constant."""
+    inputs = {CONTEXT_TEMPERATURE: temperature_c + 273.15, load_signal("absorbed"): absorbed_mol_per_h}
+    return advance_unit(SCRUBBER_SUMP, sump, inlets, inputs, params, dt, substeps, _SUMP_POLICY)
 
 
 def make_h2s_scrubber_benchmark(
@@ -404,6 +485,7 @@ def make_h2s_scrubber_benchmark(
 
     scenario = H2S_SCENARIO_CONTRACTS[config.scenario]
     dt = jnp.array(config.dt)
+    heat_decay = exp(-config.sump_heat_exchange_per_h * config.dt)
     recirc_flow = jnp.array(config.recirc_flow)
     target_eff = jnp.array(config.objective.target_efficiency)
     outlet_limit = jnp.array(config.objective.outlet_h2s_limit_ppm)
@@ -514,11 +596,11 @@ def make_h2s_scrubber_benchmark(
 
     default_dynamic = H2SDynamicParams(
         sump=sump_params,
+        liquid=scrubber_liquid_params(config),
         contactor=contactor_params,
         caustic=caustic_params,
         bleach=bleach_params,
         makeup=makeup_params,
-        ph_amplitude=jnp.array(config.sump_ph_amplitude),
     )
 
     # Cost per pump unit per step
@@ -551,13 +633,9 @@ def make_h2s_scrubber_benchmark(
         k1, k3, k4, k5, k6, k7, k8, k9 = jax.random.split(rng_key, 8)
 
         gas_state = gas_reset(k1)
-        sump_state = ScrubberSumpState.create(
-            oxidant=config.sump_initial_oxidant * scenario.load_shift_multiplier,
-            alkalinity=config.sump_initial_alkalinity,
-            volume=config.sump_geometry.volume_m3(config.sump_nominal_level_m),
-        )
-        init_ph = compute_ph(sump_state, dynamic.ph_amplitude)
-        init_orp = compute_orp(sump_state, init_ph, dynamic.sump)
+        sump_state = initial_sump(config, config.sump_initial_free_chlorine_mol_per_m3 * scenario.load_shift_multiplier)
+        sump_temperature = jnp.array(config.sump_ambient_temperature_c)
+        init_ph, init_orp = liquor_readings(sump_concentrations(sump_state), sump_temperature, dynamic.liquid)
         caustic_state = dosing_reset(
             init_ph,
             dynamic.caustic.ff,
@@ -601,6 +679,7 @@ def make_h2s_scrubber_benchmark(
             orp_analyzer_b=sensor_reset(init_orp, k9),
             gas_source=gas_state,
             sump=sump_state,
+            sump_temperature_c=sump_temperature,
             caustic_loop=caustic_state,
             bleach_loop=bleach_state,
             makeup_loop=makeup_state,
@@ -643,18 +722,18 @@ def make_h2s_scrubber_benchmark(
             gas_flow, h2s_ppm, gas_temperature = trajectory_step(gas_trajectory, state.step_count)
 
         # ── 3. Dosing loops: process true PVs from sump ──────────
-        true_ph = compute_ph(state.sump, dynamic.ph_amplitude)
-        true_orp = compute_orp(state.sump, true_ph, dynamic.sump)
+        liquor = sump_concentrations(state.sump)
+        true_ph, true_orp = liquor_readings(liquor, state.sump_temperature_c, dynamic.liquid)
         new_ph_a, ph_a = sensor_step(state.ph_analyzer_a, true_ph, ph_sensor_params, k_ph_a)
         new_ph_b, ph_b = sensor_step(state.ph_analyzer_b, true_ph, ph_sensor_params, k_ph_b)
         new_orp_a, orp_a = sensor_step(state.orp_analyzer_a, true_orp, orp_sensor_params, k_orp_a)
         new_orp_b, orp_b = sensor_step(state.orp_analyzer_b, true_orp, orp_sensor_params, k_orp_b)
         sensed_ph = select_redundant_measurement(jnp.stack((ph_a, ph_b)), config.ph_analyzer_selection)
         sensed_orp = select_redundant_measurement(jnp.stack((orp_a, orp_b)), config.orp_analyzer_selection)
-        true_level = state.sump.volume
+        true_level = state.sump.volume_m3
         makeup_valve_closed = hysteresis_state(
             state.makeup_valve_closed,
-            config.sump_geometry.level_m(state.sump.volume) * 1000.0,
+            config.sump_geometry.level_m(state.sump.volume_m3) * 1000.0,
             config.makeup_valve_reopen_level_mm,
             config.makeup_valve_close_level_mm,
         )
@@ -711,54 +790,34 @@ def make_h2s_scrubber_benchmark(
         caustic_pump = caustic_delivery.realized_command
         bleach_pump = bleach_delivery.realized_command
 
-        liquid_temperature_k = state.sump.temperature + 273.15
-        liquid_pressure_pa = jnp.array(dynamic.contactor.pressure_pa)
-        recirculation_stream = Stream(
-            flow=recirc_flow,
-            components=jnp.stack((state.sump.oxidant, state.sump.alkalinity, state.sump.sulfide)),
-            temperature_k=liquid_temperature_k,
-            pressure_pa=liquid_pressure_pa,
-            schema=_H2S_LIQUID_SCHEMA,
-            phase=Phase.LIQUID,
-        )
-        caustic_stock_stream = Stream(
-            flow=caustic_delivery.flow / 1000.0,
-            components=jnp.array([0.0, dynamic.sump.caustic_yield * 1_000_000.0, 0.0]),
-            temperature_k=liquid_temperature_k,
-            pressure_pa=liquid_pressure_pa,
-            schema=_H2S_LIQUID_SCHEMA,
-            phase=Phase.LIQUID,
-        )
-        bleach_stock_stream = Stream(
-            flow=bleach_delivery.flow / 1000.0,
-            components=jnp.array([dynamic.sump.bleach_yield * 1000.0, 0.0, 0.0]),
-            temperature_k=liquid_temperature_k,
-            pressure_pa=liquid_pressure_pa,
-            schema=_H2S_LIQUID_SCHEMA,
-            phase=Phase.LIQUID,
-        )
+        liquid_temperature_k = state.sump_temperature_c + 273.15
+        pressure_pa = jnp.array(_PRESSURE_PA)
+        caustic_stream = caustic_stock(
+            dynamic.liquid.caustic_mass_fraction, dynamic.liquid.caustic_density_kg_per_l, liquid_temperature_k
+        ).feed_stream(LIQUID_SCHEMA, caustic_delivery.flow)
+        bleach_stream = hypochlorite_stock(
+            dynamic.liquid.hypochlorite_available_cl2_g_per_l,
+            dynamic.liquid.hypochlorite_density_kg_per_l,
+            liquid_temperature_k,
+            dynamic.liquid.hypochlorite_excess_naoh_g_per_l,
+        ).feed_stream(LIQUID_SCHEMA, bleach_delivery.flow)
+        recirculation_stream = Stream(recirc_flow, liquor, liquid_temperature_k, pressure_pa, LIQUID_SCHEMA, Phase.LIQUID)
+        # Dosing is injected on the recirculation pump discharge, so the column sees the reacted mixture.
         contactor_stream = mix_streams(
-            recirculation_stream,
-            caustic_stock_stream,
-            bleach_stock_stream,
-            temperature_k=liquid_temperature_k,
-            pressure_pa=liquid_pressure_pa,
+            recirculation_stream, caustic_stream, bleach_stream, temperature_k=liquid_temperature_k, pressure_pa=pressure_pa
         )
-        contactor_sump = replace(
-            state.sump,
-            oxidant=contactor_stream.components[0],
-            alkalinity=contactor_stream.components[1],
-            sulfide=contactor_stream.components[2],
-        )
-        contactor_ph = compute_ph(contactor_sump, dynamic.ph_amplitude)
+        contactor_liquor = OXIDATION.transform_amounts(contactor_stream.components)[0]
+        contactor_ph = speciate(contactor_liquor, liquid_temperature_k).ph
+        contactor_oxidant = contactor_liquor[_FREE_CHLORINE] * _NAOCL_G_PER_MOL
+        contactor_alkalinity = LIQUID_BASIS.strong_charge(contactor_liquor)
         gas_inlet = GasInlet(gas_flow=gas_flow, h2s_ppm=h2s_ppm, temperature=gas_temperature)
         contactor_result = compute_removal(
             gas_inlet,
-            oxidant=contactor_sump.oxidant,
-            alkalinity=contactor_sump.alkalinity,
+            oxidant=contactor_oxidant,
+            alkalinity=contactor_alkalinity,
             recirc_flow=contactor_stream.flow,
             ph=contactor_ph,
-            sulfide=contactor_sump.sulfide,
+            sulfide=contactor_liquor[_SULFIDE] * _H2S_G_PER_MOL,
             params=dynamic.contactor,
         )
         measured_inlet_h2s = jnp.clip(
@@ -777,23 +836,29 @@ def make_h2s_scrubber_benchmark(
             0.0,
         )
 
-        # ── 5. Sump chemistry: advance with dosing + sulfide load ─
-        sump_inputs = SumpInputs(
-            bleach_flow=bleach_delivery.flow * (1000.0 / 60.0),
-            caustic_flow=caustic_delivery.flow * (1000.0 / 60.0),
-            makeup_flow=makeup_valve_delivery.flow,
-            sulfide_load=contactor_result.sulfide_load,
+        # ── 5. Sump: the dosed recirculation returns with the absorbed sulfide ─
+        makeup_stream = Stream(
+            makeup_valve_delivery.flow * (60.0 / 1000.0),
+            jnp.zeros(len(LIQUID_SCHEMA.names)),
+            liquid_temperature_k,
+            pressure_pa,
+            LIQUID_SCHEMA,
+            Phase.LIQUID,
         )
-        sump = sump_step(
-            state.sump, sump_inputs, dynamic.sump, dt,
+        absorbed = jnp.zeros(len(LIQUID_SCHEMA.names)).at[_SULFIDE].set(contactor_result.sulfide_load * 60.0 / 1000.0 / _H2S_G_PER_MOL)
+        sump = advance_sump(
+            state.sump,
+            {"makeup": makeup_stream, "caustic": caustic_stream, "bleach": bleach_stream},
+            absorbed,
+            state.sump_temperature_c,
+            dynamic.sump,
+            dt,
+            config.sump_substeps,
         )
         new_sump = sump.state
-        sump_overflow = jnp.maximum(
-            state.sump.volume
-            + makeup_valve_delivery.flow * (60.0 / 1000.0) * dt
-            - new_sump.volume,
-            0.0,
-        )
+        new_sump_temperature = config.sump_ambient_temperature_c + (state.sump_temperature_c - config.sump_ambient_temperature_c) * heat_decay
+        inflow_m3 = (makeup_stream.flow + caustic_stream.flow + bleach_stream.flow) * dt
+        sump_overflow = jnp.maximum(state.sump.volume_m3 + inflow_m3 - new_sump.volume_m3, 0.0)
 
         # ── 6. Observation ────────────────────────────────────────
         obs = _build_obs(
@@ -808,6 +873,7 @@ def make_h2s_scrubber_benchmark(
                 orp_analyzer_b=new_orp_b,
                 gas_source=new_gas,
                 sump=new_sump,
+                sump_temperature_c=new_sump_temperature,
                 caustic_loop=new_caustic,
                 bleach_loop=new_bleach,
                 makeup_loop=new_makeup,
@@ -845,6 +911,7 @@ def make_h2s_scrubber_benchmark(
             orp_analyzer_b=new_orp_b,
             gas_source=new_gas,
             sump=new_sump,
+            sump_temperature_c=new_sump_temperature,
             caustic_loop=new_caustic,
             bleach_loop=new_bleach,
             makeup_loop=new_makeup,
@@ -863,7 +930,7 @@ def make_h2s_scrubber_benchmark(
             "true_removal_efficiency": contactor_result.removal_efficiency,
             "gas_flow": gas_flow,
             "gas_temperature_c": gas_temperature,
-            "sump_temperature_c": new_sump.temperature,
+            "sump_temperature_c": new_sump_temperature,
             "true_ph": true_ph,
             "true_orp": true_orp,
             "ph_analyzer_a": ph_a,
@@ -874,13 +941,13 @@ def make_h2s_scrubber_benchmark(
             "orp_pv": sensed_orp,
             "true_level": true_level,
             "contactor_ph": contactor_ph,
-            "contactor_oxidant": contactor_sump.oxidant,
-            "contactor_alkalinity": contactor_sump.alkalinity,
+            "contactor_oxidant": contactor_oxidant,
+            "contactor_alkalinity": contactor_alkalinity,
             "sensed_makeup_flow": sensed_makeup_flow,
             "caustic_pump": caustic_pump,
             "bleach_pump": bleach_pump,
-            "caustic_flow": sump_inputs.caustic_flow,
-            "bleach_flow": sump_inputs.bleach_flow,
+            "caustic_flow": caustic_delivery.flow * (1000.0 / 60.0),
+            "bleach_flow": bleach_delivery.flow * (1000.0 / 60.0),
             "makeup_valve_position": makeup_valve_position,
             "makeup_valve_closed": makeup_valve_closed,
             "makeup_flow": makeup_valve_delivery.flow,
@@ -912,7 +979,7 @@ def make_h2s_scrubber_benchmark(
             [
                 plant.caustic_loop.sensor_value / ph_scale,  # sensed pH (normalised)
                 plant.bleach_loop.sensor_value / orp_scale,  # sensed ORP (normalised)
-                config.sump_geometry.level_m(plant.sump.volume) / level_scale,  # sump level (normalised)
+                config.sump_geometry.level_m(plant.sump.volume_m3) / level_scale,  # sump level (normalised)
                 inlet_h2s / h2s_scale,  # inlet H₂S
                 outlet_h2s / h2s_scale,  # outlet H₂S
                 gas_flow / flow_scale,  # gas flow
@@ -920,7 +987,7 @@ def make_h2s_scrubber_benchmark(
                 plant.caustic_loop.actuator_output / config.caustic_pump_max,
                 plant.bleach_loop.actuator_output / config.bleach_pump_max,
                 plant.makeup_loop.sensor_value / config.makeup_flow_max_l_per_min,
-                plant.sump.temperature / 50.0,  # temperature (normalised)
+                plant.sump_temperature_c / 50.0,  # temperature (normalised)
                 day_frac,  # diurnal phase
             ]
         )

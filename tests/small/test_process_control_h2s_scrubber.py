@@ -18,6 +18,7 @@ from process_control.benchmarks.h2s_scrubber import (
     H2SScrubberConfig,
     H2SScrubberState,
     make_h2s_scrubber_benchmark,
+    sump_concentrations,
 )
 from process_control.scenarios.gas_source import GasSourceTrajectory
 from process_control.sensors.redundant import SensorSelection
@@ -116,7 +117,7 @@ class TestReset:
     def test_reset_sump_at_nominal_volume(self, scrubber_benchmark: tuple[_H2SResetFn, _H2SStepFn], rng: jax.Array, config: H2SScrubberConfig) -> None:
         reset_fn, _ = scrubber_benchmark
         state, _ = reset_fn(rng)
-        assert jnp.isclose(state.sump.volume, config.sump_geometry.volume_m3(config.sump_nominal_level_m))
+        assert jnp.isclose(state.sump.volume_m3, config.sump_geometry.volume_m3(config.sump_nominal_level_m))
 
 
 class TestStep:
@@ -136,17 +137,17 @@ class TestStep:
         reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
         state, _ = reset_fn(rng)
 
-        high_level = replace(state, sump=replace(state.sump, volume=jnp.array(6.95)))
+        high_level = replace(state, sump=replace(state.sump, volume_m3=jnp.array(6.95)))
         closed_state, _, _, _, closed_info = step_fn(high_level, jnp.zeros(3), rng)
         assert bool(closed_info["makeup_valve_closed"])
         assert float(closed_info["makeup_valve_position"]) == 0.0
         assert float(closed_info["makeup_flow"]) == 0.0
 
-        middle_level = replace(closed_state, sump=replace(closed_state.sump, volume=jnp.array(6.5)))
+        middle_level = replace(closed_state, sump=replace(closed_state.sump, volume_m3=jnp.array(6.5)))
         held_state, _, _, _, held_info = step_fn(middle_level, jnp.zeros(3), rng)
         assert bool(held_info["makeup_valve_closed"])
 
-        low_level = replace(held_state, sump=replace(held_state.sump, volume=jnp.array(6.0)))
+        low_level = replace(held_state, sump=replace(held_state.sump, volume_m3=jnp.array(6.0)))
         _, _, _, _, reopened_info = step_fn(low_level, jnp.zeros(3), rng)
         assert not bool(reopened_info["makeup_valve_closed"])
 
@@ -210,8 +211,9 @@ class TestActions:
         assert jnp.isclose(
             info["bleach_flow"], 125.0 * config.bleach_pump_flow_l_per_h_per_rpm[0] * 1000.0 / 60.0
         )
-        assert info["contactor_oxidant"] > state.sump.oxidant
-        assert info["contactor_alkalinity"] > state.sump.alkalinity
+        _, _, _, _, idle_info = step_fn(state, jnp.array([0.0, 0.0, config.makeup_flow_sp_default]), rng)
+        assert info["contactor_oxidant"] > idle_info["contactor_oxidant"]
+        assert info["contactor_alkalinity"] > idle_info["contactor_alkalinity"]
 
     def test_selected_standby_caustic_pump_uses_its_own_curve(self, rng: jax.Array) -> None:
         """Select pump B explicitly and deliver its lower documented caustic rate."""
@@ -301,10 +303,10 @@ class TestActions:
         # At least caustic or bleach pump should be elevated
         assert float(info["caustic_pump"]) > config.caustic_ff * 0.5 or float(info["bleach_pump"]) > config.bleach_ff * 0.5
 
-    def test_sump_caustic_yield_changes_ph_response_to_dosing(self, rng: jax.Array) -> None:
-        """Confirm sump_caustic_yield is actually wired into the sump chemistry, not ignored."""
-        low_config = H2SScrubberConfig(sump_caustic_yield=0.1, sump_initial_alkalinity=0.0)
-        high_config = H2SScrubberConfig(sump_caustic_yield=5.0, sump_initial_alkalinity=0.0)
+    def test_caustic_strength_changes_ph_response_to_dosing(self, rng: jax.Array) -> None:
+        """Confirm the caustic stock strength is wired into the sump chemistry, not ignored."""
+        low_config = H2SScrubberConfig(caustic_mass_fraction=0.05)
+        high_config = H2SScrubberConfig(caustic_mass_fraction=0.5)
         high_action = jnp.array([low_config.ph_sp_max, low_config.orp_sp_max, low_config.makeup_flow_sp_max])
 
         def run(config: H2SScrubberConfig) -> jax.Array:
@@ -378,7 +380,7 @@ def test_synthetic_gas_temperature_is_independent_of_sump_temperature() -> None:
     config = H2SScrubberConfig(synthetic_gas_temperature_c=12.0)
     reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
     state, _ = reset_fn(jax.random.key(0))
-    state = replace(state, sump=replace(state.sump, temperature=jnp.array(40.0)))
+    state = replace(state, sump_temperature_c=jnp.array(40.0))
 
     _, _, _, _, info = step_fn(state, jnp.zeros(3), jax.random.key(1))
 
@@ -490,7 +492,7 @@ class TestReward:
 
         def discharged(level_m: float) -> float:
             volume = config.sump_geometry.volume_m3(level_m)
-            start = replace(state, sump=replace(state.sump, volume=volume))
+            start = replace(state, sump=replace(state.sump, volume_m3=jnp.asarray(volume)))
             _, _, _, _, info = step_fn(start, jnp.zeros(3), rng)
             return float(info["sump_volume_overflow"])
 
@@ -699,9 +701,7 @@ class TestStability:
 
         assert jnp.all(jnp.isfinite(obs)), "Observation has NaN/Inf after 500 steps"
         assert jnp.isfinite(reward), "Reward has NaN/Inf after 500 steps"
-        assert state.sump.oxidant >= 0.0
-        assert state.sump.sulfide >= 0.0
-        assert state.sump.alkalinity >= 0.0
+        assert jnp.all(sump_concentrations(state.sump) >= 0.0)
 
     def test_extreme_actions_stay_bounded(self, rng: jax.Array) -> None:
         """Random extreme actions should not cause numerical issues."""

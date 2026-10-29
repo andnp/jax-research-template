@@ -98,7 +98,7 @@ def reactor_step(
     """Advance one ASM2d reactor with the guarded integrator's fourth-order Runge–Kutta sub-stepping.
 
     Splits `dt` into `_REACTOR_SUBSTEPS` RK4 sub-steps with physical-bound
-    clamping after each one (same pattern as units/scrubber_sump.step), which
+    clamping after each one, which
     keeps the O2-Monod stiffness described above inside RK4's stability
     region without shrinking the external step. The result's status says
     whether the whole step was accepted.
