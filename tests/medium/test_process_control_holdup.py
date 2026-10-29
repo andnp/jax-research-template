@@ -28,6 +28,7 @@ from process_control.units.holdup import (
     OverflowLaw,
     VariableHoldup,
     holdup_policy,
+    load_signal,
 )
 from process_control.units.hydraulics import PrismaticGeometry, RectangularWeir, weir_overflow_m3_per_h
 
@@ -75,8 +76,9 @@ def _holdup(
     draws: tuple[str, ...] = ("pump",),
     overflow: str | None = None,
     sources: tuple[KineticSource[None], ...] = (),
+    loads: tuple[str, ...] = (),
 ) -> VariableHoldup:
-    return VariableHoldup(SCHEMA, inlets, draws, overflow, sources, context=CONTEXT)
+    return VariableHoldup(SCHEMA, inlets, draws, overflow, sources, loads=loads, context=CONTEXT)
 
 
 class TestFieldGraph:
@@ -189,6 +191,40 @@ class TestBalances:
         unit = _holdup()
         with pytest.raises(ValueError, match="holdup volume"):
             unit.derivatives(HoldupState(jnp.asarray(0.0), jnp.ones(2)), {"feed": _stream(1.0, 0.0, 0.0)}, _inputs(q_pump=0.0), PLAIN_PARAMS)
+
+
+class TestLoads:
+    def test_load_adds_amount_at_its_rate_and_leaves_volume_unchanged(self):
+        """With no inlet flow, draw or source, a constant load raises the loaded component by load * t and not the volume."""
+        unit = _holdup(draws=("pump",), loads=("gas",))
+        state = HoldupState(jnp.asarray(4.0), jnp.array([8.0, 2.0]))
+        signals = _inputs(q_pump=0.0) | {load_signal("gas"): jnp.array([1.5, 0.0])}
+
+        result = advance_unit(unit, state, {"feed": _stream(0.0, 0.0, 0.0)}, signals, PLAIN_PARAMS, jnp.asarray(2.0), 4)
+
+        assert int(result.status) == AdvanceStatus.SUCCESS
+        assert float(result.state.volume_m3) == 4.0
+        assert np.allclose(result.state.amount_coordinates, [8.0 + 1.5 * 2.0, 2.0])
+
+    def test_load_and_inlet_carrying_the_same_mass_differ_only_in_volume(self):
+        """A load matches an inlet's amount rate but adds no volume."""
+        state = HoldupState(jnp.asarray(5.0), jnp.array([10.0, 5.0]))
+        loaded = _holdup(loads=("gas",)).derivatives(
+            state, {"feed": _stream(0.0, 0.0, 0.0)}, _inputs(q_pump=1.0) | {load_signal("gas"): jnp.array([6.0, 0.0])}, PLAIN_PARAMS
+        )
+        fed = _holdup().derivatives(state, {"feed": _stream(2.0, 3.0, 0.0)}, _inputs(q_pump=1.0), PLAIN_PARAMS)
+        assert np.allclose(loaded.amount_coordinates, fed.amount_coordinates)
+        assert float(loaded.volume_m3) == pytest.approx(-1.0)
+        assert float(fed.volume_m3) == pytest.approx(1.0)
+
+    def test_zero_load_leaves_the_derivative_unchanged(self):
+        """Declaring a load that carries nothing reproduces the derivative of a holdup without loads."""
+        state = HoldupState(jnp.asarray(5.0), jnp.array([10.0, 5.0]))
+        feed = {"feed": _stream(1.0, 2.0, 1.0)}
+        plain = _holdup().derivatives(state, feed, _inputs(q_pump=3.0), PLAIN_PARAMS)
+        loaded = _holdup(loads=("gas",)).derivatives(state, feed, _inputs(q_pump=3.0) | {load_signal("gas"): jnp.zeros(2)}, PLAIN_PARAMS)
+        assert np.allclose(loaded.amount_coordinates, plain.amount_coordinates)
+        assert float(loaded.volume_m3) == float(plain.volume_m3)
 
 
 class TestFastChart:

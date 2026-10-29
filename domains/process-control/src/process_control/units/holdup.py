@@ -59,6 +59,11 @@ def draw_signal(draw: str) -> str:
     return f"q_{draw}"
 
 
+def load_signal(load: str) -> str:
+    """The plant signal (amount/h per component, physical basis) prescribing the named load."""
+    return f"n_{load}"
+
+
 @dataclass(frozen=True)
 class VariableHoldup:
     """Well-mixed liquid inventory fed by ordered `inlets`, drained by prescribed `draws` and an optional `overflow`.
@@ -68,7 +73,8 @@ class VariableHoldup:
     `interlocked_draws`. Under the weir law the overflow follows from the stored volume over the weir in
     `HoldupParams`, a head over the crest rather than a hard capacity. Under the capacity law it is zero
     until the `capacity_active` mode holds, then spills the positive net inflow so the volume stays at the
-    boundary; reaching and leaving the boundary are events of `holdup_policy`. Every bound source
+    boundary; reaching and leaving the boundary are events of `holdup_policy`. Each of the `loads` is a
+    prescribed amount inflow that carries no volume. Every bound source
     is evaluated on the reconstructed full physical concentration and its rate multiplied by the volume
     once. The chart stores either the full inventories or an invariant reduction. Outlets leave at the
     prescribed `context`, whose Kelvin temperature signal is also what the sources receive.
@@ -82,6 +88,7 @@ class VariableHoldup:
     chart: InventoryChart = field(default_factory=IdentityChart)
     overflow_law: OverflowLaw = OverflowLaw.WEIR
     interlocked_draws: tuple[str, ...] = ()
+    loads: tuple[str, ...] = ()
     context: PrescribedContext = field(kw_only=True)
 
     def __post_init__(self) -> None:
@@ -146,7 +153,8 @@ class VariableHoldup:
     @property
     def input_ports(self) -> tuple[str, ...]:
         signals = tuple(dict.fromkeys(signal for source in self.sources for signal in source.signals))
-        return (*self._draw_inputs, *signals, CONTEXT_TEMPERATURE, *self._mode_ports)
+        loads = tuple(load_signal(load) for load in self.loads)
+        return (*self._draw_inputs, *loads, *signals, CONTEXT_TEMPERATURE, *self._mode_ports)
 
     @property
     def stateful(self) -> bool:
@@ -198,6 +206,8 @@ class VariableHoldup:
             signals = {signal: inputs[signal] for signal in source.signals}
             source_rate = source.add_to(source_rate, inventory.concentrations, signals, inputs[CONTEXT_TEMPERATURE])
 
+        load_rate = sum((inputs[load_signal(load)] for load in self.loads), jnp.zeros_like(inventory.amounts))
+
         balance = inventory_balance(
             self.chart,
             state,
@@ -207,6 +217,7 @@ class VariableHoldup:
             hydraulics.draws,
             hydraulics.overflow,
             source_rate,
+            amount_source=load_rate,
         )
         return HoldupState(balance.volume_rate, balance.coordinate_rate)
 
