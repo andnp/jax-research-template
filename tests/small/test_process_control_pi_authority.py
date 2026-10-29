@@ -73,7 +73,7 @@ class TestPIIntegralAuthorityContract:
         ki, ff, out_min, out_max = {
             "caustic": (c.caustic_ki, c.caustic_ff, c.caustic_pump_min, c.caustic_pump_max),
             "bleach": (c.bleach_ki, c.bleach_ff, c.bleach_pump_min, c.bleach_pump_max),
-            "makeup": (c.makeup_ki, c.makeup_ff, c.makeup_pump_min, c.makeup_pump_max),
+            "makeup": (c.makeup_ki, c.makeup_ff, c.makeup_valve_min_position_pct, c.makeup_valve_max_position_pct),
         }[loop]
         max_integral = {
             "caustic": c.caustic_max_integral,

@@ -19,7 +19,7 @@ Observation space (12D):
   [6]  removal efficiency   (0–1)
   [7]  caustic pump speed   (rpm)
   [8]  bleach pump speed    (rpm)
-  [9]  makeup pump output   (L/min)
+  [9]  measured makeup flow (L/min)
   [10] sump temperature     (°C)
   [11] step fraction of day (0–1, diurnal context)
 
@@ -180,16 +180,19 @@ class H2SScrubberConfig:
 
     # ── Makeup flow loop (level control) ──────────────────────────
     makeup_control_mode: int = SUPERVISORY
-    makeup_sensor_noise: float = 0.02  # m³
+    makeup_sensor_noise: float = 0.02  # L/min
     makeup_sensor_lag: float = 0.7
     makeup_sensor_drift: float = 0.0005
-    makeup_kp: float = 10.0
-    makeup_ki: float = 2.0
-    makeup_ff: float = 5.0  # resting flow (L/min)
-    makeup_pump_min: float = 0.0
-    makeup_pump_max: float = 40.0  # L/min
-    makeup_max_integral: float = 50.0
-    makeup_max_ramp: float = 20.0
+    makeup_kp: float = 5.0  # valve position % per (L/min)
+    makeup_ki: float = 2.0  # valve position % per (L/min·h)
+    makeup_ff: float = 47.5  # valve position % for nominal 19 L/min at the illustrative linear curve
+    makeup_valve_min_position_pct: float = 0.0
+    makeup_valve_max_position_pct: float = 100.0
+    makeup_valve_position_knots_pct: tuple[float, ...] = (0.0, 100.0)
+    makeup_valve_flow_knots_l_per_min: tuple[float, ...] = (0.0, 40.0)
+    makeup_flow_max_l_per_min: float = 40.0
+    makeup_max_integral: float = 55.0
+    makeup_max_ramp: float = 50.0  # valve position percent per hour
 
     # ── Sump chemistry ────────────────────────────────────────────
     sump_volume_min: float = 1.0
@@ -326,6 +329,15 @@ def make_h2s_scrubber_benchmark(
         command_unit="rpm",
         flow_unit="L/h",
     )
+    makeup_valve_model = CalibratedFlowActuator(
+        names=("makeup",),
+        command_knots=jnp.array([config.makeup_valve_position_knots_pct]),
+        flow_knots=jnp.array([config.makeup_valve_flow_knots_l_per_min]),
+        min_command=jnp.array([config.makeup_valve_min_position_pct]),
+        max_command=jnp.array([config.makeup_valve_max_position_pct]),
+        command_unit="%",
+        flow_unit="L/min",
+    )
 
     # Build sub-module params
     gas_params = GasSourceParams(
@@ -397,8 +409,8 @@ def make_h2s_scrubber_benchmark(
         kp=config.makeup_kp,
         ki=config.makeup_ki,
         ff=config.makeup_ff,
-        output_min=config.makeup_pump_min,
-        output_max=config.makeup_pump_max,
+        output_min=config.makeup_valve_min_position_pct,
+        output_max=config.makeup_valve_max_position_pct,
         max_integral=config.makeup_max_integral,
         max_ramp_up=config.makeup_max_ramp,
         max_ramp_down=config.makeup_max_ramp,
@@ -460,8 +472,9 @@ def make_h2s_scrubber_benchmark(
             dynamic.bleach.ff,
             k4,
         )
+        makeup_initial_flow = makeup_valve_model.deliver(dynamic.makeup.ff, 0).flow
         makeup_state = dosing_reset(
-            dynamic.makeup.ff,
+            makeup_initial_flow,
             dynamic.makeup.ff,
             k5,
         )
@@ -536,7 +549,7 @@ def make_h2s_scrubber_benchmark(
         sensed_ph = select_redundant_measurement(jnp.stack((ph_a, ph_b)), config.ph_analyzer_selection)
         sensed_orp = select_redundant_measurement(jnp.stack((orp_a, orp_b)), config.orp_analyzer_selection)
         true_level = state.sump.volume
-        true_makeup_flow = state.makeup_loop.actuator_output
+        true_makeup_flow = makeup_valve_model.deliver(state.makeup_loop.actuator_output, 0).flow
 
         new_caustic, sensed_ph, caustic_pump, caustic_pi = dosing_step(
             state.caustic_loop,
@@ -556,7 +569,7 @@ def make_h2s_scrubber_benchmark(
             k_bleach,
             measured_pv=sensed_orp,
         )
-        new_makeup, sensed_makeup_flow, makeup_pump, makeup_pi = dosing_step(
+        new_makeup, sensed_makeup_flow, makeup_valve_position, makeup_pi = dosing_step(
             state.makeup_loop,
             makeup_flow_sp,
             true_makeup_flow,
@@ -564,6 +577,8 @@ def make_h2s_scrubber_benchmark(
             dt,
             k_makeup,
         )
+        makeup_valve_delivery = makeup_valve_model.deliver(makeup_valve_position, 0)
+        makeup_valve_position = makeup_valve_delivery.realized_command
 
         caustic_delivery = caustic_pump_model.deliver(caustic_pump, 0)
         bleach_delivery = bleach_pump_model.deliver(bleach_pump, 0)
@@ -625,7 +640,7 @@ def make_h2s_scrubber_benchmark(
         sump_inputs = SumpInputs(
             bleach_flow=bleach_delivery.flow * (1000.0 / 60.0),
             caustic_flow=caustic_delivery.flow * (1000.0 / 60.0),
-            makeup_flow=makeup_pump,
+            makeup_flow=makeup_valve_delivery.flow,
             sulfide_load=contactor_result.sulfide_load,
         )
         sump = sump_step(
@@ -664,7 +679,7 @@ def make_h2s_scrubber_benchmark(
         eff_deficit = jnp.maximum(effective_target - contactor_result.removal_efficiency, 0.0)
         eff_penalty = eff_penalty_w * eff_deficit
 
-        opex_rate = caustic_cost * caustic_pump + bleach_cost * bleach_pump + makeup_cost * makeup_pump
+        opex_rate = caustic_cost * caustic_pump + bleach_cost * bleach_pump + makeup_cost * sensed_makeup_flow
         opex_cost = opex_rate * dt
         reward = -(eff_penalty + cost_w * opex_cost)
 
@@ -710,7 +725,8 @@ def make_h2s_scrubber_benchmark(
             "bleach_pump": bleach_pump,
             "caustic_flow": sump_inputs.caustic_flow,
             "bleach_flow": sump_inputs.bleach_flow,
-            "makeup_pump": makeup_pump,
+            "makeup_valve_position": makeup_valve_position,
+            "makeup_flow": makeup_valve_delivery.flow,
             "caustic_setpoint": ph_sp,
             "bleach_setpoint": orp_sp,
             "makeup_setpoint": makeup_flow_sp,
@@ -746,7 +762,7 @@ def make_h2s_scrubber_benchmark(
                 removal_eff,  # removal efficiency (0–1)
                 plant.caustic_loop.actuator_output / config.caustic_pump_max,
                 plant.bleach_loop.actuator_output / config.bleach_pump_max,
-                plant.makeup_loop.actuator_output / config.makeup_pump_max,
+                plant.makeup_loop.sensor_value / config.makeup_flow_max_l_per_min,
                 plant.sump.temperature / 50.0,  # temperature (normalised)
                 day_frac,  # diurnal phase
             ]

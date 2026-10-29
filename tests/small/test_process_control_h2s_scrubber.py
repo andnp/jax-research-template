@@ -259,8 +259,8 @@ class TestActions:
 
         assert not jnp.isclose(run(low_config), run(high_config))
 
-    def test_makeup_flow_setpoint_drives_makeup_pump(self, rng: jax.Array) -> None:
-        """Drive the makeup pump from the supervisory flow setpoint.
+    def test_makeup_flow_setpoint_drives_valve_and_measured_flow(self, rng: jax.Array) -> None:
+        """Drive a valve-position actuator and measured flow from the supervisory flow setpoint.
 
         The sump level remains a measured process state rather than the third action.
         """
@@ -280,7 +280,9 @@ class TestActions:
         low_flow = run(config.makeup_flow_sp_min)
         high_flow = run(config.makeup_flow_sp_max)
 
-        assert float(high_flow["makeup_pump"]) > float(low_flow["makeup_pump"])
+        assert float(high_flow["makeup_valve_position"]) > float(low_flow["makeup_valve_position"])
+        assert float(high_flow["makeup_flow"]) > float(low_flow["makeup_flow"])
+        assert abs(float(high_flow["sensed_makeup_flow"]) - config.makeup_flow_sp_max) < 1.0
         assert jnp.isfinite(high_flow["true_level"])
 
 
@@ -338,6 +340,12 @@ class TestReward:
 
         expected = -100.0 * max(config.target_efficiency - float(info["removal_efficiency"]), 0.0)
         expected -= config.cost_weight * float(info["opex_cost"])
+        expected_opex = (
+            config.caustic_unit_cost * info["caustic_pump"]
+            + config.bleach_unit_cost * info["bleach_pump"]
+            + config.makeup_unit_cost * info["sensed_makeup_flow"]
+        )
+        assert jnp.isclose(info["opex_rate"], expected_opex)
         assert jnp.isclose(info["opex_cost"], info["opex_rate"] * config.dt)
         assert jnp.isclose(reward, expected)
 
@@ -463,7 +471,8 @@ class TestInfo:
             "bleach_pump",
             "caustic_flow",
             "bleach_flow",
-            "makeup_pump",
+            "makeup_valve_position",
+            "makeup_flow",
             "caustic_setpoint",
             "bleach_setpoint",
             "makeup_setpoint",
