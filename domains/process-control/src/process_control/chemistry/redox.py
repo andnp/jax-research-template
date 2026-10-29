@@ -1,0 +1,81 @@
+import math
+from dataclasses import dataclass
+
+import jax
+import jax.numpy as jnp
+from jax.typing import ArrayLike
+
+from process_control._jax_dataclass import jax_dataclass
+from process_control.chemistry.thermo import GAS_CONSTANT_J_PER_MOL_K
+
+# CODATA 2018 Faraday constant, C/mol: https://physics.nist.gov/cgi-bin/cuu/Value?f
+FARADAY_C_PER_MOL = 96485.33212
+
+_LN10 = math.log(10.0)
+
+
+@dataclass(frozen=True)
+class RedoxCouple:
+    """A half reaction Ox + m H+ + n e- <=> Red (+ water) with one oxidized and one reduced solute, versus SHE."""
+
+    name: str
+    standard_potential_v: float
+    electrons: int
+    protons: int
+    sources: tuple[str, ...]
+
+    def __post_init__(self):
+        if self.electrons <= 0:
+            raise ValueError(f"{self.name}: electrons must be positive")
+        if not self.sources:
+            raise ValueError(f"{self.name}: at least one source is required")
+
+
+@jax_dataclass
+class ElectrodeCalibration:
+    """Measured potential = offset + slope_factor x Nernst term, in mV.
+
+    Field ORP electrodes read a mixed potential against their own reference, so the offset and
+    slope are fitted rather than derived.
+    """
+
+    offset_mv: float | jax.Array = 0.0
+    slope_factor: float | jax.Array = 1.0
+
+
+# Bard, Parsons & Jordan 1985, Standard Potentials in Aqueous Solution, as tabulated at
+# https://en.wikipedia.org/wiki/Table_of_standard_electrode_potentials
+HYPOCHLOROUS_CHLORIDE = RedoxCouple(
+    "HOCl + H+ + 2e- <=> Cl- + H2O",
+    1.482,
+    2,
+    1,
+    ("Bard, Parsons & Jordan 1985, https://en.wikipedia.org/wiki/Table_of_standard_electrode_potentials",),
+)
+
+
+def nernst_potential_v(
+    couple: RedoxCouple,
+    oxidized_mol_per_m3: ArrayLike,
+    reduced_mol_per_m3: ArrayLike,
+    ph: ArrayLike,
+    temperature_k: ArrayLike,
+):
+    """Ideal Nernst potential versus SHE; concentrations stand in for activities, so only their ratio matters."""
+    slope = GAS_CONSTANT_J_PER_MOL_K * jnp.asarray(temperature_k) * _LN10 / (couple.electrons * FARADAY_C_PER_MOL)
+    log_ratio = jnp.log10(jnp.asarray(oxidized_mol_per_m3) / jnp.asarray(reduced_mol_per_m3))
+    return couple.standard_potential_v + slope * (log_ratio - couple.protons * jnp.asarray(ph))
+
+
+def electrode_potential_mv(
+    couple: RedoxCouple,
+    oxidized_mol_per_m3: ArrayLike,
+    reduced_mol_per_m3: ArrayLike,
+    ph: ArrayLike,
+    temperature_k: ArrayLike,
+    calibration: ElectrodeCalibration,
+):
+    """What a calibrated electrode reads for this couple, in mV."""
+    ideal = nernst_potential_v(couple, oxidized_mol_per_m3, reduced_mol_per_m3, ph, temperature_k)
+    nernst_term = ideal - couple.standard_potential_v
+    return calibration.offset_mv + 1000.0 * (couple.standard_potential_v + calibration.slope_factor * nernst_term)
