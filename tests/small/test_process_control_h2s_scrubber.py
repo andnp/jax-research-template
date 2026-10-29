@@ -20,6 +20,7 @@ from process_control.benchmarks.h2s_scrubber import (
 )
 from process_control.scenarios.gas_source import GasSourceTrajectory
 from process_control.sensors.redundant import SensorSelection
+from process_control.units.hydraulics import PrismaticGeometry
 
 _H2SResetFn = Callable[[jax.Array], tuple[H2SScrubberState, jax.Array]]
 _H2SStepFn = Callable[
@@ -114,16 +115,16 @@ class TestReset:
     def test_reset_sump_at_nominal_volume(self, scrubber_benchmark: tuple[_H2SResetFn, _H2SStepFn], rng: jax.Array, config: H2SScrubberConfig) -> None:
         reset_fn, _ = scrubber_benchmark
         state, _ = reset_fn(rng)
-        assert jnp.isclose(state.sump.volume, config.sump_nominal_volume)
+        assert jnp.isclose(state.sump.volume, config.sump_geometry.volume_m3(config.sump_nominal_level_m))
 
 
 class TestStep:
     def test_makeup_valve_hysteresis_uses_explicit_level_geometry(self, rng: jax.Array) -> None:
         """Close and reopen the makeup valve at documented levels when geometry is configured."""
         config = H2SScrubberConfig(
-            sump_volume_max=15.0,
-            sump_nominal_volume=5.0,
-            sump_level_area_m2=10.0,
+            sump_geometry=PrismaticGeometry(area_m2=10.0),
+            sump_level_max_m=1.5,
+            sump_nominal_level_m=0.5,
             caustic_sensor_noise=0.0,
             caustic_sensor_drift=0.0,
             bleach_sensor_noise=0.0,
@@ -480,12 +481,12 @@ class TestReward:
         config = H2SScrubberConfig()
         reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
         state, _ = reset_fn(rng)
-        state = replace(state, sump=replace(state.sump, volume=jnp.array(config.sump_volume_max)))
+        state = replace(state, sump=replace(state.sump, volume=config.sump_geometry.volume_m3(config.sump_level_max_m)))
 
         next_state, _, _, _, info = step_fn(state, jnp.zeros(3), rng)
 
         expected_overflow = info["makeup_flow"] * (60.0 / 1000.0) * config.dt
-        assert next_state.sump.volume == pytest.approx(config.sump_volume_max)
+        assert next_state.sump.volume == pytest.approx(float(config.sump_geometry.volume_m3(config.sump_level_max_m)))
         assert jnp.isclose(info["sump_volume_overflow"], expected_overflow, atol=1e-6)
 
     def test_outlet_limit_above_inlet_waives_efficiency_penalty(self, rng: jax.Array) -> None:

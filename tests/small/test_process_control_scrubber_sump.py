@@ -69,7 +69,7 @@ def zero_inputs() -> SumpInputs:
 
 def test_reset_produces_nominal_volume(params: ScrubberSumpParams, rng: jax.Array):
     state = reset(rng, params)
-    assert jnp.isclose(state.volume, params.nominal_volume)
+    assert jnp.isclose(state.volume, params.geometry.volume_m3(params.nominal_level_m))
 
 
 def test_reset_state_shapes(params: ScrubberSumpParams, rng: jax.Array):
@@ -217,7 +217,7 @@ def test_makeup_dilutes_concentrations(params: ScrubberSumpParams, rng: jax.Arra
 
 def test_volume_overflow(params: ScrubberSumpParams, rng: jax.Array):
     """At capacity, overflow equals makeup and holds sump volume at its boundary."""
-    state = ScrubberSumpState.create(volume=params.volume_max)
+    state = ScrubberSumpState.create(volume=params.geometry.volume_m3(params.level_max_m))
     dt = jnp.array(1.0 / 12.0)
 
     high_makeup = SumpInputs(
@@ -229,7 +229,7 @@ def test_volume_overflow(params: ScrubberSumpParams, rng: jax.Array):
 
     state = _run(state, high_makeup, params, dt, 50)
 
-    assert state.volume == pytest.approx(params.volume_max)
+    assert state.volume == pytest.approx(params.geometry.volume_m3(params.level_max_m))
 
     no_overflow_inputs = SumpInputs(
         bleach_flow=jnp.array(0.0),
@@ -237,13 +237,14 @@ def test_volume_overflow(params: ScrubberSumpParams, rng: jax.Array):
         makeup_flow=jnp.array(0.0),
         sulfide_load=jnp.array(0.0),
     )
-    assert step(ScrubberSumpState.create(volume=params.volume_max), no_overflow_inputs, params, dt).state.volume == pytest.approx(params.volume_max)
+    capacity = params.geometry.volume_m3(params.level_max_m)
+    assert step(ScrubberSumpState.create(volume=capacity), no_overflow_inputs, params, dt).state.volume == pytest.approx(capacity)
 
 
 def test_capacity_overflow_dilutes_concentrations_with_makeup():
     """At capacity, makeup replaces overflow at the tank concentration and dilutes the sump."""
     params = ScrubberSumpParams(oxidant_decay=0.0, oxidation_rate=0.0)
-    state = ScrubberSumpState.create(oxidant=10.0, alkalinity=5.0, sulfide=3.0, volume=params.volume_max)
+    state = ScrubberSumpState.create(oxidant=10.0, alkalinity=5.0, sulfide=3.0, volume=params.geometry.volume_m3(params.level_max_m))
     inputs = SumpInputs(
         bleach_flow=jnp.array(0.0),
         caustic_flow=jnp.array(0.0),
@@ -254,8 +255,8 @@ def test_capacity_overflow_dilutes_concentrations_with_makeup():
     result = step(state, inputs, params, jnp.array(1.0 / 12.0))
 
     assert int(result.status) == AdvanceStatus.SUCCESS
-    assert result.state.volume == pytest.approx(params.volume_max)
-    dilution = jnp.exp(-20.0 * 60.0 / 1000.0 / params.volume_max / 12.0)
+    assert result.state.volume == pytest.approx(params.geometry.volume_m3(params.level_max_m))
+    dilution = jnp.exp(-20.0 * 60.0 / 1000.0 / params.geometry.volume_m3(params.level_max_m) / 12.0)
     assert result.state.oxidant == pytest.approx(10.0 * float(dilution))
     assert result.state.alkalinity == pytest.approx(5.0 * float(dilution))
     assert result.state.sulfide == pytest.approx(3.0 * float(dilution))

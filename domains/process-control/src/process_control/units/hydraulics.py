@@ -19,9 +19,11 @@ SECONDS_PER_HOUR = 3600.0
 
 
 class LevelGeometry(Protocol):
-    """Liquid level above the datum (m) as a function of stored volume (m³)."""
+    """Liquid level above the datum (m) as a function of stored volume (m³), and its inverse."""
 
     def level_m(self, volume_m3: jax.Array) -> jax.Array: ...
+
+    def volume_m3(self, level_m: jax.Array | float) -> jax.Array: ...
 
 
 @jax_dataclass
@@ -32,6 +34,9 @@ class PrismaticGeometry:
 
     def level_m(self, volume_m3: jax.Array) -> jax.Array:
         return volume_m3 / self.area_m2
+
+    def volume_m3(self, level_m: jax.Array | float) -> jax.Array:
+        return jnp.asarray(level_m) * self.area_m2
 
 
 @jax_dataclass

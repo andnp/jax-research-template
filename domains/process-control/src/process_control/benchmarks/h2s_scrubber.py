@@ -72,6 +72,7 @@ from process_control.units.gas_liquid_contactor import (
     GasInlet,
     compute_removal,
 )
+from process_control.units.hydraulics import LevelGeometry, PrismaticGeometry
 from process_control.units.scrubber_sump import (
     ScrubberSumpParams,
     ScrubberSumpState,
@@ -234,8 +235,6 @@ class H2SScrubberConfig:
     makeup_valve_max_position_pct: float = 100.0
     makeup_valve_position_knots_pct: tuple[float, ...] = (0.0, 100.0)
     makeup_valve_flow_knots_l_per_min: tuple[float, ...] = (0.0, 40.0)
-    sump_level_area_m2: float | None = None
-    sump_level_zero_volume_m3: float = 0.0
     makeup_valve_close_level_mm: float = 695.0
     makeup_valve_reopen_level_mm: float = 600.0
     makeup_flow_max_l_per_min: float = 40.0
@@ -243,9 +242,10 @@ class H2SScrubberConfig:
     makeup_max_ramp: float = 50.0  # valve position percent per hour
 
     # ── Sump chemistry ────────────────────────────────────────────
-    sump_volume_min: float = 1.0
-    sump_volume_max: float = 10.0
-    sump_nominal_volume: float = 10.0
+    sump_geometry: LevelGeometry = PrismaticGeometry(area_m2=20.0)
+    sump_level_min_m: float = 0.05
+    sump_level_max_m: float = 0.5
+    sump_nominal_level_m: float = 0.5
     sump_bleach_yield: float = 150.0
     sump_initial_oxidant: float = 200.0
     sump_initial_alkalinity: float = 20.0
@@ -365,13 +365,8 @@ def make_h2s_scrubber_benchmark(
     )
     if any(not isfinite(low) or not isfinite(high) or low >= high for low, high in analyzer_ranges):
         raise ValueError("H₂S analyzer ranges must be finite and increasing")
-    if config.sump_level_area_m2 is not None and (
-        not isfinite(config.sump_level_area_m2) or config.sump_level_area_m2 <= 0.0
-    ):
-        raise ValueError("sump level area must be finite and positive when provided")
     if (
-        not isfinite(config.sump_level_zero_volume_m3)
-        or not isfinite(config.makeup_valve_reopen_level_mm)
+        not isfinite(config.makeup_valve_reopen_level_mm)
         or not isfinite(config.makeup_valve_close_level_mm)
         or config.makeup_valve_reopen_level_mm >= config.makeup_valve_close_level_mm
     ):
@@ -443,9 +438,10 @@ def make_h2s_scrubber_benchmark(
     )
 
     sump_params = ScrubberSumpParams(
-        volume_min=config.sump_volume_min,
-        volume_max=config.sump_volume_max,
-        nominal_volume=config.sump_nominal_volume,
+        geometry=config.sump_geometry,
+        level_min_m=config.sump_level_min_m,
+        level_max_m=config.sump_level_max_m,
+        nominal_level_m=config.sump_nominal_level_m,
         bleach_yield=config.sump_bleach_yield,
         oxidation_rate=config.sump_oxidation_rate,
         alkalinity_consumption=config.sump_alkalinity_consumption,
@@ -525,7 +521,7 @@ def make_h2s_scrubber_benchmark(
     # Observation normalization constants
     ph_scale = jnp.array(config.ph_sp_max - config.ph_sp_min)
     orp_scale = jnp.array(config.orp_sp_max - config.orp_sp_min)
-    level_scale = jnp.array(config.sump_volume_max)
+    level_scale = jnp.array(config.sump_level_max_m)
     h2s_scale = jnp.array(config.mean_h2s_ppm * 2.0)
     flow_scale = jnp.array(config.mean_gas_flow)
     steps_per_day = jnp.array(config.steps_per_day, dtype=jnp.float32)
@@ -550,7 +546,7 @@ def make_h2s_scrubber_benchmark(
         sump_state = ScrubberSumpState.create(
             oxidant=config.sump_initial_oxidant * scenario.load_shift_multiplier,
             alkalinity=config.sump_initial_alkalinity,
-            volume=config.sump_nominal_volume,
+            volume=config.sump_geometry.volume_m3(config.sump_nominal_level_m),
         )
         init_ph = compute_ph(sump_state, dynamic.ph_amplitude)
         init_orp = compute_orp(sump_state, init_ph, dynamic.sump)
@@ -564,13 +560,9 @@ def make_h2s_scrubber_benchmark(
             dynamic.bleach.ff,
             k4,
         )
-        if config.sump_level_area_m2 is None:
-            makeup_valve_closed = jnp.array(False)
-        else:
-            initial_level_mm = (
-                config.sump_nominal_volume - config.sump_level_zero_volume_m3
-            ) * 1000.0 / config.sump_level_area_m2
-            makeup_valve_closed = jnp.asarray(initial_level_mm >= config.makeup_valve_close_level_mm)
+        makeup_valve_closed = jnp.asarray(
+            config.sump_nominal_level_m * 1000.0 >= config.makeup_valve_close_level_mm
+        )
         makeup_initial_position = jnp.where(
             makeup_valve_closed,
             dynamic.makeup.output_min,
@@ -652,18 +644,12 @@ def make_h2s_scrubber_benchmark(
         sensed_ph = select_redundant_measurement(jnp.stack((ph_a, ph_b)), config.ph_analyzer_selection)
         sensed_orp = select_redundant_measurement(jnp.stack((orp_a, orp_b)), config.orp_analyzer_selection)
         true_level = state.sump.volume
-        if config.sump_level_area_m2 is None:
-            makeup_valve_closed = state.makeup_valve_closed
-        else:
-            level_mm = (
-                state.sump.volume - config.sump_level_zero_volume_m3
-            ) * 1000.0 / config.sump_level_area_m2
-            makeup_valve_closed = hysteresis_state(
-                state.makeup_valve_closed,
-                level_mm,
-                config.makeup_valve_reopen_level_mm,
-                config.makeup_valve_close_level_mm,
-            )
+        makeup_valve_closed = hysteresis_state(
+            state.makeup_valve_closed,
+            config.sump_geometry.level_m(state.sump.volume) * 1000.0,
+            config.makeup_valve_reopen_level_mm,
+            config.makeup_valve_close_level_mm,
+        )
         true_makeup_position = jnp.where(
             makeup_valve_closed,
             dynamic.makeup.output_min,
@@ -918,7 +904,7 @@ def make_h2s_scrubber_benchmark(
             [
                 plant.caustic_loop.sensor_value / ph_scale,  # sensed pH (normalised)
                 plant.bleach_loop.sensor_value / orp_scale,  # sensed ORP (normalised)
-                plant.sump.volume / level_scale,  # sump level (normalised)
+                config.sump_geometry.level_m(plant.sump.volume) / level_scale,  # sump level (normalised)
                 inlet_h2s / h2s_scale,  # inlet H₂S
                 outlet_h2s / h2s_scale,  # outlet H₂S
                 gas_flow / flow_scale,  # gas flow

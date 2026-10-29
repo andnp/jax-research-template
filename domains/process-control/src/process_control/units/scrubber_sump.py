@@ -29,6 +29,7 @@ from process_control._jax_dataclass import jax_dataclass
 from process_control.integration import advance_ode
 from process_control.integration_records import AdvanceResult
 from process_control.inventory import HoldupState, IdentityChart, Inventory, inventory_balance
+from process_control.units.hydraulics import LevelGeometry, PrismaticGeometry
 
 # ── Parameters ────────────────────────────────────────────────────────
 
@@ -38,9 +39,10 @@ class ScrubberSumpParams:
     """Sump geometry and reduced-order chemistry constants."""
 
     # ── Geometry ──────────────────────────────────────────────────
-    volume_min: float | jax.Array = 1.0  # m³  – low-level alarm / clamp
-    volume_max: float | jax.Array = 10.0  # m³  – overflow point
-    nominal_volume: float | jax.Array = 5.0  # m³  – design operating level
+    geometry: LevelGeometry = PrismaticGeometry(area_m2=10.0)
+    level_min_m: float | jax.Array = 0.1  # m  – low-level alarm / clamp
+    level_max_m: float | jax.Array = 1.0  # m  – overflow level
+    nominal_level_m: float | jax.Array = 0.5  # m  – design operating level
 
     # ── Oxidant (bleach) kinetics ─────────────────────────────────
     # `oxidant` and `sulfide` are both tracked on a mg-NaOCl-equivalent /
@@ -155,7 +157,7 @@ class SumpInputs:
 
 def reset(rng_key: jax.Array, params: ScrubberSumpParams) -> ScrubberSumpState:
     return ScrubberSumpState.create(
-        volume=params.nominal_volume,
+        volume=params.geometry.volume_m3(params.nominal_level_m),
     )
 
 
@@ -168,7 +170,7 @@ def _derivatives(
     params: ScrubberSumpParams,
 ) -> ScrubberSumpState:
     """Compute time derivatives of sump state (units per hour)."""
-    vol = jnp.maximum(state.volume, params.volume_min)
+    vol = jnp.maximum(state.volume, params.geometry.volume_m3(params.level_min_m))
 
     # Temperature-dependent rate scaling (Arrhenius-like)
     temp_factor = params.temp_coefficient ** (state.temperature - params.temp_reference)
@@ -183,7 +185,7 @@ def _derivatives(
     # Makeup flow is L/min → m³/h. At the stated capacity, the sump spills
     # the net inflow; the level-volume curve remains a configurable evidence gap.
     makeup_m3_h = inputs.makeup_flow * 60.0 / 1000.0
-    overflow_rate = jnp.where(vol >= params.volume_max, jnp.maximum(makeup_m3_h, 0.0), 0.0)
+    overflow_rate = jnp.where(params.geometry.level_m(vol) >= params.level_max_m, jnp.maximum(makeup_m3_h, 0.0), 0.0)
 
     # ── Oxidant balance ───────────────────────────────────────────
     # bleach_flow is mL/min → mL/h: × 60
@@ -245,7 +247,11 @@ def _clamp(state: ScrubberSumpState, params: ScrubberSumpParams) -> ScrubberSump
     return ScrubberSumpState(
         oxidant=jnp.maximum(state.oxidant, 0.0),
         alkalinity=jnp.maximum(state.alkalinity, 0.0),
-        volume=jnp.clip(state.volume, params.volume_min, params.volume_max * 1.5),
+        volume=jnp.clip(
+            state.volume,
+            params.geometry.volume_m3(params.level_min_m),
+            params.geometry.volume_m3(params.level_max_m) * 1.5,
+        ),
         sulfide=jnp.maximum(state.sulfide, 0.0),
         temperature=jnp.clip(state.temperature, 5.0, 60.0),
     )
@@ -273,7 +279,7 @@ def step(
     Monod-saturation factors).
 
     The result's `quadratures["projection"][CLAMP_OVERFLOW]` sums, over the
-    sub-steps, the raw volume the clamp removed above 1.5 * volume_max. That
+    sub-steps, the raw volume the clamp removed above 1.5 * the volume at level_max_m. That
     is a record of numerical clipping, not a conservative overflow.
     """
 
@@ -284,7 +290,7 @@ def step(
         return _clamp(current, params)
 
     def clipped(raw: ScrubberSumpState, projected: ScrubberSumpState) -> dict[str, jax.Array]:
-        return {CLAMP_OVERFLOW: jnp.maximum(raw.volume - params.volume_max * 1.5, 0.0)}
+        return {CLAMP_OVERFLOW: jnp.maximum(raw.volume - params.geometry.volume_m3(params.level_max_m) * 1.5, 0.0)}
 
     return advance_ode(derivatives, clamp, state, dt, substeps, observe_projection=clipped)
 
