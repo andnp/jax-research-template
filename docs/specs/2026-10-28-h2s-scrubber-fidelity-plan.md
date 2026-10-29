@@ -8,7 +8,7 @@
 
 Improve control-relevant fidelity to the target scrubber while keeping the process-control toolkit reusable. The benchmark should compose generic material-flow units, chemistry, controllers, sensors, and scenarios. Plant-specific tags, calibration values, operating modes, and interlocks belong in the plant composition/profile.
 
-This is a research benchmark plan, not a commitment to a validated digital twin. Unknown plant quantities remain explicit uncertainties until supported by a drawing, measurement, or operator source.
+This is a research benchmark plan, not a commitment to a validated digital twin. Unknown plant quantities remain explicit uncertainties until supported by a publicly citable source or measurement.
 
 ## Design principles
 
@@ -20,7 +20,8 @@ This is a research benchmark plan, not a commitment to a validated digital twin.
 6. **Keep assumptions visible.** Missing gas flow, sump geometry, stock assays, and liquid temperature are parameters or scenario uncertainty, not facts inferred from a good fit.
 7. **Add fidelity only when evidence or a control question requires it.** Start with conservative reusable contracts and simple closures; add richer chemistry or geometry when their inputs can be supported.
 8. **Validate components before calibration.** Check units, limiting cases, conservation, interlocks, and held-out behavior before fitting model parameters.
-9. **Keep source identity out of executable code.** Supply credentials and data-source identifiers at runtime; cite public evidence in shared project documents.
+9. **Keep source identity out of executable code.** Supply credentials and data-source identifiers at runtime.
+10. **Use public evidence for shared model claims.** Keep unsupported plant values unknown rather than importing values whose basis cannot be cited publicly.
 
 ## Deviation-to-fix catalogue
 
