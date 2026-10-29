@@ -536,7 +536,7 @@ def make_h2s_scrubber_benchmark(
         sensed_ph = select_redundant_measurement(jnp.stack((ph_a, ph_b)), config.ph_analyzer_selection)
         sensed_orp = select_redundant_measurement(jnp.stack((orp_a, orp_b)), config.orp_analyzer_selection)
         true_level = state.sump.volume
-        true_makeup_flow = state.makeup_loop.pump_output
+        true_makeup_flow = state.makeup_loop.actuator_output
 
         new_caustic, sensed_ph, caustic_pump, caustic_pi = dosing_step(
             state.caustic_loop,
@@ -744,9 +744,9 @@ def make_h2s_scrubber_benchmark(
                 outlet_h2s / h2s_scale,  # outlet H₂S
                 gas_flow / flow_scale,  # gas flow
                 removal_eff,  # removal efficiency (0–1)
-                plant.caustic_loop.pump_output / config.caustic_pump_max,
-                plant.bleach_loop.pump_output / config.bleach_pump_max,
-                plant.makeup_loop.pump_output / config.makeup_pump_max,
+                plant.caustic_loop.actuator_output / config.caustic_pump_max,
+                plant.bleach_loop.actuator_output / config.bleach_pump_max,
+                plant.makeup_loop.actuator_output / config.makeup_pump_max,
                 plant.sump.temperature / 50.0,  # temperature (normalised)
                 day_frac,  # diurnal phase
             ]

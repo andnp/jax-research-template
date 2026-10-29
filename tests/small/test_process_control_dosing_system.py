@@ -15,7 +15,7 @@ class TestDosingSystem:
     def test_reset_creates_valid_state(self) -> None:
         state = reset(7.0, 50.0, jax.random.PRNGKey(0))
         assert float(state.sensor_value) == 7.0
-        assert float(state.pump_output) == 50.0
+        assert float(state.actuator_output) == 50.0
         assert float(state.pi_integral) == 0.0
         assert float(state.sensor_drift) == 0.0
 

@@ -3,7 +3,7 @@
 Models a complete dosing loop as found on real plants.  Supports three
 RL integration modes via ``control_mode``:
 
-  DIRECT (0)       – RL action IS the pump command (bypass PI).
+  DIRECT (0)       – RL action IS the actuator command (bypass PI).
   SUPERVISORY (1)  – RL action IS the setpoint; the inner PI drives the pump.
   FEEDFORWARD (2)  – PI runs at a fixed base setpoint; RL action is a
                      delta added to the PI output.
@@ -57,7 +57,7 @@ class DosingSystemParams:
     kp: float | jax.Array = 2.0
     ki: float | jax.Array = 0.5
     kd: float | jax.Array = 0.0
-    ff: float | jax.Array = 50.0  # feed-forward bias (resting pump speed)
+    ff: float | jax.Array = 50.0  # feed-forward bias (resting actuator output)
     output_min: float | jax.Array = 0.0  # min pump command (% or dose units)
     output_max: float | jax.Array = 125.0  # max pump command
     max_integral: float | jax.Array | None = None  # anti-windup clamp; None sizes it to the PI output range
@@ -75,12 +75,12 @@ class DosingSystemState:
     pi_integral: jax.Array
     pi_previous_measurement: jax.Array
     pi_initialized: jax.Array
-    pump_output: jax.Array
+    actuator_output: jax.Array
     startup_remaining: jax.Array
 
     @staticmethod
     def create(
-        initial_pv: float | jax.Array = 0.0, initial_pump: float | jax.Array = 50.0
+        initial_pv: float | jax.Array = 0.0, initial_output: float | jax.Array = 50.0
     ) -> "DosingSystemState":
         return DosingSystemState(
             sensor_value=jnp.array(initial_pv),
@@ -88,13 +88,13 @@ class DosingSystemState:
             pi_integral=jnp.array(0.0),
             pi_previous_measurement=jnp.array(0.0),
             pi_initialized=jnp.array(False),
-            pump_output=jnp.array(initial_pump),
+            actuator_output=jnp.array(initial_output),
             startup_remaining=jnp.array(0.0),
         )
 
 
-def reset(initial_pv: float | jax.Array, initial_pump: float | jax.Array, rng_key: jax.Array) -> DosingSystemState:
-    return DosingSystemState.create(initial_pv, initial_pump)
+def reset(initial_pv: float | jax.Array, initial_output: float | jax.Array, rng_key: jax.Array) -> DosingSystemState:
+    return DosingSystemState.create(initial_pv, initial_output)
 
 
 def step(
@@ -109,14 +109,14 @@ def step(
     """Run one cycle of the dosing loop.
 
     The ``action`` parameter is interpreted based on ``params.control_mode``:
-      - DIRECT (0):      action is the raw pump command
+      - DIRECT (0):      action is the raw actuator command
       - SUPERVISORY (1): action is the setpoint for the PI controller
       - FEEDFORWARD (2): action is a delta added to the PI output
 
     Returns:
-        (new_state, sensed_pv, pump_output, pi_output)
+        (new_state, sensed_pv, actuator_output, pi_output)
         - sensed_pv:   what the sensor reports (noisy, lagged, drifted)
-        - pump_output: actual pump command after ramp limiting
+        - actuator_output: realized command after ramp limiting
         - pi_output:   raw PI controller output (before ramp limiting)
 
     ``measured_pv`` lets a composed sensor subsystem provide the controller input.
@@ -199,7 +199,7 @@ def step(
     command = jnp.clip(command, params.output_min, params.output_max)
 
     # ── 4. Startup delay (VFD init when going off → on) ─────────
-    was_off = state.pump_output <= params.output_min
+    was_off = state.actuator_output <= params.output_min
     wants_on = command > params.output_min
     timer_expired = state.startup_remaining <= 0.0
     new_startup = jnp.where(
@@ -211,7 +211,7 @@ def step(
     effective_command = jnp.where(in_startup, params.output_min, command)
 
     # ── 5. Asymmetric ramp-rate limiting ──────────────────────────
-    delta = effective_command - state.pump_output
+    delta = effective_command - state.actuator_output
     max_up = params.max_ramp_up * dt
     max_down = params.max_ramp_down * dt
     clamped_delta = jnp.where(
@@ -219,7 +219,7 @@ def step(
         jnp.minimum(delta, max_up),
         jnp.maximum(delta, -max_down),
     )
-    new_pump = jnp.clip(state.pump_output + clamped_delta, params.output_min, params.output_max)
+    new_output = jnp.clip(state.actuator_output + clamped_delta, params.output_min, params.output_max)
 
     new_state = DosingSystemState(
         sensor_value=sensed_pv,
@@ -227,7 +227,7 @@ def step(
         pi_integral=new_integral,
         pi_previous_measurement=sensed_pv,
         pi_initialized=jnp.array(True),
-        pump_output=new_pump,
+        actuator_output=new_output,
         startup_remaining=new_startup,
     )
-    return new_state, sensed_pv, new_pump, pi_output
+    return new_state, sensed_pv, new_output, pi_output
