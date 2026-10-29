@@ -114,21 +114,21 @@ ARC0879C_OBJECTIVE = H2SObjectiveProfile(
     0.85,
     1.0,
     100.0,
-    "Illustrative P&ID tag register: ARC0879C reward threshold; 85% target.",
+    "Benchmark objective profile with an 85% threshold.",
 )
 DEPLOYMENT_OBJECTIVE = H2SObjectiveProfile(
     "deployment_90_percent",
     0.90,
     1.0,
     100.0,
-    "Deployment guidance summarized in the fidelity plan; primary source/version unresolved.",
+    "Public case study reports a 90% operating target and a 90.2% median for 2025; not independent validation.",
 )
 HISTORICAL_OBJECTIVE = H2SObjectiveProfile(
     "historical_95_percent",
     0.95,
     1.0,
     100.0,
-    "Historical benchmark configuration; not a verified Scrubber 4 target.",
+    "Historical benchmark configuration; not a verified operating target.",
 )
 H2S_OBJECTIVE_PROFILES = MappingProxyType(
     {profile.name: profile for profile in (ARC0879C_OBJECTIVE, DEPLOYMENT_OBJECTIVE, HISTORICAL_OBJECTIVE)}
