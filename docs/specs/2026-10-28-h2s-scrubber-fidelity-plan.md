@@ -58,7 +58,7 @@ The sequence is dependency-driven. Do not start multiseason calibration until th
 - [x] Complete the source/model deviation audit and collect the current evidence map.
 - [x] Write this plan and the reusable design principles.
 - [ ] Resolve the caustic OPEX coefficient conflict and finalize a signal/unit table.
-- [ ] Implement one approved slice at a time, with its contract and behavior checks.
+- [x] Add and check the reusable sample-hold scheduler primitive.
 - [ ] Fix sample/hold timing and cascade/mode behavior.
 - [ ] Calibrate pump and makeup valve boundaries.
 - [ ] Implement conservative liquid holdup and overflow.
