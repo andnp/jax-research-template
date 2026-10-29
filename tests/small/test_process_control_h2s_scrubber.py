@@ -315,6 +315,35 @@ def test_gas_trajectory_replay_replaces_generated_influent() -> None:
     assert final_info["inlet_h2s_ppm"] == 22.0
 
 
+def test_h2s_analyzer_ranges_clip_values_and_derive_efficiency() -> None:
+    """Clip AI0879A/B to configured ranges and derive efficiency from those readings."""
+    trajectory = GasSourceTrajectory(
+        gas_flow=jnp.array([500.0]),
+        h2s_ppm=jnp.array([150.0]),
+        temperature=jnp.array([15.0]),
+    )
+    config = H2SScrubberConfig(contactor_ntu_ref=0.01)
+    reset_fn, step_fn = make_h2s_scrubber_benchmark(config, gas_trajectory=trajectory)
+    state, _ = reset_fn(jax.random.key(0))
+
+    _, _, _, _, info = step_fn(state, jnp.zeros(3), jax.random.key(1))
+
+    assert info["true_inlet_h2s_ppm"] == 150.0
+    assert info["inlet_h2s_ppm"] == config.inlet_h2s_analyzer_max_ppm
+    assert info["true_outlet_h2s_ppm"] > config.outlet_h2s_analyzer_max_ppm
+    assert info["outlet_h2s_ppm"] == config.outlet_h2s_analyzer_max_ppm
+    assert jnp.isclose(
+        info["removal_efficiency"],
+        1.0 - info["outlet_h2s_ppm"] / info["inlet_h2s_ppm"],
+    )
+
+
+def test_h2s_analyzer_ranges_must_be_finite_and_increasing() -> None:
+    """Reject invalid configured H₂S analyzer ranges at construction."""
+    with pytest.raises(ValueError, match="finite and increasing"):
+        make_h2s_scrubber_benchmark(H2SScrubberConfig(outlet_h2s_analyzer_max_ppm=0.0))
+
+
 def test_load_shift_scenario_is_selected_at_construction() -> None:
     """Apply the named twofold gas-load shift without changing environment shape."""
     nominal_reset, nominal_step = make_h2s_scrubber_benchmark(H2SScrubberConfig())

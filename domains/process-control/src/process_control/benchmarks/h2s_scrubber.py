@@ -124,6 +124,10 @@ class H2SScrubberConfig:
     dt: float = 1.0 / 12.0  # hours (5-min steps)
     supervisory_period_hours: float = 0.5
     scenario: H2SScenario = H2SScenario.NOMINAL
+    inlet_h2s_analyzer_min_ppm: float = 0.0
+    inlet_h2s_analyzer_max_ppm: float = 100.0
+    outlet_h2s_analyzer_min_ppm: float = 0.0
+    outlet_h2s_analyzer_max_ppm: float = 30.0  # AI0879B 0–30,000 ppb
     operator_mode_value: int = 16
     agent_mode_value: int = 32
     caustic_selector_mode: int = 32
@@ -292,6 +296,12 @@ def make_h2s_scrubber_benchmark(
         raise ValueError("supervisory period must be a multiple of the process step")
     if config.operator_mode_value == config.agent_mode_value:
         raise ValueError("operator and agent mode values must differ")
+    analyzer_ranges = (
+        (config.inlet_h2s_analyzer_min_ppm, config.inlet_h2s_analyzer_max_ppm),
+        (config.outlet_h2s_analyzer_min_ppm, config.outlet_h2s_analyzer_max_ppm),
+    )
+    if any(not isfinite(low) or not isfinite(high) or low >= high for low, high in analyzer_ranges):
+        raise ValueError("H₂S analyzer ranges must be finite and increasing")
     if any(
         mode not in (config.operator_mode_value, config.agent_mode_value)
         for mode in (
@@ -633,6 +643,21 @@ def make_h2s_scrubber_benchmark(
             sulfide=contactor_sump.sulfide,
             params=dynamic.contactor,
         )
+        measured_inlet_h2s = jnp.clip(
+            h2s_ppm,
+            config.inlet_h2s_analyzer_min_ppm,
+            config.inlet_h2s_analyzer_max_ppm,
+        )
+        measured_outlet_h2s = jnp.clip(
+            contactor_result.outlet_h2s_ppm,
+            config.outlet_h2s_analyzer_min_ppm,
+            config.outlet_h2s_analyzer_max_ppm,
+        )
+        measured_removal_efficiency = jnp.where(
+            measured_inlet_h2s > 0.0,
+            jnp.clip(1.0 - measured_outlet_h2s / jnp.maximum(measured_inlet_h2s, 1e-6), 0.0, 1.0),
+            0.0,
+        )
 
         # ── 5. Sump chemistry: advance with dosing + sulfide load ─
         sump_inputs = SumpInputs(
@@ -669,17 +694,20 @@ def make_h2s_scrubber_benchmark(
                 bleach_loop=new_bleach,
                 makeup_loop=new_makeup,
             ),
-            h2s_ppm,
-            contactor_result.outlet_h2s_ppm,
+            measured_inlet_h2s,
+            measured_outlet_h2s,
             gas_flow,
-            contactor_result.removal_efficiency,
+            measured_removal_efficiency,
         )
 
         # ── 7. Reward ─────────────────────────────────────────────
         # Outlet below the limit is the same as efficiency above 1 - limit/inlet, so either meets the OR goal.
-        effective_target = jnp.minimum(target_eff, 1.0 - outlet_limit / jnp.maximum(h2s_ppm, outlet_limit))
+        effective_target = jnp.minimum(
+            target_eff,
+            1.0 - outlet_limit / jnp.maximum(measured_inlet_h2s, outlet_limit),
+        )
         # Efficiency penalty (soft constraint)
-        eff_deficit = jnp.maximum(effective_target - contactor_result.removal_efficiency, 0.0)
+        eff_deficit = jnp.maximum(effective_target - measured_removal_efficiency, 0.0)
         eff_penalty = eff_penalty_w * eff_deficit
 
         opex_rate = caustic_cost * caustic_pump + bleach_cost * bleach_pump + makeup_cost * sensed_makeup_flow
@@ -707,9 +735,12 @@ def make_h2s_scrubber_benchmark(
 
         done = sump.status != AdvanceStatus.SUCCESS
         info: dict[str, jax.Array] = {
-            "removal_efficiency": contactor_result.removal_efficiency,
-            "outlet_h2s_ppm": contactor_result.outlet_h2s_ppm,
-            "inlet_h2s_ppm": h2s_ppm,
+            "removal_efficiency": measured_removal_efficiency,
+            "outlet_h2s_ppm": measured_outlet_h2s,
+            "inlet_h2s_ppm": measured_inlet_h2s,
+            "true_inlet_h2s_ppm": h2s_ppm,
+            "true_outlet_h2s_ppm": contactor_result.outlet_h2s_ppm,
+            "true_removal_efficiency": contactor_result.removal_efficiency,
             "gas_flow": gas_flow,
             "true_ph": true_ph,
             "true_orp": true_orp,
