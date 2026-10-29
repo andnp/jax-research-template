@@ -26,9 +26,7 @@ Observation space (12D):
 Reward: minimize OPEX subject to compliance, meaning outlet H₂S < outlet_h2s_limit_ppm
 or removal efficiency ≥ target_efficiency. The penalty hinges on the effective target
 min(target_efficiency, 1 - limit/inlet), which encodes that OR.
-  reward = -efficiency_penalty - cost_weight × (
-      caustic_cost × caustic_pump + bleach_cost × bleach_pump + makeup_cost × makeup_pump
-  )
+  reward = -efficiency_penalty - cost_weight × OPEX_rate × dt
 """
 
 from collections.abc import Callable
@@ -222,7 +220,7 @@ class H2SScrubberConfig:
     target_efficiency: float = 0.85  # Scrubber 4 ARC0879C median target (85%)
     outlet_h2s_limit_ppm: float = 1.0  # compliant below this outlet H₂S even when η < target
     efficiency_penalty_weight: float = 100.0  # penalty for η < target
-    cost_weight: float = 0.01
+    cost_weight: float = 0.12  # Preserves the prior tradeoff for 5-minute steps after integrating $/h.
     caustic_unit_cost: float = 0.4536  # $/h per rpm (1.008 L/h per rpm × $0.45/L)
     bleach_unit_cost: float = 1.355  # $/h per rpm (1.632 L/h per rpm × $0.83/L)
     makeup_unit_cost: float = 0.084  # $/h per L/min (plant OPEX tag coefficient)
@@ -624,9 +622,9 @@ def make_h2s_scrubber_benchmark(
         eff_deficit = jnp.maximum(effective_target - contactor_result.removal_efficiency, 0.0)
         eff_penalty = eff_penalty_w * eff_deficit
 
-        # OPEX cost (per-step, proportional to pump outputs)
-        opex = caustic_cost * caustic_pump + bleach_cost * bleach_pump + makeup_cost * makeup_pump
-        reward = -(eff_penalty + cost_w * opex)
+        opex_rate = caustic_cost * caustic_pump + bleach_cost * bleach_pump + makeup_cost * makeup_pump
+        opex_cost = opex_rate * dt
+        reward = -(eff_penalty + cost_w * opex_cost)
 
         # ── 8. New state ──────────────────────────────────────────
         advanced = H2SScrubberState(
@@ -669,7 +667,8 @@ def make_h2s_scrubber_benchmark(
             "makeup_pi": makeup_pi,
             "sump_volume_overflow": sump_overflow,
             "integration_status": sump.status,
-            "opex": opex,
+            "opex_rate": opex_rate,
+            "opex_cost": opex_cost,
             "eff_penalty": eff_penalty,
             "effective_target_efficiency": effective_target,
         }

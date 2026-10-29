@@ -31,7 +31,7 @@ Audit numbers below refer to the prior 18-item review. The user-provided P&ID ex
 | 3–5 | Gas flow and H₂S defaults are synthetic; fan ΔP loop is absent; recirculation is fixed at 50 m³/h. Gas-flow and FI-0872 units/basis are unverified. | Gas boundary with measured, scheduled, or explicitly synthetic disturbances; compose fan/pressure and recirculation units when data supports them. | Source flow, pressure basis, FI-0872 calibration, fan curve and operating mode. Keep unknowns as scenario parameters. | Evidence-gated |
 | 6 | The earlier model sent bleach and caustic directly to the sump; the plant narrative places both in recirculation-pump discharge upstream of the tower. | Compose stock streams with recirculation flow through the shared stream mixer before the contactor. | Pump discharge connection is documented; actual stock assays and stock temperatures remain uncertain. | Reduced-order manifold implemented; assay and temperature evidence open |
 | 7 | The earlier benchmark capped pump delivery at 60/80 mL/min equivalent; duty/standby selection is absent. | Reuse the calibrated pump boundary to separate speed from delivered flow; add pump-head selection only when changeover behavior is supported. | Duty and standby pump curves, valid speed range, changeover/interlock behavior. | Speed-to-flow boundary implemented; standby selection open |
-| 8 | Model applies caustic/bleach hourly cost coefficients to RPM, but the caustic coefficient differs across sources (0.4536 vs. 0.5455 $/h/RPM). OPEX is an hourly rate added each model step. | Typed cost-rate calculation plus time integration to cost per interval. | Resolve coefficient provenance, price date, pump identity, and whether the objective is rate or accumulated cost. | Evidence-gated |
+| 8 | The caustic coefficient conflicts across sources (0.4536 vs. 0.5455 $/h/RPM). The deployed profile uses 0.4536; the shared EPCOR problem specification and generated tags use 0.5455. | Keep the hourly OPEX rate separate from interval cost and integrate it by process-step duration. | Resolve the authoritative price, date, pump identity, and source calculation. Keep the deployed coefficient configurable until then. | Interval integration implemented; coefficient provenance open |
 | 9 | Makeup output is treated as flow and reused as its own PV; plant measures flow and drives valve position. | Flow controller, valve actuator, and measured-flow signal as separate composable components. | FI-0887 range/units, FV-3734 characteristic, supply pressure, and 695/600 mm valve hysteresis. | Planned |
 | 10–11 | Sump volume is assumed to be 1–10 m³ with nominal volume 10 m³; soft drainage/clipping does not represent continuous overflow. Plant level is in mm and level-volume/weir geometry is unknown. | Variable-volume inventory holdup, explicit level-volume relation, continuous overflow/weir, and conservative discharged material ledger. | LI-3734 calibration, sump geometry, overflow elevation/curve, effluent destination. Do not infer geometry from level thresholds. | Planned; geometry evidence-gated |
 | 12 | Reduced oxidant/alkalinity/sulfide states omit full aqueous basis, carbonate/CO₂, and an explicitly selected sulfur product pathway. | Reusable species registry, reaction records, independent transported basis, speciation/charge closure, and stock recipes. | Chemical assays, gas CO₂ basis, makeup-water composition, product/solid measurements. | Planned; measurements evidence-gated |
@@ -57,7 +57,8 @@ The sequence is dependency-driven. Do not start multiseason calibration until th
 
 - [x] Complete the source/model deviation audit and collect the current evidence map.
 - [x] Write this plan and the reusable design principles.
-- [ ] Resolve the caustic OPEX coefficient conflict and finalize a signal/unit table.
+- [x] Integrate the OPEX rate over each process-step duration.
+- [ ] Resolve the caustic OPEX coefficient conflict and finalize the source/unit table.
 - [x] Add and check the reusable sample-hold scheduler primitive.
 - [x] Apply a 30-minute sample/hold cadence to H₂S supervisory actions.
 - [x] Add operator/AI cascade selection for each scrubber setpoint loop.
@@ -79,5 +80,7 @@ The sequence is dependency-driven. Do not start multiseason calibration until th
 - [Experiment 015 diary](../../../projects/process-control-baselines/docs/experiments/015-h2s-multiseason-calibration/015-diary.md)
 - Drive: [GB-PCA-NAR-ODR-001.doc](https://docs.google.com/document/d/1KkdNWzyqDohazWkZvpT0MSjVhHbjA9ml/edit)
 - Drive: [H₂S Scrubber #4 operator Q&A](https://docs.google.com/document/d/1su1UlIlplmaod9nvXoGdBnUoHrw4Jos4qc8FVo3rcBs/edit)
+- Drive: [EPCOR problem specification](https://docs.google.com/document/d/1G5r_gBx1zCe4hbxvyDfQZ7xLPc8UyE9Szrupw11C0N0/edit), which states the $/h objective using a caustic coefficient of 0.5455.
+- Deployed source: [scrubber4.yaml](</home/andy/Projects/rlcore/monorepo/projects/epcor_scrubber/configs/scrubber4.yaml:158>) uses 0.4536; [generated_tags.yaml](</home/andy/Projects/rlcore/monorepo/projects/epcor_scrubber/generated_tags.yaml:96>) uses 0.5455.
 
 The actual P&ID-ODR-400, sump geometry, verified gas-flow basis, FI-0872 units, and chemical stock assays were not available during this audit. Treat related parameters as unknown, not drawing-verified values.

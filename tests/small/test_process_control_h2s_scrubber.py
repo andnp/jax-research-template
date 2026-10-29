@@ -64,7 +64,7 @@ def _settled_rollout_fn(scenario: H2SScenario) -> Callable[[jax.Array], tuple[ja
     @jax.jit
     def rollout(action: jax.Array) -> tuple[jax.Array, jax.Array]:
         _, _, _, infos = _rollout_infos(step_fn, state, lambda _: action, rng, 2200)
-        return infos["opex"][-1], infos["removal_efficiency"][2050:2100]
+        return infos["opex_rate"][-1], infos["removal_efficiency"][2050:2100]
 
     return rollout
 
@@ -336,14 +336,15 @@ class TestReward:
         _, _, reward, _, info = step_fn(state, jnp.zeros(3), rng)
 
         expected = -100.0 * max(config.target_efficiency - float(info["removal_efficiency"]), 0.0)
-        expected -= 0.01 * float(info["opex"])
+        expected -= config.cost_weight * float(info["opex_cost"])
+        assert jnp.isclose(info["opex_cost"], info["opex_rate"] * config.dt)
         assert jnp.isclose(reward, expected)
 
         compliant_config = H2SScrubberConfig(target_efficiency=0.0)
         compliant_reset, compliant_step = make_h2s_scrubber_benchmark(compliant_config)
         compliant_state, _ = compliant_reset(rng)
         _, _, compliant_reward, _, compliant_info = compliant_step(compliant_state, jnp.zeros(3), rng)
-        assert jnp.isclose(compliant_reward, -0.01 * compliant_info["opex"])
+        assert jnp.isclose(compliant_reward, -compliant_config.cost_weight * compliant_info["opex_cost"])
 
     def test_outlet_limit_above_inlet_waives_efficiency_penalty(self, rng: jax.Array) -> None:
         """Count outlet H₂S under a limit at or above the inlet as compliant at any efficiency."""
@@ -462,7 +463,8 @@ class TestInfo:
             "caustic_pi",
             "bleach_pi",
             "makeup_pi",
-            "opex",
+            "opex_rate",
+            "opex_cost",
             "eff_penalty",
             "effective_target_efficiency",
         ]
