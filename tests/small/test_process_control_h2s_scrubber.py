@@ -9,6 +9,10 @@ import jax.numpy as jnp
 import pytest
 from process_control.actuators.dosing_system import DIRECT, FEEDFORWARD
 from process_control.benchmarks.h2s_scrubber import (
+    ARC0879C_OBJECTIVE,
+    DEPLOYMENT_OBJECTIVE,
+    HISTORICAL_OBJECTIVE,
+    H2SObjectiveProfile,
     H2SScenario,
     H2SScrubberConfig,
     H2SScrubberState,
@@ -360,14 +364,33 @@ def test_load_shift_scenario_is_selected_at_construction() -> None:
 
 
 class TestReward:
+    def test_named_objective_profiles_keep_targets_and_provenance_distinct(self) -> None:
+        """Expose each documented target as a named profile with its evidence note."""
+        assert ARC0879C_OBJECTIVE.target_efficiency == 0.85
+        assert DEPLOYMENT_OBJECTIVE.target_efficiency == 0.90
+        assert HISTORICAL_OBJECTIVE.target_efficiency == 0.95
+        assert all(
+            profile.source
+            for profile in (ARC0879C_OBJECTIVE, DEPLOYMENT_OBJECTIVE, HISTORICAL_OBJECTIVE)
+        )
+
+    def test_objective_profile_rejects_invalid_ranges(self) -> None:
+        """Reject invalid objective values when building the benchmark."""
+        profile = H2SObjectiveProfile("invalid", 1.1, 1.0, 100.0, "test")
+        with pytest.raises(ValueError, match="physical ranges"):
+            make_h2s_scrubber_benchmark(H2SScrubberConfig(objective=profile))
+
     def test_efficiency_penalty_is_linear_one_sided_hinge(self, rng: jax.Array) -> None:
         """Penalize each unit of deficit linearly, but never reward compliance."""
-        config = H2SScrubberConfig(efficiency_penalty_weight=100.0, outlet_h2s_limit_ppm=0.0)
+        objective = replace(ARC0879C_OBJECTIVE, outlet_h2s_limit_ppm=0.0)
+        config = H2SScrubberConfig(objective=objective)
         reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
         state, _ = reset_fn(rng)
         _, _, reward, _, info = step_fn(state, jnp.zeros(3), rng)
 
-        expected = -100.0 * max(config.target_efficiency - float(info["removal_efficiency"]), 0.0)
+        expected = -100.0 * max(
+            config.objective.target_efficiency - float(info["removal_efficiency"]), 0.0
+        )
         expected -= config.cost_weight * float(info["opex_cost"])
         expected_opex = (
             config.caustic_unit_cost * info["caustic_pump"]
@@ -378,7 +401,9 @@ class TestReward:
         assert jnp.isclose(info["opex_cost"], info["opex_rate"] * config.dt)
         assert jnp.isclose(reward, expected)
 
-        compliant_config = H2SScrubberConfig(target_efficiency=0.0)
+        compliant_config = H2SScrubberConfig(
+            objective=replace(ARC0879C_OBJECTIVE, target_efficiency=0.0)
+        )
         compliant_reset, compliant_step = make_h2s_scrubber_benchmark(compliant_config)
         compliant_state, _ = compliant_reset(rng)
         _, _, compliant_reward, _, compliant_info = compliant_step(compliant_state, jnp.zeros(3), rng)
@@ -399,7 +424,12 @@ class TestReward:
 
     def test_outlet_limit_above_inlet_waives_efficiency_penalty(self, rng: jax.Array) -> None:
         """Count outlet H₂S under a limit at or above the inlet as compliant at any efficiency."""
-        config = H2SScrubberConfig(target_efficiency=1.0, outlet_h2s_limit_ppm=1e6, efficiency_penalty_weight=100.0)
+        objective = replace(
+            ARC0879C_OBJECTIVE,
+            target_efficiency=1.0,
+            outlet_h2s_limit_ppm=1e6,
+        )
+        config = H2SScrubberConfig(objective=objective)
         reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
         state, _ = reset_fn(rng)
         _, _, _, _, info = step_fn(state, jnp.zeros(3), rng)
@@ -409,7 +439,12 @@ class TestReward:
 
     def test_zero_outlet_limit_keeps_pure_efficiency_hinge(self, rng: jax.Array) -> None:
         """Disable outlet compliance so the penalty is the weighted deficit to target alone."""
-        config = H2SScrubberConfig(target_efficiency=1.0, outlet_h2s_limit_ppm=0.0, efficiency_penalty_weight=100.0)
+        objective = replace(
+            ARC0879C_OBJECTIVE,
+            target_efficiency=1.0,
+            outlet_h2s_limit_ppm=0.0,
+        )
+        config = H2SScrubberConfig(objective=objective)
         reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
         state, _ = reset_fn(rng)
         _, _, _, _, info = step_fn(state, jnp.zeros(3), rng)
@@ -421,14 +456,17 @@ class TestReward:
         """Lower the efficiency target to the level that keeps outlet H₂S under the limit at this inlet."""
         limit = 15.0
         # Weak contactor so removal sits below the lowered target.
-        config = H2SScrubberConfig(outlet_h2s_limit_ppm=limit, efficiency_penalty_weight=100.0, contactor_ntu_ref=0.5)
+        objective = replace(ARC0879C_OBJECTIVE, outlet_h2s_limit_ppm=limit)
+        config = H2SScrubberConfig(objective=objective, contactor_ntu_ref=0.5)
         reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
         state, _ = reset_fn(rng)
         _, _, _, _, info = step_fn(state, jnp.zeros(3), rng)
 
-        effective_target = min(config.target_efficiency, 1.0 - limit / float(info["inlet_h2s_ppm"]))
+        effective_target = min(
+            config.objective.target_efficiency, 1.0 - limit / float(info["inlet_h2s_ppm"])
+        )
         expected = 100.0 * max(effective_target - float(info["removal_efficiency"]), 0.0)
-        assert effective_target < config.target_efficiency
+        assert effective_target < config.objective.target_efficiency
         assert float(info["eff_penalty"]) > 0.0
         assert jnp.isclose(info["eff_penalty"], expected)
 
@@ -443,7 +481,7 @@ class TestReward:
     def test_higher_efficiency_gives_better_reward(self, rng: jax.Array) -> None:
         """Configurations with better removal should get less penalty."""
         # High oxidant = better removal = less penalty
-        good_config = H2SScrubberConfig(efficiency_penalty_weight=100.0)
+        good_config = H2SScrubberConfig()
         reset_good, step_good = make_h2s_scrubber_benchmark(good_config)
 
         state, _ = reset_good(rng)

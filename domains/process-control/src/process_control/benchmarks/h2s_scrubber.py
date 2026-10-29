@@ -97,6 +97,43 @@ class H2SScenarioContract:
     load_shift_multiplier: float
 
 
+@dataclass(frozen=True, slots=True)
+class H2SObjectiveProfile:
+    """A named removal target, outlet limit, and objective provenance."""
+
+    name: str
+    target_efficiency: float
+    outlet_h2s_limit_ppm: float
+    efficiency_penalty_weight: float
+    source: str
+
+
+ARC0879C_OBJECTIVE = H2SObjectiveProfile(
+    "arc0879c_85_percent",
+    0.85,
+    1.0,
+    100.0,
+    "Illustrative P&ID tag register: ARC0879C reward threshold; 85% target.",
+)
+DEPLOYMENT_OBJECTIVE = H2SObjectiveProfile(
+    "deployment_90_percent",
+    0.90,
+    1.0,
+    100.0,
+    "Deployment guidance summarized in the fidelity plan; primary source/version unresolved.",
+)
+HISTORICAL_OBJECTIVE = H2SObjectiveProfile(
+    "historical_95_percent",
+    0.95,
+    1.0,
+    100.0,
+    "Historical benchmark configuration; not a verified Scrubber 4 target.",
+)
+H2S_OBJECTIVE_PROFILES = MappingProxyType(
+    {profile.name: profile for profile in (ARC0879C_OBJECTIVE, DEPLOYMENT_OBJECTIVE, HISTORICAL_OBJECTIVE)}
+)
+
+
 H2S_SCENARIO_CONTRACTS = MappingProxyType({
     H2SScenario.NOMINAL: H2SScenarioContract(H2SScenario.NOMINAL, None, 1.0),
     H2SScenario.LOAD_SHIFT: H2SScenarioContract(H2SScenario.LOAD_SHIFT, 2_000, 2.0),
@@ -124,6 +161,7 @@ class H2SScrubberConfig:
     dt: float = 1.0 / 12.0  # hours (5-min steps)
     supervisory_period_hours: float = 0.5
     scenario: H2SScenario = H2SScenario.NOMINAL
+    objective: H2SObjectiveProfile = ARC0879C_OBJECTIVE
     inlet_h2s_analyzer_min_ppm: float = 0.0
     inlet_h2s_analyzer_max_ppm: float = 100.0
     outlet_h2s_analyzer_min_ppm: float = 0.0
@@ -228,9 +266,6 @@ class H2SScrubberConfig:
     steps_per_day: int = 288
 
     # ── Reward ────────────────────────────────────────────────────
-    target_efficiency: float = 0.85  # Scrubber 4 ARC0879C median target (85%)
-    outlet_h2s_limit_ppm: float = 1.0  # compliant below this outlet H₂S even when η < target
-    efficiency_penalty_weight: float = 100.0  # penalty for η < target
     cost_weight: float = 0.12  # Preserves the prior tradeoff for 5-minute steps after integrating $/h.
     caustic_unit_cost: float = 0.4536  # $/h per rpm (1.008 L/h per rpm × $0.45/L)
     bleach_unit_cost: float = 1.355  # $/h per rpm (1.632 L/h per rpm × $0.83/L)
@@ -290,6 +325,15 @@ def make_h2s_scrubber_benchmark(
         raise ValueError("process and supervisory periods must be finite")
     if config.dt <= 0.0 or config.supervisory_period_hours <= 0.0:
         raise ValueError("process and supervisory periods must be positive")
+    if (
+        not isfinite(config.objective.target_efficiency)
+        or not 0.0 <= config.objective.target_efficiency <= 1.0
+        or not isfinite(config.objective.outlet_h2s_limit_ppm)
+        or config.objective.outlet_h2s_limit_ppm < 0.0
+        or not isfinite(config.objective.efficiency_penalty_weight)
+        or config.objective.efficiency_penalty_weight < 0.0
+    ):
+        raise ValueError("objective profile values must be finite and within their physical ranges")
     period_steps_float = config.supervisory_period_hours / config.dt
     supervisory_period_steps = int(round(period_steps_float))
     if not isclose(period_steps_float, supervisory_period_steps):
@@ -315,9 +359,9 @@ def make_h2s_scrubber_benchmark(
     scenario = H2S_SCENARIO_CONTRACTS[config.scenario]
     dt = jnp.array(config.dt)
     recirc_flow = jnp.array(config.recirc_flow)
-    target_eff = jnp.array(config.target_efficiency)
-    outlet_limit = jnp.array(config.outlet_h2s_limit_ppm)
-    eff_penalty_w = jnp.array(config.efficiency_penalty_weight)
+    target_eff = jnp.array(config.objective.target_efficiency)
+    outlet_limit = jnp.array(config.objective.outlet_h2s_limit_ppm)
+    eff_penalty_w = jnp.array(config.objective.efficiency_penalty_weight)
     cost_w = jnp.array(config.cost_weight)
     caustic_pump_model = CalibratedFlowActuator(
         names=("duty",),

@@ -1,7 +1,7 @@
 # EPCOR Scrubber 4 Model Fidelity Plan
 
 **Date:** 2026-10-28  
-**Status:** In progress; control timing, cascade selection, pump delivery, reduced-order injection mixing, OPEX integration, pH/ORP analyzer voting, and a conservative reduced-sump material balance are implemented. Plant-specific holdup geometry, explicit return-flow composition, and field-resolution evidence remain open.
+**Status:** In progress; control timing, cascade selection, pump delivery, reduced-order injection mixing, OPEX integration, analyzer voting/ranges, named objective profiles, and a conservative reduced-sump material balance are implemented. Plant-specific holdup geometry, explicit return-flow composition, and field-resolution evidence remain open.
 **Scope:** Improve the H₂S scrubber benchmark using reusable process-control building blocks, with EPCOR Scrubber 4 represented as a plant-specific composition.
 
 ## Goal
@@ -39,7 +39,7 @@ Audit numbers below refer to the prior 18-item review. The user-provided P&ID ex
 | 14 | Startup permissives, pump/fan trips, level interlocks, mist-eliminator flush, and effluent pumping are incomplete or absent. | Reusable interlock/state-machine and auxiliary-flow components, composed only where documented. | Narrative-confirmed permissives, thresholds, delays, flush schedule, and effluent logic. | Planned |
 | 15 | One synthetic pH/ORP path and direct H₂S values omit analyzer redundancy, voting, range handling, and known data faults. AI0879C is derived from inlet/outlet analyzers. | Independent lagged/noisy probes and selectable average/min/max voting feed the controller; derived measurements stay marked as dependent. | Analyzer mapping and voting policy are supported by operator Q&A; ranges, cadence, fault/flatline evidence, and H₂S analyzer quality remain open. | pH/ORP voting plus configured AI0879A/B range clipping and dependent efficiency calculation implemented; lag, cadence, and fault/flatline behavior remain open |
 | 16 | Gas intake temperature is available in replay, but sump liquid temperature is unmeasured and must not be silently equated with it. | Separate gas and liquid thermal signals/states; configurable thermal closure for unmeasured liquid temperature. | TI-0880 location/range; liquid temperature measurement or bounded uncertainty. | Replay gas temperature and sump liquid temperature are separate; liquid temperature remains unmeasured and synthetic-gas fallback remains an assumption |
-| 17 | The model’s 85% ARC target and 1 ppm outlet limit coexist with other deployment goals (>90% or 95%). | Named objective profiles and unit-aware reward components. | Source/version for each objective and whether it is a plant target, deployment goal, or case-study result. | 85% target and 1 ppm compliance are encoded; alternate objective provenance open |
+| 17 | The model’s 85% ARC target and 1 ppm outlet limit coexist with other deployment goals (>90% or 95%). | Named objective profiles and unit-aware reward components. | Source/version for each objective and whether it is a plant target, deployment goal, or case-study result. | Named 85%, 90%, and historical 95% objective profiles implemented with distinct provenance notes; primary deployment-source reconciliation remains open |
 | 18 | The observed ~73% default-condition efficiency result is sometimes described as a global cap. | Test attainable efficiency across explicit conditions; keep efficiency as an outcome, not a clipping parameter. | Validate against seasonal held-out data and independent operating periods. | No global removal cap; attainable-efficiency checks implemented, seasonal validation open |
 
 ## Implementation sequence
@@ -73,6 +73,7 @@ The sequence is dependency-driven. Do not start multiseason calibration until th
 - [x] Compose the reduced-order injection manifold before the contactor.
 - [ ] Add analyzer ranges/faults, supported chemistry, and interlock fidelity.
 - [x] Apply AI0879A/B configured ranges and derive efficiency from the clipped measurements.
+- [x] Add named ARC, deployment, and historical objective profiles with source notes.
 - [ ] Revalidate component behavior before starting Experiment 015 fitting.
 
 ## Source documents
