@@ -355,6 +355,19 @@ class TestReward:
         _, _, compliant_reward, _, compliant_info = compliant_step(compliant_state, jnp.zeros(3), rng)
         assert jnp.isclose(compliant_reward, -compliant_config.cost_weight * compliant_info["opex_cost"])
 
+    def test_overflow_diagnostic_matches_makeup_volume_balance(self, rng: jax.Array) -> None:
+        """Report the liquid volume discharged while makeup replaces sump overflow."""
+        config = H2SScrubberConfig()
+        reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
+        state, _ = reset_fn(rng)
+        state = replace(state, sump=replace(state.sump, volume=jnp.array(config.sump_volume_max)))
+
+        next_state, _, _, _, info = step_fn(state, jnp.zeros(3), rng)
+
+        expected_overflow = info["makeup_flow"] * (60.0 / 1000.0) * config.dt
+        assert next_state.sump.volume == pytest.approx(config.sump_volume_max)
+        assert jnp.isclose(info["sump_volume_overflow"], expected_overflow, atol=1e-6)
+
     def test_outlet_limit_above_inlet_waives_efficiency_penalty(self, rng: jax.Array) -> None:
         """Count outlet H₂S under a limit at or above the inlet as compliant at any efficiency."""
         config = H2SScrubberConfig(target_efficiency=1.0, outlet_h2s_limit_ppm=1e6, efficiency_penalty_weight=100.0)

@@ -50,7 +50,6 @@ from process_control.actuators.dosing_system import step as dosing_step
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.controllers.cascade_selector import select_cascade_setpoint
 from process_control.fields import Phase
-from process_control.integration import PROJECTION
 from process_control.integration_records import AdvanceStatus, unless_failed
 from process_control.scenarios.gas_source import (
     GasSourceParams,
@@ -73,7 +72,6 @@ from process_control.units.gas_liquid_contactor import (
     compute_removal,
 )
 from process_control.units.scrubber_sump import (
-    CLAMP_OVERFLOW,
     ScrubberSumpParams,
     ScrubberSumpState,
     SumpInputs,
@@ -647,7 +645,12 @@ def make_h2s_scrubber_benchmark(
             state.sump, sump_inputs, dynamic.sump, dt,
         )
         new_sump = sump.state
-        sump_overflow = sump.quadratures[PROJECTION][CLAMP_OVERFLOW]
+        sump_overflow = jnp.maximum(
+            state.sump.volume
+            + makeup_valve_delivery.flow * (60.0 / 1000.0) * dt
+            - new_sump.volume,
+            0.0,
+        )
 
         # ── 6. Observation ────────────────────────────────────────
         obs = _build_obs(

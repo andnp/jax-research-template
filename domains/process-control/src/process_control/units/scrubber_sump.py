@@ -28,6 +28,7 @@ import jax.numpy as jnp
 from process_control._jax_dataclass import jax_dataclass
 from process_control.integration import advance_ode
 from process_control.integration_records import AdvanceResult
+from process_control.inventory import HoldupState, IdentityChart, Inventory, inventory_balance
 
 # ── Parameters ────────────────────────────────────────────────────────
 
@@ -178,42 +179,49 @@ def _derivatives(
         params.oxidation_rate * temp_factor * state.oxidant * state.sulfide / (state.sulfide + 1.0)  # Monod-like saturation
     )
 
-    # ── Volume balance (L and m³ conversions) ─────────────────────
-    # makeup_flow is L/min → m³/h: × 60/1000
+    # ── Conservative variable-volume material balance ─────────────
+    # Makeup flow is L/min → m³/h. At the stated capacity, the sump spills
+    # the net inflow; the level-volume curve remains a configurable evidence gap.
     makeup_m3_h = inputs.makeup_flow * 60.0 / 1000.0
-    # Overflow: soft clamp when above max volume
-    overflow_rate = jnp.maximum(vol - params.volume_max, 0.0) * 10.0  # fast drain
-    d_volume = makeup_m3_h - overflow_rate
+    overflow_rate = jnp.where(vol >= params.volume_max, jnp.maximum(makeup_m3_h, 0.0), 0.0)
 
     # ── Oxidant balance ───────────────────────────────────────────
     # bleach_flow is mL/min → mL/h: × 60
     bleach_addition = params.bleach_yield * inputs.bleach_flow * 60.0 / (vol * 1000.0)  # mg/L/h
     oxidant_consumed = params.oxidant_sulfide_rate * oxidation  # mg/L/h
     natural_decay = params.oxidant_decay * state.oxidant * temp_factor
-    dilution_oxidant = makeup_m3_h / vol * state.oxidant
-    d_oxidant = bleach_addition - oxidant_consumed - natural_decay - dilution_oxidant
-
-    # ── Sulfide absorption (needed by the alkalinity balance below) ──
-    # sulfide_load is mg/min → mg/L/h: × 60 / (vol_L)
-    sulfide_addition = inputs.sulfide_load * 60.0 / (vol * 1000.0)
+    d_oxidant_concentration = bleach_addition - oxidant_consumed - natural_decay
 
     # ── Alkalinity balance ────────────────────────────────────────
     # caustic_flow is mL/min → mL/h: × 60
     caustic_addition = params.caustic_yield * inputs.caustic_flow * 60.0 / vol
     # H2S(g) + OH- -> HS- + H2O: absorbing H2S directly neutralizes caustic,
     # independent of whether bleach later oxidises the dissolved sulfide.
+    sulfide_addition = inputs.sulfide_load * 60.0 / (vol * 1000.0)
     alk_consumed = params.alkalinity_consumption * sulfide_addition
     # The oxidation step to sulfate releases its own acid (see
     # oxidation_alkalinity_consumption above), a second, independent draw on
     # alkalinity keyed to how much sulfide is actually oxidised, not absorbed.
     alk_consumed_by_oxidation = params.oxidation_alkalinity_consumption * oxidation
-    dilution_alk = makeup_m3_h / vol * state.alkalinity
-    d_alkalinity = caustic_addition - alk_consumed - alk_consumed_by_oxidation - dilution_alk
+    d_alkalinity_concentration = caustic_addition - alk_consumed - alk_consumed_by_oxidation
 
     # ── Sulfide balance ───────────────────────────────────────────
     sulfide_oxidised = oxidation
-    dilution_sulfide = makeup_m3_h / vol * state.sulfide
-    d_sulfide = sulfide_addition - sulfide_oxidised - dilution_sulfide
+    d_sulfide_concentration = -sulfide_oxidised
+
+    concentrations = jnp.stack((state.oxidant, state.alkalinity, state.sulfide))
+    balance = inventory_balance(
+        IdentityChart(),
+        HoldupState(vol, vol * concentrations),
+        Inventory(vol * concentrations, concentrations),
+        jnp.reshape(makeup_m3_h, (1,)),
+        jnp.zeros((1, 3)),
+        jnp.zeros((0,)),
+        overflow_rate,
+        jnp.stack((d_oxidant_concentration, d_alkalinity_concentration, d_sulfide_concentration)),
+        amount_source=jnp.array((0.0, 0.0, inputs.sulfide_load * 60.0 / 1000.0)),
+    )
+    concentration_rate = balance.amount_flow / vol - concentrations * balance.volume_rate / vol
 
     # ── Temperature balance ───────────────────────────────────────
     heat_loss = params.temp_exchange_rate * (state.temperature - params.ambient_temp)
@@ -221,10 +229,10 @@ def _derivatives(
     d_temperature = heat_gain - heat_loss
 
     return ScrubberSumpState(
-        oxidant=d_oxidant,
-        alkalinity=d_alkalinity,
-        volume=d_volume,
-        sulfide=d_sulfide,
+        oxidant=concentration_rate[0],
+        alkalinity=concentration_rate[1],
+        volume=balance.volume_rate,
+        sulfide=concentration_rate[2],
         temperature=d_temperature,
     )
 
