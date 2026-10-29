@@ -1,9 +1,11 @@
 """Scrubber recirculation liquor: its transported basis, dosing stocks, fast sulfide oxidation, pH and ORP.
 
-Hypochlorite oxidises dissolved sulfide to sulfate far faster than the liquor turns over at scrubber
+Hypochlorite oxidises dissolved sulfide to sulfate or elemental sulfur far faster than the liquor turns over at scrubber
 pH, so the oxidation is a fixed-yield fast closure: free chlorine and sulfide never coexist in the
 stored state (Choppin & Faulkenberry 1937, https://doi.org/10.1021/ja01290a033).
 """
+
+from fractions import Fraction
 
 import jax
 import jax.numpy as jnp
@@ -29,6 +31,7 @@ LIQUID_BASIS = make_aqueous_basis(
         FamilyTotal("total_carbonate", "carbonate", "C", extra_members=("CO2",)),
         FamilyTotal("total_sulfide", "sulfide", "S"),
         FamilyTotal("total_sulfate", "bisulfate", "S"),
+        Retained("elemental_sulfur", "S8(s)", per_mol=8.0),
     ),
     eliminated=("H+", "OH-", "H2O"),
 )
@@ -48,10 +51,16 @@ SULFIDE_TO_SULFATE = Reaction(
     "per mol S(-II) oxidised",
     sources=("Choppin & Faulkenberry 1937, https://doi.org/10.1021/ja01290a033",),
 )
+SULFIDE_TO_SULFUR = Reaction(
+    "sulfide_to_sulfur",
+    (("HS-", -1), ("OCl-", -1), ("S8(s)", Fraction(1, 8)), ("Cl-", 1), ("OH-", 1)),
+    "per mol S(-II) oxidised",
+    sources=("Choppin & Faulkenberry 1937, https://doi.org/10.1021/ja01290a033",),
+)
 OXIDATION = make_fixed_yield_closure(
     LIQUID_BASIS,
-    compile_reactions(DEFAULT_REGISTRY, (SULFIDE_TO_SULFATE,)),
-    {SULFIDE_TO_SULFATE.name: 1.0},
+    compile_reactions(DEFAULT_REGISTRY, (SULFIDE_TO_SULFATE, SULFIDE_TO_SULFUR)),
+    {SULFIDE_TO_SULFATE.name: 1.0, SULFIDE_TO_SULFUR.name: 0.0},
     "total_sulfide",
     "free_chlorine",
     ("chloride",),
