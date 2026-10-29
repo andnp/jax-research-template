@@ -1,0 +1,133 @@
+"""Scrubber recirculation liquor: its transported basis, dosing stocks, fast sulfide oxidation, pH and ORP.
+
+Hypochlorite oxidises dissolved sulfide to sulfate far faster than the liquor turns over at scrubber
+pH, so the oxidation is a fixed-yield fast closure: free chlorine and sulfide never coexist in the
+stored state (Choppin & Faulkenberry 1937, https://doi.org/10.1021/ja01290a033).
+"""
+
+import jax
+import jax.numpy as jnp
+from jax.typing import ArrayLike
+
+from process_control.chemistry.aqueous import DEFAULT_REGISTRY
+from process_control.chemistry.basis import FamilyTotal, Retained, make_aqueous_basis
+from process_control.chemistry.fast_closure import make_fixed_yield_closure
+from process_control.chemistry.network import row_component_basis
+from process_control.chemistry.reactions import Reaction, compile_reactions
+from process_control.chemistry.redox import HYPOCHLOROUS_CHLORIDE, SULFATE_SULFIDE, ElectrodeCalibration, electrode_potential_mv
+from process_control.chemistry.speciation import DEFAULT_CONTROLS, SolveControls, evaluate_constants, solve_ideal_charge_balance
+from process_control.chemistry.stocks import StockChannels, caustic_from_mass_fraction, hypochlorite_from_assay
+from process_control.components import ComponentSchema
+
+LIQUID_BASIS = make_aqueous_basis(
+    DEFAULT_REGISTRY,
+    (
+        Retained("sodium", "Na+"),
+        Retained("chloride", "Cl-"),
+        Retained("chlorate", "ClO3-"),
+        FamilyTotal("free_chlorine", "hypochlorous", "Cl"),
+        FamilyTotal("total_carbonate", "carbonate", "C", extra_members=("CO2",)),
+        FamilyTotal("total_sulfide", "sulfide", "S"),
+        FamilyTotal("total_sulfate", "bisulfate", "S"),
+    ),
+    eliminated=("H+", "OH-", "H2O"),
+)
+LIQUID_SCHEMA = ComponentSchema(
+    names=LIQUID_BASIS.names,
+    particulate=(False,) * len(LIQUID_BASIS.rows),
+    tss_factor=(0.0,) * len(LIQUID_BASIS.rows),
+    bases=tuple(row_component_basis(LIQUID_BASIS, row) for row in LIQUID_BASIS.rows),
+)
+STOCK_CHANNELS = StockChannels(
+    sodium="sodium", chloride="chloride", chlorate="chlorate", free_chlorine="free_chlorine", carbonate="total_carbonate"
+)
+
+SULFIDE_TO_SULFATE = Reaction(
+    "sulfide_to_sulfate",
+    (("HS-", -1), ("OCl-", -4), ("SO4--", 1), ("Cl-", 4), ("H+", 1)),
+    "per mol S(-II) oxidised",
+    sources=("Choppin & Faulkenberry 1937, https://doi.org/10.1021/ja01290a033",),
+)
+OXIDATION = make_fixed_yield_closure(
+    LIQUID_BASIS,
+    compile_reactions(DEFAULT_REGISTRY, (SULFIDE_TO_SULFATE,)),
+    {SULFIDE_TO_SULFATE.name: 1.0},
+    "total_sulfide",
+    "free_chlorine",
+    ("chloride",),
+    LIQUID_SCHEMA,
+)
+
+# Keeps the Nernst logarithm finite where a couple's species is exactly absent.
+_REDOX_FLOOR_MOL_PER_M3 = 1e-9
+_STANDARD_PRESSURE_PA = 101325.0
+
+
+def caustic_stock(mass_fraction: ArrayLike, density_kg_per_l: ArrayLike, temperature_k: ArrayLike):
+    """Sodium hydroxide dosing stock."""
+    return caustic_from_mass_fraction(
+        channels=STOCK_CHANNELS,
+        mass_fraction=mass_fraction,
+        density_kg_per_l=density_kg_per_l,
+        temperature_k=temperature_k,
+        pressure_pa=_STANDARD_PRESSURE_PA,
+        source="configured caustic strength",
+        date="nominal",
+    )
+
+
+def hypochlorite_stock(
+    available_cl2_g_per_l: ArrayLike, density_kg_per_l: ArrayLike, temperature_k: ArrayLike, excess_naoh_g_per_l: ArrayLike = 0.0
+):
+    """Sodium hypochlorite dosing stock from its available-chlorine assay."""
+    return hypochlorite_from_assay(
+        channels=STOCK_CHANNELS,
+        available_cl2_g_per_l=available_cl2_g_per_l,
+        density_kg_per_l=density_kg_per_l,
+        temperature_k=temperature_k,
+        pressure_pa=_STANDARD_PRESSURE_PA,
+        source="configured hypochlorite assay",
+        date="nominal",
+        excess_naoh_g_per_l=excess_naoh_g_per_l,
+    )
+
+
+def speciate(concentrations: jax.Array, temperature_k: ArrayLike, controls: SolveControls = DEFAULT_CONTROLS):
+    """Ideal charge-balance speciation of liquor concentrations over `LIQUID_SCHEMA`."""
+    constants = evaluate_constants(LIQUID_BASIS.speciation, jnp.asarray(temperature_k))
+    return solve_ideal_charge_balance(
+        LIQUID_BASIS.speciation,
+        LIQUID_BASIS.family_totals(concentrations),
+        LIQUID_BASIS.strong_charge(concentrations),
+        constants,
+        controls,
+    )
+
+
+def form(speciation_forms: jax.Array, name: str):
+    """One speciated form's concentration (mol/m3) by species name."""
+    return speciation_forms[..., LIQUID_BASIS.speciation.form_names.index(name)]
+
+
+def orp_mv(concentrations: jax.Array, ph: jax.Array, speciation_forms: jax.Array, temperature_k: ArrayLike, calibration: ElectrodeCalibration):
+    """Electrode ORP: the HOCl/Cl- couple while free chlorine is in excess, else the SO4--/HS- couple."""
+    index = LIQUID_SCHEMA.index
+    floor = _REDOX_FLOOR_MOL_PER_M3
+    chlorine = electrode_potential_mv(
+        HYPOCHLOROUS_CHLORIDE,
+        jnp.maximum(form(speciation_forms, "HOCl"), floor),
+        jnp.maximum(concentrations[..., index("chloride")], floor),
+        ph,
+        temperature_k,
+        calibration,
+    )
+    sulfur = electrode_potential_mv(
+        SULFATE_SULFIDE,
+        jnp.maximum(form(speciation_forms, "SO4--"), floor),
+        jnp.maximum(form(speciation_forms, "HS-"), floor),
+        ph,
+        temperature_k,
+        calibration,
+    )
+    oxidising = concentrations[..., index("free_chlorine")] > concentrations[..., index("total_sulfide")]
+    return jnp.where(oxidising, chlorine, sulfur)
