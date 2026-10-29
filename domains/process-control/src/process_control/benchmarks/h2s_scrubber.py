@@ -48,6 +48,7 @@ from process_control.actuators.dosing_system import (
 )
 from process_control.actuators.dosing_system import reset as dosing_reset
 from process_control.actuators.dosing_system import step as dosing_step
+from process_control.controllers.cascade_selector import select_cascade_setpoint
 from process_control.integration import PROJECTION
 from process_control.integration_records import AdvanceStatus, unless_failed
 from process_control.scenarios.gas_source import (
@@ -108,6 +109,14 @@ class H2SScrubberConfig:
     dt: float = 1.0 / 12.0  # hours (5-min steps)
     supervisory_period_hours: float = 0.5
     scenario: H2SScenario = H2SScenario.NOMINAL
+    operator_mode_value: int = 16
+    agent_mode_value: int = 32
+    caustic_selector_mode: int = 32
+    bleach_selector_mode: int = 32
+    makeup_selector_mode: int = 32
+    operator_ph_sp: float = 9.8
+    operator_orp_sp: float = 670.0
+    operator_makeup_flow_sp: float = 19.0
 
     # ── Action ranges (setpoint bounds) ───────────────────────────
     ph_sp_min: float = 9.4
@@ -216,6 +225,8 @@ class H2SScrubberConfig:
 class H2SScrubberState:
     step_count: jax.Array
     supervisory_action: jax.Array
+    operator_setpoints: jax.Array
+    selector_modes: jax.Array
     gas_source: GasSourceState
     sump: ScrubberSumpState
     caustic_loop: DosingSystemState
@@ -260,6 +271,17 @@ def make_h2s_scrubber_benchmark(
     supervisory_period_steps = int(round(period_steps_float))
     if not isclose(period_steps_float, supervisory_period_steps):
         raise ValueError("supervisory period must be a multiple of the process step")
+    if config.operator_mode_value == config.agent_mode_value:
+        raise ValueError("operator and agent mode values must differ")
+    if any(
+        mode not in (config.operator_mode_value, config.agent_mode_value)
+        for mode in (
+            config.caustic_selector_mode,
+            config.bleach_selector_mode,
+            config.makeup_selector_mode,
+        )
+    ):
+        raise ValueError("selector modes must choose operator or agent setpoints")
 
     scenario = H2S_SCENARIO_CONTRACTS[config.scenario]
     dt = jnp.array(config.dt)
@@ -405,6 +427,13 @@ def make_h2s_scrubber_benchmark(
             supervisory_action=jnp.array(
                 [config.ph_sp_default, config.orp_sp_default, config.makeup_flow_sp_default]
             ),
+            operator_setpoints=jnp.array(
+                [config.operator_ph_sp, config.operator_orp_sp, config.operator_makeup_flow_sp]
+            ),
+            selector_modes=jnp.array(
+                [config.caustic_selector_mode, config.bleach_selector_mode, config.makeup_selector_mode],
+                dtype=jnp.int32,
+            ),
             gas_source=gas_state,
             sump=sump_state,
             caustic_loop=caustic_state,
@@ -425,7 +454,14 @@ def make_h2s_scrubber_benchmark(
 
         supervisor_due = periodic_event(state.step_count, supervisory_period_steps)
         held_action = sample_and_hold(state.supervisory_action, action, supervisor_due)
-        ph_sp, orp_sp, makeup_flow_sp = held_action
+        active_setpoints = select_cascade_setpoint(
+            state.operator_setpoints,
+            held_action,
+            state.selector_modes,
+            config.operator_mode_value,
+            config.agent_mode_value,
+        )
+        ph_sp, orp_sp, makeup_flow_sp = active_setpoints
 
         # ── 2. Gas source ─────────────────────────────────────────
         if gas_trajectory is None:
@@ -508,6 +544,8 @@ def make_h2s_scrubber_benchmark(
             H2SScrubberState(
                 step_count=state.step_count + 1,
                 supervisory_action=held_action,
+                operator_setpoints=state.operator_setpoints,
+                selector_modes=state.selector_modes,
                 gas_source=new_gas,
                 sump=new_sump,
                 caustic_loop=new_caustic,
@@ -535,6 +573,8 @@ def make_h2s_scrubber_benchmark(
         advanced = H2SScrubberState(
             step_count=state.step_count + 1,
             supervisory_action=held_action,
+            operator_setpoints=state.operator_setpoints,
+            selector_modes=state.selector_modes,
             gas_source=new_gas,
             sump=new_sump,
             caustic_loop=new_caustic,
@@ -557,6 +597,9 @@ def make_h2s_scrubber_benchmark(
             "caustic_pump": caustic_pump,
             "bleach_pump": bleach_pump,
             "makeup_pump": makeup_pump,
+            "caustic_setpoint": ph_sp,
+            "bleach_setpoint": orp_sp,
+            "makeup_setpoint": makeup_flow_sp,
             "caustic_pi": caustic_pi,
             "bleach_pi": bleach_pi,
             "makeup_pi": makeup_pi,

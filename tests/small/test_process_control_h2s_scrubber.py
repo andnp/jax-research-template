@@ -148,6 +148,24 @@ class TestStep:
 
 
 class TestActions:
+    def test_cascade_selector_uses_each_loops_mode(self, rng: jax.Array) -> None:
+        """Each loop consumes its operator or agent setpoint according to its mode."""
+        config = H2SScrubberConfig()
+        reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
+        state, _ = reset_fn(rng)
+        state = replace(
+            state,
+            operator_setpoints=jnp.array([9.7, 680.0, 17.0]),
+            selector_modes=jnp.array([16, 32, 16]),
+        )
+        action = jnp.array([9.5, 720.0, 25.0])
+
+        _, _, _, _, info = step_fn(state, action, rng)
+
+        assert jnp.isclose(info["caustic_setpoint"], 9.7)
+        assert jnp.isclose(info["bleach_setpoint"], 720.0)
+        assert jnp.isclose(info["makeup_setpoint"], 17.0)
+
     def test_supervisory_period_must_align_with_process_steps(self) -> None:
         """The benchmark rejects a supervisory period between process boundaries."""
         with pytest.raises(ValueError, match="must be a multiple of the process step"):
@@ -407,6 +425,9 @@ class TestInfo:
             "caustic_pump",
             "bleach_pump",
             "makeup_pump",
+            "caustic_setpoint",
+            "bleach_setpoint",
+            "makeup_setpoint",
             "caustic_pi",
             "bleach_pi",
             "makeup_pi",
