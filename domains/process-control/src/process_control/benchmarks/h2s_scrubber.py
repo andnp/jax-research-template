@@ -327,6 +327,27 @@ class H2SDynamicParams:
 # ── Benchmark Factory ─────────────────────────────────────────────────
 
 
+def scrubber_sump_params(config: H2SScrubberConfig) -> ScrubberSumpParams:
+    """Sump geometry, overflow and chemistry parameters for a scrubber configuration."""
+    return ScrubberSumpParams(
+        geometry=config.sump_geometry,
+        level_min_m=config.sump_level_min_m,
+        level_max_m=config.sump_level_max_m,
+        nominal_level_m=config.sump_nominal_level_m,
+        overflow_weir=RectangularWeir(
+            crest_m=config.sump_overflow_crest_m,
+            # A vertical pipe inlet at low head behaves as a weir around its circumference.
+            width_m=pi * config.sump_overflow_pipe_diameter_m,
+            discharge_coefficient=config.sump_overflow_discharge_coefficient,
+        ),
+        bleach_yield=config.sump_bleach_yield,
+        oxidation_rate=config.sump_oxidation_rate,
+        alkalinity_consumption=config.sump_alkalinity_consumption,
+        caustic_yield=config.sump_caustic_yield,
+        orp_ph_slope=config.sump_orp_ph_slope,
+    )
+
+
 def make_h2s_scrubber_benchmark(
     config: H2SScrubberConfig,
     gas_trajectory: GasSourceTrajectory | None = None,
@@ -440,23 +461,7 @@ def make_h2s_scrubber_benchmark(
         load_shift_multiplier=scenario.load_shift_multiplier,
     )
 
-    sump_params = ScrubberSumpParams(
-        geometry=config.sump_geometry,
-        level_min_m=config.sump_level_min_m,
-        level_max_m=config.sump_level_max_m,
-        nominal_level_m=config.sump_nominal_level_m,
-        overflow_weir=RectangularWeir(
-            crest_m=config.sump_overflow_crest_m,
-            # A vertical pipe inlet at low head behaves as a weir around its circumference.
-            width_m=pi * config.sump_overflow_pipe_diameter_m,
-            discharge_coefficient=config.sump_overflow_discharge_coefficient,
-        ),
-        bleach_yield=config.sump_bleach_yield,
-        oxidation_rate=config.sump_oxidation_rate,
-        alkalinity_consumption=config.sump_alkalinity_consumption,
-        caustic_yield=config.sump_caustic_yield,
-        orp_ph_slope=config.sump_orp_ph_slope,
-    )
+    sump_params = scrubber_sump_params(config)
 
     contactor_params = ContactorParams(
         ntu_ref=config.contactor_ntu_ref,
