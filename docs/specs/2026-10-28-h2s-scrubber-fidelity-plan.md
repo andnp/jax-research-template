@@ -24,7 +24,7 @@ This is a research benchmark plan, not a commitment to a validated digital twin.
 
 ## Deviation-to-fix catalogue
 
-Audit numbers below refer to the prior 18-item review. The user-provided P&ID example is illustrative and explicitly says its routing is typical practice; it is not treated as construction evidence.
+This catalogue groups the identified model mismatches with the reusable fixes and evidence gates needed to resolve them.
 
 | Audit item | Current mismatch or uncertainty | Intended reusable fix | Plant-specific configuration / evidence needed | Status |
 |---|---|---|---|---|
@@ -105,15 +105,8 @@ The focused core scrubber, sump, contactor, hysteresis, and holdup suites passed
 ### Public evidence update — 2026-10-29
 
 - A City of Edmonton public filing describes four wet scrubbers, the fermenter scrubber's service, upward foul-air flow through plastic media, and 16% sodium hypochlorite / 50% sodium hydroxide solutions. It does not give Scrubber 4 dimensions, packing type, flow, pressure, chemistry assay basis, or interlock behavior.
-- The public 2019 annual report publishes daily pH/ORP averages for the Fermenter Scrubber. This is useful as historical context, not as a substitute for the 2024–2026 five-minute data or a source for sensor sample cadence and faults.
+- The public 2019 annual report publishes historical daily pH/ORP averages for the Fermenter Scrubber. It does not establish analyzer cadence or fault labels.
 
-- [Process-control toolkit architecture](../design/2026-05-16-process-control-modeling-toolkit.md)
-- [H₂S benchmark concept](../design/2026-05-16-process-control-modeling-toolkit/h2s-scrubber-benchmark-concept.md)
-- [Physics review and source coverage](2026-10-10-process-control-physics/01-physics-review.md)
-- [Scrubber liquid chemistry design](2026-10-10-process-control-physics/06-scrubber-liquid-chemistry.md)
-- [Holdup, fast closure, and injection manifold design](2026-10-10-process-control-physics/07-holdup-fast-closure-manifold.md)
-- [Experiment 015 plan](../../../projects/process-control-baselines/docs/experiments/015-h2s-multiseason-calibration/015-plan.md)
-- [Experiment 015 diary](../../../projects/process-control-baselines/docs/experiments/015-h2s-multiseason-calibration/015-diary.md)
 - [City of Edmonton, 2022–2024 PBR Wastewater Treatment Application](https://www.edmonton.ca/public-files/assets/document?path=PDF%2F2022-2024-PBR-Wastewater-Treatment-Application.pdf)
 - [2019 Gold Bar Wastewater Treatment Annual Report](https://www-web2.epcor.com/content/dam/epcor/documents/water-quality-reports/2019_edmonton_wastewater-quality_annual-report.pdf)
-The actual plant drawing, sump geometry, verified gas-flow basis, recirculation units, and chemical stock assays remain unavailable as release-approved evidence. Treat related parameters as unknown, not drawing-verified values.
+The public sources reviewed here do not provide dimensions, sump geometry, a verified gas-flow basis, recirculation units, or chemical stock assays. Treat related parameters as unknown rather than inferred facts.
