@@ -9,6 +9,7 @@ from process_control.units.gas_liquid_contactor import (
     ContactorParams,
     ContactorResult,
     GasInlet,
+    co2_absorption_mol_per_h,
     compute_removal,
     h2s_equilibrium_ppmv,
 )
@@ -203,3 +204,16 @@ def test_h2s_equilibrium_is_zero_without_dissolved_sulfide():
     """An empty liquid exerts no H2S back-pressure."""
     result = h2s_equilibrium_ppmv(jnp.float32(0.0), jnp.float32(9.8), jnp.float32(15.0), 101325.0)
     assert float(result) == 0.0
+
+
+class TestCo2Absorption:
+    def test_hydroxide_enhances_uptake_without_exceeding_the_inlet_supply(self):
+        """More OH- absorbs more CO2, but never more than the gas brings in."""
+        params = ContactorParams()
+        inlet = 500.0 * 101325.0 / (8.314462618 * 298.15) * 420e-6
+        uptakes = [float(co2_absorption_mol_per_h(jnp.array(500.0), jnp.array(420.0), jnp.array(oh), jnp.array(25.0), params)) for oh in (0.01, 1.0, 100.0)]
+        assert uptakes[0] < uptakes[1] < uptakes[2] <= inlet
+
+    def test_no_inlet_co2_absorbs_nothing(self):
+        """Uptake scales with the inlet CO2."""
+        assert float(co2_absorption_mol_per_h(jnp.array(500.0), jnp.array(0.0), jnp.array(1.0), jnp.array(25.0), ContactorParams())) == 0.0

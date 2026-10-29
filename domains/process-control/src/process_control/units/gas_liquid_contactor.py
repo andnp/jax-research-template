@@ -43,11 +43,19 @@ import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
 from process_control.chemistry.aqueous import DEFAULT_REGISTRY
+from process_control.chemistry.reactive_absorption import (
+    co2_diffusivity_m2_per_s,
+    co2_hydroxide_rate_constant_m3_per_mol_s,
+    enhancement_factor,
+    hatta_number,
+)
 from process_control.chemistry.solubility import equilibrium_partial_pressure, henry_hcp
+from process_control.chemistry.thermo import GAS_CONSTANT_J_PER_MOL_K
 
 _H2S_KA1 = DEFAULT_REGISTRY.get_family("sulfide").log_ka[0]
 _H2S_MOLAR_MASS = DEFAULT_REGISTRY.get_species("H2S").molar_mass_g_per_mol
 _H2S_HENRY = DEFAULT_REGISTRY.get_henry("H2S")
+_CO2_HENRY = DEFAULT_REGISTRY.get_henry("CO2")
 
 
 @jax_dataclass
@@ -63,6 +71,10 @@ class ContactorParams:
     oxidant_enhancement_conc: float | jax.Array = 3.0  # mg/L – oxidant doubling the liquid-film rate
     alkalinity_enhancement_conc: float | jax.Array = 2.0  # meq/L – alkalinity doubling the liquid-film rate
     pressure_pa: float | jax.Array = 101325.0  # Pa – column pressure
+    # CO2 uptake is liquid-film controlled. First-principles placeholders, to be fitted: kL ~ 1e-4 m/s
+    # is typical of random packing, and kL a V ~ 720 m3/h takes a ~ 100 m2/m3 over ~20 m3 of packing.
+    co2_liquid_film_m_per_s: float | jax.Array = 1e-4
+    co2_transfer_m3_per_h: float | jax.Array = 720.0
 
 
 @dataclass(frozen=True)
@@ -150,3 +162,29 @@ def h2s_equilibrium_ppmv(
     hcp = henry_hcp(_H2S_HENRY, temperature_k).value
     partial_pressure = equilibrium_partial_pressure(hcp, molecular_h2s)
     return partial_pressure / pressure_pa * 1e6
+
+
+def co2_absorption_mol_per_h(
+    gas_flow_m3_per_h: jax.Array,
+    co2_ppm: jax.Array,
+    hydroxide_mol_per_m3: jax.Array,
+    temperature_c: jax.Array,
+    params: ContactorParams,
+) -> jax.Array:
+    """CO2 absorbed (mol/h) by liquid-film transfer enhanced by reaction with OH-.
+
+    Above pH 9 dissolved CO2(aq) is negligible, so the liquid offers no back-pressure and the gas
+    loses 1 - exp(-NTU) of its CO2, with NTU = kL a V E Hcp R T / G.
+    """
+    temperature_k = temperature_c + 273.15
+    hatta = hatta_number(
+        co2_hydroxide_rate_constant_m3_per_mol_s(temperature_k),
+        hydroxide_mol_per_m3,
+        co2_diffusivity_m2_per_s(temperature_k),
+        params.co2_liquid_film_m_per_s,
+    )
+    hcp = henry_hcp(_CO2_HENRY, temperature_k).value
+    gas = jnp.maximum(gas_flow_m3_per_h, 1e-9)
+    ntu = params.co2_transfer_m3_per_h * enhancement_factor(hatta) * hcp * GAS_CONSTANT_J_PER_MOL_K * temperature_k / gas
+    inlet_mol_per_h = gas_flow_m3_per_h * params.pressure_pa / (GAS_CONSTANT_J_PER_MOL_K * temperature_k) * co2_ppm * 1e-6
+    return inlet_mol_per_h * (1.0 - jnp.exp(-ntu))

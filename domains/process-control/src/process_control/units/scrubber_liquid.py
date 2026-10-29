@@ -9,13 +9,13 @@ import jax
 import jax.numpy as jnp
 from jax.typing import ArrayLike
 
-from process_control.chemistry.aqueous import DEFAULT_REGISTRY
+from process_control.chemistry.aqueous import DEFAULT_REGISTRY, WATER_AUTOIONIZATION
 from process_control.chemistry.basis import FamilyTotal, Retained, make_aqueous_basis
 from process_control.chemistry.fast_closure import make_fixed_yield_closure
 from process_control.chemistry.network import row_component_basis
 from process_control.chemistry.reactions import Reaction, compile_reactions
 from process_control.chemistry.redox import HYPOCHLOROUS_CHLORIDE, SULFATE_SULFIDE, ElectrodeCalibration, electrode_potential_mv
-from process_control.chemistry.speciation import DEFAULT_CONTROLS, SolveControls, evaluate_constants, solve_ideal_charge_balance
+from process_control.chemistry.speciation import DEFAULT_CONTROLS, STANDARD_CONCENTRATION_MOL_PER_M3, SolveControls, evaluate_constants, solve_ideal_charge_balance
 from process_control.chemistry.stocks import StockChannels, caustic_from_mass_fraction, hypochlorite_from_assay
 from process_control.components import ComponentSchema
 
@@ -131,3 +131,9 @@ def orp_mv(concentrations: jax.Array, ph: jax.Array, speciation_forms: jax.Array
     )
     oxidising = concentrations[..., index("free_chlorine")] > concentrations[..., index("total_sulfide")]
     return jnp.where(oxidising, chlorine, sulfur)
+
+
+def hydroxide_mol_per_m3(ph: jax.Array, temperature_k: ArrayLike):
+    """Ideal [OH-] at a pH, from the water autoionization constant."""
+    log_kw = WATER_AUTOIONIZATION.evaluate(jnp.asarray(temperature_k)).value
+    return STANDARD_CONCENTRATION_MOL_PER_M3 * 10.0 ** (log_kw + ph)

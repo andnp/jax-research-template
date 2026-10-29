@@ -73,6 +73,7 @@ from process_control.streams import mix as mix_streams
 from process_control.units.gas_liquid_contactor import (
     ContactorParams,
     GasInlet,
+    co2_absorption_mol_per_h,
     compute_removal,
 )
 from process_control.units.holdup import HoldupParams, HoldupTolerance, VariableHoldup, holdup_policy, load_signal
@@ -82,6 +83,7 @@ from process_control.units.scrubber_liquid import (
     LIQUID_SCHEMA,
     OXIDATION,
     caustic_stock,
+    hydroxide_mol_per_m3,
     hypochlorite_stock,
     orp_mv,
     speciate,
@@ -158,6 +160,7 @@ _H2S_G_PER_MOL = 34.08
 _NAOCL_G_PER_MOL = 74.44
 _SULFIDE = LIQUID_SCHEMA.index("total_sulfide")
 _FREE_CHLORINE = LIQUID_SCHEMA.index("free_chlorine")
+_CARBONATE = LIQUID_SCHEMA.index("total_carbonate")
 
 
 @dataclass(frozen=True)
@@ -275,6 +278,8 @@ class H2SScrubberConfig:
     contactor_gas_flow_exponent: float = -0.3
     contactor_liquid_flow_exponent: float = 0.3
     contactor_liquid_resistance: float = 0.5
+    contactor_co2_liquid_film_m_per_s: float = 1e-4
+    contactor_co2_transfer_m3_per_h: float = 720.0
     recirc_flow: float = 118.0  # m³/h, fixed recirculation rate
 
     # ── Gas source ────────────────────────────────────────────────
@@ -283,6 +288,9 @@ class H2SScrubberConfig:
     mean_h2s_ppm: float = 50.0
     h2s_amplitude: float = 20.0
     synthetic_gas_temperature_c: float = 25.0
+    # Ambient-air CO2 (~420 ppmv, NOAA global mean, https://gml.noaa.gov/ccgg/trends/global.html) as a
+    # first-principles placeholder for the inlet gas; to be fitted, since process air can carry far more.
+    inlet_co2_ppm: float = 420.0
     steps_per_day: int = 288
 
     # ── Reward ────────────────────────────────────────────────────
@@ -485,6 +493,7 @@ def make_h2s_scrubber_benchmark(
 
     scenario = H2S_SCENARIO_CONTRACTS[config.scenario]
     dt = jnp.array(config.dt)
+    inlet_co2_ppm = jnp.array(config.inlet_co2_ppm)
     heat_decay = exp(-config.sump_heat_exchange_per_h * config.dt)
     recirc_flow = jnp.array(config.recirc_flow)
     target_eff = jnp.array(config.objective.target_efficiency)
@@ -547,6 +556,8 @@ def make_h2s_scrubber_benchmark(
         gas_flow_exponent=config.contactor_gas_flow_exponent,
         liquid_flow_exponent=config.contactor_liquid_flow_exponent,
         liquid_resistance=config.contactor_liquid_resistance,
+        co2_liquid_film_m_per_s=config.contactor_co2_liquid_film_m_per_s,
+        co2_transfer_m3_per_h=config.contactor_co2_transfer_m3_per_h,
     )
 
     caustic_params = DosingSystemParams(
@@ -808,6 +819,7 @@ def make_h2s_scrubber_benchmark(
         )
         contactor_liquor = OXIDATION.transform_amounts(contactor_stream.components)[0]
         contactor_ph = speciate(contactor_liquor, liquid_temperature_k).ph
+        contactor_hydroxide = hydroxide_mol_per_m3(contactor_ph, liquid_temperature_k)
         contactor_oxidant = contactor_liquor[_FREE_CHLORINE] * _NAOCL_G_PER_MOL
         contactor_alkalinity = LIQUID_BASIS.strong_charge(contactor_liquor)
         gas_inlet = GasInlet(gas_flow=gas_flow, h2s_ppm=h2s_ppm, temperature=gas_temperature)
@@ -845,7 +857,14 @@ def make_h2s_scrubber_benchmark(
             LIQUID_SCHEMA,
             Phase.LIQUID,
         )
-        absorbed = jnp.zeros(len(LIQUID_SCHEMA.names)).at[_SULFIDE].set(contactor_result.sulfide_load * 60.0 / 1000.0 / _H2S_G_PER_MOL)
+        absorbed_co2 = co2_absorption_mol_per_h(gas_flow, inlet_co2_ppm, contactor_hydroxide, gas_temperature, dynamic.contactor)
+        absorbed = (
+            jnp.zeros(len(LIQUID_SCHEMA.names))
+            .at[_SULFIDE]
+            .set(contactor_result.sulfide_load * 60.0 / 1000.0 / _H2S_G_PER_MOL)
+            .at[_CARBONATE]
+            .set(absorbed_co2)
+        )
         sump = advance_sump(
             state.sump,
             {"makeup": makeup_stream, "caustic": caustic_stream, "bleach": bleach_stream},
@@ -941,6 +960,7 @@ def make_h2s_scrubber_benchmark(
             "orp_pv": sensed_orp,
             "true_level": true_level,
             "contactor_ph": contactor_ph,
+            "absorbed_co2_mol_per_h": absorbed_co2,
             "contactor_oxidant": contactor_oxidant,
             "contactor_alkalinity": contactor_alkalinity,
             "sensed_makeup_flow": sensed_makeup_flow,
