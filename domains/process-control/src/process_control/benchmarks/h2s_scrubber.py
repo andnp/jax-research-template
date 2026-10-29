@@ -39,7 +39,7 @@ import jax
 import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
-from process_control.actuators.calibrated_pump import CalibratedPump
+from process_control.actuators.calibrated_flow import CalibratedFlowActuator
 from process_control.actuators.dosing_system import (
     SUPERVISORY,
     DosingSystemParams,
@@ -308,17 +308,23 @@ def make_h2s_scrubber_benchmark(
     outlet_limit = jnp.array(config.outlet_h2s_limit_ppm)
     eff_penalty_w = jnp.array(config.efficiency_penalty_weight)
     cost_w = jnp.array(config.cost_weight)
-    caustic_pump_model = CalibratedPump(
+    caustic_pump_model = CalibratedFlowActuator(
         names=("duty",),
-        liters_per_hour_per_rpm=jnp.array([config.caustic_ml_per_min_per_rpm * 60.0 / 1000.0]),
-        min_rpm=jnp.array([config.caustic_pump_min]),
-        max_rpm=jnp.array([config.caustic_pump_max]),
+        command_knots=jnp.array([[0.0, config.caustic_pump_max]]),
+        flow_knots=jnp.array([[0.0, config.caustic_pump_max * config.caustic_ml_per_min_per_rpm * 60.0 / 1000.0]]),
+        min_command=jnp.array([config.caustic_pump_min]),
+        max_command=jnp.array([config.caustic_pump_max]),
+        command_unit="rpm",
+        flow_unit="L/h",
     )
-    bleach_pump_model = CalibratedPump(
+    bleach_pump_model = CalibratedFlowActuator(
         names=("duty",),
-        liters_per_hour_per_rpm=jnp.array([config.bleach_ml_per_min_per_rpm * 60.0 / 1000.0]),
-        min_rpm=jnp.array([config.bleach_pump_min]),
-        max_rpm=jnp.array([config.bleach_pump_max]),
+        command_knots=jnp.array([[0.0, config.bleach_pump_max]]),
+        flow_knots=jnp.array([[0.0, config.bleach_pump_max * config.bleach_ml_per_min_per_rpm * 60.0 / 1000.0]]),
+        min_command=jnp.array([config.bleach_pump_min]),
+        max_command=jnp.array([config.bleach_pump_max]),
+        command_unit="rpm",
+        flow_unit="L/h",
     )
 
     # Build sub-module params
@@ -561,8 +567,8 @@ def make_h2s_scrubber_benchmark(
 
         caustic_delivery = caustic_pump_model.deliver(caustic_pump, 0)
         bleach_delivery = bleach_pump_model.deliver(bleach_pump, 0)
-        caustic_pump = caustic_delivery.realized_rpm
-        bleach_pump = bleach_delivery.realized_rpm
+        caustic_pump = caustic_delivery.realized_command
+        bleach_pump = bleach_delivery.realized_command
 
         liquid_temperature_k = state.sump.temperature + 273.15
         liquid_pressure_pa = jnp.array(dynamic.contactor.pressure_pa)
@@ -575,7 +581,7 @@ def make_h2s_scrubber_benchmark(
             phase=Phase.LIQUID,
         )
         caustic_stock_stream = Stream(
-            flow=caustic_delivery.flow_l_per_h / 1000.0,
+            flow=caustic_delivery.flow / 1000.0,
             components=jnp.array([0.0, dynamic.sump.caustic_yield * 1_000_000.0, 0.0]),
             temperature_k=liquid_temperature_k,
             pressure_pa=liquid_pressure_pa,
@@ -583,7 +589,7 @@ def make_h2s_scrubber_benchmark(
             phase=Phase.LIQUID,
         )
         bleach_stock_stream = Stream(
-            flow=bleach_delivery.flow_l_per_h / 1000.0,
+            flow=bleach_delivery.flow / 1000.0,
             components=jnp.array([dynamic.sump.bleach_yield * 1000.0, 0.0, 0.0]),
             temperature_k=liquid_temperature_k,
             pressure_pa=liquid_pressure_pa,
@@ -617,8 +623,8 @@ def make_h2s_scrubber_benchmark(
 
         # ── 5. Sump chemistry: advance with dosing + sulfide load ─
         sump_inputs = SumpInputs(
-            bleach_flow=bleach_delivery.flow_l_per_h * (1000.0 / 60.0),
-            caustic_flow=caustic_delivery.flow_l_per_h * (1000.0 / 60.0),
+            bleach_flow=bleach_delivery.flow * (1000.0 / 60.0),
+            caustic_flow=caustic_delivery.flow * (1000.0 / 60.0),
             makeup_flow=makeup_pump,
             sulfide_load=contactor_result.sulfide_load,
         )

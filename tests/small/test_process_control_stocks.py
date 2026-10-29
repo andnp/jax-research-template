@@ -5,7 +5,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 from jax.typing import ArrayLike
-from process_control.actuators.calibrated_pump import CalibratedPump
+from process_control.actuators.calibrated_flow import CalibratedFlowActuator
 from process_control.chemistry.stocks import (
     StockChannels,
     StockComposition,
@@ -205,53 +205,72 @@ class TestCarrierConversion:
 
 
 # EPCOR example calibrations in L/h per RPM.
-PUMP = CalibratedPump(
-    ("bleach", "caustic_duty", "caustic_standby"),
-    jnp.array([1.632, 1.008, 0.576]),
-    jnp.array([0.0, 0.0, 0.0]),
-    jnp.array([60.0, 60.0, 60.0]),
+PUMP = CalibratedFlowActuator(
+    names=("bleach", "caustic_duty", "caustic_standby"),
+    command_knots=jnp.array([[0.0, 60.0], [0.0, 60.0], [0.0, 60.0]]),
+    flow_knots=jnp.array([[0.0, 97.92], [0.0, 60.48], [0.0, 34.56]]),
+    min_command=jnp.array([0.0, 0.0, 0.0]),
+    max_command=jnp.array([60.0, 60.0, 60.0]),
+    command_unit="rpm",
+    flow_unit="L/h",
 )
 
 
-class TestCalibratedPump:
+class TestCalibratedFlowActuator:
     @pytest.mark.parametrize(
         ("head", "expected"), [("bleach", 65.28), ("caustic_duty", 40.32), ("caustic_standby", 23.04)]
     )
     def test_forty_rpm_delivers_each_heads_calibrated_volume(self, head: str, expected: float):
         """Duty and standby heads differ for the same speed, and the selection is by head name."""
-        delivery = PUMP.deliver(40.0, PUMP.head_index(head))
-        assert float(delivery.flow_l_per_h) == pytest.approx(expected, rel=1e-5)
-        assert float(delivery.realized_rpm) == 40.0
+        delivery = PUMP.deliver(40.0, PUMP.device_index(head))
+        assert float(delivery.flow) == pytest.approx(expected, rel=1e-5)
+        assert float(delivery.realized_command) == 40.0
 
     @pytest.mark.parametrize("command", [0.0, -5.0])
     def test_zero_or_negative_speed_delivers_nothing(self, command: float):
         """A pump commanded not to run delivers zero flow."""
-        assert float(PUMP.deliver(command, 0).flow_l_per_h) == 0.0
+        assert float(PUMP.deliver(command, 0).flow) == 0.0
 
     def test_speed_limit_acts_before_conversion(self):
         """An 80 RPM command on a 60 RPM pump delivers 60 RPM of flow while the command stays recorded."""
-        delivery = PUMP.deliver(80.0, PUMP.head_index("caustic_duty"))
-        assert float(delivery.command_rpm) == 80.0
-        assert float(delivery.realized_rpm) == 60.0
-        assert float(delivery.flow_l_per_h) == pytest.approx(60.0 * 1.008)
+        delivery = PUMP.deliver(80.0, PUMP.device_index("caustic_duty"))
+        assert float(delivery.command) == 80.0
+        assert float(delivery.realized_command) == 60.0
+        assert float(delivery.flow) == pytest.approx(60.0 * 1.008)
 
     def test_minimum_speed_raises_a_positive_command(self):
         """A positive command below the stable minimum runs at the minimum, not at the command."""
-        pump = CalibratedPump(("a",), jnp.array([1.0]), jnp.array([10.0]), jnp.array([50.0]))
-        assert float(pump.deliver(4.0, 0).realized_rpm) == 10.0
-        assert float(pump.deliver(0.0, 0).realized_rpm) == 0.0
+        pump = CalibratedFlowActuator(
+            names=("a",),
+            command_knots=jnp.array([[0.0, 50.0]]),
+            flow_knots=jnp.array([[0.0, 50.0]]),
+            min_command=jnp.array([10.0]),
+            max_command=jnp.array([50.0]),
+            command_unit="rpm",
+            flow_unit="L/h",
+        )
+        assert float(pump.deliver(4.0, 0).realized_command) == 10.0
+        assert float(pump.deliver(0.0, 0).realized_command) == 0.0
 
     def test_closed_interlock_stops_the_pump_regardless_of_command(self):
         """The interlock gates speed before conversion; realized speed and flow are zero but the command is kept."""
         delivery = PUMP.deliver(40.0, 0, permitted=False)
-        assert float(delivery.command_rpm) == 40.0
-        assert float(delivery.realized_rpm) == 0.0
-        assert float(delivery.flow_l_per_h) == 0.0
+        assert float(delivery.command) == 40.0
+        assert float(delivery.realized_command) == 0.0
+        assert float(delivery.flow) == 0.0
 
     def test_recalibration_rescales_flow_without_changing_the_stock(self):
         """Calibration is a leaf: a 5 percent lower head calibration lowers flow by 5 percent for the same speed."""
-        worn = CalibratedPump(PUMP.names, PUMP.liters_per_hour_per_rpm * 0.95, PUMP.min_rpm, PUMP.max_rpm)
-        assert float(worn.deliver(40.0, 0).flow_l_per_h) == pytest.approx(0.95 * 65.28, rel=1e-5)
+        worn = CalibratedFlowActuator(
+            names=PUMP.names,
+            command_knots=PUMP.command_knots,
+            flow_knots=PUMP.flow_knots * 0.95,
+            min_command=PUMP.min_command,
+            max_command=PUMP.max_command,
+            command_unit=PUMP.command_unit,
+            flow_unit=PUMP.flow_unit,
+        )
+        assert float(worn.deliver(40.0, 0).flow) == pytest.approx(0.95 * 65.28, rel=1e-5)
 
     def test_batched_commands_and_heads_under_jit(self):
         """Commands and head choices vectorize and compile, matching scalar calls."""
@@ -259,7 +278,7 @@ class TestCalibratedPump:
         heads = jnp.array([0, 1, 2])
 
         def flows(c: jax.Array, h: jax.Array):
-            return PUMP.deliver(c, h).flow_l_per_h
+            return PUMP.deliver(c, h).flow
 
         batched = jax.jit(jax.vmap(flows))(commands, heads)
         expected = [10.0 * 1.632, 40.0 * 1.008, 60.0 * 0.576]
@@ -267,11 +286,35 @@ class TestCalibratedPump:
 
     def test_pump_output_feeds_the_stock_stream(self):
         """Speed to litres per hour to cubic metres per hour: 40 RPM of bleach is 0.06528 m3/h."""
-        flow_l_per_h = PUMP.deliver(40.0, PUMP.head_index("bleach")).flow_l_per_h
+        flow_l_per_h = PUMP.deliver(40.0, PUMP.device_index("bleach")).flow
         stream = _bleach().feed_stream(_schema(), flow_l_per_h)
         assert float(stream.flow) == pytest.approx(0.06528, rel=1e-5)
 
     def test_duplicate_head_names_are_rejected(self):
         """Head names select pumps, so they must be unique."""
         with pytest.raises(ValueError, match="unique"):
-            CalibratedPump(("a", "a"), jnp.ones(2), jnp.zeros(2), jnp.ones(2))
+            CalibratedFlowActuator(
+                names=("a", "a"),
+                command_knots=jnp.array([[0.0, 1.0], [0.0, 1.0]]),
+                flow_knots=jnp.array([[0.0, 1.0], [0.0, 1.0]]),
+                min_command=jnp.zeros(2),
+                max_command=jnp.ones(2),
+                command_unit="rpm",
+                flow_unit="L/h",
+            )
+
+    def test_nonlinear_valve_curve_interpolates_position_to_flow(self):
+        """
+        A characterized valve curve interpolates between its calibration points.
+        """
+        valve = CalibratedFlowActuator(
+            names=("makeup",),
+            command_knots=jnp.array([[0.0, 50.0, 100.0]]),
+            flow_knots=jnp.array([[0.0, 5.0, 30.0]]),
+            min_command=jnp.array([0.0]),
+            max_command=jnp.array([100.0]),
+            command_unit="%",
+            flow_unit="L/min",
+        )
+
+        assert float(valve.deliver(75.0, 0).flow) == pytest.approx(17.5)
