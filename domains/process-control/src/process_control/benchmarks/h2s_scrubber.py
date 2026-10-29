@@ -242,11 +242,11 @@ class H2SScrubberConfig:
     makeup_max_ramp: float = 50.0  # valve position percent per hour
 
     # ── Sump chemistry ────────────────────────────────────────────
-    sump_geometry: LevelGeometry = PrismaticGeometry(area_m2=20.0)
-    sump_level_min_m: float = 0.05
-    sump_level_max_m: float = 0.5
-    sump_nominal_level_m: float = 0.5
-    sump_overflow_crest_m: float = 0.5
+    sump_geometry: LevelGeometry = PrismaticGeometry(area_m2=pi * 2.896**2 / 4.0)  # sump integral to a 2.896 m tower
+    sump_level_min_m: float = 0.05  # numerical floor; the level gauge spans 0–0.7 m
+    sump_level_max_m: float = 0.7
+    sump_nominal_level_m: float = 0.595
+    sump_overflow_crest_m: float = 0.585  # puts the head near 1 cm at 23 L/min makeup
     sump_overflow_pipe_diameter_m: float = 0.075
     sump_overflow_discharge_coefficient: float = 0.6
     sump_bleach_yield: float = 150.0
@@ -267,7 +267,7 @@ class H2SScrubberConfig:
     contactor_gas_flow_exponent: float = -0.3
     contactor_liquid_flow_exponent: float = 0.3
     contactor_liquid_resistance: float = 0.5
-    recirc_flow: float = 50.0  # m³/h, fixed recirculation rate
+    recirc_flow: float = 118.0  # m³/h, fixed recirculation rate
 
     # ── Gas source ────────────────────────────────────────────────
     mean_gas_flow: float = 500.0

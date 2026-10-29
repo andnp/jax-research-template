@@ -63,7 +63,7 @@ def _noise_free_config(scenario: H2SScenario) -> H2SScrubberConfig:
 
 @cache
 def _settled_rollout_fn(scenario: H2SScenario) -> Callable[[jax.Array], tuple[jax.Array, jax.Array]]:
-    """Build one compiled 2200-step constant-action rollout per scenario, returning final opex and post-event efficiencies."""
+    """Build one compiled 2200-step constant-action rollout per scenario, returning final opex and post-event true efficiencies."""
     rng = jax.random.key(42)
     reset_fn, step_fn = make_h2s_scrubber_benchmark(_noise_free_config(scenario))
     state, _ = reset_fn(rng)
@@ -71,7 +71,7 @@ def _settled_rollout_fn(scenario: H2SScenario) -> Callable[[jax.Array], tuple[ja
     @jax.jit
     def rollout(action: jax.Array) -> tuple[jax.Array, jax.Array]:
         _, _, _, infos = _rollout_infos(step_fn, state, lambda _: action, rng, 2200)
-        return infos["opex_rate"][-1], infos["removal_efficiency"][2050:2100]
+        return infos["opex_rate"][-1], infos["true_removal_efficiency"][2050:2100]
 
     return rollout
 
