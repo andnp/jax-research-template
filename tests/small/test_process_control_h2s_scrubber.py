@@ -148,6 +148,30 @@ class TestStep:
 
 
 class TestActions:
+    def test_dosing_speed_uses_calibrated_pump_flow(self, rng: jax.Array) -> None:
+        """The plant pump speed limits and flow calibration define delivered chemical flow."""
+        config = H2SScrubberConfig(
+            caustic_control_mode=DIRECT,
+            bleach_control_mode=DIRECT,
+            caustic_max_ramp=2_000.0,
+            bleach_max_ramp=2_000.0,
+        )
+        reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
+        state, _ = reset_fn(rng)
+
+        _, _, _, _, info = step_fn(
+            state,
+            jnp.array([125.0, 125.0, config.makeup_flow_sp_default]),
+            rng,
+        )
+
+        assert jnp.isclose(info["caustic_pump"], 125.0)
+        assert jnp.isclose(info["bleach_pump"], 125.0)
+        assert jnp.isclose(
+            info["caustic_flow"], 125.0 * config.caustic_ml_per_min_per_rpm
+        )
+        assert jnp.isclose(info["bleach_flow"], 125.0 * config.bleach_ml_per_min_per_rpm)
+
     def test_cascade_selector_uses_each_loops_mode(self, rng: jax.Array) -> None:
         """Each loop consumes its operator or agent setpoint according to its mode."""
         config = H2SScrubberConfig()
@@ -424,6 +448,8 @@ class TestInfo:
             "sensed_makeup_flow",
             "caustic_pump",
             "bleach_pump",
+            "caustic_flow",
+            "bleach_flow",
             "makeup_pump",
             "caustic_setpoint",
             "bleach_setpoint",

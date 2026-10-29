@@ -41,6 +41,7 @@ import jax
 import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
+from process_control.actuators.calibrated_pump import CalibratedPump
 from process_control.actuators.dosing_system import (
     SUPERVISORY,
     DosingSystemParams,
@@ -141,7 +142,7 @@ class H2SScrubberConfig:
     caustic_ki: float = 1.0 / _CAUSTIC_ML_PER_MIN_PER_RPM  # rpm per (pH·h)
     caustic_ff: float = 15.0 / _CAUSTIC_ML_PER_MIN_PER_RPM  # resting pump speed (rpm)
     caustic_pump_min: float = 0.0
-    caustic_pump_max: float = 60.0 / _CAUSTIC_ML_PER_MIN_PER_RPM  # rpm
+    caustic_pump_max: float = 125.0  # rpm
     caustic_max_integral: float = 100.0
     caustic_max_ramp: float = 30.0 / _CAUSTIC_ML_PER_MIN_PER_RPM  # rpm per hour
 
@@ -155,12 +156,7 @@ class H2SScrubberConfig:
     bleach_ki: float = 0.02 / _BLEACH_ML_PER_MIN_PER_RPM  # rpm per (mV·h)
     bleach_ff: float = 20.0 / _BLEACH_ML_PER_MIN_PER_RPM  # resting pump speed (rpm)
     bleach_pump_min: float = 0.0
-    bleach_pump_max: float = 80.0 / _BLEACH_ML_PER_MIN_PER_RPM  # rpm
-    # Sized so ki * max_integral covers the full actuator authority in rpm
-    # max(output_max - ff, ff - output_min) = max(80 - 20, 20 - 0) / f = 60 / f
-    # with f = _BLEACH_ML_PER_MIN_PER_RPM (ki carries the same 1/f, max_integral is in mV·h).
-    # (Åström & Murray, Feedback Systems, ch. 10 "Integrator Windup",
-    # https://www.cds.caltech.edu/~murray/books/AM08/pdf/am08-pid_04Mar10.pdf).
+    bleach_pump_max: float = 125.0  # rpm
     bleach_max_integral: float = 3000.0
     bleach_max_ramp: float = 40.0 / _BLEACH_ML_PER_MIN_PER_RPM  # rpm per hour
 
@@ -290,8 +286,18 @@ def make_h2s_scrubber_benchmark(
     outlet_limit = jnp.array(config.outlet_h2s_limit_ppm)
     eff_penalty_w = jnp.array(config.efficiency_penalty_weight)
     cost_w = jnp.array(config.cost_weight)
-    caustic_ml_per_rpm = jnp.array(config.caustic_ml_per_min_per_rpm)
-    bleach_ml_per_rpm = jnp.array(config.bleach_ml_per_min_per_rpm)
+    caustic_pump_model = CalibratedPump(
+        names=("duty",),
+        liters_per_hour_per_rpm=jnp.array([config.caustic_ml_per_min_per_rpm * 60.0 / 1000.0]),
+        min_rpm=jnp.array([config.caustic_pump_min]),
+        max_rpm=jnp.array([config.caustic_pump_max]),
+    )
+    bleach_pump_model = CalibratedPump(
+        names=("duty",),
+        liters_per_hour_per_rpm=jnp.array([config.bleach_ml_per_min_per_rpm * 60.0 / 1000.0]),
+        min_rpm=jnp.array([config.bleach_pump_min]),
+        max_rpm=jnp.array([config.bleach_pump_max]),
+    )
 
     # Build sub-module params
     gas_params = GasSourceParams(
@@ -525,11 +531,15 @@ def make_h2s_scrubber_benchmark(
             k_makeup,
         )
 
+        caustic_delivery = caustic_pump_model.deliver(caustic_pump, 0)
+        bleach_delivery = bleach_pump_model.deliver(bleach_pump, 0)
+        caustic_pump = caustic_delivery.realized_rpm
+        bleach_pump = bleach_delivery.realized_rpm
+
         # ── 5. Sump chemistry: advance with dosing + sulfide load ─
-        # Pumps are speeds in rpm; the sump takes mL/min.
         sump_inputs = SumpInputs(
-            bleach_flow=bleach_pump * bleach_ml_per_rpm,
-            caustic_flow=caustic_pump * caustic_ml_per_rpm,
+            bleach_flow=bleach_delivery.flow_l_per_h * (1000.0 / 60.0),
+            caustic_flow=caustic_delivery.flow_l_per_h * (1000.0 / 60.0),
             makeup_flow=makeup_pump,
             sulfide_load=contactor_result.sulfide_load,
         )
@@ -596,6 +606,8 @@ def make_h2s_scrubber_benchmark(
             "sensed_makeup_flow": sensed_makeup_flow,
             "caustic_pump": caustic_pump,
             "bleach_pump": bleach_pump,
+            "caustic_flow": sump_inputs.caustic_flow,
+            "bleach_flow": sump_inputs.bleach_flow,
             "makeup_pump": makeup_pump,
             "caustic_setpoint": ph_sp,
             "bleach_setpoint": orp_sp,
