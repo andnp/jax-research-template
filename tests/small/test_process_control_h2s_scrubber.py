@@ -171,6 +171,8 @@ class TestActions:
             info["caustic_flow"], 125.0 * config.caustic_ml_per_min_per_rpm
         )
         assert jnp.isclose(info["bleach_flow"], 125.0 * config.bleach_ml_per_min_per_rpm)
+        assert info["contactor_oxidant"] > state.sump.oxidant
+        assert info["contactor_alkalinity"] > state.sump.alkalinity
 
     def test_cascade_selector_uses_each_loops_mode(self, rng: jax.Array) -> None:
         """Each loop consumes its operator or agent setpoint according to its mode."""
@@ -445,6 +447,9 @@ class TestInfo:
             "true_ph",
             "true_orp",
             "true_level",
+            "contactor_ph",
+            "contactor_oxidant",
+            "contactor_alkalinity",
             "sensed_makeup_flow",
             "caustic_pump",
             "bleach_pump",

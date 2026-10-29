@@ -29,7 +29,7 @@ Audit numbers below refer to the prior 18-item review. The user-provided P&ID ex
 |---|---|---|---|---|
 | 1–2 | Model actions advance every five minutes; plant supervisory actions are every 30 minutes. Operator/AI cascade modes are absent. | Scheduler with sample-and-hold signals; reusable mode selector and cascade controller boundary. | 5-minute process step, 30-minute supervisory cadence, mode values 16/32, operator and AI setpoint tags. | Planned |
 | 3–5 | Gas flow and H₂S defaults are synthetic; fan ΔP loop is absent; recirculation is fixed at 50 m³/h. Gas-flow and FI-0872 units/basis are unverified. | Gas boundary with measured, scheduled, or explicitly synthetic disturbances; compose fan/pressure and recirculation units when data supports them. | Source flow, pressure basis, FI-0872 calibration, fan curve and operating mode. Keep unknowns as scenario parameters. | Evidence-gated |
-| 6 | Model sends bleach and caustic directly to the sump; plant narrative places both in recirculation-pump discharge upstream of the tower. | Generic stock-feed manifold/mixer between pump and tower. | Pump discharge connection and stock concentration/temperature. | Planned |
+| 6 | The earlier model sent bleach and caustic directly to the sump; the plant narrative places both in recirculation-pump discharge upstream of the tower. | Compose stock streams with recirculation flow through the shared stream mixer before the contactor. | Pump discharge connection is documented; actual stock assays and stock temperatures remain uncertain. | Reduced-order manifold implemented; assay and temperature evidence open |
 | 7 | The earlier benchmark capped pump delivery at 60/80 mL/min equivalent; duty/standby selection is absent. | Reuse the calibrated pump boundary to separate speed from delivered flow; add pump-head selection only when changeover behavior is supported. | Duty and standby pump curves, valid speed range, changeover/interlock behavior. | Speed-to-flow boundary implemented; standby selection open |
 | 8 | Model applies caustic/bleach hourly cost coefficients to RPM, but the caustic coefficient differs across sources (0.4536 vs. 0.5455 $/h/RPM). OPEX is an hourly rate added each model step. | Typed cost-rate calculation plus time integration to cost per interval. | Resolve coefficient provenance, price date, pump identity, and whether the objective is rate or accumulated cost. | Evidence-gated |
 | 9 | Makeup output is treated as flow and reused as its own PV; plant measures flow and drives valve position. | Flow controller, valve actuator, and measured-flow signal as separate composable components. | FI-0887 range/units, FV-3734 characteristic, supply pressure, and 695/600 mm valve hysteresis. | Planned |
@@ -64,7 +64,7 @@ The sequence is dependency-driven. Do not start multiseason calibration until th
 - [x] Compose H₂S dosing through the reusable calibrated pump boundary.
 - [ ] Model duty/standby selection and the makeup valve/flow boundary from plant evidence.
 - [ ] Implement conservative liquid holdup and overflow.
-- [ ] Compose the injection manifold and contactor boundary.
+- [x] Compose the reduced-order injection manifold before the contactor.
 - [ ] Add supported chemistry, instrumentation, and interlock fidelity.
 - [ ] Revalidate component behavior before starting Experiment 015 fitting.
 

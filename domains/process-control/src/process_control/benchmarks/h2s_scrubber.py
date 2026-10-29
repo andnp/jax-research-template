@@ -32,7 +32,7 @@ min(target_efficiency, 1 - limit/inlet), which encodes that OR.
 """
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from math import isclose, isfinite
 from types import MappingProxyType
@@ -49,7 +49,9 @@ from process_control.actuators.dosing_system import (
 )
 from process_control.actuators.dosing_system import reset as dosing_reset
 from process_control.actuators.dosing_system import step as dosing_step
+from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.controllers.cascade_selector import select_cascade_setpoint
+from process_control.fields import Phase
 from process_control.integration import PROJECTION
 from process_control.integration_records import AdvanceStatus, unless_failed
 from process_control.scenarios.gas_source import (
@@ -61,6 +63,8 @@ from process_control.scenarios.gas_source import (
 from process_control.scenarios.gas_source import reset as gas_reset
 from process_control.scenarios.gas_source import step as gas_step
 from process_control.scheduling import periodic_event, sample_and_hold
+from process_control.streams import Stream
+from process_control.streams import mix as mix_streams
 from process_control.units.gas_liquid_contactor import (
     ContactorParams,
     GasInlet,
@@ -103,6 +107,16 @@ H2S_SCENARIO_CONTRACTS = MappingProxyType({
 _CAUSTIC_ML_PER_MIN_PER_RPM = 1.008 * 1000.0 / 60.0
 # bleach pumps PDP-65313/14: 1.632 L/h per rpm
 _BLEACH_ML_PER_MIN_PER_RPM = 1.632 * 1000.0 / 60.0
+_H2S_LIQUID_SCHEMA = ComponentSchema(
+    names=("oxidant", "alkalinity", "sulfide"),
+    particulate=(False, False, False),
+    tss_factor=(0.0, 0.0, 0.0),
+    bases=(
+        ComponentBasis("mg/L", Quantity.PROXY, "NaOCl equivalent"),
+        ComponentBasis("meq/L", Quantity.EQUIVALENT, "OH- equivalent"),
+        ComponentBasis("mg/L", Quantity.PROXY, "H2S equivalent"),
+    ),
+)
 
 
 @dataclass(frozen=True)
@@ -484,24 +498,8 @@ def make_h2s_scrubber_benchmark(
             new_gas = state.gas_source
             gas_flow, h2s_ppm, gas_temperature = trajectory_step(gas_trajectory, state.step_count)
 
-        # ── 3. Contactor: removal based on current sump chemistry ─
+        # ── 3. Dosing loops: process true PVs from sump ──────────
         true_ph = compute_ph(state.sump, dynamic.ph_amplitude)
-        gas_inlet = GasInlet(
-            gas_flow=gas_flow,
-            h2s_ppm=h2s_ppm,
-            temperature=gas_temperature,
-        )
-        contactor_result = compute_removal(
-            gas_inlet,
-            oxidant=state.sump.oxidant,
-            alkalinity=state.sump.alkalinity,
-            recirc_flow=recirc_flow,
-            ph=true_ph,
-            sulfide=state.sump.sulfide,
-            params=dynamic.contactor,
-        )
-
-        # ── 4. Dosing loops: process true PVs from sump ──────────
         true_orp = compute_orp(state.sump, true_ph, dynamic.sump)
         true_level = state.sump.volume
         true_makeup_flow = state.makeup_loop.pump_output
@@ -535,6 +533,57 @@ def make_h2s_scrubber_benchmark(
         bleach_delivery = bleach_pump_model.deliver(bleach_pump, 0)
         caustic_pump = caustic_delivery.realized_rpm
         bleach_pump = bleach_delivery.realized_rpm
+
+        liquid_temperature_k = state.sump.temperature + 273.15
+        liquid_pressure_pa = jnp.array(dynamic.contactor.pressure_pa)
+        recirculation_stream = Stream(
+            flow=recirc_flow,
+            components=jnp.stack((state.sump.oxidant, state.sump.alkalinity, state.sump.sulfide)),
+            temperature_k=liquid_temperature_k,
+            pressure_pa=liquid_pressure_pa,
+            schema=_H2S_LIQUID_SCHEMA,
+            phase=Phase.LIQUID,
+        )
+        caustic_stock_stream = Stream(
+            flow=caustic_delivery.flow_l_per_h / 1000.0,
+            components=jnp.array([0.0, dynamic.sump.caustic_yield * 1_000_000.0, 0.0]),
+            temperature_k=liquid_temperature_k,
+            pressure_pa=liquid_pressure_pa,
+            schema=_H2S_LIQUID_SCHEMA,
+            phase=Phase.LIQUID,
+        )
+        bleach_stock_stream = Stream(
+            flow=bleach_delivery.flow_l_per_h / 1000.0,
+            components=jnp.array([dynamic.sump.bleach_yield * 1000.0, 0.0, 0.0]),
+            temperature_k=liquid_temperature_k,
+            pressure_pa=liquid_pressure_pa,
+            schema=_H2S_LIQUID_SCHEMA,
+            phase=Phase.LIQUID,
+        )
+        contactor_stream = mix_streams(
+            recirculation_stream,
+            caustic_stock_stream,
+            bleach_stock_stream,
+            temperature_k=liquid_temperature_k,
+            pressure_pa=liquid_pressure_pa,
+        )
+        contactor_sump = replace(
+            state.sump,
+            oxidant=contactor_stream.components[0],
+            alkalinity=contactor_stream.components[1],
+            sulfide=contactor_stream.components[2],
+        )
+        contactor_ph = compute_ph(contactor_sump, dynamic.ph_amplitude)
+        gas_inlet = GasInlet(gas_flow=gas_flow, h2s_ppm=h2s_ppm, temperature=gas_temperature)
+        contactor_result = compute_removal(
+            gas_inlet,
+            oxidant=contactor_sump.oxidant,
+            alkalinity=contactor_sump.alkalinity,
+            recirc_flow=contactor_stream.flow,
+            ph=contactor_ph,
+            sulfide=contactor_sump.sulfide,
+            params=dynamic.contactor,
+        )
 
         # ── 5. Sump chemistry: advance with dosing + sulfide load ─
         sump_inputs = SumpInputs(
@@ -603,6 +652,9 @@ def make_h2s_scrubber_benchmark(
             "true_ph": true_ph,
             "true_orp": true_orp,
             "true_level": true_level,
+            "contactor_ph": contactor_ph,
+            "contactor_oxidant": contactor_sump.oxidant,
+            "contactor_alkalinity": contactor_sump.alkalinity,
             "sensed_makeup_flow": sensed_makeup_flow,
             "caustic_pump": caustic_pump,
             "bleach_pump": bleach_pump,
