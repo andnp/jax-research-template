@@ -28,6 +28,8 @@ from process_control.components import ComponentSchema
 from process_control.inventory import reject_unless
 
 _TOLERANCE = 1e-12
+# Roundoff allowed in a product subtraction, in epsilons of the working dtype (about 1e-12 relative in float64).
+_ROUNDOFF_ULPS = 4096
 
 
 class FastInitialization(NamedTuple):
@@ -125,8 +127,9 @@ class FastReactionClosure:
         full = jnp.zeros(len(self.schema.names), dtype=dtype)
         full = full.at[jnp.array(self.untouched, dtype=int)].set(coordinates[:nu])
         full = full.at[self.reactant].set(reactant).at[self.oxidant].set(oxidant)
-        full = full.at[jnp.array(self.products, dtype=int)].set(products)
-        return full, jnp.all(products >= -_TOLERANCE * scale)
+        # A product within roundoff of zero has no resolvable sign at this precision, so it is zero.
+        full = full.at[jnp.array(self.products, dtype=int)].set(jnp.maximum(products, 0.0))
+        return full, jnp.all(products >= -_ROUNDOFF_ULPS * jnp.finfo(dtype).eps * scale)
 
     def coordinate_rate(self, amount_rate: jax.Array) -> jax.Array:
         return jnp.asarray(self.invariants, dtype=amount_rate.dtype) @ amount_rate

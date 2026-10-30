@@ -227,6 +227,25 @@ class TestInvalidStates:
         assert float(closure.amounts(coordinates)[INDEX["total_sulfide"]]) == pytest.approx(2.0)
 
 
+class TestSinglePrecision:
+    @pytest.mark.parametrize("sulfide", [0.15, 0.224, 0.274, 0.298])
+    def test_washed_out_products_reconstruct_in_float32(self, sulfide: float):
+        """Diluting a sulfide-only liquor and feeding it sulfide keeps zero products reconstructable in float32.
+
+        Products are the difference of coordinates that cancel exactly, so their sign is only known to float32 roundoff.
+        """
+        closure = _closure(0.22)
+        coordinates = closure.coordinates(_amounts(total_sulfide=sulfide).astype(jnp.float32))
+        supply = jnp.zeros(len(SCHEMA.names), dtype=jnp.float32).at[INDEX["total_sulfide"]].set(3.1)
+        coordinates = coordinates * jnp.float32(0.97) + closure.coordinate_rate(supply) * jnp.float32(1.0 / 120.0)
+
+        assert bool(closure.reconstructable(coordinates))
+        amounts = closure.amounts(coordinates)
+        assert amounts.dtype == jnp.float32
+        assert bool(jnp.all(amounts >= 0.0))
+        assert float(amounts[INDEX["total_sulfate"]]) == pytest.approx(0.0, abs=1e-5)
+
+
 class TestDirectionalRate:
     def _rate(self, closure: FastReactionClosure, coordinates: jax.Array, **supply: float) -> float:
         flow = jnp.array([supply.get(name, 0.0) for name in SCHEMA.names])
