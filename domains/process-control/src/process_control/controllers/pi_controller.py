@@ -186,6 +186,27 @@ def standard_form(
     )
 
 
+def simc_pi(
+    process_gain: float,
+    time_constant: float,
+    dead_time: float,
+    closed_loop_time: float,
+    offset: float,
+    output_min: float,
+    output_max: float,
+    tracking_time: float | None = None,
+) -> PIControllerParams:
+    """Skogestad's SIMC PI tuning of a first-order-plus-dead-time process (https://doi.org/10.1016/S0959-1524(02)00062-8).
+
+    The integral time is capped at 4 (closed-loop time + dead time) so a lag-dominant process still rejects load
+    disturbances in about the closed-loop time. Choosing the closed-loop time equal to the dead time is the SIMC
+    rule for tight control with good robustness.
+    """
+    gain = time_constant / (process_gain * (closed_loop_time + dead_time))
+    integral_time = min(time_constant, 4.0 * (closed_loop_time + dead_time))
+    return standard_form(gain, integral_time, offset, output_min, output_max, tracking_time)
+
+
 # BSM1 default closed-loop controllers, converted from days to hours: kLa in reactor 5 on its DO
 # (h⁻¹ per g/m³) and the internal recycle Qa on reactor 2 nitrate (m³/h per g N/m³). K, Ti and Tt are
 # from Alex et al. (2008), Appendix 3; the offsets are those of the reference BSM1 implementation.
