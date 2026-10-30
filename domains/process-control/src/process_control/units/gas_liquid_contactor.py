@@ -179,13 +179,14 @@ def co2_absorption_mol_per_h(
     gas_flow_m3_per_h: jax.Array,
     co2_ppm: jax.Array,
     hydroxide_mol_per_m3: jax.Array,
+    dissolved_co2_mol_per_m3: jax.Array,
     temperature_c: jax.Array,
     params: ContactorParams,
 ) -> jax.Array:
     """CO2 absorbed (mol/h) by liquid-film transfer enhanced by reaction with OH-.
 
-    Above pH 9 dissolved CO2(aq) is negligible, so the liquid offers no back-pressure and the gas
-    loses 1 - exp(-NTU) of its CO2, with NTU = kL a V E Hcp R T / G.
+    The well-mixed liquid's CO2(aq) sets a back-pressure y* by Henry's law, and the gas closes
+    1 - exp(-NTU) of its gap to y*, with NTU = kL a V E Hcp R T / G; a liquid above y_in strips CO2.
     """
     temperature_k = temperature_c + 273.15
     hatta = hatta_number(
@@ -197,5 +198,6 @@ def co2_absorption_mol_per_h(
     hcp = henry_hcp(_CO2_HENRY, temperature_k).value
     gas = jnp.maximum(gas_flow_m3_per_h, 1e-9)
     ntu = params.co2_transfer_m3_per_h * enhancement_factor(hatta) * hcp * GAS_CONSTANT_J_PER_MOL_K * temperature_k / gas
-    inlet_mol_per_h = gas_flow_m3_per_h * params.pressure_pa / (GAS_CONSTANT_J_PER_MOL_K * temperature_k) * co2_ppm * 1e-6
-    return inlet_mol_per_h * (1.0 - jnp.exp(-ntu))
+    back_pressure_ppm = equilibrium_partial_pressure(hcp, dissolved_co2_mol_per_m3) / params.pressure_pa * 1e6
+    gas_mol_per_h = gas_flow_m3_per_h * params.pressure_pa / (GAS_CONSTANT_J_PER_MOL_K * temperature_k)
+    return gas_mol_per_h * (co2_ppm - back_pressure_ppm) * 1e-6 * -jnp.expm1(-ntu)

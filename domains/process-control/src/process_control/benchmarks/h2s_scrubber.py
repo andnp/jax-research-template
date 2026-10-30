@@ -82,6 +82,7 @@ from process_control.units.scrubber_liquid import (
     LIQUID_BASIS,
     LIQUID_SCHEMA,
     caustic_stock,
+    form,
     hydroxide_mol_per_m3,
     hypochlorite_stock,
     orp_mv,
@@ -840,7 +841,8 @@ def make_h2s_scrubber_benchmark(
             recirculation_stream, caustic_stream, bleach_stream, temperature_k=liquid_temperature_k, pressure_pa=pressure_pa
         )
         contactor_liquor = oxidation(config.sulfate_fraction).transform_amounts(contactor_stream.components)[0]
-        contactor_ph = speciate(contactor_liquor, liquid_temperature_k).ph
+        contactor_speciation = speciate(contactor_liquor, liquid_temperature_k)
+        contactor_ph = contactor_speciation.ph
         contactor_hydroxide = hydroxide_mol_per_m3(contactor_ph, liquid_temperature_k)
         contactor_oxidant = contactor_liquor[_FREE_CHLORINE] * _NAOCL_G_PER_MOL
         contactor_alkalinity = LIQUID_BASIS.strong_charge(contactor_liquor)
@@ -879,10 +881,17 @@ def make_h2s_scrubber_benchmark(
             LIQUID_SCHEMA,
             Phase.LIQUID,
         )
-        # The load is held over dt while the column drives the sump toward equilibrium with the gas at
+        # Each load is held over dt while the column drives the sump toward equilibrium with the gas at
         # equilibration_flow / V per hour; averaging over that relaxation keeps stripping within the sump's inventory.
         sulfide_load = contactor_result.sulfide_load * _relaxation_average(contactor_result.equilibration_flow / state.sump.volume_m3 * dt)
-        absorbed_co2 = co2_absorption_mol_per_h(gas_flow, inlet_co2_ppm, contactor_hydroxide, gas_temperature, dynamic.contactor)
+        co2_inputs = (gas_flow, inlet_co2_ppm, contactor_hydroxide)
+        unbacked_co2 = co2_absorption_mol_per_h(*co2_inputs, jnp.zeros(()), gas_temperature, dynamic.contactor)
+        backed_co2 = co2_absorption_mol_per_h(
+            *co2_inputs, form(contactor_speciation.forms_mol_per_m3, "CO2_star"), gas_temperature, dynamic.contactor
+        )
+        # Back-pressure is linear in the liquor's carbonate, so its equilibration flow is the uptake it cancels per unit of carbonate.
+        co2_equilibration_flow = (unbacked_co2 - backed_co2) / jnp.maximum(contactor_liquor[_CARBONATE], 1e-12)
+        absorbed_co2 = backed_co2 * _relaxation_average(co2_equilibration_flow / state.sump.volume_m3 * dt)
         absorbed = (
             jnp.zeros(len(LIQUID_SCHEMA.names))
             .at[_SULFIDE]

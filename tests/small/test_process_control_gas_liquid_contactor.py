@@ -229,9 +229,21 @@ class TestCo2Absorption:
         """More OH- absorbs more CO2, but never more than the gas brings in."""
         params = ContactorParams()
         inlet = 500.0 * 101325.0 / (8.314462618 * 298.15) * 420e-6
-        uptakes = [float(co2_absorption_mol_per_h(jnp.array(500.0), jnp.array(420.0), jnp.array(oh), jnp.array(25.0), params)) for oh in (0.01, 1.0, 100.0)]
+        uptakes = [float(co2_absorption_mol_per_h(jnp.array(500.0), jnp.array(420.0), jnp.array(oh), jnp.array(0.0), jnp.array(25.0), params)) for oh in (0.01, 1.0, 100.0)]
         assert uptakes[0] < uptakes[1] < uptakes[2] <= inlet
 
     def test_no_inlet_co2_absorbs_nothing(self):
         """Uptake scales with the inlet CO2."""
-        assert float(co2_absorption_mol_per_h(jnp.array(500.0), jnp.array(0.0), jnp.array(1.0), jnp.array(25.0), ContactorParams())) == 0.0
+        assert float(co2_absorption_mol_per_h(jnp.array(500.0), jnp.array(0.0), jnp.array(1.0), jnp.array(0.0), jnp.array(25.0), ContactorParams())) == 0.0
+
+    def test_dissolved_co2_back_pressure_slows_then_reverses_uptake(self):
+        """Liquid CO2(aq) exerts a Henry's-law back-pressure: none at zero, no transfer at equilibrium, stripping above it."""
+        params = ContactorParams()
+        hcp = 3.3e-4  # mol/(m3 Pa) near 25 C, so 420 ppmv balances about 0.014 mol/m3
+        equilibrium = 420e-6 * 101325.0 * hcp
+
+        def uptake(dissolved: float):
+            return float(co2_absorption_mol_per_h(jnp.array(500.0), jnp.array(420.0), jnp.array(1.0), jnp.array(dissolved), jnp.array(25.0), params))
+
+        assert uptake(0.0) > uptake(0.5 * equilibrium) > 0.0
+        assert uptake(4.0 * equilibrium) < 0.0
