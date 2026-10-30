@@ -18,12 +18,14 @@ plant controllers.
 
 import jax
 import jax.numpy as jnp
+from jax.typing import ArrayLike
 
 from process_control._jax_dataclass import jax_dataclass
 from process_control.controllers.pi_controller import (
     PIControllerParams,
     PIControllerState,
     integral_limit,
+    track_output,
 )
 from process_control.controllers.pi_controller import (
     step_with_diagnostics as pi_step,
@@ -105,6 +107,8 @@ def step(
     dt: jax.Array,
     rng_key: jax.Array,
     measured_pv: jax.Array | None = None,
+    manual: ArrayLike = False,
+    manual_output: ArrayLike = 0.0,
 ) -> tuple[DosingSystemState, jax.Array, jax.Array, jax.Array]:
     """Run one cycle of the dosing loop.
 
@@ -119,7 +123,8 @@ def step(
         - actuator_output: realized command after ramp limiting
         - pi_output:   raw PI controller output (before ramp limiting)
 
-    ``measured_pv`` lets a composed sensor subsystem provide the controller input.
+    ``measured_pv`` lets a composed sensor subsystem provide the controller input. While ``manual`` holds, the
+    command is ``manual_output`` and the controller tracks it so the return to automatic is bumpless.
     """
     # ── 1. Sensor: noise + drift + first-order lag ────────────────
     if measured_pv is None:
@@ -196,7 +201,9 @@ def step(
             pi_output + action,  # FEEDFORWARD
         ),
     )
-    command = jnp.clip(command, params.output_min, params.output_max)
+    command = jnp.clip(jnp.where(manual, manual_output, command), params.output_min, params.output_max)
+    tracked = track_output(PIControllerState(integral=new_integral), sensed_pv, pi_setpoint, command, pi_params)
+    new_integral = jnp.where(manual, tracked.integral, new_integral)
 
     # ── 4. Startup delay (VFD init when going off → on) ─────────
     was_off = state.actuator_output <= params.output_min
