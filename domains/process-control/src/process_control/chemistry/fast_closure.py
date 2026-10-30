@@ -147,7 +147,11 @@ class FastReactionClosure:
         valid = jnp.all(jnp.isfinite(amounts) & (amounts >= 0.0))
         amounts = reject_unless(valid, amounts, "fast-closure amounts must be finite and non-negative")
         extent = jnp.minimum(amounts[self.reactant], amounts[self.oxidant] / self.demand)
-        return amounts + jnp.asarray(self.stoichiometry, dtype=amounts.dtype) * extent, extent
+        relaxed = amounts + jnp.asarray(self.stoichiometry, dtype=amounts.dtype) * extent
+        # Reagents follow the chart, so the exhausted one is exactly zero rather than a roundoff remainder.
+        invariant = amounts[self.oxidant] - self.demand * amounts[self.reactant]
+        relaxed = relaxed.at[self.reactant].set(jnp.maximum(-invariant / self.demand, 0.0)).at[self.oxidant].set(jnp.maximum(invariant, 0.0))
+        return relaxed, extent
 
     def extent_rate(self, coordinates: jax.Array, amount_rate: jax.Array) -> jax.Array:
         """Directional rate of the fast extent (mol/h) from the physical non-fast amount rate.

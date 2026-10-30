@@ -227,6 +227,17 @@ class TestInvalidStates:
         assert float(closure.amounts(coordinates)[INDEX["total_sulfide"]]) == pytest.approx(2.0)
 
 
+class TestExhaustedReagent:
+    @pytest.mark.parametrize("dtype", [jnp.float32, jnp.float64])
+    @pytest.mark.parametrize("chlorine", [0.03, 0.12, 0.24, 0.43])
+    def test_limiting_oxidant_relaxes_to_exactly_zero(self, chlorine: float, dtype: jnp.dtype):
+        """Excess sulfide consumes all free chlorine; a roundoff-negative remainder would be an invalid total downstream."""
+        with jax.enable_x64(dtype == jnp.float64):
+            relaxed = _closure(0.22).transform_amounts(_amounts(total_sulfide=5.0, free_chlorine=chlorine).astype(dtype))[0]
+
+            assert float(relaxed[INDEX["free_chlorine"]]) == 0.0
+
+
 class TestSinglePrecision:
     @pytest.mark.parametrize("sulfide", [0.15, 0.224, 0.274, 0.298])
     def test_washed_out_products_reconstruct_in_float32(self, sulfide: float):
