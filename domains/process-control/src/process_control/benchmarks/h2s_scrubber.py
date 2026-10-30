@@ -33,7 +33,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from functools import cache, partial
-from math import exp, isclose, isfinite, pi
+from math import exp, inf, isclose, isfinite, pi
 from types import MappingProxyType
 
 import jax
@@ -223,7 +223,9 @@ class H2SScrubberConfig:
     bleach_ff: float = 20.0 / _BLEACH_ML_PER_MIN_PER_RPM  # resting pump speed (rpm)
     bleach_pump_min: float = 0.0
     bleach_pump_max: float = 125.0  # rpm
-    bleach_max_ramp: float = 40.0 / _BLEACH_ML_PER_MIN_PER_RPM  # rpm per hour
+    # A metering pump follows its speed command within a control period, and the plant's bleach output steps
+    # by tens of rpm in five minutes, so no ramp limit applies unless one is configured.
+    bleach_max_ramp: float = inf  # rpm per hour
 
     # ── Makeup flow loop (level control) ──────────────────────────
     makeup_control_mode: int = SUPERVISORY
