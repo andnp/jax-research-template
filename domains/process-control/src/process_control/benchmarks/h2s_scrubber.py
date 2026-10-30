@@ -448,6 +448,11 @@ def advance_sump(
     return advance_unit(unit, sump, inlets, inputs, params, dt, substeps, policy)
 
 
+def _relaxation_average(relaxation: jax.Array):
+    """Mean over a step of a load decaying as exp(-relaxation t/dt), relative to its initial value."""
+    return jnp.where(relaxation > 1e-6, -jnp.expm1(-relaxation) / jnp.maximum(relaxation, 1e-6), 1.0)
+
+
 def make_h2s_scrubber_benchmark(
     config: H2SScrubberConfig,
     gas_trajectory: GasSourceTrajectory | None = None,
@@ -876,8 +881,7 @@ def make_h2s_scrubber_benchmark(
         )
         # The load is held over dt while the column drives the sump toward equilibrium with the gas at
         # equilibration_flow / V per hour; averaging over that relaxation keeps stripping within the sump's inventory.
-        relaxation = contactor_result.equilibration_flow / state.sump.volume_m3 * dt
-        sulfide_load = contactor_result.sulfide_load * jnp.where(relaxation > 1e-6, -jnp.expm1(-relaxation) / jnp.maximum(relaxation, 1e-6), 1.0)
+        sulfide_load = contactor_result.sulfide_load * _relaxation_average(contactor_result.equilibration_flow / state.sump.volume_m3 * dt)
         absorbed_co2 = co2_absorption_mol_per_h(gas_flow, inlet_co2_ppm, contactor_hydroxide, gas_temperature, dynamic.contactor)
         absorbed = (
             jnp.zeros(len(LIQUID_SCHEMA.names))
