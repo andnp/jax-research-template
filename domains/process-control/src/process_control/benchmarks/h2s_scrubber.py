@@ -33,7 +33,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from functools import cache, partial
-from math import exp, inf, isclose, isfinite, pi
+from math import inf, isclose, isfinite, pi
 from types import MappingProxyType
 
 import jax
@@ -49,6 +49,7 @@ from process_control.actuators.dosing_system import (
 from process_control.actuators.dosing_system import reset as dosing_reset
 from process_control.actuators.dosing_system import step as dosing_step
 from process_control.chemistry.redox import ElectrodeCalibration
+from process_control.chemistry.thermo import GAS_CONSTANT_J_PER_MOL_K
 from process_control.controllers.cascade_selector import select_cascade_setpoint
 from process_control.controllers.hysteresis import hysteresis_state
 from process_control.fields import CONTEXT_TEMPERATURE, Phase, PrescribedContext
@@ -156,6 +157,11 @@ _CAUSTIC_ML_PER_MIN_PER_RPM = 1.008 * 1000.0 / 60.0
 _BLEACH_ML_PER_MIN_PER_RPM = 1.632 * 1000.0 / 60.0
 _PUMP_DEVICE_NAMES = ("A", "B")
 _PRESSURE_PA = 101325.0
+# Dry air near 15 C: molar mass 28.97 g/mol and cp 1.006 kJ/(kg K); liquid water 998 kg/m3 at 4.184 kJ/(kg K)
+# (Engineering ToolBox, https://www.engineeringtoolbox.com/air-specific-heat-capacity-d_705.html).
+_AIR_KG_PER_MOL = 0.02897
+_AIR_CP_J_PER_KG_K = 1006.0
+_WATER_HEAT_CAPACITY_J_PER_M3_K = 998.0 * 4184.0
 _H2S_G_PER_MOL = 34.08
 # The contactor's enhancement constants are on an mg-NaOCl/L oxidant basis.
 _NAOCL_G_PER_MOL = 74.44
@@ -255,8 +261,7 @@ class H2SScrubberConfig:
     sump_overflow_crest_m: float = 0.585  # puts the head near 1 cm at 23 L/min makeup
     sump_overflow_pipe_diameter_m: float = 0.075
     sump_overflow_discharge_coefficient: float = 0.6
-    sump_ambient_temperature_c: float = 25.0
-    sump_heat_exchange_per_h: float = 0.1
+    sump_initial_temperature_c: float = 25.0
     sump_substeps: int = 10
     # Initial liquor: free chlorine near 200 mg/L as NaOCl, a chloride background and a small hydroxide excess.
     sump_initial_free_chlorine_mol_per_m3: float = 2.7
@@ -514,7 +519,6 @@ def make_h2s_scrubber_benchmark(
     scenario = H2S_SCENARIO_CONTRACTS[config.scenario]
     dt = jnp.array(config.dt)
     inlet_co2_ppm = jnp.array(config.inlet_co2_ppm)
-    heat_decay = exp(-config.sump_heat_exchange_per_h * config.dt)
     recirc_flow = jnp.array(config.recirc_flow)
     target_eff = jnp.array(config.objective.target_efficiency)
     outlet_limit = jnp.array(config.objective.outlet_h2s_limit_ppm)
@@ -668,7 +672,7 @@ def make_h2s_scrubber_benchmark(
 
         gas_state = gas_reset(k1)
         sump_state = initial_sump(config, config.sump_initial_free_chlorine_mol_per_m3 * scenario.load_shift_multiplier)
-        sump_temperature = jnp.array(config.sump_ambient_temperature_c)
+        sump_temperature = jnp.array(config.sump_initial_temperature_c)
         init_ph, init_orp = liquor_readings(sump_concentrations(sump_state, config.sulfate_fraction), sump_temperature, dynamic.liquid)
         caustic_state = dosing_reset(
             init_ph,
@@ -910,7 +914,10 @@ def make_h2s_scrubber_benchmark(
             config.sulfate_fraction,
         )
         new_sump = sump.state
-        new_sump_temperature = config.sump_ambient_temperature_c + (state.sump_temperature_c - config.sump_ambient_temperature_c) * heat_decay
+        # The gas leaves at the liquor's temperature, so the sump relaxes toward the gas at its sensible heat capacity flow.
+        gas_heat_flow = gas_flow * _PRESSURE_PA * _AIR_KG_PER_MOL / (GAS_CONSTANT_J_PER_MOL_K * (gas_temperature + 273.15)) * _AIR_CP_J_PER_KG_K
+        heat_decay = jnp.exp(-gas_heat_flow / (state.sump.volume_m3 * _WATER_HEAT_CAPACITY_J_PER_M3_K) * dt)
+        new_sump_temperature = gas_temperature + (state.sump_temperature_c - gas_temperature) * heat_decay
         inflow_m3 = (makeup_stream.flow + caustic_stream.flow + bleach_stream.flow) * dt
         sump_overflow = jnp.maximum(state.sump.volume_m3 + inflow_m3 - new_sump.volume_m3, 0.0)
 

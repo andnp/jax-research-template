@@ -441,6 +441,18 @@ def test_synthetic_gas_temperature_is_independent_of_sump_temperature() -> None:
     assert abs(float(info["sump_temperature_c"]) - 40.0) < 0.2
 
 
+def test_replayed_gas_temperature_sets_the_sump_temperature_at_plant_scale() -> None:
+    """A plant-scale gas stream carries several sump heat capacities per hour, so the liquor follows the inlet temperature within an hour."""
+    gas = GasSourceTrajectory(jnp.array([52_000.0]), jnp.array([12.0]), jnp.array([5.0]))
+    reset_fn, step_fn = make_h2s_scrubber_benchmark(H2SScrubberConfig(contactor_nominal_gas_flow=52_000.0), gas_trajectory=gas)
+    state, _ = reset_fn(jax.random.key(0))
+
+    _, _, _, infos = _rollout_infos(step_fn, state, lambda _: jnp.array([9.8, 700.0, 20.0]), jax.random.key(1), 12)
+
+    assert 5.0 < float(infos["sump_temperature_c"][-1]) < 6.0
+    assert bool(jnp.all(jnp.diff(infos["sump_temperature_c"]) < 0.0))
+
+
 def test_h2s_analyzer_ranges_clip_values_and_derive_efficiency() -> None:
     """Clip AI0879A/B to configured ranges and derive efficiency from those readings."""
     trajectory = GasSourceTrajectory(
@@ -762,7 +774,7 @@ class TestStability:
         Sulfate and chloride wash out to zero under excess sulfide, the regime where float32 roundoff once failed the step.
         """
         config = H2SScrubberConfig(
-            sump_ambient_temperature_c=14.6,
+            sump_initial_temperature_c=14.6,
             caustic_mass_fraction=0.357,
             caustic_ff=11.6,
             sulfate_fraction=0.22,
