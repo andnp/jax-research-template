@@ -703,6 +703,33 @@ class TestStability:
         assert jnp.isfinite(reward), "Reward has NaN/Inf after 500 steps"
         assert jnp.all(sump_concentrations(state.sump, config.sulfate_fraction) >= 0.0)
 
+    def test_oxidant_starvation_at_plant_scale_gas_flow_stays_finite(self, rng: jax.Array) -> None:
+        """With bleach off, plant-scale H2S load turns the liquor sulfidic; the sump must keep advancing.
+
+        Sulfate and chloride wash out to zero under excess sulfide, the regime where float32 roundoff once failed the step.
+        """
+        config = H2SScrubberConfig(
+            sump_ambient_temperature_c=14.6,
+            caustic_mass_fraction=0.357,
+            caustic_ff=11.6,
+            sulfate_fraction=0.22,
+            contactor_ntu_ref=5.2,
+            contactor_co2_transfer_m3_per_h=600.0,
+            inlet_co2_ppm=4150.0,
+            bleach_ff=0.0,
+            bleach_pump_max=0.0,
+        )
+        gas = GasSourceTrajectory(jnp.array([52_400.0]), jnp.array([12.0]), jnp.array([14.6]))
+        reset_fn, step_fn = make_h2s_scrubber_benchmark(config, gas_trajectory=gas)
+        state, _ = reset_fn(rng)
+
+        state, _, _, infos = _rollout_infos(step_fn, state, lambda _: jnp.array([9.8, 670.0, 23.0]), rng, 720)
+
+        assert jnp.all(infos["integration_status"] == 0)
+        assert jnp.all(jnp.isfinite(infos["true_ph"])) and jnp.all(jnp.isfinite(infos["true_orp"]))
+        assert float(infos["true_orp"][-1]) < 0.0
+        assert jnp.all(sump_concentrations(state.sump, config.sulfate_fraction) >= 0.0)
+
     def test_extreme_actions_stay_bounded(self, rng: jax.Array) -> None:
         """Random extreme actions should not cause numerical issues."""
         config = H2SScrubberConfig()
