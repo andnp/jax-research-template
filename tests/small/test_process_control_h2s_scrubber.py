@@ -17,6 +17,7 @@ from process_control.benchmarks.h2s_scrubber import (
     H2SScenario,
     H2SScrubberConfig,
     H2SScrubberState,
+    ScrubberOperation,
     make_h2s_scrubber_benchmark,
     sump_concentrations,
 )
@@ -234,6 +235,21 @@ class TestActions:
         expected_flow = 125.0 * config.caustic_pump_flow_l_per_h_per_rpm[1] * 1000.0 / 60.0
         assert info["caustic_pump"] == pytest.approx(125.0)
         assert info["caustic_flow"] == pytest.approx(expected_flow)
+
+    def test_replayed_pump_selection_sets_each_steps_chemical_flow(self, rng: jax.Array) -> None:
+        """The same command doses at pump A's rate, then pump B's, then nothing once both pumps stop."""
+        config = H2SScrubberConfig(caustic_control_mode=DIRECT)
+        operation = ScrubberOperation(
+            caustic_pumps=jnp.array([[True, False], [False, True], [False, False]]),
+            bleach_pumps=jnp.array([[True, False]] * 3),
+        )
+        reset_fn, step_fn = make_h2s_scrubber_benchmark(config, operation=operation)
+        state, _ = reset_fn(rng)
+
+        _, _, _, infos = _rollout_infos(step_fn, state, lambda _: jnp.array([60.0, config.orp_sp_default, config.makeup_flow_sp_default]), rng, 3)
+
+        rates = jnp.array([*config.caustic_pump_flow_l_per_h_per_rpm, 0.0])
+        assert jnp.allclose(infos["caustic_flow"], 60.0 * rates * 1000.0 / 60.0)
 
     def test_cascade_selector_uses_each_loops_mode(self, rng: jax.Array) -> None:
         """Each loop consumes its operator or agent setpoint according to its mode."""

@@ -64,7 +64,7 @@ from process_control.scenarios.gas_source import (
 )
 from process_control.scenarios.gas_source import reset as gas_reset
 from process_control.scenarios.gas_source import step as gas_step
-from process_control.scheduling import periodic_event, sample_and_hold
+from process_control.scheduling import held_sample, periodic_event, sample_and_hold
 from process_control.sensors.analyzer_range import AnalyzerRange
 from process_control.sensors.lagged import LaggedSensorParams, LaggedSensorState
 from process_control.sensors.lagged import reset as sensor_reset
@@ -370,6 +370,26 @@ class H2SDynamicParams:
     makeup: DosingSystemParams
 
 
+@jax_dataclass
+class ScrubberOperation:
+    """Per-step plant operation the controllers do not choose, replayed or held constant.
+
+    Each chemical's pump flags mark which of its A/B dosing pumps runs; with none running, nothing is dosed.
+    """
+
+    caustic_pumps: jax.Array  # (steps, 2) running flags
+    bleach_pumps: jax.Array
+
+
+def constant_operation(config: H2SScrubberConfig) -> ScrubberOperation:
+    """The configured pumps running at every step."""
+
+    def running(device: str):
+        return jnp.array([[name == device for name in _PUMP_DEVICE_NAMES]])
+
+    return ScrubberOperation(caustic_pumps=running(config.caustic_pump_device), bleach_pumps=running(config.bleach_pump_device))
+
+
 # ── Benchmark Factory ─────────────────────────────────────────────────
 
 
@@ -464,6 +484,7 @@ def _relaxation_average(relaxation: jax.Array):
 def make_h2s_scrubber_benchmark(
     config: H2SScrubberConfig,
     gas_trajectory: GasSourceTrajectory | None = None,
+    operation: ScrubberOperation | None = None,
 ) -> tuple[
     Callable[..., tuple[H2SScrubberState, jax.Array]],
     Callable[..., tuple[H2SScrubberState, jax.Array, jax.Array, jax.Array, dict[str, jax.Array]]],
@@ -515,6 +536,7 @@ def make_h2s_scrubber_benchmark(
         raise ValueError("selector modes must choose operator or agent setpoints")
 
     scenario = H2S_SCENARIO_CONTRACTS[config.scenario]
+    plant_operation = constant_operation(config) if operation is None else operation
     dt = jnp.array(config.dt)
     inlet_co2_ppm = jnp.array(config.inlet_co2_ppm)
     recirc_flow = jnp.array(config.recirc_flow)
@@ -733,6 +755,7 @@ def make_h2s_scrubber_benchmark(
     ) -> tuple[H2SScrubberState, jax.Array, jax.Array, jax.Array, dict[str, jax.Array]]:
         k_gas, k_caustic, k_bleach, k_makeup, k_ph_a, k_ph_b, k_orp_a, k_orp_b = jax.random.split(rng_key, 8)
 
+        running = held_sample(plant_operation, state.step_count)
         supervisor_due = periodic_event(state.step_count, supervisory_period_steps)
         held_action = sample_and_hold(state.supervisory_action, action, supervisor_due)
         active_setpoints = select_cascade_setpoint(
@@ -815,14 +838,8 @@ def make_h2s_scrubber_benchmark(
         makeup_valve_position = makeup_valve_delivery.realized_command
         new_makeup = replace(new_makeup, actuator_output=makeup_valve_position)
 
-        caustic_delivery = caustic_pump_model.deliver(
-            caustic_pump,
-            _PUMP_DEVICE_NAMES.index(config.caustic_pump_device),
-        )
-        bleach_delivery = bleach_pump_model.deliver(
-            bleach_pump,
-            _PUMP_DEVICE_NAMES.index(config.bleach_pump_device),
-        )
+        caustic_delivery = caustic_pump_model.deliver(caustic_pump, jnp.argmax(running.caustic_pumps), jnp.any(running.caustic_pumps))
+        bleach_delivery = bleach_pump_model.deliver(bleach_pump, jnp.argmax(running.bleach_pumps), jnp.any(running.bleach_pumps))
         caustic_pump = caustic_delivery.realized_command
         bleach_pump = bleach_delivery.realized_command
 
