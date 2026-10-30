@@ -8,10 +8,13 @@ Maps inlet gas conditions and liquid-phase chemistry to:
 The contactor is stateless — it's a transfer function, not a dynamic
 system.  All dynamics live in the sump chemistry model.
 
-The column is a dilute counter-current absorber against a uniform liquid
-back-pressure y* (the liquid recirculates from a well-mixed sump):
+The column is a dilute counter-current absorber fed with the well-mixed
+sump's liquor, whose back-pressure y* = m·x_in is linear in dissolved
+sulfide at the liquid's pH. The Kremser solution lets an oxidant-free
+liquid's composition change down the column, so one pass can strip no more
+sulfide than the liquid carries in:
 
-  outlet = y* + (y_in - y*) · exp(-NTU)
+  outlet = y_in - φ(NTU, S) · (y_in - y*),  S = m·G/L
 
 NTU follows the two-resistance form 1/K_OG = 1/k_G + H/(k_L·E):
   - gas flow — k_G·a ∝ G^0.7, so NTU ∝ G^-0.3 (less contact time)
@@ -93,6 +96,7 @@ class ContactorResult:
     removal_efficiency: jax.Array  # negative when the liquid strips H₂S into the gas
     outlet_h2s_ppm: jax.Array  # ppmv
     sulfide_load: jax.Array  # mg/min transferred to liquid (negative: leaving it)
+    equilibration_flow: jax.Array  # m³/h of liquid the column brings to equilibrium with the gas, at most the recirculation
 
 
 def compute_removal(
@@ -120,31 +124,38 @@ def compute_removal(
         / (enhancement + params.liquid_resistance)
     )
 
-    # Film at the gas temperature.
-    y_star = h2s_equilibrium_ppmv(sulfide, ph, gas_inlet.temperature, params.pressure_pa)
+    # mg/h of H₂S per (ppmv × m³/h) by the ideal gas law at the inlet temperature (0 °C molar volume 22.414 L/mol).
+    density_mg_per_h = _H2S_MOLAR_MASS / 22.414 * 273.15 / (gas_inlet.temperature + 273.15)
+    # Film at the gas temperature; equilibrium is linear in dissolved sulfide at the liquid's pH.
+    slope = h2s_equilibrium_ppmv(jnp.ones_like(ph), ph, gas_inlet.temperature, params.pressure_pa)
+    # Free oxidant consumes absorbed sulfide in the liquid film, so only an oxidant-free liquid builds back-pressure down the column.
+    capacity_ratio = slope * gas_inlet.gas_flow * density_mg_per_h / (1000.0 * jnp.maximum(recirc_flow, 1e-9))
+    stripping_factor = jnp.where(oxidant > 0.0, 0.0, capacity_ratio)
+    fraction = kremser_fraction(ntu, stripping_factor)
     y_in = gas_inlet.h2s_ppm
-    outlet_h2s = y_star + (y_in - y_star) * jnp.exp(-ntu)
+    outlet_h2s = y_in - fraction * (y_in - slope * sulfide)
     efficiency = jnp.where(y_in > 0, 1.0 - outlet_h2s / y_in, 0.0)
-
-    # ── Sulfide mass transfer to liquid ───────────────────────────
-    # H₂S absorbed from gas → dissolved sulfide in liquid (negative when stripped)
-    # Approximate: ppmv × gas_flow → mass rate, via the ideal gas law at the
-    # actual inlet temperature (not a fixed STP figure): molar volume scales
-    # as T/T0 from its 0°C value 22.414 L/mol (IUPAC STP), so 1 ppmv in
-    # 1 m3/h is (34.08 g/mol / 22.414 L/mol) * (273.15 K / T) mg/h of H2S —
-    # 1.520 mg/h at 0°C, 1.417 mg/h at 20°C (NIST H2S molar mass, see module
-    # docstring), matching the audit's correction of the prior fixed "1.43".
-    h2s_molar_mass = 34.08  # g/mol
-    molar_volume_stp = 22.414  # L/mol at 0°C, 101.325 kPa
-    gas_temp_k = gas_inlet.temperature + 273.15
-    h2s_density_factor = (h2s_molar_mass / molar_volume_stp) * (273.15 / gas_temp_k) / 60.0  # mg/min per (ppmv × m³/h)
-    sulfide_load = (y_in - outlet_h2s) * gas_inlet.gas_flow * h2s_density_factor
+    sulfide_load = (y_in - outlet_h2s) * gas_inlet.gas_flow * density_mg_per_h / 60.0
 
     return ContactorResult(
         removal_efficiency=efficiency,
         outlet_h2s_ppm=outlet_h2s,
         sulfide_load=sulfide_load,
+        equilibration_flow=fraction * stripping_factor * recirc_flow,
     )
+
+
+def kremser_fraction(ntu: jax.Array, stripping_factor: jax.Array):
+    """Share of the inlet's approach to equilibrium a counter-current column achieves, (y_in - y_out)/(y_in - m x_in).
+
+    Kremser in overall gas transfer units with S = m G / L: (1 - u)/(1 - S u) for S < 1 and (1 - u)/(S - u) for
+    S > 1, u = exp(-NTU |1 - S|), tending to 1 - exp(-NTU) as the liquid flow grows and NTU/(1 + NTU) at S = 1.
+    """
+    gap = jnp.abs(1.0 - stripping_factor)
+    near_one = gap * ntu < 1e-6
+    u = jnp.exp(-ntu * gap)
+    inverse_reach = jnp.where(near_one, 1.0 / ntu, gap * jnp.where(stripping_factor > 1.0, u, 1.0) / jnp.where(near_one, 1.0, -jnp.expm1(-ntu * gap)))
+    return 1.0 / (inverse_reach + stripping_factor)
 
 
 def h2s_equilibrium_ppmv(

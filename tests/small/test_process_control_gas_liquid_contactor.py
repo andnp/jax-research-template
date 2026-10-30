@@ -12,6 +12,7 @@ from process_control.units.gas_liquid_contactor import (
     co2_absorption_mol_per_h,
     compute_removal,
     h2s_equilibrium_ppmv,
+    kremser_fraction,
 )
 
 
@@ -139,6 +140,23 @@ def test_liquid_strips_h2s_when_back_pressure_exceeds_inlet(params: ContactorPar
     assert float(result.sulfide_load) < 0.0
     assert float(result.removal_efficiency) < 0.0
     assert float(result.outlet_h2s_ppm) > float(lean_gas.h2s_ppm)
+
+
+def test_stripping_cannot_exceed_the_sulfide_the_liquid_carries_in(params: ContactorParams):
+    """Acidic, oxidant-free liquid facing clean gas gives up at most its own sulfide flow, however volatile the sulfide is."""
+    clean_gas = GasInlet(gas_flow=jnp.array(500.0), h2s_ppm=jnp.array(0.0), temperature=jnp.array(25.0))
+    result = _removal(clean_gas, params, oxidant=0.0, recirc_flow=50.0, ph=5.0, sulfide=20.0)
+    stripped_g_per_h = -float(result.sulfide_load) * 60.0 / 1000.0
+    supply_g_per_h = 50.0 * 20.0
+    assert stripped_g_per_h == pytest.approx(supply_g_per_h, rel=1e-2)
+    assert stripped_g_per_h <= supply_g_per_h
+    assert float(result.equilibration_flow) == pytest.approx(50.0, rel=1e-2)
+
+
+@pytest.mark.parametrize("stripping_factor", [1.0 - 1e-7, 1.0, 1.0 + 1e-7])
+def test_kremser_fraction_is_continuous_at_equal_capacities(stripping_factor: float):
+    """Where gas and liquid capacities match, the column reaches NTU/(1 + NTU) of equilibrium from either side."""
+    assert float(kremser_fraction(jnp.array(2.0), jnp.array(stripping_factor))) == pytest.approx(2.0 / 3.0, rel=1e-5)
 
 
 def test_sulfide_load_positive(params: ContactorParams, nominal_gas: GasInlet):
