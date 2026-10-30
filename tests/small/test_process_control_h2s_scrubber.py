@@ -17,10 +17,11 @@ from process_control.benchmarks.h2s_scrubber import (
     H2SScenario,
     H2SScrubberConfig,
     H2SScrubberState,
-    ScrubberOperation,
+    constant_operation,
     make_h2s_scrubber_benchmark,
     sump_concentrations,
 )
+from process_control.controllers.loop_mode import LoopModeCodes
 from process_control.scenarios.gas_source import GasSourceTrajectory
 from process_control.sensors.redundant import SensorSelection
 from process_control.units.hydraulics import PrismaticGeometry, RectangularWeir
@@ -239,10 +240,7 @@ class TestActions:
     def test_replayed_pump_selection_sets_each_steps_chemical_flow(self, rng: jax.Array) -> None:
         """The same command doses at pump A's rate, then pump B's, then nothing once both pumps stop."""
         config = H2SScrubberConfig(caustic_control_mode=DIRECT)
-        operation = ScrubberOperation(
-            caustic_pumps=jnp.array([[True, False], [False, True], [False, False]]),
-            bleach_pumps=jnp.array([[True, False]] * 3),
-        )
+        operation = replace(constant_operation(config), caustic_pumps=jnp.array([[True, False], [False, True], [False, False]]))
         reset_fn, step_fn = make_h2s_scrubber_benchmark(config, operation=operation)
         state, _ = reset_fn(rng)
 
@@ -251,23 +249,30 @@ class TestActions:
         rates = jnp.array([*config.caustic_pump_flow_l_per_h_per_rpm, 0.0])
         assert jnp.allclose(infos["caustic_flow"], 60.0 * rates * 1000.0 / 60.0)
 
-    def test_cascade_selector_uses_each_loops_mode(self, rng: jax.Array) -> None:
-        """Each loop consumes its operator or agent setpoint according to its mode."""
-        config = H2SScrubberConfig()
-        reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
-        state, _ = reset_fn(rng)
-        state = replace(
-            state,
-            operator_setpoints=jnp.array([9.7, 680.0, 17.0]),
-            selector_modes=jnp.array([16, 32, 16]),
+    def test_each_loop_follows_the_setpoint_or_output_its_mode_selects(self, rng: jax.Array) -> None:
+        """Caustic follows its local setpoint, bleach the agent's, and the manual makeup valve holds the logged output."""
+        config = H2SScrubberConfig(loop_modes=LoopModeCodes(remote=32, local=16, manual=(8,)), makeup_max_ramp=1e6)
+        operation = replace(
+            constant_operation(config),
+            modes=jnp.array([[16, 32, 8]], dtype=jnp.int32),
+            local_setpoints=jnp.array([[9.7, 680.0, 17.0]]),
+            manual_outputs=jnp.array([[0.0, 0.0, 62.0]]),
         )
-        action = jnp.array([9.5, 720.0, 25.0])
+        reset_fn, step_fn = make_h2s_scrubber_benchmark(config, operation=operation)
+        state, _ = reset_fn(rng)
 
-        _, _, _, _, info = step_fn(state, action, rng)
+        _, _, _, _, info = step_fn(state, jnp.array([9.5, 720.0, 25.0]), rng)
 
         assert jnp.isclose(info["caustic_setpoint"], 9.7)
         assert jnp.isclose(info["bleach_setpoint"], 720.0)
-        assert jnp.isclose(info["makeup_setpoint"], 17.0)
+        assert jnp.isclose(info["makeup_valve_position"], 62.0)
+
+    def test_replayed_modes_outside_the_mapping_are_rejected(self) -> None:
+        """A logged mode code the configuration does not map cannot be replayed."""
+        config = H2SScrubberConfig()
+        operation = replace(constant_operation(config), modes=jnp.array([[32, 32, 4]], dtype=jnp.int32))
+        with pytest.raises(ValueError, match="unknown loop mode codes"):
+            make_h2s_scrubber_benchmark(config, operation=operation)
 
     def test_supervisory_period_must_align_with_process_steps(self) -> None:
         """The benchmark rejects a supervisory period between process boundaries."""
