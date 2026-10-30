@@ -277,6 +277,7 @@ class H2SScrubberConfig:
 
     # ── Contactor ─────────────────────────────────────────────────
     contactor_ntu_ref: float = 3.0
+    contactor_nominal_gas_flow: float = 500.0  # m³/h at which the contactor has contactor_ntu_ref transfer units
     contactor_gas_flow_exponent: float = -0.3
     contactor_liquid_flow_exponent: float = 0.3
     contactor_liquid_resistance: float = 0.5
@@ -564,6 +565,7 @@ def make_h2s_scrubber_benchmark(
 
     contactor_params = ContactorParams(
         ntu_ref=config.contactor_ntu_ref,
+        nominal_gas_flow=config.contactor_nominal_gas_flow,
         gas_flow_exponent=config.contactor_gas_flow_exponent,
         liquid_flow_exponent=config.contactor_liquid_flow_exponent,
         liquid_resistance=config.contactor_liquid_resistance,

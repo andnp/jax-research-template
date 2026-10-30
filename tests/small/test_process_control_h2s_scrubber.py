@@ -388,6 +388,19 @@ def test_synthetic_gas_flow_follows_the_configured_limits() -> None:
     assert float(infos["gas_flow"].max()) > 52_000.0
 
 
+def test_contactor_transfer_units_are_referred_to_the_configured_nominal_gas_flow() -> None:
+    """A contactor run at its own nominal gas flow removes the same fraction whatever that nominal is."""
+    efficiencies = []
+    for gas_flow in (500.0, 52_000.0):
+        gas = GasSourceTrajectory(jnp.array([gas_flow]), jnp.array([12.0]), jnp.array([15.0]))
+        config = H2SScrubberConfig(contactor_nominal_gas_flow=gas_flow)
+        reset_fn, step_fn = make_h2s_scrubber_benchmark(config, gas_trajectory=gas)
+        state, _ = reset_fn(jax.random.key(0))
+        efficiencies.append(float(step_fn(state, jnp.array([9.8, 700.0, 20.0]), jax.random.key(1))[4]["true_removal_efficiency"]))
+
+    assert efficiencies[1] == pytest.approx(efficiencies[0], rel=1e-5)
+
+
 def test_synthetic_gas_temperature_is_independent_of_sump_temperature() -> None:
     """Keep the synthetic gas-temperature assumption separate from liquid state."""
     config = H2SScrubberConfig(synthetic_gas_temperature_c=12.0)
