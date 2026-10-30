@@ -7,6 +7,7 @@ from process_control.controllers.pi_controller import (
     BSM1_OXYGEN_CONTROLLER,
     PIControllerParams,
     PIControllerState,
+    simc_pi,
     standard_form,
     step_with_diagnostics,
     track_output,
@@ -260,3 +261,33 @@ class TestBSM1Presets:
 
         assert float(result.saturated) == pytest.approx(offset)
         assert params.output_max == pytest.approx(maximum)
+
+
+class TestSimcTuning:
+    def test_gain_and_integral_time_follow_the_simc_rule(self) -> None:
+        """K = tau / (k (tau_c + theta)) and Ti = tau when the lag is short against 4 (tau_c + theta)."""
+        params = simc_pi(process_gain=2.0, time_constant=1.0, dead_time=0.25, closed_loop_time=0.25, offset=0.0, output_min=-10.0, output_max=10.0)
+
+        assert params.kp == pytest.approx(1.0)
+        assert params.ki == pytest.approx(1.0)
+
+    def test_lag_dominant_integral_time_is_capped(self) -> None:
+        """A process much slower than its dead time integrates over 4 (tau_c + theta), not its own lag."""
+        params = simc_pi(process_gain=1.0, time_constant=100.0, dead_time=0.5, closed_loop_time=0.5, offset=0.0, output_min=-10.0, output_max=10.0)
+
+        assert params.kp / params.ki == pytest.approx(4.0)
+
+    def test_setpoint_step_on_the_tuned_process_settles_without_large_overshoot(self) -> None:
+        """Closing the loop on a first-order-plus-dead-time process reaches the setpoint with little overshoot."""
+        k, tau, theta, dt = -0.5, 2.0, 0.2, 0.01
+        params = simc_pi(k, tau, theta, theta, offset=0.0, output_min=-100.0, output_max=100.0)
+        delay = round(theta / dt)
+        state, y, outputs, trace = PIControllerState.create(), 0.0, [0.0] * delay, []
+        for _ in range(round(20 * theta / dt)):
+            state, u = pi_step(state, jnp.array(y), jnp.array(1.0), params, jnp.array(dt))
+            outputs.append(float(u))
+            y += dt / tau * (k * outputs.pop(0) - y)
+            trace.append(y)
+
+        assert max(trace) < 1.1
+        assert trace[-1] == pytest.approx(1.0, abs=0.01)
