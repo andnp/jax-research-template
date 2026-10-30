@@ -401,6 +401,33 @@ def test_contactor_transfer_units_are_referred_to_the_configured_nominal_gas_flo
     assert efficiencies[1] == pytest.approx(efficiencies[0], rel=1e-5)
 
 
+def test_acidic_oxidant_starved_sump_strips_sulfide_without_failing() -> None:
+    """Analyzers reading high drive a plant-scale sump acidic and starve it of bleach; it strips H2S yet keeps integrating."""
+    gas = GasSourceTrajectory(jnp.array([52_000.0]), jnp.array([50.0]), jnp.array([15.0]))
+    config = H2SScrubberConfig(contactor_nominal_gas_flow=52_000.0, caustic_kp=17.4, caustic_ki=7.3)
+    reset_fn, step_fn = make_h2s_scrubber_benchmark(config, gas_trajectory=gas)
+    state, _ = reset_fn(jax.random.key(0))
+    reads_high = {
+        "ph_analyzer_a": replace(state.ph_analyzer_a, drift_bias=jnp.array(2.8)),
+        "ph_analyzer_b": replace(state.ph_analyzer_b, drift_bias=jnp.array(2.8)),
+        "orp_analyzer_a": replace(state.orp_analyzer_a, drift_bias=jnp.array(1000.0)),
+        "orp_analyzer_b": replace(state.orp_analyzer_b, drift_bias=jnp.array(1000.0)),
+    }
+    state = replace(state, **reads_high)
+    action = jnp.array([config.ph_sp_default, config.orp_sp_default, config.makeup_flow_sp_default])
+
+    def body(current: H2SScrubberState, i: jax.Array):
+        current, _, _, _, info = step_fn(current, action, jax.random.key(i))
+        return current, (info["integration_status"], info["true_ph"], info["true_removal_efficiency"])
+
+    final, (status, true_ph, removal) = jax.lax.scan(body, state, jnp.arange(288))
+
+    assert float(true_ph.min()) < 7.5
+    assert float(removal.min()) < 0.0
+    assert int((status != 0).sum()) == 0
+    assert bool(jnp.all(jnp.isfinite(final.sump.amount_coordinates)))
+
+
 def test_synthetic_gas_temperature_is_independent_of_sump_temperature() -> None:
     """Keep the synthetic gas-temperature assumption separate from liquid state."""
     config = H2SScrubberConfig(synthetic_gas_temperature_c=12.0)

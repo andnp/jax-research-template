@@ -870,11 +870,15 @@ def make_h2s_scrubber_benchmark(
             LIQUID_SCHEMA,
             Phase.LIQUID,
         )
+        # The load is held over dt while the column drives the sump toward equilibrium with the gas at
+        # equilibration_flow / V per hour; averaging over that relaxation keeps stripping within the sump's inventory.
+        relaxation = contactor_result.equilibration_flow / state.sump.volume_m3 * dt
+        sulfide_load = contactor_result.sulfide_load * jnp.where(relaxation > 1e-6, -jnp.expm1(-relaxation) / jnp.maximum(relaxation, 1e-6), 1.0)
         absorbed_co2 = co2_absorption_mol_per_h(gas_flow, inlet_co2_ppm, contactor_hydroxide, gas_temperature, dynamic.contactor)
         absorbed = (
             jnp.zeros(len(LIQUID_SCHEMA.names))
             .at[_SULFIDE]
-            .set(contactor_result.sulfide_load * 60.0 / 1000.0 / _H2S_G_PER_MOL)
+            .set(sulfide_load * 60.0 / 1000.0 / _H2S_G_PER_MOL)
             .at[_CARBONATE]
             .set(absorbed_co2)
         )
