@@ -156,6 +156,23 @@ class TestDosingSystem:
         assert float(second) == pytest.approx(3.0)
 
 
+class TestManualOutput:
+    def test_manual_output_overrides_the_controller_then_transfers_bumplessly(self) -> None:
+        """A manual output drives the pump, and the controller resumes from it rather than from its own wound-up integral."""
+        params = DosingSystemParams(
+            sensor_noise_std=0.0, sensor_lag=0.0, sensor_drift_rate=0.0,
+            kp=2.0, ki=1.0, ff=10.0, output_min=0.0, output_max=125.0, max_ramp_up=1e6, max_ramp_down=1e6,
+        )
+        state = reset(7.0, 10.0, jax.random.PRNGKey(0))
+        dt = jnp.array(0.1)
+
+        state, _, manual_pump, _ = step(state, jnp.array(7.0), jnp.array(7.0), params, dt, jax.random.PRNGKey(1), manual=True, manual_output=40.0)
+        _, _, resumed_pump, _ = step(state, jnp.array(7.0), jnp.array(7.0), params, dt, jax.random.PRNGKey(2))
+
+        assert float(manual_pump) == pytest.approx(40.0)
+        assert float(resumed_pump) == pytest.approx(40.0)
+
+
 class TestDirectMode:
     """DIRECT mode: action IS the raw pump command, PI runs as sidecar."""
 
