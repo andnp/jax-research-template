@@ -15,3 +15,12 @@ def sample_and_hold[T](held: T, sampled: T, update: jax.Array) -> T:
         return jnp.where(update, new, old)
 
     return jax.tree.map(select, held, sampled)
+
+
+def held_sample[T](trajectory: T, step: jax.Array) -> T:
+    """The step's sample of every leaf's leading time axis, holding each leaf's final sample after it runs out."""
+
+    def sample(leaf: jax.Array) -> jax.Array:
+        return leaf[jnp.minimum(step, leaf.shape[0] - 1)]
+
+    return jax.tree.map(sample, trajectory)

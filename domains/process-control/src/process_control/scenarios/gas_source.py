@@ -13,6 +13,7 @@ import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
 from process_control.scenarios.sinusoidal_channel import ChannelParams, channel_step
+from process_control.scheduling import held_sample
 
 
 @dataclass(frozen=True)
@@ -81,8 +82,7 @@ def trajectory_step(
     step_count: jax.Array,
 ) -> tuple[jax.Array, jax.Array, jax.Array]:
     """Return replay inputs, holding the final sample after exhaustion."""
-    index = jnp.minimum(step_count, trajectory.gas_flow.shape[0] - 1)
-    return trajectory.gas_flow[index], trajectory.h2s_ppm[index], trajectory.temperature[index]
+    return held_sample((trajectory.gas_flow, trajectory.h2s_ppm, trajectory.temperature), step_count)
 
 
 def step(
