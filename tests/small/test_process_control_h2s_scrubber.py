@@ -375,6 +375,19 @@ def test_gas_trajectory_replay_replaces_generated_influent() -> None:
     assert final_info["inlet_h2s_ppm"] == 22.0
 
 
+def test_synthetic_gas_flow_follows_the_configured_limits() -> None:
+    """A plant-scale mean gas flow is generated within its own limits instead of the bench-scale defaults."""
+    config = H2SScrubberConfig(mean_gas_flow=52_000.0, gas_flow_amplitude=5_000.0, min_gas_flow=40_000.0, max_gas_flow=60_000.0)
+    reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
+    state, _ = reset_fn(jax.random.key(0))
+
+    _, _, _, infos = _rollout_infos(step_fn, state, lambda _: jnp.array([9.8, 700.0, 20.0]), jax.random.key(1), 72)
+
+    assert float(infos["gas_flow"].min()) >= 40_000.0
+    assert float(infos["gas_flow"].max()) <= 60_000.0
+    assert float(infos["gas_flow"].max()) > 52_000.0
+
+
 def test_synthetic_gas_temperature_is_independent_of_sump_temperature() -> None:
     """Keep the synthetic gas-temperature assumption separate from liquid state."""
     config = H2SScrubberConfig(synthetic_gas_temperature_c=12.0)

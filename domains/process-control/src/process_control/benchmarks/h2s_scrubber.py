@@ -287,6 +287,8 @@ class H2SScrubberConfig:
     # ── Gas source ────────────────────────────────────────────────
     mean_gas_flow: float = 500.0
     gas_flow_amplitude: float = 100.0
+    min_gas_flow: float = 200.0
+    max_gas_flow: float = 800.0
     mean_h2s_ppm: float = 50.0
     h2s_amplitude: float = 20.0
     synthetic_gas_temperature_c: float = 25.0
@@ -549,6 +551,8 @@ def make_h2s_scrubber_benchmark(
     gas_params = GasSourceParams(
         mean_gas_flow=config.mean_gas_flow,
         gas_flow_amplitude=config.gas_flow_amplitude,
+        min_gas_flow=config.min_gas_flow,
+        max_gas_flow=config.max_gas_flow,
         mean_h2s_ppm=config.mean_h2s_ppm,
         h2s_amplitude=config.h2s_amplitude,
         steps_per_day=config.steps_per_day,
