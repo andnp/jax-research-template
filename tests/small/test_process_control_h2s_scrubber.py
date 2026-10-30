@@ -454,7 +454,7 @@ def test_replayed_gas_temperature_sets_the_sump_temperature_at_plant_scale() -> 
 
 
 def test_h2s_analyzer_ranges_clip_values_and_derive_efficiency() -> None:
-    """Clip AI0879A/B to configured ranges and derive efficiency from those readings."""
+    """Clip AI0879A/B to configured ranges, flag the clipped readings as censored and derive efficiency from them."""
     trajectory = GasSourceTrajectory(
         gas_flow=jnp.array([500.0]),
         h2s_ppm=jnp.array([150.0]),
@@ -470,6 +470,8 @@ def test_h2s_analyzer_ranges_clip_values_and_derive_efficiency() -> None:
     assert info["inlet_h2s_ppm"] == config.inlet_h2s_analyzer_max_ppm
     assert info["true_outlet_h2s_ppm"] > config.outlet_h2s_analyzer_max_ppm
     assert info["outlet_h2s_ppm"] == config.outlet_h2s_analyzer_max_ppm
+    assert info["outlet_h2s_censored"]
+    assert info["removal_efficiency_censored"]
     assert jnp.isclose(
         info["removal_efficiency"],
         1.0 - info["outlet_h2s_ppm"] / info["inlet_h2s_ppm"],

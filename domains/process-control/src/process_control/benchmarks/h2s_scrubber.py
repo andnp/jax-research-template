@@ -65,6 +65,7 @@ from process_control.scenarios.gas_source import (
 from process_control.scenarios.gas_source import reset as gas_reset
 from process_control.scenarios.gas_source import step as gas_step
 from process_control.scheduling import periodic_event, sample_and_hold
+from process_control.sensors.analyzer_range import AnalyzerRange
 from process_control.sensors.lagged import LaggedSensorParams, LaggedSensorState
 from process_control.sensors.lagged import reset as sensor_reset
 from process_control.sensors.lagged import step as sensor_step
@@ -180,6 +181,7 @@ class H2SScrubberConfig:
     inlet_h2s_analyzer_max_ppm: float = 100.0
     outlet_h2s_analyzer_min_ppm: float = 0.0
     outlet_h2s_analyzer_max_ppm: float = 30.0  # AI0879B 0–30,000 ppb
+    h2s_analyzer_end_tolerance: float = 0.0
     operator_mode_value: int = 16
     agent_mode_value: int = 32
     caustic_selector_mode: int = 32
@@ -494,12 +496,8 @@ def make_h2s_scrubber_benchmark(
         raise ValueError("chemical pump curves must define A and B flow rates")
     if any(not isfinite(rate) or rate <= 0.0 for rate in pump_rates):
         raise ValueError("chemical pump flow rates must be finite and positive")
-    analyzer_ranges = (
-        (config.inlet_h2s_analyzer_min_ppm, config.inlet_h2s_analyzer_max_ppm),
-        (config.outlet_h2s_analyzer_min_ppm, config.outlet_h2s_analyzer_max_ppm),
-    )
-    if any(not isfinite(low) or not isfinite(high) or low >= high for low, high in analyzer_ranges):
-        raise ValueError("H₂S analyzer ranges must be finite and increasing")
+    inlet_analyzer = AnalyzerRange(config.inlet_h2s_analyzer_min_ppm, config.inlet_h2s_analyzer_max_ppm, config.h2s_analyzer_end_tolerance)
+    outlet_analyzer = AnalyzerRange(config.outlet_h2s_analyzer_min_ppm, config.outlet_h2s_analyzer_max_ppm, config.h2s_analyzer_end_tolerance)
     if (
         not isfinite(config.makeup_valve_reopen_level_mm)
         or not isfinite(config.makeup_valve_close_level_mm)
@@ -860,16 +858,9 @@ def make_h2s_scrubber_benchmark(
             sulfide=contactor_liquor[_SULFIDE] * _H2S_G_PER_MOL,
             params=dynamic.contactor,
         )
-        measured_inlet_h2s = jnp.clip(
-            h2s_ppm,
-            config.inlet_h2s_analyzer_min_ppm,
-            config.inlet_h2s_analyzer_max_ppm,
-        )
-        measured_outlet_h2s = jnp.clip(
-            contactor_result.outlet_h2s_ppm,
-            config.outlet_h2s_analyzer_min_ppm,
-            config.outlet_h2s_analyzer_max_ppm,
-        )
+        measured_inlet_h2s = inlet_analyzer.read(h2s_ppm)
+        measured_outlet_h2s = outlet_analyzer.read(contactor_result.outlet_h2s_ppm)
+        outlet_censored = outlet_analyzer.censored(measured_outlet_h2s)
         measured_removal_efficiency = jnp.where(
             measured_inlet_h2s > 0.0,
             jnp.clip(1.0 - measured_outlet_h2s / jnp.maximum(measured_inlet_h2s, 1e-6), 0.0, 1.0),
@@ -985,6 +976,8 @@ def make_h2s_scrubber_benchmark(
         info: dict[str, jax.Array] = {
             "removal_efficiency": measured_removal_efficiency,
             "outlet_h2s_ppm": measured_outlet_h2s,
+            "outlet_h2s_censored": outlet_censored,
+            "removal_efficiency_censored": outlet_censored | inlet_analyzer.censored(measured_inlet_h2s),
             "inlet_h2s_ppm": measured_inlet_h2s,
             "true_inlet_h2s_ppm": h2s_ppm,
             "true_outlet_h2s_ppm": contactor_result.outlet_h2s_ppm,
