@@ -209,7 +209,9 @@ class H2SScrubberConfig:
     caustic_ff: float = 15.0 / _CAUSTIC_ML_PER_MIN_PER_RPM  # resting pump speed (rpm)
     caustic_pump_min: float = 0.0
     caustic_pump_max: float = 125.0  # rpm
-    caustic_max_ramp: float = 30.0 / _CAUSTIC_ML_PER_MIN_PER_RPM  # rpm per hour
+    # The plant's caustic output, like its bleach output, steps by several rpm in five minutes, so no ramp limit
+    # applies unless one is configured.
+    caustic_max_ramp: float = inf  # rpm per hour
 
     # ── Bleach dosing loop (ORP control) ──────────────────────────
     bleach_control_mode: int = SUPERVISORY
