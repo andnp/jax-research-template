@@ -19,7 +19,7 @@ from process_control.benchmarks.h2s_scrubber import (
 from process_control.fields import Phase
 from process_control.inventory import HoldupState
 from process_control.streams import Stream
-from process_control.units.scrubber_liquid import LIQUID_SCHEMA, speciate
+from process_control.units.scrubber_liquid import LIQUID_SCHEMA, HypochloriteDecayParams, speciate
 
 CONFIG = H2SScrubberConfig(
     caustic_sensor_noise=0.0,
@@ -135,3 +135,17 @@ class TestCausticDemand:
     def test_steady_caustic_demand_rises_with_inlet_co2(self):
         """At a fixed pH setpoint, more absorbed CO2 needs more caustic to neutralise."""
         assert self._steady_caustic_rpm(2000.0) > self._steady_caustic_rpm(0.0)
+
+
+class TestHypochloriteDecay:
+    def test_sealed_sump_loses_free_chlorine_exponentially_into_chloride(self):
+        """With no flows or load, 0.1 per hour at 20 C leaves exp(-0.2) of the free chlorine after two hours, the rest as chloride."""
+        before = _below_crest(free_chlorine=10.0)
+        decay = HypochloriteDecayParams(rate_per_h=0.1, activation_temperature_k=9_000.0)
+        no_load = jnp.zeros(len(LIQUID_SCHEMA.names))
+        result = advance_sump(before, _no_flow(), no_load, jnp.array(20.0), scrubber_sump_params(CONFIG), jnp.asarray(2.0), 10, CONFIG.sulfate_fraction, decay)
+        start, end = _amounts(before), _amounts(result.state)
+
+        assert int(result.status) == 0
+        assert end["free_chlorine"] / start["free_chlorine"] == pytest.approx(jnp.exp(-0.2), rel=1e-3)
+        assert end["chloride"] - start["chloride"] == pytest.approx(start["free_chlorine"] - end["free_chlorine"], rel=1e-4)

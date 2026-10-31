@@ -83,6 +83,8 @@ from process_control.units.hydraulics import LevelGeometry, PrismaticGeometry, R
 from process_control.units.scrubber_liquid import (
     LIQUID_BASIS,
     LIQUID_SCHEMA,
+    HypochloriteDecay,
+    HypochloriteDecayParams,
     caustic_stock,
     form,
     hydroxide_mol_per_m3,
@@ -169,6 +171,7 @@ _NAOCL_G_PER_MOL = 74.44
 _SULFIDE = LIQUID_SCHEMA.index("total_sulfide")
 _FREE_CHLORINE = LIQUID_SCHEMA.index("free_chlorine")
 _CARBONATE = LIQUID_SCHEMA.index("total_carbonate")
+_NO_DECAY = HypochloriteDecayParams()
 
 
 @dataclass(frozen=True)
@@ -280,6 +283,9 @@ class H2SScrubberConfig:
     hypochlorite_excess_naoh_g_per_l: float = 0.0
     # Share of absorbed sulfide hypochlorite takes to sulfate; the rest stops at elemental sulfur.
     sulfate_fraction: float = 1.0
+    # Free chlorine's first-order self-decomposition in the sump at 20 C, and its activation temperature Ea/R.
+    hypochlorite_decay_per_h: float = 0.0
+    hypochlorite_decay_activation_k: float = 0.0
 
     # ── ORP electrode ─────────────────────────────────────────────
     # Placeholder to be fitted: an Ag/AgCl reference sits about -197 mV from SHE, and a Pt electrode's
@@ -347,6 +353,7 @@ class ScrubberLiquidParams:
     hypochlorite_density_kg_per_l: float | jax.Array
     hypochlorite_excess_naoh_g_per_l: float | jax.Array
     electrode: ElectrodeCalibration
+    hypochlorite_decay: HypochloriteDecayParams
 
 
 @jax_dataclass
@@ -424,6 +431,7 @@ def scrubber_liquid_params(config: H2SScrubberConfig) -> ScrubberLiquidParams:
         hypochlorite_density_kg_per_l=config.hypochlorite_density_kg_per_l,
         hypochlorite_excess_naoh_g_per_l=config.hypochlorite_excess_naoh_g_per_l,
         electrode=ElectrodeCalibration(config.orp_offset_mv, config.orp_slope_factor),
+        hypochlorite_decay=HypochloriteDecayParams(config.hypochlorite_decay_per_h, config.hypochlorite_decay_activation_k),
     )
 
 
@@ -435,6 +443,7 @@ def scrubber_sump(sulfate_fraction: float):
         ("makeup", "caustic", "bleach"),
         (),
         "overflow",
+        sources=(HypochloriteDecay(),),
         chart=oxidation(sulfate_fraction),
         loads=("absorbed",),
         context=PrescribedContext(pressure_pa=_PRESSURE_PA),
@@ -477,9 +486,10 @@ def advance_sump(
     dt: jax.Array,
     substeps: int,
     sulfate_fraction: float,
+    decay: HypochloriteDecayParams = _NO_DECAY,
 ):
-    """Advance the sump over dt with its inlets, absorbed gas load and temperature held constant."""
-    inputs = {CONTEXT_TEMPERATURE: temperature_c + 273.15, load_signal("absorbed"): absorbed_mol_per_h}
+    """Advance the sump over dt with its inlets, absorbed gas load, temperature and hypochlorite decay held constant."""
+    inputs = {CONTEXT_TEMPERATURE: temperature_c + 273.15, load_signal("absorbed"): absorbed_mol_per_h, **decay.signals()}
     unit, policy = scrubber_sump(sulfate_fraction)
     return advance_unit(unit, sump, inlets, inputs, params, dt, substeps, policy)
 
@@ -916,6 +926,7 @@ def make_h2s_scrubber_benchmark(
             dt,
             config.sump_substeps,
             config.sulfate_fraction,
+            dynamic.liquid.hypochlorite_decay,
         )
         new_sump = sump.state
         # The gas leaves at the liquor's temperature, so the sump relaxes toward the gas at its sensible heat capacity flow.
