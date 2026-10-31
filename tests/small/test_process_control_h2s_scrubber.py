@@ -249,6 +249,21 @@ class TestActions:
         rates = jnp.array([*config.caustic_pump_flow_l_per_h_per_rpm, 0.0])
         assert jnp.allclose(infos["caustic_flow"], 60.0 * rates * 1000.0 / 60.0)
 
+    def test_a_loop_with_no_pump_running_resumes_from_a_stopped_output(self, rng: jax.Array) -> None:
+        """While both bleach pumps are stopped for an hour the ORP loop tracks the stopped output, so on restart it doses
+        from near zero rather than from an integral wound up against an error it could not act on."""
+        config = H2SScrubberConfig(bleach_kp=0.1, bleach_ki=0.3)
+        stopped = jnp.zeros((12, 2), dtype=bool)
+        bleach_pumps = jnp.concatenate([stopped, jnp.array([[True, False]])])
+        operation = replace(constant_operation(config), bleach_pumps=bleach_pumps)
+        reset_fn, step_fn = make_h2s_scrubber_benchmark(config, operation=operation)
+        state, _ = reset_fn(rng)
+
+        _, _, _, infos = _rollout_infos(step_fn, state, lambda _: jnp.array([config.ph_sp_default, config.orp_sp_max, config.makeup_flow_sp_default]), rng, 13)
+
+        assert jnp.all(infos["bleach_pump"][:-1] == 0.0)
+        assert infos["bleach_pump"][-1] < 0.1 * config.bleach_pump_max
+
     def test_each_loop_follows_the_setpoint_or_output_its_mode_selects(self, rng: jax.Array) -> None:
         """Caustic follows its local setpoint, bleach the agent's, and the manual makeup valve holds the logged output."""
         config = H2SScrubberConfig(loop_modes=LoopModeCodes(remote=32, local=16, manual=(8,)), makeup_max_ramp=1e6)

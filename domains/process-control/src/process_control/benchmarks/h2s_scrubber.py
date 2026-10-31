@@ -781,6 +781,10 @@ def make_h2s_scrubber_benchmark(
         ph_sp, orp_sp, makeup_flow_sp = config.loop_modes.setpoint(running.modes, held_action, running.local_setpoints)
         caustic_manual, bleach_manual, makeup_manual = config.loop_modes.is_manual(running.modes)
         caustic_manual_output, bleach_manual_output, makeup_manual_output = running.manual_outputs
+        caustic_on, bleach_on = jnp.any(running.caustic_pumps), jnp.any(running.bleach_pumps)
+        # A loop with no pump running doses nothing, so it tracks a stopped output rather than integrating against it.
+        caustic_manual, caustic_manual_output = caustic_manual | ~caustic_on, jnp.where(caustic_on, caustic_manual_output, 0.0)
+        bleach_manual, bleach_manual_output = bleach_manual | ~bleach_on, jnp.where(bleach_on, bleach_manual_output, 0.0)
 
         # ── 2. Gas source ─────────────────────────────────────────
         if gas_trajectory is None:
@@ -859,8 +863,8 @@ def make_h2s_scrubber_benchmark(
         makeup_valve_position = makeup_valve_delivery.realized_command
         new_makeup = replace(new_makeup, actuator_output=makeup_valve_position)
 
-        caustic_delivery = caustic_pump_model.deliver(caustic_pump, jnp.argmax(running.caustic_pumps), jnp.any(running.caustic_pumps))
-        bleach_delivery = bleach_pump_model.deliver(bleach_pump, jnp.argmax(running.bleach_pumps), jnp.any(running.bleach_pumps))
+        caustic_delivery = caustic_pump_model.deliver(caustic_pump, jnp.argmax(running.caustic_pumps), caustic_on)
+        bleach_delivery = bleach_pump_model.deliver(bleach_pump, jnp.argmax(running.bleach_pumps), bleach_on)
         caustic_pump = caustic_delivery.realized_command
         bleach_pump = bleach_delivery.realized_command
 
