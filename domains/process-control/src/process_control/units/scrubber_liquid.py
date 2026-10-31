@@ -162,6 +162,10 @@ def hydroxide_mol_per_m3(ph: jax.Array, temperature_k: ArrayLike):
 
 HYPOCHLORITE_DECAY_RATE = "hypochlorite_decay_per_h"
 HYPOCHLORITE_DECAY_ACTIVATION = "hypochlorite_decay_activation_k"
+FREE_CHLORINE_DEMAND = "free_chlorine_demand_mol_per_m3_h"
+# Free chlorine below which a zero-order demand starves, small against an oxidising liquor; a much smaller constant makes
+# the exhausted liquor too stiff for the sump's substeps.
+_DEMAND_HALF_SATURATION_MOL_PER_M3 = 0.1
 _DECAY_REFERENCE_K = 293.15
 
 
@@ -191,4 +195,21 @@ class HypochloriteDecay:
     def add_to(self, total: jax.Array, state: jax.Array, signals: Mapping[str, jax.Array], temperature_k: jax.Array):
         arrhenius = jnp.exp(signals[HYPOCHLORITE_DECAY_ACTIVATION] * (1.0 / _DECAY_REFERENCE_K - 1.0 / temperature_k))
         rate = signals[HYPOCHLORITE_DECAY_RATE] * arrhenius * jnp.maximum(state[..., _FREE_CHLORINE_ROW], 0.0)
+        return total.at[..., _FREE_CHLORINE_ROW].add(-rate).at[..., _CHLORIDE_ROW].add(rate)
+
+
+@dataclass(frozen=True)
+class FreeChlorineDemand:
+    """Zero-order free-chlorine consumption by co-absorbed reductants other than sulfide, prescribed per m3 of liquor.
+
+    The reductant's products are not tracked; its chlorine leaves as chloride. The demand saturates as free chlorine is
+    exhausted, so it never drives the inventory negative.
+    """
+
+    schema: ComponentSchema = LIQUID_SCHEMA
+    signals: tuple[str, ...] = (FREE_CHLORINE_DEMAND,)
+
+    def add_to(self, total: jax.Array, state: jax.Array, signals: Mapping[str, jax.Array], temperature_k: jax.Array):
+        free_chlorine = jnp.maximum(state[..., _FREE_CHLORINE_ROW], 0.0)
+        rate = signals[FREE_CHLORINE_DEMAND] * free_chlorine / (free_chlorine + _DEMAND_HALF_SATURATION_MOL_PER_M3)
         return total.at[..., _FREE_CHLORINE_ROW].add(-rate).at[..., _CHLORIDE_ROW].add(rate)
