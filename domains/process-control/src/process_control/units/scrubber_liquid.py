@@ -5,6 +5,8 @@ pH, so the oxidation is a fixed-yield fast closure: free chlorine and sulfide ne
 stored state (Choppin & Faulkenberry 1937, https://doi.org/10.1021/ja01290a033).
 """
 
+from collections.abc import Mapping
+from dataclasses import dataclass
 from fractions import Fraction
 from functools import cache
 
@@ -12,6 +14,7 @@ import jax
 import jax.numpy as jnp
 from jax.typing import ArrayLike
 
+from process_control._jax_dataclass import jax_dataclass
 from process_control.chemistry.aqueous import DEFAULT_REGISTRY, WATER_AUTOIONIZATION
 from process_control.chemistry.basis import FamilyTotal, Retained, make_aqueous_basis
 from process_control.chemistry.fast_closure import make_fixed_yield_closure
@@ -74,6 +77,8 @@ def oxidation(sulfate_fraction: float):
         LIQUID_SCHEMA,
     )
 
+_FREE_CHLORINE_ROW = LIQUID_SCHEMA.index("free_chlorine")
+_CHLORIDE_ROW = LIQUID_SCHEMA.index("chloride")
 # Keeps the Nernst logarithm finite where a couple's species is exactly absent.
 _REDOX_FLOOR_MOL_PER_M3 = 1e-9
 _STANDARD_PRESSURE_PA = 101325.0
@@ -153,3 +158,37 @@ def hydroxide_mol_per_m3(ph: jax.Array, temperature_k: ArrayLike):
     """Ideal [OH-] at a pH, from the water autoionization constant."""
     log_kw = WATER_AUTOIONIZATION.evaluate(jnp.asarray(temperature_k)).value
     return STANDARD_CONCENTRATION_MOL_PER_M3 * 10.0 ** (log_kw + ph)
+
+
+HYPOCHLORITE_DECAY_RATE = "hypochlorite_decay_per_h"
+HYPOCHLORITE_DECAY_ACTIVATION = "hypochlorite_decay_activation_k"
+_DECAY_REFERENCE_K = 293.15
+
+
+@jax_dataclass
+class HypochloriteDecayParams:
+    """First-order free-chlorine decay rate at 20 C and its Arrhenius activation temperature (Ea/R)."""
+
+    rate_per_h: float | jax.Array = 0.0
+    activation_temperature_k: float | jax.Array = 0.0
+
+    def signals(self):
+        return {HYPOCHLORITE_DECAY_RATE: jnp.asarray(self.rate_per_h), HYPOCHLORITE_DECAY_ACTIVATION: jnp.asarray(self.activation_temperature_k)}
+
+
+@dataclass(frozen=True)
+class HypochloriteDecay:
+    """Self-decomposition of free chlorine to chloride and oxygen, 2 OCl- -> 2 Cl- + O2.
+
+    In dilute liquor this metal-catalysed path is first order in hypochlorite and outruns the second-order
+    chlorate path (Gordon, Adam & Bubnis 1995, AWWA Research Foundation, "Minimizing chlorate ion formation");
+    the oxygen leaves with the gas.
+    """
+
+    schema: ComponentSchema = LIQUID_SCHEMA
+    signals: tuple[str, ...] = (HYPOCHLORITE_DECAY_RATE, HYPOCHLORITE_DECAY_ACTIVATION)
+
+    def add_to(self, total: jax.Array, state: jax.Array, signals: Mapping[str, jax.Array], temperature_k: jax.Array):
+        arrhenius = jnp.exp(signals[HYPOCHLORITE_DECAY_ACTIVATION] * (1.0 / _DECAY_REFERENCE_K - 1.0 / temperature_k))
+        rate = signals[HYPOCHLORITE_DECAY_RATE] * arrhenius * jnp.maximum(state[..., _FREE_CHLORINE_ROW], 0.0)
+        return total.at[..., _FREE_CHLORINE_ROW].add(-rate).at[..., _CHLORIDE_ROW].add(rate)
