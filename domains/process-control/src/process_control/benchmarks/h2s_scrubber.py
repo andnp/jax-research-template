@@ -182,6 +182,7 @@ class H2SScrubberConfig:
     outlet_h2s_analyzer_min_ppm: float = 0.0
     outlet_h2s_analyzer_max_ppm: float = 30.0  # AI0879B 0–30,000 ppb
     h2s_analyzer_end_tolerance: float = 0.0
+    h2s_analyzer_censors_low: bool = True
     loop_modes: LoopModeCodes = LoopModeCodes(remote=32, local=16)
     caustic_selector_mode: int = 32
     bleach_selector_mode: int = 32
@@ -522,8 +523,12 @@ def make_h2s_scrubber_benchmark(
         raise ValueError("chemical pump curves must define A and B flow rates")
     if any(not isfinite(rate) or rate <= 0.0 for rate in pump_rates):
         raise ValueError("chemical pump flow rates must be finite and positive")
-    inlet_analyzer = AnalyzerRange(config.inlet_h2s_analyzer_min_ppm, config.inlet_h2s_analyzer_max_ppm, config.h2s_analyzer_end_tolerance)
-    outlet_analyzer = AnalyzerRange(config.outlet_h2s_analyzer_min_ppm, config.outlet_h2s_analyzer_max_ppm, config.h2s_analyzer_end_tolerance)
+    inlet_analyzer = AnalyzerRange(
+        config.inlet_h2s_analyzer_min_ppm, config.inlet_h2s_analyzer_max_ppm, config.h2s_analyzer_end_tolerance, config.h2s_analyzer_censors_low
+    )
+    outlet_analyzer = AnalyzerRange(
+        config.outlet_h2s_analyzer_min_ppm, config.outlet_h2s_analyzer_max_ppm, config.h2s_analyzer_end_tolerance, config.h2s_analyzer_censors_low
+    )
     if (
         not isfinite(config.makeup_valve_reopen_level_mm)
         or not isfinite(config.makeup_valve_close_level_mm)

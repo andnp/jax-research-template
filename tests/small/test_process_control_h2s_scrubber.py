@@ -904,3 +904,18 @@ class TestJIT:
 
         assert jnp.all(jnp.isfinite(obs))
         assert isinstance(state, H2SScrubberState)
+
+
+@pytest.mark.parametrize("censors_low", [True, False])
+def test_h2s_readings_at_a_zero_floor_are_censored_only_when_configured(censors_low: bool) -> None:
+    """Clean gas reads zero at both analyzers; it bounds the truth only if the floor is configured as a clip."""
+    trajectory = GasSourceTrajectory(gas_flow=jnp.array([500.0]), h2s_ppm=jnp.array([0.0]), temperature=jnp.array([15.0]))
+    config = H2SScrubberConfig(h2s_analyzer_censors_low=censors_low)
+    reset_fn, step_fn = make_h2s_scrubber_benchmark(config, gas_trajectory=trajectory)
+    state, _ = reset_fn(jax.random.key(0))
+
+    _, _, _, _, info = step_fn(state, jnp.zeros(3), jax.random.key(1))
+
+    assert info["outlet_h2s_ppm"] == 0.0
+    assert bool(info["outlet_h2s_censored"]) is censors_low
+    assert bool(info["removal_efficiency_censored"]) is censors_low
