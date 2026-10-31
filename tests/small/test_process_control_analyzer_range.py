@@ -21,6 +21,11 @@ class TestCensoring:
         analyzer = AnalyzerRange(0.0, 20.0, end_tolerance=0.005)
         assert analyzer.censored(jnp.array([0.05, 0.2, 19.8, 19.95])).tolist() == [True, False, False, True]
 
+    def test_low_end_can_read_a_genuine_zero(self):
+        """An analyzer whose floor is a true zero censors only readings at its upper end."""
+        analyzer = AnalyzerRange(0.0, 20.0, end_tolerance=0.005, censors_low=False)
+        assert analyzer.censored(jnp.array([0.0, 0.05, 10.0, 19.95])).tolist() == [False, False, False, True]
+
     @pytest.mark.parametrize(("low", "high", "tolerance"), [(1.0, 1.0, 0.0), (0.0, float("inf"), 0.0), (0.0, 1.0, 0.5)])
     def test_invalid_ranges_are_rejected(self, low: float, high: float, tolerance: float):
         """An empty or unbounded range, or a tolerance covering the whole span, cannot classify readings."""

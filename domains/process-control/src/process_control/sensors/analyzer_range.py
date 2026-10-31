@@ -14,6 +14,8 @@ class AnalyzerRange:
     # Share of the span next to each end within which a reading counts as clipped; averaging a clipped
     # signal over a logging interval lands just inside the end.
     end_tolerance: float = 0.0
+    # A floor at true zero reads a genuine absence, not a bound, when the measurand cannot go negative.
+    censors_low: bool = True
 
     def __post_init__(self):
         if not (isfinite(self.low) and isfinite(self.high)) or self.low >= self.high:
@@ -28,4 +30,4 @@ class AnalyzerRange:
         """Whether each reading sits at an end of the range, where it bounds rather than measures the true value."""
         margin = self.end_tolerance * (self.high - self.low)
         value = jnp.asarray(reading)
-        return (value <= self.low + margin) | (value >= self.high - margin)
+        return ((value <= self.low + margin) & self.censors_low) | (value >= self.high - margin)
