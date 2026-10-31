@@ -494,6 +494,73 @@ def advance_sump(
     return advance_unit(unit, sump, inlets, inputs, params, dt, substeps, policy)
 
 
+def scrubber_dynamic_params(config: H2SScrubberConfig) -> H2SDynamicParams:
+    """The calibratable parameters a scrubber configuration sets, as the traced pytree `reset`/`step` accept."""
+    contactor_params = ContactorParams(
+        ntu_ref=config.contactor_ntu_ref,
+        nominal_gas_flow=config.contactor_nominal_gas_flow,
+        gas_flow_exponent=config.contactor_gas_flow_exponent,
+        liquid_flow_exponent=config.contactor_liquid_flow_exponent,
+        liquid_resistance=config.contactor_liquid_resistance,
+        co2_liquid_film_m_per_s=config.contactor_co2_liquid_film_m_per_s,
+        co2_transfer_m3_per_h=config.contactor_co2_transfer_m3_per_h,
+    )
+
+    caustic_params = DosingSystemParams(
+        control_mode=config.caustic_control_mode,
+        base_setpoint=config.ph_sp_default,
+        sensor_noise_std=0.0,
+        sensor_lag=0.0,
+        sensor_drift_rate=0.0,
+        kp=config.caustic_kp,
+        ki=config.caustic_ki,
+        ff=config.caustic_ff,
+        output_min=config.caustic_pump_min,
+        output_max=config.caustic_pump_max,
+        max_ramp_up=config.caustic_max_ramp,
+        max_ramp_down=config.caustic_max_ramp,
+    )
+
+    bleach_params = DosingSystemParams(
+        control_mode=config.bleach_control_mode,
+        base_setpoint=config.orp_sp_default,
+        sensor_noise_std=0.0,
+        sensor_lag=0.0,
+        sensor_drift_rate=0.0,
+        kp=config.bleach_kp,
+        ki=config.bleach_ki,
+        ff=config.bleach_ff,
+        output_min=config.bleach_pump_min,
+        output_max=config.bleach_pump_max,
+        max_ramp_up=config.bleach_max_ramp,
+        max_ramp_down=config.bleach_max_ramp,
+    )
+
+    makeup_params = DosingSystemParams(
+        control_mode=config.makeup_control_mode,
+        base_setpoint=config.makeup_flow_sp_default,
+        sensor_noise_std=config.makeup_sensor_noise,
+        sensor_lag=config.makeup_sensor_lag,
+        sensor_drift_rate=config.makeup_sensor_drift,
+        kp=config.makeup_kp,
+        ki=config.makeup_ki,
+        ff=config.makeup_ff,
+        output_min=config.makeup_valve_min_position_pct,
+        output_max=config.makeup_valve_max_position_pct,
+        max_ramp_up=config.makeup_max_ramp,
+        max_ramp_down=config.makeup_max_ramp,
+    )
+
+    return H2SDynamicParams(
+        sump=scrubber_sump_params(config),
+        liquid=scrubber_liquid_params(config),
+        contactor=contactor_params,
+        caustic=caustic_params,
+        bleach=bleach_params,
+        makeup=makeup_params,
+    )
+
+
 def _relaxation_average(relaxation: jax.Array):
     """Mean over a step of a load decaying as exp(-relaxation t/dt), relative to its initial value."""
     return jnp.where(relaxation > 1e-6, -jnp.expm1(-relaxation) / jnp.maximum(relaxation, 1e-6), 1.0)
@@ -607,71 +674,7 @@ def make_h2s_scrubber_benchmark(
         load_shift_multiplier=scenario.load_shift_multiplier,
     )
 
-    sump_params = scrubber_sump_params(config)
-
-    contactor_params = ContactorParams(
-        ntu_ref=config.contactor_ntu_ref,
-        nominal_gas_flow=config.contactor_nominal_gas_flow,
-        gas_flow_exponent=config.contactor_gas_flow_exponent,
-        liquid_flow_exponent=config.contactor_liquid_flow_exponent,
-        liquid_resistance=config.contactor_liquid_resistance,
-        co2_liquid_film_m_per_s=config.contactor_co2_liquid_film_m_per_s,
-        co2_transfer_m3_per_h=config.contactor_co2_transfer_m3_per_h,
-    )
-
-    caustic_params = DosingSystemParams(
-        control_mode=config.caustic_control_mode,
-        base_setpoint=config.ph_sp_default,
-        sensor_noise_std=0.0,
-        sensor_lag=0.0,
-        sensor_drift_rate=0.0,
-        kp=config.caustic_kp,
-        ki=config.caustic_ki,
-        ff=config.caustic_ff,
-        output_min=config.caustic_pump_min,
-        output_max=config.caustic_pump_max,
-        max_ramp_up=config.caustic_max_ramp,
-        max_ramp_down=config.caustic_max_ramp,
-    )
-
-    bleach_params = DosingSystemParams(
-        control_mode=config.bleach_control_mode,
-        base_setpoint=config.orp_sp_default,
-        sensor_noise_std=0.0,
-        sensor_lag=0.0,
-        sensor_drift_rate=0.0,
-        kp=config.bleach_kp,
-        ki=config.bleach_ki,
-        ff=config.bleach_ff,
-        output_min=config.bleach_pump_min,
-        output_max=config.bleach_pump_max,
-        max_ramp_up=config.bleach_max_ramp,
-        max_ramp_down=config.bleach_max_ramp,
-    )
-
-    makeup_params = DosingSystemParams(
-        control_mode=config.makeup_control_mode,
-        base_setpoint=config.makeup_flow_sp_default,
-        sensor_noise_std=config.makeup_sensor_noise,
-        sensor_lag=config.makeup_sensor_lag,
-        sensor_drift_rate=config.makeup_sensor_drift,
-        kp=config.makeup_kp,
-        ki=config.makeup_ki,
-        ff=config.makeup_ff,
-        output_min=config.makeup_valve_min_position_pct,
-        output_max=config.makeup_valve_max_position_pct,
-        max_ramp_up=config.makeup_max_ramp,
-        max_ramp_down=config.makeup_max_ramp,
-    )
-
-    default_dynamic = H2SDynamicParams(
-        sump=sump_params,
-        liquid=scrubber_liquid_params(config),
-        contactor=contactor_params,
-        caustic=caustic_params,
-        bleach=bleach_params,
-        makeup=makeup_params,
-    )
+    default_dynamic = scrubber_dynamic_params(config)
 
     # Cost per pump unit per step
     caustic_cost = jnp.array(config.caustic_unit_cost)
