@@ -629,7 +629,8 @@ def make_h2s_scrubber_benchmark(
     plant_operation = constant_operation(config) if operation is None else operation
     config.loop_modes.check(plant_operation.modes)
     dt = jnp.array(config.dt)
-    inlet_co2_ppm = jnp.array(config.inlet_co2_ppm)
+    measured_co2 = None if gas_trajectory is None else gas_trajectory.co2_ppm
+    inlet_co2_trajectory = jnp.array([config.inlet_co2_ppm]) if measured_co2 is None else measured_co2
     recirc_flow = jnp.array(config.recirc_flow)
     target_eff = jnp.array(config.objective.target_efficiency)
     outlet_limit = jnp.array(config.objective.outlet_h2s_limit_ppm)
@@ -921,7 +922,7 @@ def make_h2s_scrubber_benchmark(
         # Each load is held over dt while the column drives the sump toward equilibrium with the gas at
         # equilibration_flow / V per hour; averaging over that relaxation keeps stripping within the sump's inventory.
         sulfide_load = contactor_result.sulfide_load * _relaxation_average(contactor_result.equilibration_flow / state.sump.volume_m3 * dt)
-        co2_inputs = (gas_flow, inlet_co2_ppm, contactor_hydroxide)
+        co2_inputs = (gas_flow, held_sample(inlet_co2_trajectory, state.step_count), contactor_hydroxide)
         unbacked_co2 = co2_absorption_mol_per_h(*co2_inputs, jnp.zeros(()), gas_temperature, dynamic.contactor)
         backed_co2 = co2_absorption_mol_per_h(
             *co2_inputs, form(contactor_speciation.forms_mol_per_m3, "CO2_star"), gas_temperature, dynamic.contactor

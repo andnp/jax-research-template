@@ -437,6 +437,21 @@ def test_contactor_transfer_units_are_referred_to_the_configured_nominal_gas_flo
     assert efficiencies[1] == pytest.approx(efficiencies[0], rel=1e-5)
 
 
+def test_measured_inlet_co2_replaces_the_configured_constant() -> None:
+    """A replayed CO2 trajectory at the configured value absorbs as the constant does; more inlet CO2 absorbs more."""
+    config = H2SScrubberConfig(inlet_co2_ppm=4_000.0)
+    uptake = []
+    for co2 in (None, jnp.array([4_000.0]), jnp.array([8_000.0])):
+        gas = GasSourceTrajectory(jnp.array([500.0]), jnp.array([12.0]), jnp.array([15.0]), co2)
+        reset_fn, step_fn = make_h2s_scrubber_benchmark(config, gas_trajectory=gas)
+        state, _ = reset_fn(jax.random.key(0))
+        info = step_fn(state, jnp.array([9.8, 700.0, 20.0]), jax.random.key(1))[4]
+        uptake.append(float(info["absorbed_co2_mol_per_h"]))
+
+    assert uptake[1] == pytest.approx(uptake[0])
+    assert uptake[2] > 1.5 * uptake[0]
+
+
 def test_acidic_oxidant_starved_sump_strips_sulfide_without_failing() -> None:
     """Analyzers reading high drive a plant-scale sump acidic and starve it of bleach; it strips H2S yet keeps integrating."""
     gas = GasSourceTrajectory(jnp.array([52_000.0]), jnp.array([50.0]), jnp.array([15.0]))

@@ -54,20 +54,25 @@ class GasSourceTrajectory:
     gas_flow: jax.Array
     h2s_ppm: jax.Array
     temperature: jax.Array
+    # Inlet CO2 (ppmv) where it was measured; without it the scenario's constant applies.
+    co2_ppm: jax.Array | None = None
 
     def __post_init__(self) -> None:
         gas_flow = jnp.asarray(self.gas_flow)
         h2s_ppm = jnp.asarray(self.h2s_ppm)
         temperature = jnp.asarray(self.temperature)
-        if gas_flow.ndim != 1 or h2s_ppm.ndim != 1 or temperature.ndim != 1:
+        co2_ppm = gas_flow if self.co2_ppm is None else jnp.asarray(self.co2_ppm)
+        if gas_flow.ndim != 1 or h2s_ppm.ndim != 1 or temperature.ndim != 1 or co2_ppm.ndim != 1:
             raise ValueError("gas replay trajectories must be one-dimensional")
-        if gas_flow.shape != h2s_ppm.shape or gas_flow.shape != temperature.shape:
+        if gas_flow.shape != h2s_ppm.shape or gas_flow.shape != temperature.shape or gas_flow.shape != co2_ppm.shape:
             raise ValueError("gas replay trajectories must have equal lengths")
         if gas_flow.shape[0] == 0:
             raise ValueError("gas replay trajectories must not be empty")
         object.__setattr__(self, "gas_flow", gas_flow)
         object.__setattr__(self, "h2s_ppm", h2s_ppm)
         object.__setattr__(self, "temperature", temperature)
+        if self.co2_ppm is not None:
+            object.__setattr__(self, "co2_ppm", co2_ppm)
 
 
 def reset(rng_key: jax.Array) -> GasSourceState:
