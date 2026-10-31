@@ -5,7 +5,9 @@ import jax.numpy as jnp
 import pytest
 from process_control.chemistry.redox import ElectrodeCalibration
 from process_control.units.scrubber_liquid import (
+    FREE_CHLORINE_DEMAND,
     LIQUID_SCHEMA,
+    FreeChlorineDemand,
     HypochloriteDecay,
     HypochloriteDecayParams,
     caustic_stock,
@@ -98,3 +100,20 @@ class TestHypochloriteDecay:
     def test_no_rate_leaves_the_liquor_unchanged(self):
         """The default parameters carry no decay."""
         assert all(v == 0.0 for v in self._rates(HypochloriteDecayParams(), 293.15).values())
+
+
+class TestFreeChlorineDemand:
+    def _rates(self, free_chlorine: float):
+        liquor = _liquor(sodium=40.0, chloride=30.0, free_chlorine=free_chlorine)
+        signals = {FREE_CHLORINE_DEMAND: jnp.asarray(0.3)}
+        return _named(FreeChlorineDemand().add_to(jnp.zeros_like(liquor), liquor, signals, jnp.asarray(T25)))
+
+    def test_oxidising_liquor_meets_the_demand_as_chloride(self):
+        """With free chlorine well above the saturation constant, the full prescribed demand turns chlorine into chloride."""
+        rates = self._rates(30.0)
+        assert rates["free_chlorine"] == pytest.approx(-0.3, rel=1e-2)
+        assert rates["chloride"] == pytest.approx(-rates["free_chlorine"])
+
+    def test_exhausted_liquor_has_no_demand(self):
+        """No free chlorine, nothing consumed."""
+        assert self._rates(0.0)["free_chlorine"] == 0.0
