@@ -149,3 +149,18 @@ class TestHypochloriteDecay:
         assert int(result.status) == 0
         assert end["free_chlorine"] / start["free_chlorine"] == pytest.approx(jnp.exp(-0.2), rel=1e-3)
         assert end["chloride"] - start["chloride"] == pytest.approx(start["free_chlorine"] - end["free_chlorine"], rel=1e-4)
+
+
+class TestFreeChlorineDemand:
+    def test_sealed_sump_loses_the_prescribed_demand_into_chloride(self):
+        """0.5 mol/m3/h for two hours removes one mol/m3 of free chlorine from an oxidising liquor, all as chloride."""
+        before = _below_crest(free_chlorine=10.0)
+        no_load = jnp.zeros(len(LIQUID_SCHEMA.names))
+        params = scrubber_sump_params(CONFIG)
+        result = advance_sump(before, _no_flow(), no_load, jnp.array(20.0), params, jnp.asarray(2.0), 10, CONFIG.sulfate_fraction, oxidant_demand_mol_per_m3_h=0.5)
+        start, end = _amounts(before), _amounts(result.state)
+        volume = float(before.volume_m3)
+
+        assert int(result.status) == 0
+        assert start["free_chlorine"] - end["free_chlorine"] == pytest.approx(1.0 * volume, rel=1e-2)
+        assert end["chloride"] - start["chloride"] == pytest.approx(start["free_chlorine"] - end["free_chlorine"], rel=1e-4)
