@@ -6,6 +6,8 @@ import pytest
 from process_control.chemistry.redox import ElectrodeCalibration
 from process_control.units.scrubber_liquid import (
     LIQUID_SCHEMA,
+    HypochloriteDecay,
+    HypochloriteDecayParams,
     caustic_stock,
     hypochlorite_stock,
     orp_mv,
@@ -72,3 +74,27 @@ class TestPhAndOrp:
             result = speciate(liquor, T25)
             readings.append(float(orp_mv(liquor, result.ph, result.forms_mol_per_m3, T25, calibration)))
         assert readings[0] > readings[1] + 300.0
+
+
+class TestHypochloriteDecay:
+    def _rates(self, params: HypochloriteDecayParams, temperature_k: float):
+        liquor = _liquor(sodium=40.0, chloride=30.0, free_chlorine=8.0)
+        return _named(HypochloriteDecay().add_to(jnp.zeros_like(liquor), liquor, params.signals(), jnp.asarray(temperature_k)))
+
+    def test_free_chlorine_decays_first_order_into_chloride(self):
+        """At 20 C the loss is k times the free chlorine, all of it reappearing as chloride; sodium is untouched."""
+        rates = self._rates(HypochloriteDecayParams(rate_per_h=0.05, activation_temperature_k=9_000.0), 293.15)
+        assert rates["free_chlorine"] == pytest.approx(-0.4)
+        assert rates["chloride"] == pytest.approx(0.4)
+        assert rates["sodium"] == 0.0
+
+    @pytest.mark.parametrize(("activation_k", "expected_ratio"), [(0.0, 1.0), (9_000.0, 2.753)])
+    def test_activation_temperature_sets_the_warming_speedup(self, activation_k: float, expected_ratio: float):
+        """Ten kelvin of warming multiplies the rate by exp(Ea/R (1/293.15 - 1/303.15)), or leaves it with no activation."""
+        params = HypochloriteDecayParams(rate_per_h=0.05, activation_temperature_k=activation_k)
+        ratio = self._rates(params, 303.15)["free_chlorine"] / self._rates(params, 293.15)["free_chlorine"]
+        assert ratio == pytest.approx(expected_ratio, rel=1e-3)
+
+    def test_no_rate_leaves_the_liquor_unchanged(self):
+        """The default parameters carry no decay."""
+        assert all(v == 0.0 for v in self._rates(HypochloriteDecayParams(), 293.15).values())
