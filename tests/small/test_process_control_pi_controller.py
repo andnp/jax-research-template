@@ -1,4 +1,5 @@
 import math
+from dataclasses import replace
 
 import jax.numpy as jnp
 import pytest
@@ -101,6 +102,20 @@ def test_tracking_with_zero_integral_gain_preserves_state() -> None:
     tracked = track_output(state, jnp.array(4.0), jnp.array(5.0), jnp.array(8.0), params)
 
     assert float(tracked.integral) == pytest.approx(3.0)
+
+
+@pytest.mark.parametrize("weight", [1.0, 0.4, 0.0])
+def test_setpoint_weight_scales_only_the_kick_from_a_setpoint_move(params: PIControllerParams, weight: float) -> None:
+    weighted = replace(params, setpoint_weight=weight)
+    state = track_output(PIControllerState.create(), jnp.array(5.0), jnp.array(5.0), jnp.array(5.0), weighted)
+
+    state, moved = step_with_diagnostics(state, jnp.array(5.0), jnp.array(6.0), weighted, jnp.array(0.0))
+    _, pv_moved = step_with_diagnostics(state, jnp.array(4.0), jnp.array(6.0), weighted, jnp.array(0.0))
+    _, integrated = step_with_diagnostics(state, jnp.array(5.0), jnp.array(6.0), weighted, jnp.array(1.0))
+
+    assert float(moved.raw) == pytest.approx(5.0 + params.kp * weight)
+    assert float(pv_moved.raw - moved.raw) == pytest.approx(params.kp)
+    assert float(integrated.raw - moved.raw) == pytest.approx(params.ki)
 
 
 def _hold_error(params: PIControllerParams, error: float, steps: int = 400):
