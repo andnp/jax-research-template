@@ -222,6 +222,7 @@ class H2SScrubberConfig:
     caustic_sensor_drift: float = 0.001
     caustic_kp: float = 5.0 / _CAUSTIC_ML_PER_MIN_PER_RPM  # rpm per pH
     caustic_ki: float = 1.0 / _CAUSTIC_ML_PER_MIN_PER_RPM  # rpm per (pH·h)
+    caustic_setpoint_weight: float = 1.0
     caustic_ff: float = 15.0 / _CAUSTIC_ML_PER_MIN_PER_RPM  # resting pump speed (rpm)
     caustic_pump_min: float = 0.0
     caustic_pump_max: float = 125.0  # rpm
@@ -549,6 +550,7 @@ def scrubber_dynamic_params(config: H2SScrubberConfig) -> H2SDynamicParams:
         sensor_drift_rate=0.0,
         kp=config.caustic_kp,
         ki=config.caustic_ki,
+        setpoint_weight=config.caustic_setpoint_weight,
         ff=config.caustic_ff,
         output_min=config.caustic_pump_min,
         output_max=config.caustic_pump_max,
