@@ -131,12 +131,16 @@ def form(speciation_forms: jax.Array, name: str):
 
 
 def orp_mv(concentrations: jax.Array, ph: jax.Array, speciation_forms: jax.Array, temperature_k: ArrayLike, calibration: ElectrodeCalibration):
-    """Electrode ORP: the HOCl/Cl- couple while free chlorine is in excess, else the SO4--/HS- couple."""
+    """Electrode ORP: the HOCl/Cl- couple on total free chlorine while it is in excess, else the SO4--/HS- couple.
+
+    The Pt electrode tracks HOCl and OCl- alike, so above the pKa it loses one proton's slope per pH rather than also the
+    HOCl share's; the speciated couple doubles a plant's bleach response to its pH setpoint (015 diary).
+    """
     index = LIQUID_SCHEMA.index
     floor = _REDOX_FLOOR_MOL_PER_M3
     chlorine = electrode_potential_mv(
         HYPOCHLOROUS_CHLORIDE,
-        jnp.maximum(form(speciation_forms, "HOCl"), floor),
+        jnp.maximum(concentrations[..., index("free_chlorine")], floor),
         jnp.maximum(concentrations[..., index("chloride")], floor),
         ph,
         temperature_k,

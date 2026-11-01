@@ -77,6 +77,18 @@ class TestPhAndOrp:
             readings.append(float(orp_mv(liquor, result.ph, result.forms_mol_per_m3, T25, calibration)))
         assert readings[0] > readings[1] + 300.0
 
+    def test_orp_above_the_hypochlorous_pka_falls_one_proton_per_two_electrons_per_ph(self):
+        """At fixed free chlorine the reading follows the couple's own proton, not the HOCl share that also falls tenfold per pH."""
+        calibration = ElectrodeCalibration()
+        phs, readings = [], []
+        for sodium in (41.1, 50.0):
+            liquor = _liquor(sodium=sodium, chloride=40.0, free_chlorine=1.0)
+            result = speciate(liquor, T25)
+            phs.append(float(result.ph))
+            readings.append(float(orp_mv(liquor, result.ph, result.forms_mol_per_m3, T25, calibration)))
+        assert phs[0] > 8.5
+        assert (readings[1] - readings[0]) / (phs[1] - phs[0]) == pytest.approx(-29.58, abs=0.1)
+
 
 class TestHypochloriteDecay:
     def _rates(self, params: HypochloriteDecayParams, temperature_k: float):

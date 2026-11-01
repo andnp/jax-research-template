@@ -294,8 +294,9 @@ class H2SScrubberConfig:
 
     # ── ORP electrode ─────────────────────────────────────────────
     # Placeholder to be fitted: an Ag/AgCl reference sits about -197 mV from SHE, and a Pt electrode's
-    # mixed potential in chlorinated liquor reads further below the ideal HOCl/Cl- couple.
-    orp_offset_mv: float = -400.0
+    # mixed potential in chlorinated liquor reads further below the ideal HOCl/Cl- couple. Read on total free chlorine,
+    # the initial liquor (pH 10.03) reads what -400 mV read on its HOCl share.
+    orp_offset_mv: float = -474.0
     orp_slope_factor: float = 1.0
 
     # ── Contactor ─────────────────────────────────────────────────
