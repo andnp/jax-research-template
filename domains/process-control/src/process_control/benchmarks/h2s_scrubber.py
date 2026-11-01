@@ -173,6 +173,7 @@ _NAOCL_G_PER_MOL = 74.44
 _SULFIDE = LIQUID_SCHEMA.index("total_sulfide")
 _FREE_CHLORINE = LIQUID_SCHEMA.index("free_chlorine")
 _CARBONATE = LIQUID_SCHEMA.index("total_carbonate")
+_SODIUM = LIQUID_SCHEMA.index("sodium")
 _NO_DECAY = HypochloriteDecayParams()
 
 
@@ -318,6 +319,8 @@ class H2SScrubberConfig:
     # Ambient-air CO2 (~420 ppmv, NOAA global mean, https://gml.noaa.gov/ccgg/trends/global.html) as a
     # first-principles placeholder for the inlet gas; to be fitted, since process air can carry far more.
     inlet_co2_ppm: float = 420.0
+    # Softened makeup's bicarbonate alkalinity; softening swaps hardness for sodium, so it enters as NaHCO3.
+    makeup_alkalinity_mol_per_m3: float = 0.0
     steps_per_day: int = 288
 
     # ── Reward ────────────────────────────────────────────────────
@@ -393,6 +396,13 @@ class ScrubberOperation:
     modes: jax.Array  # (steps, 3) mode codes
     local_setpoints: jax.Array  # (steps, 3)
     manual_outputs: jax.Array  # (steps, 3) pump rpm, pump rpm, valve %
+
+
+@jax_dataclass
+class MakeupWater:
+    """Per-step makeup-water quality, replayed or held at the configured constant."""
+
+    alkalinity_mol_per_m3: jax.Array  # (steps,) bicarbonate, entering with sodium
 
 
 def constant_operation(config: H2SScrubberConfig) -> ScrubberOperation:
@@ -582,6 +592,7 @@ def make_h2s_scrubber_benchmark(
     config: H2SScrubberConfig,
     gas_trajectory: GasSourceTrajectory | None = None,
     operation: ScrubberOperation | None = None,
+    makeup_water: MakeupWater | None = None,
 ) -> tuple[
     Callable[..., tuple[H2SScrubberState, jax.Array]],
     Callable[..., tuple[H2SScrubberState, jax.Array, jax.Array, jax.Array, dict[str, jax.Array]]],
@@ -629,8 +640,8 @@ def make_h2s_scrubber_benchmark(
     plant_operation = constant_operation(config) if operation is None else operation
     config.loop_modes.check(plant_operation.modes)
     dt = jnp.array(config.dt)
-    measured_co2 = None if gas_trajectory is None else gas_trajectory.co2_ppm
-    inlet_co2_trajectory = jnp.array([config.inlet_co2_ppm]) if measured_co2 is None else measured_co2
+    inlet_co2_ppm = jnp.array(config.inlet_co2_ppm)
+    makeup_quality = MakeupWater(jnp.array([config.makeup_alkalinity_mol_per_m3])) if makeup_water is None else makeup_water
     recirc_flow = jnp.array(config.recirc_flow)
     target_eff = jnp.array(config.objective.target_efficiency)
     outlet_limit = jnp.array(config.objective.outlet_h2s_limit_ppm)
@@ -911,9 +922,10 @@ def make_h2s_scrubber_benchmark(
         )
 
         # ── 5. Sump: the dosed recirculation returns with the absorbed sulfide ─
+        makeup_alkalinity = held_sample(makeup_quality, state.step_count).alkalinity_mol_per_m3
         makeup_stream = Stream(
             makeup_valve_delivery.flow * (60.0 / 1000.0),
-            jnp.zeros(len(LIQUID_SCHEMA.names)),
+            jnp.zeros(len(LIQUID_SCHEMA.names)).at[_SODIUM].set(makeup_alkalinity).at[_CARBONATE].set(makeup_alkalinity),
             liquid_temperature_k,
             pressure_pa,
             LIQUID_SCHEMA,
@@ -922,7 +934,7 @@ def make_h2s_scrubber_benchmark(
         # Each load is held over dt while the column drives the sump toward equilibrium with the gas at
         # equilibration_flow / V per hour; averaging over that relaxation keeps stripping within the sump's inventory.
         sulfide_load = contactor_result.sulfide_load * _relaxation_average(contactor_result.equilibration_flow / state.sump.volume_m3 * dt)
-        co2_inputs = (gas_flow, held_sample(inlet_co2_trajectory, state.step_count), contactor_hydroxide)
+        co2_inputs = (gas_flow, inlet_co2_ppm, contactor_hydroxide)
         unbacked_co2 = co2_absorption_mol_per_h(*co2_inputs, jnp.zeros(()), gas_temperature, dynamic.contactor)
         backed_co2 = co2_absorption_mol_per_h(
             *co2_inputs, form(contactor_speciation.forms_mol_per_m3, "CO2_star"), gas_temperature, dynamic.contactor
