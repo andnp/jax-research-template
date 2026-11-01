@@ -439,6 +439,20 @@ def test_contactor_transfer_units_are_referred_to_the_configured_nominal_gas_flo
     assert efficiencies[1] == pytest.approx(efficiencies[0], rel=1e-5)
 
 
+def test_contactor_ntu_scale_multiplies_the_configured_transfer_units() -> None:
+    """A replayed packing condition acts as the same multiple of the configured NTU; more transfer units clean the gas more."""
+    config = H2SScrubberConfig()
+    outlet = []
+    for scaled_config, scale in ((config, 1.0), (config, 2.0), (replace(config, contactor_ntu_ref=2.0 * config.contactor_ntu_ref), 1.0)):
+        operation = replace(constant_operation(scaled_config), contactor_ntu_scale=jnp.array([scale]))
+        reset_fn, step_fn = make_h2s_scrubber_benchmark(scaled_config, operation=operation)
+        state, _ = reset_fn(jax.random.key(0))
+        outlet.append(float(step_fn(state, jnp.array([9.8, 700.0, 20.0]), jax.random.key(1))[4]["outlet_h2s_ppm"]))
+
+    assert outlet[1] == pytest.approx(outlet[2])
+    assert outlet[1] < outlet[0]
+
+
 def test_makeup_alkalinity_carries_bicarbonate_into_the_sump() -> None:
     """Replayed makeup at the configured alkalinity matches the constant; the carbonate it adds scales with alkalinity."""
     config = H2SScrubberConfig(makeup_alkalinity_mol_per_m3=5.0)

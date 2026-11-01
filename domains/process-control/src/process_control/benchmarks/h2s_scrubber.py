@@ -389,6 +389,7 @@ class ScrubberOperation:
 
     Each chemical's pump flags mark which of its A/B dosing pumps runs; with none running, nothing is dosed. Each
     loop (caustic, bleach, makeup) follows its logged mode: the agent's setpoint, its local setpoint, or a manual output.
+    The contactor's H2S transfer units scale with the packing's condition, which maintenance and fouling change.
     """
 
     caustic_pumps: jax.Array  # (steps, 2) running flags
@@ -396,6 +397,7 @@ class ScrubberOperation:
     modes: jax.Array  # (steps, 3) mode codes
     local_setpoints: jax.Array  # (steps, 3)
     manual_outputs: jax.Array  # (steps, 3) pump rpm, pump rpm, valve %
+    contactor_ntu_scale: jax.Array  # (steps,) multiplier on the configured H2S transfer units
 
 
 @jax_dataclass
@@ -417,6 +419,7 @@ def constant_operation(config: H2SScrubberConfig) -> ScrubberOperation:
         modes=jnp.array([[config.caustic_selector_mode, config.bleach_selector_mode, config.makeup_selector_mode]], dtype=jnp.int32),
         local_setpoints=jnp.array([[config.operator_ph_sp, config.operator_orp_sp, config.operator_makeup_flow_sp]]),
         manual_outputs=jnp.array([[config.caustic_ff, config.bleach_ff, config.makeup_ff]]),
+        contactor_ntu_scale=jnp.ones(1),
     )
 
 
@@ -910,7 +913,7 @@ def make_h2s_scrubber_benchmark(
             recirc_flow=contactor_stream.flow,
             ph=contactor_ph,
             sulfide=contactor_liquor[_SULFIDE] * _H2S_G_PER_MOL,
-            params=dynamic.contactor,
+            params=replace(dynamic.contactor, ntu_ref=dynamic.contactor.ntu_ref * running.contactor_ntu_scale),
         )
         measured_inlet_h2s = inlet_analyzer.read(h2s_ppm)
         measured_outlet_h2s = outlet_analyzer.read(contactor_result.outlet_h2s_ppm)
