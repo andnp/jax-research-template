@@ -321,8 +321,6 @@ class H2SScrubberConfig:
     inlet_co2_ppm: float = 420.0
     # Softened makeup's bicarbonate alkalinity; softening swaps hardness for sodium, so it enters as NaHCO3.
     makeup_alkalinity_mol_per_m3: float = 0.0
-    # Free chlorine the makeup's reductants (ammonia, organics) consume on mixing, per m3 of makeup.
-    makeup_oxidant_demand_mol_per_m3: float = 0.0
     steps_per_day: int = 288
 
     # ── Reward ────────────────────────────────────────────────────
@@ -405,7 +403,6 @@ class MakeupWater:
     """Per-step makeup-water quality, replayed or held at the configured constant."""
 
     alkalinity_mol_per_m3: jax.Array  # (steps,) bicarbonate, entering with sodium
-    oxidant_demand_mol_per_m3: jax.Array  # (steps,) free chlorine consumed on mixing
 
 
 def constant_operation(config: H2SScrubberConfig) -> ScrubberOperation:
@@ -644,7 +641,7 @@ def make_h2s_scrubber_benchmark(
     config.loop_modes.check(plant_operation.modes)
     dt = jnp.array(config.dt)
     inlet_co2_ppm = jnp.array(config.inlet_co2_ppm)
-    makeup_quality = MakeupWater(jnp.array([config.makeup_alkalinity_mol_per_m3]), jnp.array([config.makeup_oxidant_demand_mol_per_m3])) if makeup_water is None else makeup_water
+    makeup_quality = MakeupWater(jnp.array([config.makeup_alkalinity_mol_per_m3])) if makeup_water is None else makeup_water
     recirc_flow = jnp.array(config.recirc_flow)
     target_eff = jnp.array(config.objective.target_efficiency)
     outlet_limit = jnp.array(config.objective.outlet_h2s_limit_ppm)
@@ -925,8 +922,7 @@ def make_h2s_scrubber_benchmark(
         )
 
         # ── 5. Sump: the dosed recirculation returns with the absorbed sulfide ─
-        makeup_now = held_sample(makeup_quality, state.step_count)
-        makeup_alkalinity = makeup_now.alkalinity_mol_per_m3
+        makeup_alkalinity = held_sample(makeup_quality, state.step_count).alkalinity_mol_per_m3
         makeup_stream = Stream(
             makeup_valve_delivery.flow * (60.0 / 1000.0),
             jnp.zeros(len(LIQUID_SCHEMA.names)).at[_SODIUM].set(makeup_alkalinity).at[_CARBONATE].set(makeup_alkalinity),
@@ -963,8 +959,7 @@ def make_h2s_scrubber_benchmark(
             config.sump_substeps,
             config.sulfate_fraction,
             dynamic.liquid.hypochlorite_decay,
-            (gas_flow * dynamic.liquid.gas_oxidant_demand_mmol_per_m3 / 1000.0 + makeup_stream.flow * makeup_now.oxidant_demand_mol_per_m3)
-            / state.sump.volume_m3,
+            gas_flow * dynamic.liquid.gas_oxidant_demand_mmol_per_m3 / 1000.0 / state.sump.volume_m3,
         )
         new_sump = sump.state
         # The gas leaves at the liquor's temperature, so the sump relaxes toward the gas at its sensible heat capacity flow.
