@@ -15,6 +15,12 @@ class PIControllerParams:
     output_max: float | jax.Array
     max_integral: float | jax.Array | None = None
     tracking_time: float | jax.Array | None = None
+    # Setpoint weight b: the proportional term acts on b·SP − PV, so b < 1 softens the kick from a setpoint move.
+    setpoint_weight: float | jax.Array = 1.0
+
+
+def proportional_error(measurement: jax.Array, setpoint: jax.Array, params: PIControllerParams):
+    return params.setpoint_weight * setpoint - measurement
 
 
 @jax_dataclass
@@ -79,11 +85,12 @@ def step_with_diagnostics(
     follows a piecewise-linear ODE, which is solved exactly, so it stays stable when dt exceeds Tt.
     """
     error = setpoint - measurement
+    proportional = params.kp * proportional_error(measurement, setpoint, params) + params.ff
     if params.tracking_time is not None:
-        return _back_calculation_step(state, error, params, params.tracking_time, dt)
+        return _back_calculation_step(state, error, proportional, params, params.tracking_time, dt)
     max_integral = integral_limit(params)
     candidate_integral = jnp.clip(state.integral + error * dt, -max_integral, max_integral)
-    candidate_output = params.kp * error + params.ki * candidate_integral + params.ff
+    candidate_output = proportional + params.ki * candidate_integral
 
     integral_output_change = params.ki * error * dt
     drives_further_high = (candidate_output > params.output_max) & (integral_output_change > 0.0)
@@ -93,7 +100,7 @@ def step_with_diagnostics(
         state.integral,
         candidate_integral,
     )
-    raw_output = params.kp * error + params.ki * new_integral + params.ff
+    raw_output = proportional + params.ki * new_integral
     saturated_output = jnp.clip(raw_output, params.output_min, params.output_max)
     result = PIControllerOutput(
         raw=raw_output,
@@ -104,10 +111,14 @@ def step_with_diagnostics(
 
 
 def _back_calculation_step(
-    state: PIControllerState, error: jax.Array, params: PIControllerParams, tracking_time: float | jax.Array, dt: jax.Array
+    state: PIControllerState,
+    error: jax.Array,
+    proportional: jax.Array,
+    params: PIControllerParams,
+    tracking_time: float | jax.Array,
+    dt: jax.Array,
 ) -> tuple[PIControllerState, PIControllerOutput]:
     has_integral_action = params.ki != 0.0
-    proportional = params.kp * error + params.ff
     current = proportional + params.ki * state.integral
     raw = _track(current, params.ki * error, params.output_min, params.output_max, tracking_time, dt)
     new_integral = jnp.where(has_integral_action, (raw - proportional) / jnp.where(has_integral_action, params.ki, 1.0), state.integral)
@@ -165,12 +176,12 @@ def track_output(
     params: PIControllerParams,
 ) -> PIControllerState:
     """Track a manual output so a later automatic transfer is bumpless."""
-    error = setpoint - measurement
     has_integral_action = params.ki != 0.0
     safe_ki = jnp.where(has_integral_action, params.ki, 1.0)
+    proportional = params.kp * proportional_error(measurement, setpoint, params)
     tracked_integral = jnp.where(
         has_integral_action,
-        (jnp.clip(output, params.output_min, params.output_max) - params.ff - params.kp * error) / safe_ki,
+        (jnp.clip(output, params.output_min, params.output_max) - params.ff - proportional) / safe_ki,
         state.integral,
     )
     max_integral = integral_limit(params)
