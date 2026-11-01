@@ -443,7 +443,7 @@ def test_makeup_alkalinity_carries_bicarbonate_into_the_sump() -> None:
     """Replayed makeup at the configured alkalinity matches the constant; the carbonate it adds scales with alkalinity."""
     config = H2SScrubberConfig(makeup_alkalinity_mol_per_m3=5.0)
     carbonate = []
-    for makeup in (None, MakeupWater(jnp.array([5.0])), MakeupWater(jnp.array([10.0])), MakeupWater(jnp.array([0.0]))):
+    for makeup in (None, *(MakeupWater(jnp.array([alkalinity]), jnp.zeros(1)) for alkalinity in (5.0, 10.0, 0.0))):
         reset_fn, step_fn = make_h2s_scrubber_benchmark(config, makeup_water=makeup)
         state, _ = reset_fn(jax.random.key(0))
         state = step_fn(state, jnp.array([9.8, 700.0, 20.0]), jax.random.key(1))[0]
@@ -452,6 +452,21 @@ def test_makeup_alkalinity_carries_bicarbonate_into_the_sump() -> None:
     assert carbonate[1] == pytest.approx(carbonate[0])
     assert carbonate[2] - carbonate[3] == pytest.approx(2.0 * (carbonate[1] - carbonate[3]), rel=1e-3)
     assert carbonate[1] > carbonate[3]
+
+
+def test_makeup_oxidant_demand_consumes_free_chlorine_in_proportion() -> None:
+    """Replayed makeup at the configured demand matches the constant; the free chlorine it consumes scales with demand."""
+    config = H2SScrubberConfig(makeup_oxidant_demand_mol_per_m3=2.0)
+    chlorine = []
+    for makeup in (None, *(MakeupWater(jnp.zeros(1), jnp.array([demand])) for demand in (2.0, 4.0, 0.0))):
+        reset_fn, step_fn = make_h2s_scrubber_benchmark(config, makeup_water=makeup)
+        state, _ = reset_fn(jax.random.key(0))
+        state = step_fn(state, jnp.array([9.8, 700.0, 20.0]), jax.random.key(1))[0]
+        chlorine.append(float(sump_concentrations(state.sump, config.sulfate_fraction)[LIQUID_SCHEMA.index("free_chlorine")]))
+
+    assert chlorine[1] == pytest.approx(chlorine[0])
+    assert chlorine[3] - chlorine[2] == pytest.approx(2.0 * (chlorine[3] - chlorine[1]), rel=1e-3)
+    assert chlorine[1] < chlorine[3]
 
 
 def test_acidic_oxidant_starved_sump_strips_sulfide_without_failing() -> None:
