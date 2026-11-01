@@ -19,7 +19,7 @@ from process_control.benchmarks.h2s_scrubber import (
 from process_control.fields import Phase
 from process_control.inventory import HoldupState
 from process_control.streams import Stream
-from process_control.units.scrubber_liquid import LIQUID_SCHEMA, HypochloriteDecayParams, speciate
+from process_control.units.scrubber_liquid import LIQUID_SCHEMA, FreeChlorineDemandParams, HypochloriteDecayParams, speciate
 
 CONFIG = H2SScrubberConfig(
     caustic_sensor_noise=0.0,
@@ -157,7 +157,7 @@ class TestFreeChlorineDemand:
         before = _below_crest(free_chlorine=10.0)
         no_load = jnp.zeros(len(LIQUID_SCHEMA.names))
         params = scrubber_sump_params(CONFIG)
-        result = advance_sump(before, _no_flow(), no_load, jnp.array(20.0), params, jnp.asarray(2.0), 10, CONFIG.sulfate_fraction, oxidant_demand_mol_per_m3_h=0.5)
+        result = advance_sump(before, _no_flow(), no_load, jnp.array(20.0), params, jnp.asarray(2.0), 10, CONFIG.sulfate_fraction, demand=FreeChlorineDemandParams(0.5))
         start, end = _amounts(before), _amounts(result.state)
         volume = float(before.volume_m3)
 

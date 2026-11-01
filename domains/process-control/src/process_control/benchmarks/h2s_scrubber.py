@@ -81,10 +81,10 @@ from process_control.units.gas_liquid_contactor import (
 from process_control.units.holdup import HoldupParams, HoldupTolerance, VariableHoldup, holdup_policy, load_signal
 from process_control.units.hydraulics import LevelGeometry, PrismaticGeometry, RectangularWeir
 from process_control.units.scrubber_liquid import (
-    FREE_CHLORINE_DEMAND,
     LIQUID_BASIS,
     LIQUID_SCHEMA,
     FreeChlorineDemand,
+    FreeChlorineDemandParams,
     HypochloriteDecay,
     HypochloriteDecayParams,
     caustic_stock,
@@ -175,6 +175,7 @@ _FREE_CHLORINE = LIQUID_SCHEMA.index("free_chlorine")
 _CARBONATE = LIQUID_SCHEMA.index("total_carbonate")
 _SODIUM = LIQUID_SCHEMA.index("sodium")
 _NO_DECAY = HypochloriteDecayParams()
+_NO_DEMAND = FreeChlorineDemandParams()
 
 
 @dataclass(frozen=True)
@@ -290,8 +291,10 @@ class H2SScrubberConfig:
     # Free chlorine's first-order self-decomposition in the sump at 20 C, and its activation temperature Ea/R.
     hypochlorite_decay_per_h: float = 0.0
     hypochlorite_decay_activation_k: float = 0.0
-    # Free chlorine consumed by co-absorbed reductants other than H2S, per m3 of gas treated.
+    # Free chlorine consumed by co-absorbed reductants other than H2S, per m3 of gas treated, in an oxidising liquor, and
+    # the sump's free chlorine at which that demand halves.
     gas_oxidant_demand_mmol_per_m3: float = 0.0
+    gas_oxidant_half_saturation_mol_per_m3: float = 0.1
 
     # ── ORP electrode ─────────────────────────────────────────────
     # Placeholder to be fitted: an Ag/AgCl reference sits about -197 mV from SHE, and a Pt electrode's
@@ -364,6 +367,7 @@ class ScrubberLiquidParams:
     electrode: ElectrodeCalibration
     hypochlorite_decay: HypochloriteDecayParams
     gas_oxidant_demand_mmol_per_m3: float | jax.Array
+    gas_oxidant_half_saturation_mol_per_m3: float | jax.Array
 
 
 @jax_dataclass
@@ -453,6 +457,7 @@ def scrubber_liquid_params(config: H2SScrubberConfig) -> ScrubberLiquidParams:
         electrode=ElectrodeCalibration(config.orp_offset_mv, config.orp_slope_factor),
         hypochlorite_decay=HypochloriteDecayParams(config.hypochlorite_decay_per_h, config.hypochlorite_decay_activation_k),
         gas_oxidant_demand_mmol_per_m3=config.gas_oxidant_demand_mmol_per_m3,
+        gas_oxidant_half_saturation_mol_per_m3=config.gas_oxidant_half_saturation_mol_per_m3,
     )
 
 
@@ -508,14 +513,14 @@ def advance_sump(
     substeps: int,
     sulfate_fraction: float,
     decay: HypochloriteDecayParams = _NO_DECAY,
-    oxidant_demand_mol_per_m3_h: jax.Array | float = 0.0,
+    demand: FreeChlorineDemandParams = _NO_DEMAND,
 ):
     """Advance the sump over dt with its inlets, absorbed gas load, temperature and oxidant sinks held constant."""
     inputs = {
         CONTEXT_TEMPERATURE: temperature_c + 273.15,
         load_signal("absorbed"): absorbed_mol_per_h,
-        FREE_CHLORINE_DEMAND: jnp.asarray(oxidant_demand_mol_per_m3_h),
         **decay.signals(),
+        **demand.signals(),
     }
     unit, policy = scrubber_sump(sulfate_fraction)
     return advance_unit(unit, sump, inlets, inputs, params, dt, substeps, policy)
@@ -969,7 +974,10 @@ def make_h2s_scrubber_benchmark(
             config.sump_substeps,
             config.sulfate_fraction,
             dynamic.liquid.hypochlorite_decay,
-            gas_flow * dynamic.liquid.gas_oxidant_demand_mmol_per_m3 / 1000.0 / state.sump.volume_m3,
+            FreeChlorineDemandParams(
+                gas_flow * dynamic.liquid.gas_oxidant_demand_mmol_per_m3 / 1000.0 / state.sump.volume_m3,
+                dynamic.liquid.gas_oxidant_half_saturation_mol_per_m3,
+            ),
         )
         new_sump = sump.state
         # The gas leaves at the liquor's temperature, so the sump relaxes toward the gas at its sensible heat capacity flow.

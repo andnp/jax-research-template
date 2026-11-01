@@ -5,9 +5,9 @@ import jax.numpy as jnp
 import pytest
 from process_control.chemistry.redox import ElectrodeCalibration
 from process_control.units.scrubber_liquid import (
-    FREE_CHLORINE_DEMAND,
     LIQUID_SCHEMA,
     FreeChlorineDemand,
+    FreeChlorineDemandParams,
     HypochloriteDecay,
     HypochloriteDecayParams,
     caustic_stock,
@@ -115,17 +115,31 @@ class TestHypochloriteDecay:
 
 
 class TestFreeChlorineDemand:
-    def _rates(self, free_chlorine: float):
-        liquor = _liquor(sodium=40.0, chloride=30.0, free_chlorine=free_chlorine)
-        signals = {FREE_CHLORINE_DEMAND: jnp.asarray(0.3)}
-        return _named(FreeChlorineDemand().add_to(jnp.zeros_like(liquor), liquor, signals, jnp.asarray(T25)))
+    def _rates(self, free_chlorine: float | jax.Array, half_saturation: float = 0.5):
+        liquor = _liquor(sodium=40.0, chloride=30.0) + jnp.asarray(free_chlorine) * _liquor(free_chlorine=1.0)
+        signals = FreeChlorineDemandParams(0.3, half_saturation).signals()
+        return FreeChlorineDemand().add_to(jnp.zeros_like(liquor), liquor, signals, jnp.asarray(T25))
 
     def test_oxidising_liquor_meets_the_demand_as_chloride(self):
         """With free chlorine well above the saturation constant, the full prescribed demand turns chlorine into chloride."""
-        rates = self._rates(30.0)
+        rates = _named(self._rates(300.0))
         assert rates["free_chlorine"] == pytest.approx(-0.3, rel=1e-2)
         assert rates["chloride"] == pytest.approx(-rates["free_chlorine"])
 
     def test_exhausted_liquor_has_no_demand(self):
         """No free chlorine, nothing consumed."""
-        assert self._rates(0.0)["free_chlorine"] == 0.0
+        assert _named(self._rates(0.0))["free_chlorine"] == 0.0
+
+    def test_demand_halves_at_the_half_saturation_constant(self):
+        """At free chlorine equal to the half-saturation constant, half the prescribed demand is met."""
+        assert _named(self._rates(0.5))["free_chlorine"] == pytest.approx(-0.15, rel=1e-6)
+
+    def test_demand_weakens_smoothly_as_free_chlorine_runs_out(self):
+        """Near exhaustion the demand is first order in free chlorine, with the finite rate constant D/K."""
+        index = LIQUID_SCHEMA.index("free_chlorine")
+
+        def consumption(free_chlorine: jax.Array):
+            return self._rates(free_chlorine)[index]
+
+        slope = jax.grad(consumption)(jnp.asarray(1e-9))
+        assert slope == pytest.approx(-0.3 / 0.5, rel=1e-6)
