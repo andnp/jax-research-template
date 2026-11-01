@@ -939,11 +939,12 @@ def make_h2s_scrubber_benchmark(
         sulfide_load = contactor_result.sulfide_load * _relaxation_average(contactor_result.equilibration_flow / state.sump.volume_m3 * dt)
         co2_inputs = (gas_flow, inlet_co2_ppm, contactor_hydroxide)
         unbacked_co2 = co2_absorption_mol_per_h(*co2_inputs, jnp.zeros(()), gas_temperature, dynamic.contactor)
-        backed_co2 = co2_absorption_mol_per_h(
-            *co2_inputs, form(contactor_speciation.forms_mol_per_m3, "CO2_star"), gas_temperature, dynamic.contactor
-        )
-        # Back-pressure is linear in the liquor's carbonate, so its equilibration flow is the uptake it cancels per unit of carbonate.
-        co2_equilibration_flow = (unbacked_co2 - backed_co2) / jnp.maximum(contactor_liquor[_CARBONATE], 1e-12)
+        dissolved_co2 = form(contactor_speciation.forms_mol_per_m3, "CO2_star")
+        backed_co2 = co2_absorption_mol_per_h(*co2_inputs, dissolved_co2, gas_temperature, dynamic.contactor)
+        # Back-pressure is linear in the liquor's carbonate, so its equilibration flow is the uptake it cancels per unit of
+        # carbonate. Taken as a slope per unit CO2(aq), not a difference of uptakes, which cancels to noise near no carbonate.
+        cancelled_per_co2 = unbacked_co2 - co2_absorption_mol_per_h(*co2_inputs, jnp.ones(()), gas_temperature, dynamic.contactor)
+        co2_equilibration_flow = cancelled_per_co2 * dissolved_co2 / jnp.maximum(contactor_liquor[_CARBONATE], 1e-12)
         absorbed_co2 = backed_co2 * _relaxation_average(co2_equilibration_flow / state.sump.volume_m3 * dt)
         absorbed = (
             jnp.zeros(len(LIQUID_SCHEMA.names))
