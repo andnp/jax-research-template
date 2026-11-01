@@ -19,6 +19,17 @@ class TestDosingSystem:
         assert float(state.pi_integral) == 0.0
         assert float(state.sensor_drift) == 0.0
 
+    @pytest.mark.parametrize("weight", [1.0, 0.4])
+    def test_reset_rests_at_feedforward_on_the_base_setpoint(self, weight: float) -> None:
+        params = DosingSystemParams(
+            base_setpoint=650.0, sensor_noise_std=0.0, sensor_drift_rate=0.0, kp=0.12, ki=0.18, ff=16.0, setpoint_weight=weight
+        )
+        state = reset(650.0, 16.0, jax.random.PRNGKey(0), params)
+
+        _, _, _, pi_out = step(state, jnp.array(650.0), jnp.array(650.0), params, jnp.array(0.0), jax.random.PRNGKey(1), measured_pv=jnp.array(650.0))
+
+        assert float(pi_out) == pytest.approx(16.0, abs=1e-3)
+
     def test_step_returns_correct_shapes(self) -> None:
         params = DosingSystemParams()
         state = reset(7.0, 50.0, jax.random.PRNGKey(0))
