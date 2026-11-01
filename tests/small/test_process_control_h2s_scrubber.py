@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from dataclasses import replace
 from functools import cache
-from math import pi
+from math import inf, pi
 
 import jax
 import jax.numpy as jnp
@@ -265,6 +265,17 @@ class TestActions:
 
         assert jnp.all(infos["bleach_pump"][:-1] == 0.0)
         assert infos["bleach_pump"][-1] < 0.1 * config.bleach_pump_max
+
+    def test_a_command_below_the_stop_speed_stops_the_pump(self, rng: jax.Array) -> None:
+        """A command below the stop speed doses nothing; at the stop speed the pump runs."""
+        config = H2SScrubberConfig(bleach_control_mode=DIRECT, bleach_max_ramp=inf, bleach_pump_stop_rpm=1.0)
+        reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
+        state, _ = reset_fn(rng)
+
+        infos = [step_fn(state, jnp.array([config.ph_sp_default, command, config.makeup_flow_sp_default]), rng)[4] for command in (0.9, 1.0)]
+
+        assert [float(info["bleach_pump"]) for info in infos] == pytest.approx([0.0, 1.0])
+        assert [float(info["bleach_flow"]) for info in infos] == pytest.approx([0.0, config.bleach_pump_flow_l_per_h_per_rpm[0] * 1000.0 / 60.0])
 
     def test_each_loop_follows_the_setpoint_or_output_its_mode_selects(self, rng: jax.Array) -> None:
         """Caustic follows its local setpoint, bleach the agent's, and the manual makeup valve holds the logged output."""

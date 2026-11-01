@@ -225,6 +225,8 @@ class H2SScrubberConfig:
     caustic_ff: float = 15.0 / _CAUSTIC_ML_PER_MIN_PER_RPM  # resting pump speed (rpm)
     caustic_pump_min: float = 0.0
     caustic_pump_max: float = 125.0  # rpm
+    # A loop output below this speed stops the duty pump while the PI keeps running; it restarts at the same speed.
+    caustic_pump_stop_rpm: float = 0.0
     # The plant's caustic output, like its bleach output, steps by several rpm in five minutes, so no ramp limit
     # applies unless one is configured.
     caustic_max_ramp: float = inf  # rpm per hour
@@ -242,6 +244,7 @@ class H2SScrubberConfig:
     bleach_ff: float = 20.0 / _BLEACH_ML_PER_MIN_PER_RPM  # resting pump speed (rpm)
     bleach_pump_min: float = 0.0
     bleach_pump_max: float = 125.0  # rpm
+    bleach_pump_stop_rpm: float = 0.0
     # A metering pump follows its speed command within a control period, and the plant's bleach output steps
     # by tens of rpm in five minutes, so no ramp limit applies unless one is configured.
     bleach_max_ramp: float = inf  # rpm per hour
@@ -889,8 +892,10 @@ def make_h2s_scrubber_benchmark(
         makeup_valve_position = makeup_valve_delivery.realized_command
         new_makeup = replace(new_makeup, actuator_output=makeup_valve_position)
 
-        caustic_delivery = caustic_pump_model.deliver(caustic_pump, jnp.argmax(running.caustic_pumps), caustic_on)
-        bleach_delivery = bleach_pump_model.deliver(bleach_pump, jnp.argmax(running.bleach_pumps), bleach_on)
+        caustic_running = caustic_on & (caustic_pump >= config.caustic_pump_stop_rpm)
+        bleach_running = bleach_on & (bleach_pump >= config.bleach_pump_stop_rpm)
+        caustic_delivery = caustic_pump_model.deliver(caustic_pump, jnp.argmax(running.caustic_pumps), caustic_running)
+        bleach_delivery = bleach_pump_model.deliver(bleach_pump, jnp.argmax(running.bleach_pumps), bleach_running)
         caustic_pump = caustic_delivery.realized_command
         bleach_pump = bleach_delivery.realized_command
 
