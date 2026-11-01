@@ -16,6 +16,8 @@ like integrator windup, slow response, and overshoot from poorly-tuned
 plant controllers.
 """
 
+from dataclasses import replace
+
 import jax
 import jax.numpy as jnp
 from jax.typing import ArrayLike
@@ -63,6 +65,7 @@ class DosingSystemParams:
     output_min: float | jax.Array = 0.0  # min pump command (% or dose units)
     output_max: float | jax.Array = 125.0  # max pump command
     max_integral: float | jax.Array | None = None  # anti-windup clamp; None sizes it to the PI output range
+    setpoint_weight: float | jax.Array = 1.0  # proportional action on setpoint_weight · SP − PV
 
     # ── Pump actuator ─────────────────────────────────────────────
     max_ramp_up: float | jax.Array = 50.0  # max output increase per hour
@@ -95,8 +98,29 @@ class DosingSystemState:
         )
 
 
-def reset(initial_pv: float | jax.Array, initial_output: float | jax.Array, rng_key: jax.Array) -> DosingSystemState:
-    return DosingSystemState.create(initial_pv, initial_output)
+def _pi_params(params: DosingSystemParams):
+    return PIControllerParams(
+        kp=params.kp,
+        ki=params.ki,
+        ff=params.ff,
+        output_min=params.output_min,
+        output_max=params.output_max,
+        max_integral=params.max_integral,
+        setpoint_weight=params.setpoint_weight,
+    )
+
+
+def reset(
+    initial_pv: float | jax.Array, initial_output: float | jax.Array, rng_key: jax.Array, params: DosingSystemParams | None = None
+) -> DosingSystemState:
+    """A loop whose integral holds the resting output `ff` at the base setpoint, whatever the setpoint weight; without
+    `params` the integral starts at zero."""
+    state = DosingSystemState.create(initial_pv, initial_output)
+    if params is None:
+        return state
+    base = jnp.asarray(params.base_setpoint)
+    integral = track_output(PIControllerState.create(), base, base, jnp.asarray(params.ff), _pi_params(params)).integral
+    return replace(state, pi_integral=integral)
 
 
 def step(
@@ -148,14 +172,7 @@ def step(
         action,
         jnp.array(params.base_setpoint),
     )
-    pi_params = PIControllerParams(
-        kp=params.kp,
-        ki=params.ki,
-        ff=params.ff,
-        output_min=params.output_min,
-        output_max=params.output_max,
-        max_integral=params.max_integral,
-    )
+    pi_params = _pi_params(params)
     if params.kd == 0.0:
         pi_state, pi_result = pi_step(
             PIControllerState(integral=state.pi_integral),
