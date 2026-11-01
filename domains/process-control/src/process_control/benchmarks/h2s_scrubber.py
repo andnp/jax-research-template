@@ -237,6 +237,7 @@ class H2SScrubberConfig:
     bleach_sensor_drift: float = 0.5
     bleach_kp: float = 0.1 / _BLEACH_ML_PER_MIN_PER_RPM  # mV → rpm (small gain, ORP range is large)
     bleach_ki: float = 0.02 / _BLEACH_ML_PER_MIN_PER_RPM  # rpm per (mV·h)
+    bleach_setpoint_weight: float = 1.0
     bleach_ff: float = 20.0 / _BLEACH_ML_PER_MIN_PER_RPM  # resting pump speed (rpm)
     bleach_pump_min: float = 0.0
     bleach_pump_max: float = 125.0  # rpm
@@ -555,6 +556,7 @@ def scrubber_dynamic_params(config: H2SScrubberConfig) -> H2SDynamicParams:
         sensor_drift_rate=0.0,
         kp=config.bleach_kp,
         ki=config.bleach_ki,
+        setpoint_weight=config.bleach_setpoint_weight,
         ff=config.bleach_ff,
         output_min=config.bleach_pump_min,
         output_max=config.bleach_pump_max,
@@ -741,11 +743,13 @@ def make_h2s_scrubber_benchmark(
             init_ph,
             dynamic.caustic.ff,
             k3,
+            dynamic.caustic,
         )
         bleach_state = dosing_reset(
             init_orp,
             dynamic.bleach.ff,
             k4,
+            dynamic.bleach,
         )
         makeup_valve_closed = jnp.asarray(
             config.sump_nominal_level_m * 1000.0 >= config.makeup_valve_close_level_mm
@@ -760,6 +764,7 @@ def make_h2s_scrubber_benchmark(
             makeup_initial_flow,
             makeup_initial_position,
             k5,
+            dynamic.makeup,
         )
 
         plant = H2SScrubberState(
