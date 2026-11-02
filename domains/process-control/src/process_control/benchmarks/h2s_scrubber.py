@@ -83,6 +83,8 @@ from process_control.units.hydraulics import LevelGeometry, PrismaticGeometry, R
 from process_control.units.scrubber_liquid import (
     LIQUID_BASIS,
     LIQUID_SCHEMA,
+    ElementalSulfurOxidation,
+    ElementalSulfurOxidationParams,
     FreeChlorineDemand,
     FreeChlorineDemandParams,
     HypochloriteDecay,
@@ -176,6 +178,7 @@ _CARBONATE = LIQUID_SCHEMA.index("total_carbonate")
 _SODIUM = LIQUID_SCHEMA.index("sodium")
 _NO_DECAY = HypochloriteDecayParams()
 _NO_DEMAND = FreeChlorineDemandParams()
+_NO_SULFUR_OXIDATION = ElementalSulfurOxidationParams()
 
 
 @dataclass(frozen=True)
@@ -299,6 +302,8 @@ class H2SScrubberConfig:
     # the sump's free chlorine at which that demand halves.
     gas_oxidant_demand_mmol_per_m3: float = 0.0
     gas_oxidant_half_saturation_mol_per_m3: float = 0.1
+    # Second-order rate constant of the suspended elemental sulfur's oxidation to sulfate by free chlorine.
+    sulfur_oxidation_m3_per_mol_h: float = 0.0
 
     # ── ORP electrode ─────────────────────────────────────────────
     # Placeholder to be fitted: an Ag/AgCl reference sits about -197 mV from SHE, and a Pt electrode's
@@ -372,6 +377,7 @@ class ScrubberLiquidParams:
     hypochlorite_decay: HypochloriteDecayParams
     gas_oxidant_demand_mmol_per_m3: float | jax.Array
     gas_oxidant_half_saturation_mol_per_m3: float | jax.Array
+    sulfur_oxidation: ElementalSulfurOxidationParams
 
 
 @jax_dataclass
@@ -462,6 +468,7 @@ def scrubber_liquid_params(config: H2SScrubberConfig) -> ScrubberLiquidParams:
         hypochlorite_decay=HypochloriteDecayParams(config.hypochlorite_decay_per_h, config.hypochlorite_decay_activation_k),
         gas_oxidant_demand_mmol_per_m3=config.gas_oxidant_demand_mmol_per_m3,
         gas_oxidant_half_saturation_mol_per_m3=config.gas_oxidant_half_saturation_mol_per_m3,
+        sulfur_oxidation=ElementalSulfurOxidationParams(config.sulfur_oxidation_m3_per_mol_h),
     )
 
 
@@ -473,7 +480,7 @@ def scrubber_sump(sulfate_fraction: float):
         ("makeup", "caustic", "bleach"),
         (),
         "overflow",
-        sources=(HypochloriteDecay(), FreeChlorineDemand()),
+        sources=(HypochloriteDecay(), FreeChlorineDemand(), ElementalSulfurOxidation()),
         chart=oxidation(sulfate_fraction),
         loads=("absorbed",),
         context=PrescribedContext(pressure_pa=_PRESSURE_PA),
@@ -518,6 +525,7 @@ def advance_sump(
     sulfate_fraction: float,
     decay: HypochloriteDecayParams = _NO_DECAY,
     demand: FreeChlorineDemandParams = _NO_DEMAND,
+    sulfur_oxidation: ElementalSulfurOxidationParams = _NO_SULFUR_OXIDATION,
 ):
     """Advance the sump over dt with its inlets, absorbed gas load, temperature and oxidant sinks held constant."""
     inputs = {
@@ -525,6 +533,7 @@ def advance_sump(
         load_signal("absorbed"): absorbed_mol_per_h,
         **decay.signals(),
         **demand.signals(),
+        **sulfur_oxidation.signals(),
     }
     unit, policy = scrubber_sump(sulfate_fraction)
     return advance_unit(unit, sump, inlets, inputs, params, dt, substeps, policy)
@@ -985,6 +994,7 @@ def make_h2s_scrubber_benchmark(
                 gas_flow * dynamic.liquid.gas_oxidant_demand_mmol_per_m3 / 1000.0 / state.sump.volume_m3,
                 dynamic.liquid.gas_oxidant_half_saturation_mol_per_m3,
             ),
+            dynamic.liquid.sulfur_oxidation,
         )
         new_sump = sump.state
         # The gas leaves at the liquor's temperature, so the sump relaxes toward the gas at its sensible heat capacity flow.
