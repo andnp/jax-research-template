@@ -6,6 +6,8 @@ import pytest
 from process_control.chemistry.redox import ElectrodeCalibration
 from process_control.units.scrubber_liquid import (
     LIQUID_SCHEMA,
+    ElementalSulfurOxidation,
+    ElementalSulfurOxidationParams,
     FreeChlorineDemand,
     FreeChlorineDemandParams,
     HypochloriteDecay,
@@ -143,3 +145,34 @@ class TestFreeChlorineDemand:
 
         slope = jax.grad(consumption)(jnp.asarray(1e-9))
         assert slope == pytest.approx(-0.3 / 0.5, rel=1e-6)
+
+
+class TestElementalSulfurOxidation:
+    def _rates(self, sulfur: float | jax.Array, free_chlorine: float | jax.Array):
+        liquor = _liquor(sodium=40.0, chloride=30.0) + jnp.asarray(sulfur) * _liquor(elemental_sulfur=1.0) + jnp.asarray(free_chlorine) * _liquor(free_chlorine=1.0)
+        signals = ElementalSulfurOxidationParams(0.05).signals()
+        return ElementalSulfurOxidation().add_to(jnp.zeros_like(liquor), liquor, signals, jnp.asarray(T25))
+
+    def test_each_sulfur_takes_three_chlorine_to_one_sulfate(self):
+        """At k S C the sulfur becomes sulfate, three free chlorine per sulfur becoming chloride."""
+        rates = _named(self._rates(2.0, 4.0))
+        assert rates["elemental_sulfur"] == pytest.approx(-0.4)
+        assert rates["total_sulfate"] == pytest.approx(0.4)
+        assert rates["free_chlorine"] == pytest.approx(-1.2)
+        assert rates["chloride"] == pytest.approx(1.2)
+        assert rates["sodium"] == 0.0
+
+    @pytest.mark.parametrize(("sulfur", "free_chlorine"), [(0.0, 4.0), (2.0, 0.0)])
+    def test_no_sulfur_or_no_chlorine_consumes_nothing(self, sulfur: float, free_chlorine: float):
+        """The rate vanishes with either reagent, so neither inventory is driven negative."""
+        assert all(v == 0.0 for v in _named(self._rates(sulfur, free_chlorine)).values())
+
+    def test_chlorine_consumption_is_proportional_to_free_chlorine(self):
+        """The sink's slope in free chlorine is 3 k S, finite at exhaustion."""
+        index = LIQUID_SCHEMA.index("free_chlorine")
+
+        def consumption(free_chlorine: jax.Array):
+            return self._rates(2.0, free_chlorine)[index]
+
+        slope = jax.grad(consumption)(jnp.asarray(1e-9))
+        assert slope == pytest.approx(-3.0 * 0.05 * 2.0, rel=1e-6)
