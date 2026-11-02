@@ -8,8 +8,8 @@ from process_control._jax_dataclass import jax_dataclass
 
 @dataclass(frozen=True)
 class LaggedSensorParams:
-    noise_std: float
-    lag_coefficient: float
+    noise_std: float | jax.Array
+    lag_coefficient: float | jax.Array
     sample_period: int = 0
     drift_rate: float = 0.0
 

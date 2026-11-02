@@ -399,7 +399,8 @@ class ScrubberOperation:
 
     Each chemical's pump flags mark which of its A/B dosing pumps runs; with none running, nothing is dosed. Each
     loop (caustic, bleach, makeup) follows its logged mode: the agent's setpoint, its local setpoint, or a manual output.
-    The contactor's H2S transfer units scale with the packing's condition, which maintenance and fouling change.
+    The contactor's H2S transfer units scale with the packing's condition, and the ORP electrode's lag and noise with the
+    electrode's, both of which maintenance and fouling change.
     """
 
     caustic_pumps: jax.Array  # (steps, 2) running flags
@@ -408,6 +409,8 @@ class ScrubberOperation:
     local_setpoints: jax.Array  # (steps, 3)
     manual_outputs: jax.Array  # (steps, 3) pump rpm, pump rpm, valve %
     contactor_ntu_scale: jax.Array  # (steps,) multiplier on the configured H2S transfer units
+    orp_sensor_lag: jax.Array  # (steps,) the ORP analyzers' lag coefficient
+    orp_sensor_noise: jax.Array  # (steps,) mV
 
 
 @jax_dataclass
@@ -430,6 +433,8 @@ def constant_operation(config: H2SScrubberConfig) -> ScrubberOperation:
         local_setpoints=jnp.array([[config.operator_ph_sp, config.operator_orp_sp, config.operator_makeup_flow_sp]]),
         manual_outputs=jnp.array([[config.caustic_ff, config.bleach_ff, config.makeup_ff]]),
         contactor_ntu_scale=jnp.ones(1),
+        orp_sensor_lag=jnp.array([config.bleach_sensor_lag]),
+        orp_sensor_noise=jnp.array([config.bleach_sensor_noise]),
     )
 
 
@@ -733,11 +738,6 @@ def make_h2s_scrubber_benchmark(
         lag_coefficient=config.caustic_sensor_lag,
         drift_rate=config.caustic_sensor_drift,
     )
-    orp_sensor_params = LaggedSensorParams(
-        noise_std=config.bleach_sensor_noise,
-        lag_coefficient=config.bleach_sensor_lag,
-        drift_rate=config.bleach_sensor_drift,
-    )
 
     def reset(
         rng_key: jax.Array,
@@ -835,6 +835,9 @@ def make_h2s_scrubber_benchmark(
         true_ph, true_orp = liquor_readings(liquor, state.sump_temperature_c, dynamic.liquid)
         new_ph_a, ph_a = sensor_step(state.ph_analyzer_a, true_ph, ph_sensor_params, k_ph_a)
         new_ph_b, ph_b = sensor_step(state.ph_analyzer_b, true_ph, ph_sensor_params, k_ph_b)
+        orp_sensor_params = LaggedSensorParams(
+            noise_std=running.orp_sensor_noise, lag_coefficient=running.orp_sensor_lag, drift_rate=config.bleach_sensor_drift
+        )
         new_orp_a, orp_a = sensor_step(state.orp_analyzer_a, true_orp, orp_sensor_params, k_orp_a)
         new_orp_b, orp_b = sensor_step(state.orp_analyzer_b, true_orp, orp_sensor_params, k_orp_b)
         sensed_ph = select_redundant_measurement(jnp.stack((ph_a, ph_b)), config.ph_analyzer_selection)

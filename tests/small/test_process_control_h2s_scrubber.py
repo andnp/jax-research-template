@@ -464,6 +464,26 @@ def test_contactor_ntu_scale_multiplies_the_configured_transfer_units() -> None:
     assert outlet[1] < outlet[0]
 
 
+def test_replayed_orp_electrode_overrides_the_configured_lag_and_noise() -> None:
+    """A replayed electrode at the configured lag and noise reads as the constant one; a noisy one departs from the liquor."""
+    config = H2SScrubberConfig(bleach_sensor_lag=0.9, bleach_sensor_noise=0.0, bleach_sensor_drift=0.0)
+    readings = []
+    for electrode in (None, (0.9, 0.0), (0.0, 5.0)):
+        operation = (
+            None
+            if electrode is None
+            else replace(constant_operation(config), orp_sensor_lag=jnp.array([electrode[0]]), orp_sensor_noise=jnp.array([electrode[1]]))
+        )
+        reset_fn, step_fn = make_h2s_scrubber_benchmark(config, operation=operation)
+        state, _ = reset_fn(jax.random.key(0))
+        info = step_fn(state, jnp.array([9.8, 700.0, 20.0]), jax.random.key(1))[4]
+        readings.append(float(info["orp_pv"]) - float(info["true_orp"]))
+
+    assert readings[1] == pytest.approx(readings[0])
+    assert readings[0] == pytest.approx(0.0, abs=1e-3)
+    assert abs(readings[2]) > 0.01
+
+
 def test_makeup_alkalinity_carries_bicarbonate_into_the_sump() -> None:
     """Replayed makeup at the configured alkalinity matches the constant; the carbonate it adds scales with alkalinity."""
     config = H2SScrubberConfig(makeup_alkalinity_mol_per_m3=5.0)
