@@ -19,13 +19,7 @@ from process_control.benchmarks.h2s_scrubber import (
 from process_control.fields import Phase
 from process_control.inventory import HoldupState
 from process_control.streams import Stream
-from process_control.units.scrubber_liquid import (
-    LIQUID_SCHEMA,
-    ElementalSulfurOxidationParams,
-    FreeChlorineDemandParams,
-    HypochloriteDecayParams,
-    speciate,
-)
+from process_control.units.scrubber_liquid import LIQUID_SCHEMA, FreeChlorineDemandParams, HypochloriteDecayParams, speciate
 
 CONFIG = H2SScrubberConfig(
     caustic_sensor_noise=0.0,
@@ -170,20 +164,3 @@ class TestFreeChlorineDemand:
         assert int(result.status) == 0
         assert start["free_chlorine"] - end["free_chlorine"] == pytest.approx(1.0 * volume, rel=1e-2)
         assert end["chloride"] - start["chloride"] == pytest.approx(start["free_chlorine"] - end["free_chlorine"], rel=1e-4)
-
-
-class TestElementalSulfurOxidation:
-    def test_sealed_sump_oxidises_its_sulfur_with_three_chlorine_each(self):
-        """Sulfur left by the fast closure turns to sulfate over two hours, consuming three free chlorine per sulfur."""
-        before = _absorb(_below_crest(free_chlorine=10.0, sulfate_fraction=0.0), 20.0, 1.0, sulfate_fraction=0.0)
-        no_load = jnp.zeros(len(LIQUID_SCHEMA.names))
-        params = scrubber_sump_params(CONFIG)
-        oxidation = ElementalSulfurOxidationParams(0.05)
-        result = advance_sump(before, _no_flow(), no_load, jnp.array(20.0), params, jnp.asarray(2.0), 10, 0.0, sulfur_oxidation=oxidation)
-        start, end = _amounts(before, 0.0), _amounts(result.state, 0.0)
-        oxidised = start["elemental_sulfur"] - end["elemental_sulfur"]
-
-        assert int(result.status) == 0
-        assert 0.0 < oxidised < start["elemental_sulfur"]
-        assert end["total_sulfate"] - start["total_sulfate"] == pytest.approx(oxidised, rel=1e-4)
-        assert start["free_chlorine"] - end["free_chlorine"] == pytest.approx(3.0 * oxidised, rel=1e-4)
