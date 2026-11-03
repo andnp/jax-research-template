@@ -400,7 +400,7 @@ class ScrubberOperation:
     Each chemical's pump flags mark which of its A/B dosing pumps runs; with none running, nothing is dosed. Each
     loop (caustic, bleach, makeup) follows its logged mode: the agent's setpoint, its local setpoint, or a manual output.
     The contactor's H2S transfer units scale with the packing's condition, and the ORP electrode's lag and noise with the
-    electrode's, both of which maintenance and fouling change.
+    electrode's, both of which maintenance and fouling change; the pH PI's setpoint kick may differ between those regimes.
     """
 
     caustic_pumps: jax.Array  # (steps, 2) running flags
@@ -411,6 +411,7 @@ class ScrubberOperation:
     contactor_ntu_scale: jax.Array  # (steps,) multiplier on the configured H2S transfer units
     orp_sensor_lag: jax.Array  # (steps,) the ORP analyzers' lag coefficient
     orp_sensor_noise: jax.Array  # (steps,) mV
+    caustic_setpoint_weight: jax.Array  # (steps,) the pH PI's proportional setpoint weight
 
 
 @jax_dataclass
@@ -435,6 +436,7 @@ def constant_operation(config: H2SScrubberConfig) -> ScrubberOperation:
         contactor_ntu_scale=jnp.ones(1),
         orp_sensor_lag=jnp.array([config.bleach_sensor_lag]),
         orp_sensor_noise=jnp.array([config.bleach_sensor_noise]),
+        caustic_setpoint_weight=jnp.array([config.caustic_setpoint_weight]),
     )
 
 
@@ -860,7 +862,7 @@ def make_h2s_scrubber_benchmark(
             state.caustic_loop,
             ph_sp,
             true_ph,
-            dynamic.caustic,
+            replace(dynamic.caustic, setpoint_weight=running.caustic_setpoint_weight),
             dt,
             k_caustic,
             measured_pv=sensed_ph,

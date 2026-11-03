@@ -464,6 +464,20 @@ def test_contactor_ntu_scale_multiplies_the_configured_transfer_units() -> None:
     assert outlet[1] < outlet[0]
 
 
+def test_replayed_caustic_setpoint_weight_overrides_the_configured_kick() -> None:
+    """A replayed setpoint weight equal to the configured one doses the same; a larger one kicks the pump harder."""
+    config = H2SScrubberConfig(caustic_setpoint_weight=1.0)
+    pump = []
+    for weight in (None, 1.0, 2.0):
+        operation = None if weight is None else replace(constant_operation(config), caustic_setpoint_weight=jnp.array([weight]))
+        reset_fn, step_fn = make_h2s_scrubber_benchmark(config, operation=operation)
+        state, _ = reset_fn(jax.random.key(0))
+        pump.append(float(step_fn(state, jnp.array([10.5, 700.0, 20.0]), jax.random.key(1))[4]["caustic_pump"]))
+
+    assert pump[1] == pytest.approx(pump[0])
+    assert pump[2] > pump[1]
+
+
 def test_replayed_orp_electrode_overrides_the_configured_lag_and_noise() -> None:
     """A replayed electrode at the configured lag and noise reads as the constant one; a noisy one departs from the liquor."""
     config = H2SScrubberConfig(bleach_sensor_lag=0.9, bleach_sensor_noise=0.0, bleach_sensor_drift=0.0)
