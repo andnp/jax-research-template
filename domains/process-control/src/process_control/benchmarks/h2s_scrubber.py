@@ -246,6 +246,9 @@ class H2SScrubberConfig:
     bleach_pump_min: float = 0.0
     bleach_pump_max: float = 125.0  # rpm
     bleach_pump_stop_rpm: float = 0.0
+    # Dosed hypochlorite reaches the mixed liquor through a first-order lag per step (dosing line, injection and
+    # mixing), so a bleach change moves the ORP later than a pH change does.
+    bleach_mixing_lag: float = 0.0
     # A metering pump follows its speed command within a control period, and the plant's bleach output steps
     # by tens of rpm in five minutes, so no ramp limit applies unless one is configured.
     bleach_max_ramp: float = inf  # rpm per hour
@@ -349,6 +352,7 @@ class H2SScrubberState:
     ph_analyzer_b: LaggedSensorState
     orp_analyzer_a: LaggedSensorState
     orp_analyzer_b: LaggedSensorState
+    mixed_bleach_flow: jax.Array  # L/h of dosed hypochlorite reaching the liquor
     gas_source: GasSourceState
     sump: HoldupState
     sump_temperature_c: jax.Array
@@ -398,8 +402,8 @@ class ScrubberOperation:
 
     Each chemical's pump flags mark which of its A/B dosing pumps runs; with none running, nothing is dosed. Each
     loop (caustic, bleach, makeup) follows its logged mode: the agent's setpoint, its local setpoint, or a manual output.
-    The contactor's H2S transfer units scale with the packing's condition, and the ORP electrode's lag and noise with the
-    electrode's, both of which maintenance and fouling change; the pH PI's setpoint kick may differ between those regimes.
+    The contactor's H2S transfer units scale with the packing's condition, which maintenance and fouling change; the pH
+    PI's setpoint kick may differ between those regimes.
     """
 
     caustic_pumps: jax.Array  # (steps, 2) running flags
@@ -408,8 +412,6 @@ class ScrubberOperation:
     local_setpoints: jax.Array  # (steps, 3)
     manual_outputs: jax.Array  # (steps, 3) pump rpm, pump rpm, valve %
     contactor_ntu_scale: jax.Array  # (steps,) multiplier on the configured H2S transfer units
-    orp_sensor_lag: jax.Array  # (steps,) the ORP analyzers' lag coefficient
-    orp_sensor_noise: jax.Array  # (steps,) mV
     caustic_setpoint_weight: jax.Array  # (steps,) the pH PI's proportional setpoint weight
 
 
@@ -433,8 +435,6 @@ def constant_operation(config: H2SScrubberConfig) -> ScrubberOperation:
         local_setpoints=jnp.array([[config.operator_ph_sp, config.operator_orp_sp, config.operator_makeup_flow_sp]]),
         manual_outputs=jnp.array([[config.caustic_ff, config.bleach_ff, config.makeup_ff]]),
         contactor_ntu_scale=jnp.ones(1),
-        orp_sensor_lag=jnp.array([config.bleach_sensor_lag]),
-        orp_sensor_noise=jnp.array([config.bleach_sensor_noise]),
         caustic_setpoint_weight=jnp.array([config.caustic_setpoint_weight]),
     )
 
@@ -739,6 +739,9 @@ def make_h2s_scrubber_benchmark(
         lag_coefficient=config.caustic_sensor_lag,
         drift_rate=config.caustic_sensor_drift,
     )
+    orp_sensor_params = LaggedSensorParams(
+        noise_std=config.bleach_sensor_noise, lag_coefficient=config.bleach_sensor_lag, drift_rate=config.bleach_sensor_drift
+    )
 
     def reset(
         rng_key: jax.Array,
@@ -787,6 +790,7 @@ def make_h2s_scrubber_benchmark(
             ph_analyzer_b=sensor_reset(init_ph, k7),
             orp_analyzer_a=sensor_reset(init_orp, k8),
             orp_analyzer_b=sensor_reset(init_orp, k9),
+            mixed_bleach_flow=bleach_pump_model.deliver(dynamic.bleach.ff, 0).flow,
             gas_source=gas_state,
             sump=sump_state,
             sump_temperature_c=sump_temperature,
@@ -836,9 +840,6 @@ def make_h2s_scrubber_benchmark(
         true_ph, true_orp = liquor_readings(liquor, state.sump_temperature_c, dynamic.liquid)
         new_ph_a, ph_a = sensor_step(state.ph_analyzer_a, true_ph, ph_sensor_params, k_ph_a)
         new_ph_b, ph_b = sensor_step(state.ph_analyzer_b, true_ph, ph_sensor_params, k_ph_b)
-        orp_sensor_params = LaggedSensorParams(
-            noise_std=running.orp_sensor_noise, lag_coefficient=running.orp_sensor_lag, drift_rate=config.bleach_sensor_drift
-        )
         new_orp_a, orp_a = sensor_step(state.orp_analyzer_a, true_orp, orp_sensor_params, k_orp_a)
         new_orp_b, orp_b = sensor_step(state.orp_analyzer_b, true_orp, orp_sensor_params, k_orp_b)
         sensed_ph = select_redundant_measurement(jnp.stack((ph_a, ph_b)), config.ph_analyzer_selection)
@@ -904,6 +905,7 @@ def make_h2s_scrubber_benchmark(
         bleach_delivery = bleach_pump_model.deliver(bleach_pump, jnp.argmax(running.bleach_pumps), bleach_running)
         caustic_pump = caustic_delivery.realized_command
         bleach_pump = bleach_delivery.realized_command
+        mixed_bleach_flow = config.bleach_mixing_lag * state.mixed_bleach_flow + (1.0 - config.bleach_mixing_lag) * bleach_delivery.flow
 
         liquid_temperature_k = state.sump_temperature_c + 273.15
         pressure_pa = jnp.array(_PRESSURE_PA)
@@ -915,7 +917,7 @@ def make_h2s_scrubber_benchmark(
             dynamic.liquid.hypochlorite_density_kg_per_l,
             liquid_temperature_k,
             dynamic.liquid.hypochlorite_excess_naoh_g_per_l,
-        ).feed_stream(LIQUID_SCHEMA, bleach_delivery.flow)
+        ).feed_stream(LIQUID_SCHEMA, mixed_bleach_flow)
         recirculation_stream = Stream(recirc_flow, liquor, liquid_temperature_k, pressure_pa, LIQUID_SCHEMA, Phase.LIQUID)
         # Dosing is injected on the recirculation pump discharge, so the column sees the reacted mixture.
         contactor_stream = mix_streams(
@@ -1007,6 +1009,7 @@ def make_h2s_scrubber_benchmark(
                 ph_analyzer_b=new_ph_b,
                 orp_analyzer_a=new_orp_a,
                 orp_analyzer_b=new_orp_b,
+                mixed_bleach_flow=mixed_bleach_flow,
                 gas_source=new_gas,
                 sump=new_sump,
                 sump_temperature_c=new_sump_temperature,
@@ -1043,6 +1046,7 @@ def make_h2s_scrubber_benchmark(
             ph_analyzer_b=new_ph_b,
             orp_analyzer_a=new_orp_a,
             orp_analyzer_b=new_orp_b,
+            mixed_bleach_flow=mixed_bleach_flow,
             gas_source=new_gas,
             sump=new_sump,
             sump_temperature_c=new_sump_temperature,

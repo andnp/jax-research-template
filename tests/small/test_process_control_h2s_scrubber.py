@@ -478,24 +478,17 @@ def test_replayed_caustic_setpoint_weight_overrides_the_configured_kick() -> Non
     assert pump[2] > pump[1]
 
 
-def test_replayed_orp_electrode_overrides_the_configured_lag_and_noise() -> None:
-    """A replayed electrode at the configured lag and noise reads as the constant one; a noisy one departs from the liquor."""
-    config = H2SScrubberConfig(bleach_sensor_lag=0.9, bleach_sensor_noise=0.0, bleach_sensor_drift=0.0)
-    readings = []
-    for electrode in (None, (0.9, 0.0), (0.0, 5.0)):
-        operation = (
-            None
-            if electrode is None
-            else replace(constant_operation(config), orp_sensor_lag=jnp.array([electrode[0]]), orp_sensor_noise=jnp.array([electrode[1]]))
-        )
-        reset_fn, step_fn = make_h2s_scrubber_benchmark(config, operation=operation)
+def test_bleach_mixing_lag_delays_the_dose_reaching_the_liquor() -> None:
+    """A bleach step reaches the liquor's ORP later through a mixing lag."""
+    orp = []
+    for lag in (0.0, 0.9):
+        reset_fn, step_fn = make_h2s_scrubber_benchmark(H2SScrubberConfig(bleach_mixing_lag=lag))
         state, _ = reset_fn(jax.random.key(0))
-        info = step_fn(state, jnp.array([9.8, 700.0, 20.0]), jax.random.key(1))[4]
-        readings.append(float(info["orp_pv"]) - float(info["true_orp"]))
+        for i in range(3):
+            state, _, _, _, info = step_fn(state, jnp.array([9.8, 900.0, 20.0]), jax.random.key(i))
+        orp.append(float(info["true_orp"]))
 
-    assert readings[1] == pytest.approx(readings[0])
-    assert readings[0] == pytest.approx(0.0, abs=1e-3)
-    assert abs(readings[2]) > 0.01
+    assert orp[1] < orp[0]
 
 
 def test_makeup_alkalinity_carries_bicarbonate_into_the_sump() -> None:
