@@ -403,7 +403,7 @@ class ScrubberOperation:
     Each chemical's pump flags mark which of its A/B dosing pumps runs; with none running, nothing is dosed. Each
     loop (caustic, bleach, makeup) follows its logged mode: the agent's setpoint, its local setpoint, or a manual output.
     The contactor's H2S transfer units scale with the packing's condition, which maintenance and fouling change; the pH
-    PI's setpoint kick may differ between those regimes.
+    PI's setpoint kick may differ between those regimes, and a bleach pump's flow per rpm may change between them too.
     """
 
     caustic_pumps: jax.Array  # (steps, 2) running flags
@@ -413,6 +413,7 @@ class ScrubberOperation:
     manual_outputs: jax.Array  # (steps, 3) pump rpm, pump rpm, valve %
     contactor_ntu_scale: jax.Array  # (steps,) multiplier on the configured H2S transfer units
     caustic_setpoint_weight: jax.Array  # (steps,) the pH PI's proportional setpoint weight
+    bleach_pump_flow_l_per_h_per_rpm: jax.Array  # (steps, 2) pumps A and B
 
 
 @jax_dataclass
@@ -436,6 +437,7 @@ def constant_operation(config: H2SScrubberConfig) -> ScrubberOperation:
         manual_outputs=jnp.array([[config.caustic_ff, config.bleach_ff, config.makeup_ff]]),
         contactor_ntu_scale=jnp.ones(1),
         caustic_setpoint_weight=jnp.array([config.caustic_setpoint_weight]),
+        bleach_pump_flow_l_per_h_per_rpm=jnp.array([config.bleach_pump_flow_l_per_h_per_rpm]),
     )
 
 
@@ -902,7 +904,9 @@ def make_h2s_scrubber_benchmark(
         caustic_running = caustic_on & (caustic_pump >= config.caustic_pump_stop_rpm)
         bleach_running = bleach_on & (bleach_pump >= config.bleach_pump_stop_rpm)
         caustic_delivery = caustic_pump_model.deliver(caustic_pump, jnp.argmax(running.caustic_pumps), caustic_running)
-        bleach_delivery = bleach_pump_model.deliver(bleach_pump, jnp.argmax(running.bleach_pumps), bleach_running)
+        bleach_rates = running.bleach_pump_flow_l_per_h_per_rpm
+        bleach_curves = replace(bleach_pump_model, flow_knots=jnp.stack([jnp.zeros(2), config.bleach_pump_max * bleach_rates], axis=1))
+        bleach_delivery = bleach_curves.deliver(bleach_pump, jnp.argmax(running.bleach_pumps), bleach_running)
         caustic_pump = caustic_delivery.realized_command
         bleach_pump = bleach_delivery.realized_command
         mixed_bleach_flow = config.bleach_mixing_lag * state.mixed_bleach_flow + (1.0 - config.bleach_mixing_lag) * bleach_delivery.flow

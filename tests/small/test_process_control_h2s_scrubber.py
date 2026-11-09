@@ -478,6 +478,22 @@ def test_replayed_caustic_setpoint_weight_overrides_the_configured_kick() -> Non
     assert pump[2] > pump[1]
 
 
+def test_replayed_bleach_pump_flow_overrides_the_configured_curve() -> None:
+    """A replayed flow per rpm equal to the configured one doses the same; a doubled one doubles the dosed flow."""
+    config = H2SScrubberConfig()
+    flows = []
+    for scale in (None, 1.0, 2.0):
+        rates = None if scale is None else jnp.array([config.bleach_pump_flow_l_per_h_per_rpm]) * scale
+        operation = None if rates is None else replace(constant_operation(config), bleach_pump_flow_l_per_h_per_rpm=rates)
+        reset_fn, step_fn = make_h2s_scrubber_benchmark(config, operation=operation)
+        state, _ = reset_fn(jax.random.key(0))
+        flows.append(float(step_fn(state, jnp.array([10.5, 700.0, 20.0]), jax.random.key(1))[4]["bleach_flow"]))
+
+    assert flows[0] > 0.0
+    assert flows[1] == pytest.approx(flows[0])
+    assert flows[2] == pytest.approx(2.0 * flows[0])
+
+
 def test_bleach_mixing_lag_delays_the_dose_reaching_the_liquor() -> None:
     """A bleach step reaches the liquor's ORP later through a mixing lag."""
     orp = []
