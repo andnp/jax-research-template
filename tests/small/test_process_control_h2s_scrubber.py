@@ -20,6 +20,7 @@ from process_control.benchmarks.h2s_scrubber import (
     MakeupWater,
     constant_operation,
     make_h2s_scrubber_benchmark,
+    scrubber_dynamic_params,
     sump_concentrations,
 )
 from process_control.controllers.loop_mode import LoopModeCodes
@@ -520,6 +521,22 @@ def test_makeup_alkalinity_carries_bicarbonate_into_the_sump() -> None:
     assert carbonate[1] == pytest.approx(carbonate[0])
     assert carbonate[2] - carbonate[3] == pytest.approx(2.0 * (carbonate[1] - carbonate[3]), rel=1e-3)
     assert carbonate[1] > carbonate[3]
+
+
+def test_traced_makeup_alkalinity_scale_matches_scaling_the_makeup() -> None:
+    """A traced scale on the makeup's alkalinity equals replaying a makeup scaled by it; the default leaves it unchanged."""
+    config = H2SScrubberConfig(makeup_alkalinity_mol_per_m3=5.0)
+    dynamic = scrubber_dynamic_params(config)
+
+    def carbonate(makeup: MakeupWater, scale: float | None):
+        reset_fn, step_fn = make_h2s_scrubber_benchmark(config, makeup_water=makeup)
+        params = dynamic if scale is None else replace(dynamic, liquid=replace(dynamic.liquid, makeup_alkalinity_scale=jnp.asarray(scale)))
+        state, _ = reset_fn(jax.random.key(0), params)
+        state = step_fn(state, jnp.array([9.8, 700.0, 20.0]), jax.random.key(1), params)[0]
+        return sump_concentrations(state.sump, config.sulfate_fraction)
+
+    assert jnp.array_equal(carbonate(MakeupWater(jnp.array([5.0])), None), carbonate(MakeupWater(jnp.array([5.0])), 1.0))
+    assert jnp.allclose(carbonate(MakeupWater(jnp.array([5.0])), 3.0), carbonate(MakeupWater(jnp.array([15.0])), None), rtol=1e-6)
 
 
 def test_acidic_oxidant_starved_sump_strips_sulfide_without_failing() -> None:

@@ -386,6 +386,8 @@ class ScrubberLiquidParams:
     gas_oxidant_half_saturation_mol_per_m3: float | jax.Array
     thiosulfate_oxidation: ThiosulfateOxidationParams
     sulfide_retained_fraction: float | jax.Array
+    # Multiplies the makeup's bicarbonate alkalinity, so a calibration can trace it over a replayed makeup profile.
+    makeup_alkalinity_scale: float | jax.Array = 1.0
 
 
 @jax_dataclass
@@ -981,7 +983,7 @@ def make_h2s_scrubber_benchmark(
         )
 
         # ── 5. Sump: the dosed recirculation returns with the absorbed sulfide ─
-        makeup_alkalinity = held_sample(makeup_quality, state.step_count).alkalinity_mol_per_m3
+        makeup_alkalinity = held_sample(makeup_quality, state.step_count).alkalinity_mol_per_m3 * dynamic.liquid.makeup_alkalinity_scale
         makeup_stream = Stream(
             makeup_valve_delivery.flow * (60.0 / 1000.0),
             jnp.zeros(len(LIQUID_SCHEMA.names)).at[_SODIUM].set(makeup_alkalinity).at[_CARBONATE].set(makeup_alkalinity),
