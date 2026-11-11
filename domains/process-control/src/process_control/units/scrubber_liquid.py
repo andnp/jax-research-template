@@ -36,6 +36,7 @@ LIQUID_BASIS = make_aqueous_basis(
         FamilyTotal("total_sulfide", "sulfide", "S"),
         FamilyTotal("total_sulfate", "bisulfate", "S"),
         Retained("elemental_sulfur", "S8(s)", per_mol=8.0),
+        Retained("thiosulfate", "S2O3--"),
     ),
     eliminated=("H+", "OH-", "H2O"),
 )
