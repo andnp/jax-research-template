@@ -8,6 +8,7 @@ import pytest
 from process_control.benchmarks.h2s_scrubber import (
     H2SScrubberConfig,
     H2SScrubberState,
+    absorbed_load,
     advance_sump,
     initial_sump,
     liquor_readings,
@@ -19,7 +20,13 @@ from process_control.benchmarks.h2s_scrubber import (
 from process_control.fields import Phase
 from process_control.inventory import HoldupState
 from process_control.streams import Stream
-from process_control.units.scrubber_liquid import LIQUID_SCHEMA, FreeChlorineDemandParams, HypochloriteDecayParams, speciate
+from process_control.units.scrubber_liquid import (
+    LIQUID_SCHEMA,
+    FreeChlorineDemandParams,
+    HypochloriteDecayParams,
+    ThiosulfateOxidationParams,
+    speciate,
+)
 
 CONFIG = H2SScrubberConfig(
     caustic_sensor_noise=0.0,
@@ -164,3 +171,86 @@ class TestFreeChlorineDemand:
         assert int(result.status) == 0
         assert start["free_chlorine"] - end["free_chlorine"] == pytest.approx(1.0 * volume, rel=1e-2)
         assert end["chloride"] - start["chloride"] == pytest.approx(start["free_chlorine"] - end["free_chlorine"], rel=1e-4)
+
+
+def _base(amounts: dict[str, float]) -> float:
+    """Strong-base equivalents against H2S, H2CO3 and OCl- as the reference forms; sodium is the only strong cation."""
+    return amounts["sodium"] - amounts["chloride"] - amounts["chlorate"] - amounts["free_chlorine"] - 2.0 * amounts["total_sulfate"] - 2.0 * amounts["thiosulfate"]
+
+
+def _sulfur(amounts: dict[str, float]) -> float:
+    return amounts["total_sulfide"] + amounts["total_sulfate"] + amounts["elemental_sulfur"] + 2.0 * amounts["thiosulfate"]
+
+
+def _chlorine(amounts: dict[str, float]) -> float:
+    return amounts["free_chlorine"] + amounts["chloride"] + amounts["chlorate"]
+
+
+def _absorb_split(state: HoldupState, mol_per_h: float, hours: float, retained: float, rate: float = 0.0) -> HoldupState:
+    load = absorbed_load(jnp.asarray(mol_per_h), jnp.asarray(0.0), jnp.asarray(retained))
+    pool = ThiosulfateOxidationParams(rate)
+    substeps = max(10, int(20 * hours))
+    result = advance_sump(state, _no_flow(), load, TEMPERATURE_C, scrubber_sump_params(CONFIG), jnp.asarray(hours), substeps, CONFIG.sulfate_fraction, thiosulfate=pool)
+    assert int(result.status) == 0
+    return result.state
+
+
+class TestRetainedSulfurPool:
+    def test_no_retained_share_books_every_absorbed_sulfide_as_free(self):
+        """The default split is the fast-closure path alone, so a zero share leaves earlier behaviour untouched."""
+        load = absorbed_load(jnp.asarray(2.0), jnp.asarray(0.5), jnp.asarray(0.0))
+
+        assert float(load[INDEX["total_sulfide"]]) == 2.0
+        assert float(load[INDEX["thiosulfate"]]) == 0.0
+        assert float(load[INDEX["total_carbonate"]]) == 0.5
+
+    def test_retained_sulfide_takes_one_base_per_sulfur_without_chlorine(self):
+        """2 H2S + 2 O2 -> S2O3-- + H2O + 2 H+: the retained share costs one base per S and no chlorine on absorption."""
+        before = _below_crest(free_chlorine=10.0)
+        after = _absorb_split(before, mol_per_h=2.0, hours=1.0, retained=1.0)
+        start, end = _amounts(before), _amounts(after)
+
+        assert end["total_sulfide"] == pytest.approx(0.0, abs=1e-9)
+        assert end["thiosulfate"] - start["thiosulfate"] == pytest.approx(1.0, rel=1e-4)
+        assert end["free_chlorine"] == pytest.approx(start["free_chlorine"], rel=1e-5)
+        assert _base(start) - _base(end) == pytest.approx(2.0, rel=1e-3)
+
+    def test_pool_oxidation_conserves_sulfur_chlorine_and_sodium(self):
+        """Free chlorine oxidising the pool moves S into sulfate and Cl into chloride, four Cl and two base per thiosulfate."""
+        loaded = _absorb_split(_below_crest(free_chlorine=10.0), mol_per_h=2.0, hours=1.0, retained=1.0)
+        after = _absorb_split(loaded, mol_per_h=0.0, hours=2.0, retained=1.0, rate=1.0)
+        start, end = _amounts(loaded), _amounts(after)
+        oxidised = start["thiosulfate"] - end["thiosulfate"]
+
+        assert oxidised > 0.1
+        assert _sulfur(end) == pytest.approx(_sulfur(start), rel=1e-4)
+        assert _chlorine(end) == pytest.approx(_chlorine(start), rel=1e-4)
+        assert end["sodium"] == pytest.approx(start["sodium"], rel=1e-6)
+        assert start["free_chlorine"] - end["free_chlorine"] == pytest.approx(4.0 * oxidised, rel=1e-3)
+        assert _base(start) - _base(end) == pytest.approx(2.0 * oxidised, rel=1e-3)
+
+    @pytest.mark.parametrize("retained", [0.0, 0.5, 0.9])
+    def test_base_per_absorbed_sulfur_rises_toward_two_with_the_retained_share(self, retained: float):
+        """Once the pool is oxidised, base per S is 2r + 2f(1 - r): the retained share approaches sulfate's stoichiometric two."""
+        before = _below_crest(free_chlorine=10.0)
+        after = _absorb_split(_absorb_split(before, 2.0, 1.0, retained), 0.0, 12.0, retained, rate=1.0)
+        start, end = _amounts(before), _amounts(after)
+        expected = 2.0 * retained + 2.0 * CONFIG.sulfate_fraction * (1.0 - retained)
+
+        assert end["thiosulfate"] == pytest.approx(0.0, abs=1e-3)
+        assert (_base(start) - _base(end)) / 2.0 == pytest.approx(expected, abs=2e-3)
+
+    def test_pool_alone_never_frees_sulfide_to_switch_the_reading(self):
+        """Absorbing past the chlorine equivalence into the pool exhausts no couple: free sulfide stays absent and the reading
+        keeps the chlorine couple, unlike the free path's >300 mV fall."""
+        liquid = scrubber_liquid_params(CONFIG)
+        before = _below_crest(free_chlorine=1.0)
+        free_chlorine_mol = _amounts(before)["free_chlorine"]
+        after = _absorb_split(before, mol_per_h=free_chlorine_mol, hours=1.0, retained=1.0, rate=1.0)
+        end = _amounts(after)
+        _, orp_before = liquor_readings(sump_concentrations(before, CONFIG.sulfate_fraction), TEMPERATURE_C, liquid)
+        _, orp_after = liquor_readings(sump_concentrations(after, CONFIG.sulfate_fraction), TEMPERATURE_C, liquid)
+
+        assert end["total_sulfide"] == pytest.approx(0.0, abs=1e-9)
+        assert end["free_chlorine"] > end["total_sulfide"]
+        assert float(orp_after) > float(orp_before) - 300.0
