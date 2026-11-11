@@ -168,6 +168,7 @@ _PRESSURE_PA = 101325.0
 # Dry air near 15 C: molar mass 28.97 g/mol and cp 1.006 kJ/(kg K); liquid water 998 kg/m3 at 4.184 kJ/(kg K)
 # (Engineering ToolBox, https://www.engineeringtoolbox.com/air-specific-heat-capacity-d_705.html).
 _AIR_KG_PER_MOL = 0.02897
+_WATER_G_PER_M3 = 1e6
 _AIR_CP_J_PER_KG_K = 1006.0
 _WATER_HEAT_CAPACITY_J_PER_M3_K = 998.0 * 4184.0
 _H2S_G_PER_MOL = 34.08
@@ -339,6 +340,9 @@ class H2SScrubberConfig:
     # Ambient-air CO2 (~420 ppmv, NOAA global mean, https://gml.noaa.gov/ccgg/trends/global.html) as a
     # first-principles placeholder for the inlet gas; to be fitted, since process air can carry far more.
     inlet_co2_ppm: float = 420.0
+    # Water the gas takes up from the liquor per m3 passed: its humidity rise through the contactor. Evaporation leaves the
+    # solutes behind, so less liquor overflows for the same makeup (saturated air holds ~9 g/m3 at 10 C, ~17 at 20 C).
+    gas_humidity_gain_g_per_m3: float = 0.0
     # Softened makeup's bicarbonate alkalinity; softening swaps hardness for sodium, so it enters as NaHCO3.
     makeup_alkalinity_mol_per_m3: float = 0.0
     steps_per_day: int = 288
@@ -388,6 +392,7 @@ class ScrubberLiquidParams:
     sulfide_retained_fraction: float | jax.Array
     # Multiplies the makeup's bicarbonate alkalinity, so a calibration can trace it over a replayed makeup profile.
     makeup_alkalinity_scale: float | jax.Array = 1.0
+    gas_humidity_gain_g_per_m3: float | jax.Array = 0.0
 
 
 @jax_dataclass
@@ -485,6 +490,7 @@ def scrubber_liquid_params(config: H2SScrubberConfig) -> ScrubberLiquidParams:
         gas_oxidant_half_saturation_mol_per_m3=config.gas_oxidant_half_saturation_mol_per_m3,
         thiosulfate_oxidation=ThiosulfateOxidationParams(config.thiosulfate_oxidation_m3_per_mol_h),
         sulfide_retained_fraction=config.sulfide_retained_fraction,
+        gas_humidity_gain_g_per_m3=config.gas_humidity_gain_g_per_m3,
     )
 
 
@@ -493,7 +499,7 @@ def scrubber_sump(sulfate_fraction: float):
     """The reactive sump unit for a sulfur oxidation split, with its integration policy."""
     unit = VariableHoldup(
         LIQUID_SCHEMA,
-        ("makeup", "caustic", "bleach"),
+        ("makeup", "caustic", "bleach", "evaporation"),
         (),
         "overflow",
         sources=(HypochloriteDecay(), FreeChlorineDemand(), ThiosulfateOxidation()),
@@ -992,6 +998,14 @@ def make_h2s_scrubber_benchmark(
             LIQUID_SCHEMA,
             Phase.LIQUID,
         )
+        evaporation_stream = Stream(
+            -gas_flow * dynamic.liquid.gas_humidity_gain_g_per_m3 / _WATER_G_PER_M3,
+            jnp.zeros(len(LIQUID_SCHEMA.names)),
+            liquid_temperature_k,
+            pressure_pa,
+            LIQUID_SCHEMA,
+            Phase.LIQUID,
+        )
         # Each load is held over dt while the column drives the sump toward equilibrium with the gas at
         # equilibration_flow / V per hour; averaging over that relaxation keeps stripping within the sump's inventory.
         sulfide_load = contactor_result.sulfide_load * _relaxation_average(contactor_result.equilibration_flow / state.sump.volume_m3 * dt)
@@ -1007,7 +1021,7 @@ def make_h2s_scrubber_benchmark(
         absorbed = absorbed_load(sulfide_load * 60.0 / 1000.0 / _H2S_G_PER_MOL, absorbed_co2, dynamic.liquid.sulfide_retained_fraction)
         sump = advance_sump(
             state.sump,
-            {"makeup": makeup_stream, "caustic": caustic_stream, "bleach": bleach_stream},
+            {"makeup": makeup_stream, "caustic": caustic_stream, "bleach": bleach_stream, "evaporation": evaporation_stream},
             absorbed,
             state.sump_temperature_c,
             dynamic.sump,
@@ -1026,7 +1040,7 @@ def make_h2s_scrubber_benchmark(
         gas_heat_flow = gas_flow * _PRESSURE_PA * _AIR_KG_PER_MOL / (GAS_CONSTANT_J_PER_MOL_K * (gas_temperature + 273.15)) * _AIR_CP_J_PER_KG_K
         heat_decay = jnp.exp(-gas_heat_flow / (state.sump.volume_m3 * _WATER_HEAT_CAPACITY_J_PER_M3_K) * dt)
         new_sump_temperature = gas_temperature + (state.sump_temperature_c - gas_temperature) * heat_decay
-        inflow_m3 = (makeup_stream.flow + caustic_stream.flow + bleach_stream.flow) * dt
+        inflow_m3 = (makeup_stream.flow + caustic_stream.flow + bleach_stream.flow + evaporation_stream.flow) * dt
         sump_overflow = jnp.maximum(state.sump.volume_m3 + inflow_m3 - new_sump.volume_m3, 0.0)
 
         # ── 6. Observation ────────────────────────────────────────

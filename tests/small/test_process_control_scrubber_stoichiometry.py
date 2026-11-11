@@ -42,7 +42,7 @@ INDEX = {name: i for i, name in enumerate(LIQUID_SCHEMA.names)}
 
 def _no_flow() -> dict[str, Stream]:
     still = Stream(jnp.asarray(0.0), jnp.zeros(len(LIQUID_SCHEMA.names)), TEMPERATURE_C + 273.15, jnp.asarray(101325.0), LIQUID_SCHEMA, Phase.LIQUID)
-    return {"makeup": still, "caustic": still, "bleach": still}
+    return {"makeup": still, "caustic": still, "bleach": still, "evaporation": still}
 
 
 def _sulfide_load(mol_per_h: float) -> jax.Array:

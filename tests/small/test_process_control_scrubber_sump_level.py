@@ -8,10 +8,12 @@ import jax.numpy as jnp
 import pytest
 from process_control.benchmarks.h2s_scrubber import (
     H2SScrubberConfig,
+    H2SScrubberState,
     advance_sump,
     initial_sump,
     make_h2s_scrubber_benchmark,
     scrubber_sump_params,
+    sump_concentrations,
 )
 from process_control.fields import Phase
 from process_control.integration_records import AdvanceStatus
@@ -44,7 +46,7 @@ def _water(m3_per_h: float) -> Stream:
 
 
 def _makeup_only(l_per_min: float) -> dict[str, Stream]:
-    return {"makeup": _water(l_per_min * 60.0 / 1000.0), "caustic": _water(0.0), "bleach": _water(0.0)}
+    return {"makeup": _water(l_per_min * 60.0 / 1000.0), "caustic": _water(0.0), "bleach": _water(0.0), "evaporation": _water(0.0)}
 
 
 def _at_level(level_m: float) -> HoldupState:
@@ -134,3 +136,36 @@ class TestMakeupValveLevels:
         reset_fn, _ = make_h2s_scrubber_benchmark(CONFIG)
         state, _ = reset_fn(jax.random.key(42))
         assert not bool(state.makeup_valve_closed)
+
+
+class TestEvaporation:
+    def test_evaporation_removes_water_and_keeps_the_solutes(self):
+        """A negative pure-water inlet lowers the stored volume by its flow and leaves every solute amount unchanged."""
+        start = _at_level(CONFIG.sump_overflow_crest_m - 0.1)
+        inlets = _makeup_only(0.0) | {"evaporation": _water(-0.5)}
+
+        end, discharged = _advance(start, inlets, 1.0 / 12.0, 3)
+
+        before = sump_concentrations(start, CONFIG.sulfate_fraction) * start.volume_m3
+        after = sump_concentrations(end, CONFIG.sulfate_fraction) * end.volume_m3
+        assert discharged == 0.0
+        assert float(start.volume_m3 - end.volume_m3) == pytest.approx(0.5 / 12.0 * 3, rel=1e-4)
+        assert jnp.allclose(after, before, rtol=1e-5, atol=1e-6)
+
+    def test_the_gas_s_humidity_gain_concentrates_the_liquor(self):
+        """The water the gas carries off leaves its sodium behind, so a day's liquor ends richer than without it."""
+
+        def sodium_after_a_day(gain: float):
+            config = replace(CONFIG, gas_humidity_gain_g_per_m3=gain)
+            reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
+
+            def body(carry: H2SScrubberState, i: jax.Array):
+                return step_fn(carry, jnp.array([9.8, 700.0, 20.0]), jax.random.fold_in(jax.random.key(1), i))[0], None
+
+            def day(start: H2SScrubberState):
+                return jax.lax.scan(body, start, jnp.arange(288))[0]
+
+            state = jax.jit(day)(reset_fn(jax.random.key(0))[0])
+            return float(sump_concentrations(state.sump, config.sulfate_fraction)[LIQUID_SCHEMA.index("sodium")])
+
+        assert sodium_after_a_day(5.0) > sodium_after_a_day(0.0)
