@@ -80,6 +80,8 @@ def oxidation(sulfate_fraction: float):
 
 _FREE_CHLORINE_ROW = LIQUID_SCHEMA.index("free_chlorine")
 _CHLORIDE_ROW = LIQUID_SCHEMA.index("chloride")
+_THIOSULFATE_ROW = LIQUID_SCHEMA.index("thiosulfate")
+_SULFATE_ROW = LIQUID_SCHEMA.index("total_sulfate")
 # Keeps the Nernst logarithm finite where a couple's species is exactly absent.
 _REDOX_FLOOR_MOL_PER_M3 = 1e-9
 _STANDARD_PRESSURE_PA = 101325.0
@@ -135,7 +137,8 @@ def orp_mv(concentrations: jax.Array, ph: jax.Array, speciation_forms: jax.Array
     """Electrode ORP: the HOCl/Cl- couple on the HOCl share while free chlorine is in excess, else the SO4--/HS- couple.
 
     Above the pKa the reading loses the couple's proton and the HOCl share's tenfold fall per pH: a plant's ORP reading
-    falls 55-70 mV per unit of its own pH change before its bleach moves (015 diary).
+    falls 55-70 mV per unit of its own pH change before its bleach moves (015 diary). Retained thiosulfate is not a
+    Nernstian couple on Pt, so it is not read and cannot switch the couple: only free sulfide can.
     """
     index = LIQUID_SCHEMA.index
     floor = _REDOX_FLOOR_MOL_PER_M3
@@ -231,3 +234,42 @@ class FreeChlorineDemand:
         free_chlorine = jnp.maximum(state[..., _FREE_CHLORINE_ROW], 0.0)
         rate = signals[FREE_CHLORINE_DEMAND] * free_chlorine / (free_chlorine + signals[FREE_CHLORINE_DEMAND_HALF_SATURATION])
         return total.at[..., _FREE_CHLORINE_ROW].add(-rate).at[..., _CHLORIDE_ROW].add(rate)
+
+
+THIOSULFATE_OXIDATION_RATE = "thiosulfate_oxidation_m3_per_mol_h"
+# S2O3-- + 4 OCl- + 2 OH- -> 2 SO4-- + 4 Cl- + H2O
+_CHLORINE_PER_THIOSULFATE = 4.0
+_SULFATE_PER_THIOSULFATE = 2.0
+
+
+@jax_dataclass
+class ThiosulfateOxidationParams:
+    """Second-order rate of retained thiosulfate's oxidation to sulfate by free chlorine."""
+
+    rate_m3_per_mol_h: float | jax.Array = 0.0
+
+    def signals(self):
+        return {THIOSULFATE_OXIDATION_RATE: jnp.asarray(self.rate_m3_per_mol_h)}
+
+
+@dataclass(frozen=True)
+class ThiosulfateOxidation:
+    """Retained reduced sulfur, booked as thiosulfate, oxidised to sulfate by free chlorine at k [S2O3] [Cl2].
+
+    Hypochlorite oxidises thiosulfate over minutes to tens of minutes at mM levels and pH 9-10 (US 4,908,215).
+    """
+
+    schema: ComponentSchema = LIQUID_SCHEMA
+    signals: tuple[str, ...] = (THIOSULFATE_OXIDATION_RATE,)
+
+    def add_to(self, total: jax.Array, state: jax.Array, signals: Mapping[str, jax.Array], temperature_k: jax.Array):
+        del temperature_k
+        free_chlorine = jnp.maximum(state[..., _FREE_CHLORINE_ROW], 0.0)
+        rate = signals[THIOSULFATE_OXIDATION_RATE] * jnp.maximum(state[..., _THIOSULFATE_ROW], 0.0) * free_chlorine
+        chlorine = _CHLORINE_PER_THIOSULFATE * rate
+        return (
+            total.at[..., _THIOSULFATE_ROW].add(-rate)
+            .at[..., _SULFATE_ROW].add(_SULFATE_PER_THIOSULFATE * rate)
+            .at[..., _FREE_CHLORINE_ROW].add(-chlorine)
+            .at[..., _CHLORIDE_ROW].add(chlorine)
+        )
