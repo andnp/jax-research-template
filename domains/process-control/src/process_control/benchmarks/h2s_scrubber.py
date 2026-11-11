@@ -38,6 +38,7 @@ from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
+from jax.typing import ArrayLike
 
 from process_control._jax_dataclass import jax_dataclass
 from process_control.actuators.calibrated_flow import CalibratedFlowActuator
@@ -87,6 +88,8 @@ from process_control.units.scrubber_liquid import (
     FreeChlorineDemandParams,
     HypochloriteDecay,
     HypochloriteDecayParams,
+    ThiosulfateOxidation,
+    ThiosulfateOxidationParams,
     caustic_stock,
     form,
     hydroxide_mol_per_m3,
@@ -171,11 +174,13 @@ _H2S_G_PER_MOL = 34.08
 # The contactor's enhancement constants are on an mg-NaOCl/L oxidant basis.
 _NAOCL_G_PER_MOL = 74.44
 _SULFIDE = LIQUID_SCHEMA.index("total_sulfide")
+_THIOSULFATE = LIQUID_SCHEMA.index("thiosulfate")
 _FREE_CHLORINE = LIQUID_SCHEMA.index("free_chlorine")
 _CARBONATE = LIQUID_SCHEMA.index("total_carbonate")
 _SODIUM = LIQUID_SCHEMA.index("sodium")
 _NO_DECAY = HypochloriteDecayParams()
 _NO_DEMAND = FreeChlorineDemandParams()
+_NO_THIOSULFATE_OXIDATION = ThiosulfateOxidationParams()
 
 
 @dataclass(frozen=True)
@@ -302,6 +307,10 @@ class H2SScrubberConfig:
     # the sump's free chlorine at which that demand halves.
     gas_oxidant_demand_mmol_per_m3: float = 0.0
     gas_oxidant_half_saturation_mol_per_m3: float = 0.1
+    # Share of absorbed sulfide retained as reduced sulfur (booked as thiosulfate, oxidised by the gas's oxygen) instead of
+    # meeting hypochlorite at once, and that pool's second-order oxidation rate by free chlorine.
+    sulfide_retained_fraction: float = 0.0
+    thiosulfate_oxidation_m3_per_mol_h: float = 0.0
 
     # ── ORP electrode ─────────────────────────────────────────────
     # Placeholder to be fitted: an Ag/AgCl reference sits about -197 mV from SHE, and a Pt electrode's
@@ -375,6 +384,8 @@ class ScrubberLiquidParams:
     hypochlorite_decay: HypochloriteDecayParams
     gas_oxidant_demand_mmol_per_m3: float | jax.Array
     gas_oxidant_half_saturation_mol_per_m3: float | jax.Array
+    thiosulfate_oxidation: ThiosulfateOxidationParams
+    sulfide_retained_fraction: float | jax.Array
 
 
 @jax_dataclass
@@ -470,6 +481,8 @@ def scrubber_liquid_params(config: H2SScrubberConfig) -> ScrubberLiquidParams:
         hypochlorite_decay=HypochloriteDecayParams(config.hypochlorite_decay_per_h, config.hypochlorite_decay_activation_k),
         gas_oxidant_demand_mmol_per_m3=config.gas_oxidant_demand_mmol_per_m3,
         gas_oxidant_half_saturation_mol_per_m3=config.gas_oxidant_half_saturation_mol_per_m3,
+        thiosulfate_oxidation=ThiosulfateOxidationParams(config.thiosulfate_oxidation_m3_per_mol_h),
+        sulfide_retained_fraction=config.sulfide_retained_fraction,
     )
 
 
@@ -481,13 +494,26 @@ def scrubber_sump(sulfate_fraction: float):
         ("makeup", "caustic", "bleach"),
         (),
         "overflow",
-        sources=(HypochloriteDecay(), FreeChlorineDemand()),
+        sources=(HypochloriteDecay(), FreeChlorineDemand(), ThiosulfateOxidation()),
         chart=oxidation(sulfate_fraction),
         loads=("absorbed",),
         context=PrescribedContext(pressure_pa=_PRESSURE_PA),
     )
     # Float32 inventories of tens of mol cannot locate the oxidant/sulfide crossing to the default 1e-9 mol.
     return unit, holdup_policy(unit, HoldupTolerance(time_h=1e-6, amount=1e-5))
+
+
+def absorbed_load(sulfide_mol_per_h: ArrayLike, co2_mol_per_h: ArrayLike, retained_fraction: ArrayLike):
+    """The sump's absorbed load over `LIQUID_SCHEMA`: the retained share of sulfide as thiosulfate (two S each), the rest free."""
+    return (
+        jnp.zeros(len(LIQUID_SCHEMA.names))
+        .at[_SULFIDE]
+        .set((1.0 - retained_fraction) * sulfide_mol_per_h)
+        .at[_THIOSULFATE]
+        .set(retained_fraction * sulfide_mol_per_h / 2.0)
+        .at[_CARBONATE]
+        .set(co2_mol_per_h)
+    )
 
 
 def sump_concentrations(sump: HoldupState, sulfate_fraction: float):
@@ -526,6 +552,7 @@ def advance_sump(
     sulfate_fraction: float,
     decay: HypochloriteDecayParams = _NO_DECAY,
     demand: FreeChlorineDemandParams = _NO_DEMAND,
+    thiosulfate: ThiosulfateOxidationParams = _NO_THIOSULFATE_OXIDATION,
 ):
     """Advance the sump over dt with its inlets, absorbed gas load, temperature and oxidant sinks held constant."""
     inputs = {
@@ -533,6 +560,7 @@ def advance_sump(
         load_signal("absorbed"): absorbed_mol_per_h,
         **decay.signals(),
         **demand.signals(),
+        **thiosulfate.signals(),
     }
     unit, policy = scrubber_sump(sulfate_fraction)
     return advance_unit(unit, sump, inlets, inputs, params, dt, substeps, policy)
@@ -974,13 +1002,7 @@ def make_h2s_scrubber_benchmark(
         cancelled_per_co2 = unbacked_co2 - co2_absorption_mol_per_h(*co2_inputs, jnp.ones(()), gas_temperature, dynamic.contactor)
         co2_equilibration_flow = cancelled_per_co2 * dissolved_co2 / jnp.maximum(contactor_liquor[_CARBONATE], 1e-12)
         absorbed_co2 = backed_co2 * _relaxation_average(co2_equilibration_flow / state.sump.volume_m3 * dt)
-        absorbed = (
-            jnp.zeros(len(LIQUID_SCHEMA.names))
-            .at[_SULFIDE]
-            .set(sulfide_load * 60.0 / 1000.0 / _H2S_G_PER_MOL)
-            .at[_CARBONATE]
-            .set(absorbed_co2)
-        )
+        absorbed = absorbed_load(sulfide_load * 60.0 / 1000.0 / _H2S_G_PER_MOL, absorbed_co2, dynamic.liquid.sulfide_retained_fraction)
         sump = advance_sump(
             state.sump,
             {"makeup": makeup_stream, "caustic": caustic_stream, "bleach": bleach_stream},
@@ -995,6 +1017,7 @@ def make_h2s_scrubber_benchmark(
                 gas_flow * dynamic.liquid.gas_oxidant_demand_mmol_per_m3 / 1000.0 / state.sump.volume_m3,
                 dynamic.liquid.gas_oxidant_half_saturation_mol_per_m3,
             ),
+            dynamic.liquid.thiosulfate_oxidation,
         )
         new_sump = sump.state
         # The gas leaves at the liquor's temperature, so the sump relaxes toward the gas at its sensible heat capacity flow.
