@@ -20,6 +20,7 @@ import chex
 import jax
 import jax.numpy as jnp
 from process_control.benchmarks.registry import BenchmarkEntry, get_action_bounds, get_action_dim, get_benchmark_entry, get_observation_dim
+from process_control.scenarios.run_randomization import RunRandomization, randomize
 from rl_components.env_protocol import EnvReset, EnvSpec, EnvStep
 
 
@@ -124,6 +125,7 @@ class ProcessControlEnv[StateT]:
 def _build_benchmark(
     name: str,
     config_overrides: dict[str, Any],
+    randomization: RunRandomization | None = None,
 ) -> tuple[BenchmarkEntry, Callable, Callable, int, jax.Array | float | tuple[float, ...] | None, jax.Array | float | tuple[float, ...] | None]:
     """Resolve a registry entry into its ``(reset, step)`` pair, action dimension and action bounds."""
     import importlib
@@ -135,21 +137,24 @@ def _build_benchmark(
 
     config = config_cls(**config_overrides) if config_overrides else config_cls()
     reset_fn, step_fn = make_fn(config)
+    if randomization is not None:
+        reset_fn, step_fn = randomize(reset_fn, step_fn, config, randomization)
     action_low, action_high = get_action_bounds(entry, config)
     return entry, reset_fn, step_fn, get_action_dim(entry, config), action_low, action_high
 
 
-def make_process_control_env(name: str, **config_overrides: Any) -> ProcessControlEnv[object]:
+def make_process_control_env(name: str, randomization: RunRandomization | None = None, /, **config_overrides: Any) -> ProcessControlEnv[object]:
     """Create an ``EnvProtocol`` process-control environment by benchmark name.
 
     Args:
         name: benchmark name (e.g. "bsm1", "chlorine", "membrane_fouling")
+        randomization: per-run draws with slow drift of the benchmark's traced parameters; none by default
         **config_overrides: keyword overrides for the benchmark config
 
     Returns:
         ProcessControlEnv wrapping the named benchmark.
     """
-    entry, reset_fn, step_fn, action_dim, action_low, action_high = _build_benchmark(name, config_overrides)
+    entry, reset_fn, step_fn, action_dim, action_low, action_high = _build_benchmark(name, config_overrides, randomization)
 
     scenario = config_overrides.get("scenario")
     env_id = f"process_control:{entry.name}"
