@@ -1,8 +1,13 @@
+from dataclasses import dataclass, replace
+
 import jax
 import jax.numpy as jnp
 import pytest
 from process_control.actuators.dosing_system import SUPERVISORY
 from process_control.benchmarks.bsm1 import bsm1_recycle_control
+from process_control.benchmarks.h2s_scrubber import H2SScrubberConfig, scrubber_dynamic_params
+from process_control.chemistry.redox import ElectrodeCalibration
+from process_control.scenarios.parameter_drift import SlowDrift, slow_drift
 from rl_components.action_normalization import make_action_normalization_wrapper
 from rl_components.env_protocol import EnvProtocol
 from rl_envs.process_control_bridge import make_process_control_env
@@ -69,6 +74,31 @@ def test_h2s_environment_supports_normalized_reset_and_step() -> None:
     assert jnp.array_equal(spec.action_high, jnp.ones((3,), dtype=jnp.float32))
     assert jnp.all(jnp.isfinite(step.observation))
     assert jnp.isfinite(step.reward)
+
+
+@dataclass(frozen=True)
+class _OrpOffsetDraw:
+    drift: SlowDrift = slow_drift([10.0])
+
+    def draw(self, key: jax.Array):
+        return jax.random.uniform(key, minval=-30.0, maxval=30.0)
+
+    def params(self, config: H2SScrubberConfig, run: jax.Array, excursion: jax.Array):
+        base = scrubber_dynamic_params(config)
+        electrode = ElectrodeCalibration(config.orp_offset_mv + run + excursion[0], config.orp_slope_factor)
+        return replace(base, liquid=replace(base.liquid, electrode=electrode))
+
+
+def test_h2s_randomization_reaches_the_environment() -> None:
+    """A randomized environment keeps the plain one's spec; its reset key sets the run's draw and so the ORP it reads."""
+    plain = make_process_control_env("h2s_scrubber")
+    randomized = make_process_control_env("h2s_scrubber", _OrpOffsetDraw())
+    orp = [randomized.reset(jax.random.PRNGKey(seed)).observation[1] for seed in (0, 0, 1)]
+
+    assert randomized.spec().observation_shape == plain.spec().observation_shape
+    assert randomized.spec().action_shape == plain.spec().action_shape
+    assert orp[0] == orp[1]
+    assert orp[0] != orp[2]
 
 
 def test_h2s_normalized_extremes_reach_distinct_physical_controls() -> None:
