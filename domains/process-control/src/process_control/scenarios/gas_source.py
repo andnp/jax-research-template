@@ -12,6 +12,7 @@ import jax
 import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
+from process_control.scenarios.diurnal_phase import diurnal_phase
 from process_control.scenarios.sinusoidal_channel import ChannelParams, channel_step
 from process_control.scheduling import held_sample
 
@@ -98,7 +99,7 @@ def step(
     """
     k1, k2 = jax.random.split(rng_key)
 
-    phase = (step_count % params.steps_per_day) / params.steps_per_day * 2.0 * jnp.pi
+    phase = diurnal_phase(step_count, params.steps_per_day, params.steps_per_day) * 2.0 * jnp.pi
 
     flow_channel = ChannelParams(
         mean=params.mean_gas_flow,
