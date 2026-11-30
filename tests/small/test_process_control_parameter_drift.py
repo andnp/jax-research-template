@@ -3,15 +3,22 @@
 import jax
 import jax.numpy as jnp
 import numpy as np
-from process_control.scenarios.parameter_drift import bounded_around, drift_reset, drift_step, slow_drift
+from process_control.scenarios.drift import ou_ar1_step
+from process_control.scenarios.parameter_drift import bounded_around, drift_reset, slow_drift
 
 
 def _rollout(timescales: list[float], steps: int, seed: int = 0):
     drift = slow_drift(timescales)
     key = jax.random.key(seed)
+    persistence = drift.persistence
 
     def body(excursion: jax.Array, i: jax.Array):
-        excursion = drift_step(drift, excursion, jax.random.fold_in(key, i))
+        excursion = ou_ar1_step(
+            excursion,
+            persistence,
+            jnp.sqrt(1.0 - persistence**2),
+            jax.random.fold_in(key, i),
+        )
         return excursion, excursion
 
     return np.asarray(jax.lax.scan(body, drift_reset(drift, jax.random.fold_in(key, steps)), jnp.arange(steps))[1])

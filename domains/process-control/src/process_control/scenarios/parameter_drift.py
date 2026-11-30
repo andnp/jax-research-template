@@ -24,11 +24,6 @@ def drift_reset(drift: SlowDrift, key: jax.Array):
     return jax.random.normal(key, drift.persistence.shape)
 
 
-def drift_step(drift: SlowDrift, excursion: jax.Array, key: jax.Array):
-    noise = jax.random.normal(key, excursion.shape)
-    return drift.persistence * excursion + jnp.sqrt(1.0 - drift.persistence**2) * noise
-
-
 def bounded_around(centre: jax.Array, excursion: jax.Array, low: jax.Array, high: jax.Array):
     """`centre` moved toward one bound by tanh(excursion) of its distance to it: never outside, exactly `centre` at zero."""
     return centre + jnp.where(excursion > 0, high - centre, centre - low) * jnp.tanh(excursion)

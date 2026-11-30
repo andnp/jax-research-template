@@ -4,9 +4,11 @@ from collections.abc import Callable
 from typing import Protocol
 
 import jax
+import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
-from process_control.scenarios.parameter_drift import SlowDrift, drift_reset, drift_step
+from process_control.scenarios.drift import ou_ar1_step
+from process_control.scenarios.parameter_drift import SlowDrift, drift_reset
 
 # Randomization keys are folded off the plant's own, so the plant sees the same noise with randomization on or off.
 _RANDOMIZATION_STREAM = 0x52554E
@@ -46,7 +48,13 @@ def randomize[C, R, P](
         return RandomizedState(plant, run, excursion), observation
 
     def randomized_step(state: RandomizedState, action: jax.Array, key: jax.Array):
-        excursion = drift_step(randomization.drift, state.excursion, jax.random.fold_in(key, _RANDOMIZATION_STREAM))
+        drift = randomization.drift
+        excursion = ou_ar1_step(
+            state.excursion,
+            drift.persistence,
+            jnp.sqrt(1.0 - drift.persistence**2),
+            jax.random.fold_in(key, _RANDOMIZATION_STREAM),
+        )
         plant, observation, reward, done, info = step(state.plant, action, key, randomization.params(config, state.run, excursion))
         return RandomizedState(plant, state.run, excursion), observation, reward, done, info
 
