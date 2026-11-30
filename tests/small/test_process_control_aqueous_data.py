@@ -3,6 +3,7 @@
 import jax.numpy as jnp
 import pytest
 from process_control.chemistry.aqueous import DEFAULT_REGISTRY, WATER_AUTOIONIZATION
+from process_control.chemistry.solubility import henry_hcp
 from process_control.chemistry.species import AnalyticalPool
 
 _ATOMIC_WEIGHTS = {"H": 1.008, "C": 12.011, "N": 14.007, "O": 15.999, "Na": 22.990, "S": 32.06, "Cl": 35.45}
@@ -79,7 +80,16 @@ class TestDomains:
 class TestHenryRows:
     @pytest.mark.parametrize(
         ("species", "hcp", "b"),
-        [("H2S", 1.0e-3, 2100.0), ("CO2", 3.4e-4, 2300.0), ("O2", 1.3e-5, 1500.0), ("NH3", 5.9e-1, 4200.0), ("CH4", 1.4e-5, 1600.0)],
+        [
+            ("H2S", 1.0e-3, 2100.0),
+            ("CO2", 3.4e-4, 2300.0),
+            ("O2", 1.3e-5, 1500.0),
+            ("N2O", 2.4e-4, 2600.0),
+            ("N2", 6.4e-6, 1300.0),
+            ("NO", 1.9e-5, 1600.0),
+            ("NH3", 5.9e-1, 4200.0),
+            ("CH4", 1.4e-5, 1600.0),
+        ],
     )
     def test_reference_rows_match_the_sander_compilation(self, species: str, hcp: float, b: float):
         """Hcp at 298.15 K and the temperature slope are the assessed rows as printed."""
@@ -87,6 +97,15 @@ class TestHenryRows:
         assert record.t_ref_k == 298.15
         assert record.hcp_ref_mol_per_m3_pa == hcp
         assert record.b_kelvin == b
+
+    @pytest.mark.parametrize(("species", "hcp_ref"), [("N2O", 2.4e-4), ("N2", 6.4e-6), ("NO", 1.9e-5)])
+    def test_new_gas_rows_match_reference_values_and_decrease_when_warm(self, species: str, hcp_ref: float):
+        """The assessed value at 298.15 K is exact and Hcp falls at warmer temperatures."""
+        record = DEFAULT_REGISTRY.get_henry(species)
+        hcp = henry_hcp(record, jnp.array([280.0, 290.0, 300.0])).value
+
+        assert float(henry_hcp(record, jnp.float32(298.15)).value) == pytest.approx(hcp_ref, rel=1e-5)
+        assert bool(jnp.all(jnp.diff(hcp) < 0.0))
 
     @pytest.mark.parametrize(
         ("species", "mol_per_l_atm"), [("CO2", 0.034), ("O2", 1.3e-3), ("CH4", 1.4e-3), ("H2S", 0.10), ("NH3", 60.0)]

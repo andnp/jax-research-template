@@ -115,6 +115,9 @@ _SPECIES = (
     Species("SO4--", -2, 96.06, (("S", 1), ("O", 4)), (_ATOMIC_WEIGHTS,)),
     Species("CO2", 0, 44.009, (("C", 1), ("O", 2)), (_ATOMIC_WEIGHTS,)),
     Species("O2", 0, 31.998, (("O", 2),), (_ATOMIC_WEIGHTS,)),
+    Species("N2O", 0, 44.013, (("N", 2), ("O", 1)), (_ATOMIC_WEIGHTS,)),
+    Species("N2", 0, 28.014, (("N", 2),), (_ATOMIC_WEIGHTS,)),
+    Species("NO", 0, 30.006, (("N", 1), ("O", 1)), (_ATOMIC_WEIGHTS,)),
     Species("CH4", 0, 16.043, (("C", 1), ("H", 4)), (_ATOMIC_WEIGHTS,)),
     Species("H2O", 0, 18.015, (("H", 2), ("O", 1)), (_ATOMIC_WEIGHTS,)),
     Species("ClO3-", -1, 83.45, (("Cl", 1), ("O", 3)), (_ATOMIC_WEIGHTS,)),
@@ -166,6 +169,16 @@ _HENRY = (
     _henry("H2S", 1.0e-3, 2100.0, "https://www.henrys-law.org/henry/casrn/7783-06-4"),
     _henry("CO2", 3.4e-4, 2300.0, "https://henrys-law.org/henry/casrn/124-38-9"),
     _henry("O2", 1.3e-5, 1500.0, "https://www.henrys-law.org/henry/casrn/7782-44-7"),
+    _henry("N2O", 2.4e-4, 2600.0, "https://www.henrys-law.org/henry/casrn/10024-97-2"),
+    _henry("N2", 6.4e-6, 1300.0, "https://www.henrys-law.org/henry/casrn/7727-37-9"),
+    # The compilation flags Burkholder's NO row as incorrect in note 85.
+    HenrySolubility(
+        "NO",
+        1.9e-5,
+        1600.0,
+        *_GUARD_K,
+        (_SANDER, "Sander et al. 2011, JPL Evaluation No. 17, https://jpldataeval.jpl.nasa.gov"),
+    ),
     _henry("NH3", 5.9e-1, 4200.0, "https://www.henrys-law.org/henry/casrn/7664-41-7"),
     _henry("CH4", 1.4e-5, 1600.0, "https://www.henrys-law.org/henry/casrn/74-82-8"),
 )
