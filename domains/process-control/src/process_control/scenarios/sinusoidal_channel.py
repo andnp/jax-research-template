@@ -11,6 +11,8 @@ from dataclasses import dataclass
 import jax
 import jax.numpy as jnp
 
+from process_control.scenarios.drift import random_walk_step
+
 
 @dataclass(frozen=True)
 class ChannelParams:
@@ -39,7 +41,7 @@ def channel_step(
     """
     k1, k2 = jax.random.split(rng_key)
     new_drift = jnp.clip(
-        drift + jax.random.normal(k1) * params.drift_scale,
+        random_walk_step(drift, k1, params.drift_scale),
         -params.drift_clip,
         params.drift_clip,
     )
