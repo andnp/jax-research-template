@@ -25,6 +25,7 @@ import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
 from process_control.rate_laws.monod import monod
+from process_control.scenarios.diurnal_phase import diurnal_phase
 from process_control.scenarios.diurnal_source import DiurnalSourceParams, DiurnalSourceState
 from process_control.scenarios.diurnal_source import reset as source_reset
 from process_control.scenarios.diurnal_source import step as source_step
@@ -177,7 +178,7 @@ def make_reject_water_benchmark(config: RejectWaterConfig):
         )
 
         # 6. Time of day
-        time_of_day = (state.step_count % config.steps_per_day) / config.steps_per_day
+        time_of_day = diurnal_phase(state.step_count, config.steps_per_day, config.steps_per_day)
 
         # 7. Observation
         dq = (q_main - state.last_q_main) / mean_flow
