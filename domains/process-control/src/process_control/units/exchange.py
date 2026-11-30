@@ -8,6 +8,7 @@ from process_control._jax_dataclass import jax_dataclass
 from process_control.binding import Binding, NamedAccess, Requirement
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.kinetics import ZERO_CELSIUS
+from process_control.temperature.theta_correction import theta_correction
 
 OXYGEN_BASIS = ComponentBasis("g/m3", Quantity.SPECIES, "O2")
 
@@ -55,7 +56,7 @@ class OxygenExchange:
 
     def rates(self, reads: jax.Array, signals: Mapping[str, jax.Array], temperature_k: jax.Array, params: OxygenExchangeParams) -> jax.Array:
         temperature = temperature_k - ZERO_CELSIUS
-        corrected = signals["kla"] * params.kla_theta ** (temperature - params.kla_reference_temperature)
+        corrected = theta_correction(signals["kla"], params.kla_theta, temperature, params.kla_reference_temperature)
         return corrected * (self.saturation(temperature) - reads)
 
 
