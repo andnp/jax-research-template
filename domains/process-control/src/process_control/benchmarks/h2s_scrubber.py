@@ -58,6 +58,7 @@ from process_control.flowsheet import advance_unit
 from process_control.integration_records import AdvanceStatus, unless_failed
 from process_control.inventory import HoldupState, reconstruct
 from process_control.lag_chain import advance_lag_chain
+from process_control.scenarios.diurnal_phase import diurnal_phase
 from process_control.scenarios.gas_source import (
     GasSourceParams,
     GasSourceState,
@@ -1170,7 +1171,7 @@ def make_h2s_scrubber_benchmark(
         gas_flow: jax.Array,
         removal_eff: jax.Array,
     ) -> jax.Array:
-        day_frac = (plant.step_count % config.steps_per_day) / steps_per_day
+        day_frac = diurnal_phase(plant.step_count, config.steps_per_day, steps_per_day)
         return jnp.array(
             [
                 plant.caustic_loop.sensor_value / ph_scale,  # sensed pH (normalised)
