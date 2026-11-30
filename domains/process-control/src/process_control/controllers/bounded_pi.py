@@ -13,6 +13,7 @@ from process_control.actuators.ramp_limited import (
 from process_control.actuators.ramp_limited import (
     step_with_diagnostics as actuator_step_with_diagnostics,
 )
+from process_control.controllers.pi_controller import PIControllerParams, PIControllerState, track_output
 
 
 @dataclass(frozen=True)
@@ -71,10 +72,24 @@ def step(
     previous = jnp.clip(state.previous_output, params.output_min, params.output_max)
     feedforward = params.ff + jnp.asarray(feedforward)
     safe_ki = jnp.where(params.ki != 0.0, params.ki, 1.0)
-    bumpless_integral = (previous - feedforward - params.kp * error) / safe_ki
+    pi_params = PIControllerParams(
+        kp=params.kp,
+        ki=params.ki,
+        ff=feedforward,
+        output_min=params.output_min,
+        output_max=params.output_max,
+        max_integral=jnp.inf,
+    )
+    bumpless_state = track_output(
+        PIControllerState(integral=state.integral_error),
+        measurement,
+        setpoint,
+        previous,
+        pi_params,
+    )
     integral = jnp.where(
         (~state.initialized) & (params.ki != 0.0) & bumpless,
-        bumpless_integral,
+        bumpless_state.integral,
         state.integral_error,
     )
     candidate_integral = jnp.where(
