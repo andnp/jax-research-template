@@ -45,6 +45,7 @@ import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
 from process_control.binding import Binding
+from process_control.feeds.bsm1_influent import BSM1_INFLUENT
 from process_control.integration import advance_ode
 from process_control.integration_records import AdvanceResult
 from process_control.rate_laws.monod import monod
@@ -319,24 +320,12 @@ def reactions_asm2d(state: jax.Array, params: ASM2dParams):
 
 def make_default_influent_asm2d():
     """Default ASM2d influent composition (BSM1 influent + phosphorus)."""
-    return jnp.array(
+    phosphorus_extension = jnp.array(
         [
-            30.0,  # S_I
-            69.5,  # S_S
-            51.2,  # X_I
-            202.32,  # X_S
-            28.17,  # X_BH
-            0.0,  # X_BA
-            0.0,  # X_P
-            0.0,  # S_O (will be set by aeration)
-            0.0,  # S_NO
-            31.56,  # S_NH
-            6.95,  # S_ND
-            10.59,  # X_ND
-            7.0,  # S_ALK
-            6.0,  # S_PO4 — typical municipal P concentration
-            0.0,  # X_PAO — none in influent
+            6.0,  # S_PO4 — typical municipal P
+            0.0,  # X_PAO
             0.0,  # X_PHA
             0.0,  # X_PP
         ]
     )
+    return jnp.concatenate([jnp.asarray(BSM1_INFLUENT), phosphorus_extension])

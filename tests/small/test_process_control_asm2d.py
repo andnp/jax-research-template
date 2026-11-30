@@ -21,6 +21,36 @@ def _typical_state() -> jnp.ndarray:
     return state
 
 
+def test_default_influent_keeps_the_bsm1_prefix_and_phosphorus_extension() -> None:
+    """The default retains its former components.
+
+    Exact equality confirms the shared prefix and ASM2d extension do not alter values.
+    """
+    expected = jnp.array(
+        [
+            30.0,
+            69.5,
+            51.2,
+            202.32,
+            28.17,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            31.56,
+            6.95,
+            10.59,
+            7.0,
+            6.0,
+            0.0,
+            0.0,
+            0.0,
+        ]
+    )
+
+    assert jnp.array_equal(make_default_influent_asm2d(), expected)
+
+
 class TestPaoKineticTimescale:
     def test_rates_are_hourly_not_daily(self) -> None:
         """PAO rate constants must be on the same h⁻¹ clock as ASM1, not 24x faster."""
