@@ -2,18 +2,22 @@ import jax
 import jax.numpy as jnp
 import pytest
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
-from process_control.units.asm1 import ASM1_SCHEMA, ASM1State, compute_tss
+from process_control.units.asm1 import ASM1_SCHEMA, ASM1State
 
 TRACER = ComponentBasis("g/m3", Quantity.PROXY, "tracer")
 
 
 class TestASM1Schema:
     def test_tss_matches_bsm1_definition(self) -> None:
-        """The schema, in ASM1State field order, reproduces the BSM1 0.75 COD-to-TSS conversion of the particulate COD fractions."""
+        """The schema applies BSM1's 0.75 conversion to particulate COD fractions.
+
+        The state's field order matches the schema.
+        """
         state = ASM1State.create()
         components = jnp.stack(jax.tree.leaves(state))
 
-        assert jnp.allclose(ASM1_SCHEMA.tss(components), compute_tss(state))
+        expected = 0.75 * (state.x_i + state.x_s + state.x_bh + state.x_ba + state.x_p)
+        assert jnp.allclose(ASM1_SCHEMA.tss(components), expected)
 
     def test_particulate_nitrogen_is_particulate_without_tss(self) -> None:
         """X_ND settles with the sludge but carries no TSS of its own."""

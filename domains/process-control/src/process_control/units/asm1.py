@@ -193,41 +193,6 @@ ASM1_ACCESS = NamedAccess(
     writes=_asm1_requirements("s_s", "x_s", "x_bh", "x_ba", "x_p", "s_o", "s_no", "s_nh", "s_nd", "x_nd", "s_alk"),
 )
 
-def compute_tss(state: ASM1State) -> jax.Array:
-    """Total suspended solids (g TSS/m³). Uses BSM1 conversion factors."""
-    return 0.75 * (state.x_i + state.x_s + state.x_bh + state.x_ba + state.x_p)
-
-
-def compute_cod(state: ASM1State) -> jax.Array:
-    """Chemical oxygen demand (g COD/m³)."""
-    return state.s_i + state.s_s + state.x_i + state.x_s + state.x_bh + state.x_ba + state.x_p
-
-
-def compute_bod5(state: ASM1State, params: ASM1Params) -> jax.Array:
-    """Biochemical oxygen demand over 5 days (g O₂/m³).
-
-    BSM1 effluent quality definition (Alex et al., 2008, eq. in section 6):
-    https://www2.iea.lth.se/publications/Reports/LTH-IEA-7229.pdf
-    """
-    return 0.25 * (state.s_s + state.x_s + (1.0 - params.f_p) * (state.x_bh + state.x_ba))
-
-
-def compute_tkn(state: ASM1State, params: ASM1Params) -> jax.Array:
-    """Total Kjeldahl nitrogen (g N/m³): BSM1 S_Nkj definition (Alex et al., 2008)."""
-    return (
-        state.s_nh
-        + state.s_nd
-        + state.x_nd
-        + params.i_xb * (state.x_bh + state.x_ba)
-        + params.i_xp * (state.x_p + state.x_i)
-    )
-
-
-def compute_tn(state: ASM1State, params: ASM1Params) -> jax.Array:
-    """Total nitrogen (g N/m³): TKN + nitrate/nitrite (BSM1 N_tot)."""
-    return compute_tkn(state, params) + state.s_no
-
-
 def asm1_reaction_rates(reads: jax.Array, params: ASM1Params):
     """ASM1 biological reaction rates per hour of the `ASM1_ACCESS` writes, from its reads along the last axis."""
     s_s, x_s, x_bh, x_ba, s_o, s_no, s_nh, s_nd, x_nd = jnp.unstack(reads, axis=-1)

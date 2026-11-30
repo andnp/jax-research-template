@@ -11,10 +11,12 @@ from typing import NamedTuple
 import jax
 import jax.numpy as jnp
 
+from process_control.conservation.composition import totals
 from process_control.flowsheet import Flowsheet, Port
 from process_control.plants.activated_sludge import ActivatedSludgeLayout
 from process_control.streams import Stream
-from process_control.units.asm1 import ASM1_SCHEMA, ASM1Params, ASM1State, compute_bod5, compute_cod, compute_tkn, compute_tn
+from process_control.units.asm1 import ASM1_SCHEMA, ASM1Params, ASM1State
+from process_control.units.asm1_composition import asm1_composition
 from process_control.units.layered_settler import SettlerParams
 
 
@@ -67,14 +69,14 @@ def asm1_state(components: jax.Array) -> ASM1State:
 
 def stream_qualities(components: jax.Array, params: ASM1Params) -> dict[str, jax.Array]:
     """Every ASM1 component plus the BSM1 aggregate qualities of a stream."""
-    state = asm1_state(components)
+    quality_values = totals(components, asm1_composition(params))
     return {
         **{name: components[..., index] for index, name in enumerate(ASM1_SCHEMA.names)},
-        "tss": ASM1_SCHEMA.tss(components),
-        "cod": compute_cod(state),
-        "bod5": compute_bod5(state, params),
-        "tkn": compute_tkn(state, params),
-        "n_tot": compute_tn(state, params),
+        "cod": quality_values[..., 0],
+        "tkn": quality_values[..., 1],
+        "n_tot": quality_values[..., 2],
+        "tss": quality_values[..., 3],
+        "bod5": quality_values[..., 4],
     }
 
 

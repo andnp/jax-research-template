@@ -18,7 +18,7 @@ import jax
 import jax.numpy as jnp
 
 from process_control.benchmarks.bsm1_measurements import stream_qualities
-from process_control.units.asm1 import ASM1Params, ASM1State, compute_bod5, compute_cod, compute_tkn, compute_tss
+from process_control.units.asm1 import ASM1Params, ASM1State
 
 
 @dataclass(frozen=True)
@@ -44,12 +44,14 @@ def effluent_quality_index(
     """
     if weights is None:
         weights = EQIWeights()
-    ss = compute_tss(effluent)
-    cod = compute_cod(effluent)
-    bod5 = compute_bod5(effluent, params)
-    tkn = compute_tkn(effluent, params)
+    components = jnp.stack(jax.tree.leaves(effluent), axis=-1)
+    qualities = stream_qualities(components, params)
     pollution_load = (
-        weights.b_ss * ss + weights.b_cod * cod + weights.b_nkj * tkn + weights.b_no * effluent.s_no + weights.b_bod5 * bod5
+        weights.b_ss * qualities["tss"]
+        + weights.b_cod * qualities["cod"]
+        + weights.b_nkj * qualities["tkn"]
+        + weights.b_no * qualities["s_no"]
+        + weights.b_bod5 * qualities["bod5"]
     ) * q_e
     return jnp.mean(pollution_load) / 1000.0
 
