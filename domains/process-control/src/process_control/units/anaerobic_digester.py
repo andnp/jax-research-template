@@ -60,6 +60,7 @@ import jax
 import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
+from process_control.temperature.theta_correction import theta_correction
 
 # Inner integration substeps per external call. The external step is ~1h
 # (dt~0.04 d) but the Monod growth term is stiff relative to that at
@@ -267,11 +268,6 @@ def _speciate_inorganic_carbon(s_ic: jax.Array, alkalinity: jax.Array, t_celsius
     return co2aq, ph
 
 
-def _temp_correction(rate: float, theta: float, t: jax.Array, t_ref: float):
-    """Arrhenius temperature correction."""
-    return rate * theta ** (t - t_ref)
-
-
 def _henry_constant(k_h_298: float, dh_over_r: float, t_celsius: jax.Array):
     """Van't Hoff-corrected Henry's-law constant (mol/(L*atm)) at `t_celsius`.
 
@@ -357,9 +353,9 @@ def step(
     sub_dt = dt / _N_SUBSTEPS
 
     # Temperature-corrected rates (constant across substeps).
-    k_hyd = _temp_correction(params.k_hyd, params.theta_hyd, temperature, params.t_ref)
-    mu_max = _temp_correction(params.mu_max, params.theta_met, temperature, params.t_ref)
-    k_dec = _temp_correction(params.k_dec, params.theta_hyd, temperature, params.t_ref)
+    k_hyd = theta_correction(params.k_hyd, params.theta_hyd, temperature, params.t_ref)
+    mu_max = theta_correction(params.mu_max, params.theta_met, temperature, params.t_ref)
+    k_dec = theta_correction(params.k_dec, params.theta_hyd, temperature, params.t_ref)
     kh_ch4 = _henry_constant(params.h_ch4_298, params.dh_r_ch4, temperature)
     kh_co2 = _henry_constant(params.h_co2_298, params.dh_r_co2, temperature)
     dilution = q_feed / params.volume
