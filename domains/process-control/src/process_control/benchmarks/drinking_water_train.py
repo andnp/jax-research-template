@@ -28,6 +28,7 @@ import jax.numpy as jnp
 from process_control._jax_dataclass import jax_dataclass
 from process_control.chemistry.coagulation import CoagulationParams, coagulate
 from process_control.rate_laws.monod import monod
+from process_control.scenarios.diurnal_phase import diurnal_phase
 from process_control.scenarios.diurnal_source import DiurnalSourceParams, DiurnalSourceState
 from process_control.scenarios.diurnal_source import reset as source_reset
 from process_control.scenarios.diurnal_source import step as source_step
@@ -250,7 +251,7 @@ def make_drinking_water_train_benchmark(config: DrinkingWaterTrainConfig):
         )
 
         # 2. Raw water turbidity
-        t = (state.step_count % config.steps_per_day) / config.steps_per_day
+        t = diurnal_phase(state.step_count, config.steps_per_day, config.steps_per_day)
         turb_signal = jnp.sin(2.0 * jnp.pi * t)
         new_turb_drift, raw_turbidity = channel_step(
             state.turbidity_drift,
