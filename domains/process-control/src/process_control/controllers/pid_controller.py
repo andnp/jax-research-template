@@ -1,17 +1,20 @@
-"""Small JAX-native PID controller used by dosing loops."""
+"""PID controller composed from PI feedback and measurement derivative action."""
 
 from dataclasses import dataclass
 
 import jax
-import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
+from process_control.controllers.derivative import DerivativeParams, DerivativeState
+from process_control.controllers.derivative import reset as derivative_reset
+from process_control.controllers.derivative import step as derivative_step
+from process_control.controllers.pi_controller import PIControllerOutput, PIControllerParams, PIControllerState
+from process_control.controllers.pi_controller import reset as pi_reset
+from process_control.controllers.pi_controller import step_with_diagnostics as pi_step_with_diagnostics
 
 
 @dataclass(frozen=True)
 class PIDControllerParams:
-    """PID gains and output limits."""
-
     kp: float | jax.Array
     ki: float | jax.Array
     kd: float | jax.Array
@@ -23,28 +26,19 @@ class PIDControllerParams:
 
 @jax_dataclass
 class PIDControllerState:
-    """Persistent PID integral and derivative memory."""
-
-    integral: jax.Array
-    previous_measurement: jax.Array
-    initialized: jax.Array
+    pi: PIControllerState
+    derivative: DerivativeState
 
     @staticmethod
     def create() -> "PIDControllerState":
         return PIDControllerState(
-            integral=jnp.array(0.0),
-            previous_measurement=jnp.array(0.0),
-            initialized=jnp.array(False),
+            pi=PIControllerState.create(),
+            derivative=DerivativeState.create(),
         )
 
 
-@jax_dataclass
-class PIDControllerOutput:
-    """PID output before and after actuator saturation."""
-
-    raw: jax.Array
-    saturated: jax.Array
-    is_saturated: jax.Array
+def reset(rng_key: jax.Array) -> PIDControllerState:
+    return PIDControllerState(pi=pi_reset(rng_key), derivative=derivative_reset(rng_key))
 
 
 def step_with_diagnostics(
@@ -53,56 +47,25 @@ def step_with_diagnostics(
     setpoint: jax.Array,
     params: PIDControllerParams,
     dt: jax.Array,
-) -> tuple[PIDControllerState, PIDControllerOutput]:
-    """Advance a measurement-derivative PID controller."""
-    error = setpoint - measurement
-    candidate_integral = jnp.clip(
-        state.integral + error * dt,
-        -params.max_integral,
-        params.max_integral,
+) -> tuple[PIDControllerState, PIControllerOutput]:
+    derivative_state, derivative = derivative_step(
+        state.derivative,
+        measurement,
+        DerivativeParams(kd=params.kd),
+        dt,
     )
-    derivative = jnp.where(
-        state.initialized,
-        -(measurement - state.previous_measurement) / dt,
-        0.0,
-    )
-    candidate_output = (
-        params.kp * error
-        + params.ki * candidate_integral
-        + params.kd * derivative
-        + params.ff
-    )
-    integral_output_change = params.ki * error * dt
-    drives_further_high = (candidate_output > params.output_max) & (
-        integral_output_change > 0.0
-    )
-    drives_further_low = (candidate_output < params.output_min) & (
-        integral_output_change < 0.0
-    )
-    new_integral = jnp.where(
-        drives_further_high | drives_further_low,
-        state.integral,
-        candidate_integral,
-    )
-    raw_output = (
-        params.kp * error
-        + params.ki * new_integral
-        + params.kd * derivative
-        + params.ff
-    )
-    return (
-        PIDControllerState(
-            integral=new_integral,
-            previous_measurement=measurement,
-            initialized=jnp.array(True),
+    pi_state, output = pi_step_with_diagnostics(
+        state.pi,
+        measurement,
+        setpoint,
+        PIControllerParams(
+            kp=params.kp,
+            ki=params.ki,
+            ff=params.ff + derivative,
+            output_min=params.output_min,
+            output_max=params.output_max,
+            max_integral=params.max_integral,
         ),
-        PIDControllerOutput(
-            raw=raw_output,
-            saturated=jnp.clip(raw_output, params.output_min, params.output_max),
-            is_saturated=raw_output != jnp.clip(
-                raw_output,
-                params.output_min,
-                params.output_max,
-            ),
-        ),
+        dt,
     )
+    return PIDControllerState(pi=pi_state, derivative=derivative_state), output

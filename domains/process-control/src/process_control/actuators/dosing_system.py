@@ -23,6 +23,7 @@ import jax.numpy as jnp
 from jax.typing import ArrayLike
 
 from process_control._jax_dataclass import jax_dataclass
+from process_control.controllers.derivative import DerivativeState
 from process_control.controllers.pi_controller import (
     PIControllerParams,
     PIControllerState,
@@ -185,9 +186,11 @@ def step(
     else:
         pid_state, pi_result = pid_step_with_diagnostics(
             PIDControllerState(
-                integral=state.pi_integral,
-                previous_measurement=state.pi_previous_measurement,
-                initialized=state.pi_initialized,
+                pi=PIControllerState(integral=state.pi_integral),
+                derivative=DerivativeState(
+                    previous_measurement=state.pi_previous_measurement,
+                    initialized=state.pi_initialized,
+                ),
             ),
             sensed_pv,
             pi_setpoint,
@@ -202,7 +205,7 @@ def step(
             ),
             dt,
         )
-        new_integral = pid_state.integral
+        new_integral = pid_state.pi.integral
     pi_output = pi_result.saturated
 
     # ── 3. Mode-dependent pump command ────────────────────────────
