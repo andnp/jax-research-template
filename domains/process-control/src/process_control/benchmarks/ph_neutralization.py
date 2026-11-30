@@ -41,6 +41,7 @@ from process_control.disturbances.schedule import (
     validate_disturbance_events,
 )
 from process_control.scenarios import pulse_train as pulses
+from process_control.scenarios.diurnal_phase import diurnal_phase
 from process_control.scenarios.sinusoidal_channel import ChannelParams, channel_step
 from process_control.sensors import flow_sensor
 from process_control.sensors import response_time as ph_sensor
@@ -214,7 +215,7 @@ def make_ph_neutralization_benchmark(
         rng_key: jax.Array,
     ) -> tuple[PhPlantState, jax.Array, jax.Array, jax.Array, dict[str, jax.Array]]:
         k_flow, k_flow_slug, k_acid, k_acid_slug, k_alk, k_flow_sensor = jax.random.split(rng_key, 6)
-        t = (state.step_count % c.steps_per_day) / c.steps_per_day
+        t = diurnal_phase(state.step_count, c.steps_per_day, c.steps_per_day)
 
         # 1. Disturbances: flow (L/min) with slugs and configured events, acid with slugs, hidden alkalinity.
         flow_drift, flow_base = channel_step(state.flow_drift, jnp.sin(2.0 * jnp.pi * t) + jnp.cos(4.0 * jnp.pi * t), flow_channel, k_flow)
