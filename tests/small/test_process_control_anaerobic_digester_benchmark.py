@@ -34,6 +34,42 @@ class TestFeedRange:
         assert float(high["q_feed"]) == config.q_feed_max
 
 
+class TestTemperatureRamp:
+    def test_temperature_respects_the_configured_ramp_in_both_directions(self) -> None:
+        """The temperature actuator applies its per-day rate in either direction.
+
+        The shared ramp limiter must preserve the benchmark’s configured slew.
+        """
+        config = AnaerobicDigesterConfig(dt=0.5, t_ramp_rate=2.0)
+        reset_fn, step_fn = make_anaerobic_digester_benchmark(config)
+        state, _ = reset_fn(jax.random.PRNGKey(0))
+
+        _, _, _, _, high = step_fn(state, jnp.array([0.5, 1.0]), jax.random.PRNGKey(1))
+        _, _, _, _, low = step_fn(state, jnp.array([0.5, 0.0]), jax.random.PRNGKey(1))
+
+        assert float(high["temperature"]) == pytest.approx(36.0)
+        assert float(low["temperature"]) == pytest.approx(34.0)
+
+    def test_out_of_range_reset_temperature_only_follows_the_ramp(self) -> None:
+        """An initial process temperature outside bounds is not snapped into range.
+
+        The shared actuator preserves the former ramp-only first step.
+        """
+        config = AnaerobicDigesterConfig(dt=0.25, t_min=36.0, t_max=40.0, t_ramp_rate=2.0)
+        reset_fn, step_fn = make_anaerobic_digester_benchmark(config)
+        state, _ = reset_fn(jax.random.PRNGKey(0))
+        action = jnp.array([0.5, 1.0])
+        setpoint = config.t_min + float(action[1]) * (config.t_max - config.t_min)
+        max_change = config.t_ramp_rate * config.dt
+        old_formula = float(state.temperature) + jnp.clip(setpoint - state.temperature, -max_change, max_change)
+
+        _, _, _, _, info = step_fn(state, action, jax.random.PRNGKey(1))
+
+        assert float(state.temperature) == pytest.approx(35.0)
+        assert float(info["temperature"]) == pytest.approx(float(old_formula))
+        assert float(info["temperature"]) == pytest.approx(35.5)
+
+
 class TestOverload:
     def test_full_feed_upsets_digester_while_moderate_feed_does_not(self) -> None:
         """Max feed depletes buffer and drives VFA past the alarm; moderate feed stays below it."""

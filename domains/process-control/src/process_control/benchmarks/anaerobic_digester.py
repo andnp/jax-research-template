@@ -22,6 +22,8 @@ import jax
 import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
+from process_control.actuators.ramp_limited import RampLimitedActuatorParams, RampLimitedActuatorState
+from process_control.actuators.ramp_limited import step as ramp_limited_step
 from process_control.scenarios.sinusoidal_channel import ChannelParams, channel_step
 from process_control.sensors.lagged import LaggedSensorParams, LaggedSensorState
 from process_control.sensors.lagged import reset as analyzer_reset
@@ -183,12 +185,15 @@ def make_anaerobic_digester_benchmark(config: AnaerobicDigesterConfig):
         q_feed = q_min + jnp.clip(action[0], 0.0, 1.0) * (q_max - q_min)
         t_setpoint = t_min + jnp.clip(action[1], 0.0, 1.0) * (t_max - t_min)
 
-        # Temperature ramp limiting
-        max_dt_change = config.t_ramp_rate * config.dt
-        new_temp = state.temperature + jnp.clip(
-            t_setpoint - state.temperature,
-            -max_dt_change,
-            max_dt_change,
+        _, new_temp = ramp_limited_step(
+            RampLimitedActuatorState(current_output=state.temperature),
+            t_setpoint,
+            RampLimitedActuatorParams(
+                max_output=jnp.inf,
+                min_output=-jnp.inf,
+                max_ramp_rate=config.t_ramp_rate,
+            ),
+            dt,
         )
 
         # 3. Digester step
