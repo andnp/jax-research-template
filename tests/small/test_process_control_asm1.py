@@ -1,6 +1,6 @@
 import jax
 import jax.numpy as jnp
-from process_control.units.asm1 import ASM1_ACCESS, ASM1_SCHEMA, ASM1Kinetics, ASM1Params, apply_arrhenius, asm1_reaction_rates
+from process_control.units.asm1 import ASM1_ACCESS, ASM1_SCHEMA, ASM1Kinetics, ASM1Params, apply_theta_correction, asm1_reaction_rates
 
 PARAMS = ASM1Params()
 REFERENCE_K = 288.15
@@ -72,7 +72,7 @@ class TestTemperatureContract:
 
                 rates = ASM1Kinetics().rates(reads, kelvin, PARAMS)
 
-                assert jnp.array_equal(rates, asm1_reaction_rates(reads, apply_arrhenius(PARAMS, jnp.array(celsius))))
+                assert jnp.array_equal(rates, asm1_reaction_rates(reads, apply_theta_correction(PARAMS, jnp.array(celsius))))
 
     def test_reference_temperature_applies_no_correction(self) -> None:
         """At the 15 °C reference the given parameters are used unchanged, so no pre-corrected pack is needed."""
@@ -81,26 +81,26 @@ class TestTemperatureContract:
         assert jnp.allclose(ASM1Kinetics().rates(reads, jnp.array(REFERENCE_K), PARAMS), asm1_reaction_rates(reads, PARAMS))
 
 
-class TestArrheniusCorrection:
+class TestThetaCorrection:
     def test_reference_temperature_leaves_rates_unchanged(self) -> None:
         """At the 15 °C calibration temperature the BSM1 rates are returned as given."""
-        corrected = apply_arrhenius(PARAMS, jnp.array(15.0))
+        corrected = apply_theta_correction(PARAMS, jnp.array(15.0))
 
         assert jnp.allclose(corrected.mu_h, PARAMS.mu_h)
         assert jnp.allclose(corrected.mu_a, PARAMS.mu_a)
 
     def test_rates_rise_with_temperature(self) -> None:
         """Growth runs faster in warm water and slower in cold water."""
-        warm = apply_arrhenius(PARAMS, jnp.array(20.0))
-        cold = apply_arrhenius(PARAMS, jnp.array(10.0))
+        warm = apply_theta_correction(PARAMS, jnp.array(20.0))
+        cold = apply_theta_correction(PARAMS, jnp.array(10.0))
 
         assert cold.mu_h < PARAMS.mu_h < warm.mu_h
         assert cold.mu_a < PARAMS.mu_a < warm.mu_a
 
     def test_autotrophs_are_more_temperature_sensitive(self) -> None:
         """Nitrifier growth changes more across 10-20 °C than heterotroph growth, as in BSM1_LT."""
-        warm = apply_arrhenius(PARAMS, jnp.array(20.0))
-        cold = apply_arrhenius(PARAMS, jnp.array(10.0))
+        warm = apply_theta_correction(PARAMS, jnp.array(20.0))
+        cold = apply_theta_correction(PARAMS, jnp.array(10.0))
 
         assert warm.mu_a / cold.mu_a > warm.mu_h / cold.mu_h
 
@@ -108,6 +108,6 @@ class TestArrheniusCorrection:
         """The correction accepts a traced temperature, as a jitted plant step supplies it."""
         @jax.jit
         def corrected_mu_a(temperature: jax.Array) -> jax.Array:
-            return jnp.asarray(apply_arrhenius(PARAMS, temperature).mu_a)
+            return jnp.asarray(apply_theta_correction(PARAMS, temperature).mu_a)
 
         assert corrected_mu_a(jnp.array(18.0)) > PARAMS.mu_a

@@ -8,6 +8,7 @@ from process_control._jax_dataclass import jax_dataclass
 from process_control.binding import NamedAccess, Requirement
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.kinetics import ZERO_CELSIUS
+from process_control.temperature.theta_correction import theta_correction
 
 
 @jax_dataclass
@@ -50,26 +51,26 @@ class ASM1Params:
     i_xb: float = 0.08  # N content of biomass (g N / g COD)
     i_xp: float = 0.06  # N content of X_P (g N / g COD)
 
-    # --- Reference temperature for Arrhenius correction ---
+    # --- Reference temperature for θ correction ---
     t_ref: float = 15.0  # °C (BSM1 default calibration temperature)
 
 
 @dataclass(frozen=True)
-class ArrheniusCoeffs:
+class ThetaCoeffs:
     """Temperature coefficients for ASM1 rate constants.
 
-    Each coefficient θ adjusts a rate via: rate(T) = rate(T_ref) × exp(θ × (T − T_ref)).
-    θ = ln(rate_15°C / rate_10°C) / 5, from Henze et al. (1987) 10/20°C values as
+    Each coefficient θ adjusts a rate via: rate(T) = rate(T_ref) × θ^(T − T_ref).
+    θ = (rate_15°C / rate_10°C)^(1/5), from Henze et al. (1987) 10/20°C values as
     fit by Vanrolleghem, Batstone & Pons (2009), "Temperature effects in BSM1_LT
     and BSM2" (eqs. 1-6): https://wwtmodels.pubpub.org/pub/01quq2jb
     """
 
-    theta_mu_h: float = 0.057536  # heterotrophic growth: ln(4.0/3.0)/5
-    theta_mu_a: float = 0.102165  # autotrophic growth: ln(0.5/0.3)/5
-    theta_b_h: float = 0.081093  # heterotrophic decay: ln(0.3/0.2)/5
-    theta_b_a: float = 0.102165  # autotrophic decay: ln(0.05/0.03)/5
-    theta_k_h: float = 0.036464  # hydrolysis: ln(3.0/2.5)/5
-    theta_k_a: float = 0.044629  # ammonification: ln(0.05/0.04)/5
+    theta_mu_h: float = (4.0 / 3.0) ** (1 / 5)  # Heterotrophic growth
+    theta_mu_a: float = (0.5 / 0.3) ** (1 / 5)  # Autotrophic growth
+    theta_b_h: float = (0.3 / 0.2) ** (1 / 5)  # Heterotrophic decay
+    theta_b_a: float = (0.05 / 0.03) ** (1 / 5)  # Autotrophic decay
+    theta_k_h: float = (3.0 / 2.5) ** (1 / 5)  # Hydrolysis
+    theta_k_a: float = (0.05 / 0.04) ** (1 / 5)  # Ammonification
 
 
 # A chosen benchmark context, not a calibrated plant pressure: BSM1 models no hydraulics.
@@ -90,27 +91,22 @@ def bsm1_oxygen_saturation(temperature: jax.Array):
     return 0.09521660204 * 8.0 * 6791.5 * solubility
 
 
-def apply_arrhenius(
+def apply_theta_correction(
     params: ASM1Params,
     temperature: jax.Array,
-    coeffs: ArrheniusCoeffs | None = None,
+    coeffs: ThetaCoeffs | None = None,
 ):
     """Return ASM1Params with rate constants corrected to the given temperature."""
     if coeffs is None:
-        coeffs = ArrheniusCoeffs()
-    dt = temperature - params.t_ref
-
-    def _corr(base: float | jax.Array, theta: float):
-        return base * jnp.exp(theta * dt)
-
+        coeffs = ThetaCoeffs()
     return dataclasses.replace(
         params,
-        mu_h=_corr(params.mu_h, coeffs.theta_mu_h),
-        b_h=_corr(params.b_h, coeffs.theta_b_h),
-        mu_a=_corr(params.mu_a, coeffs.theta_mu_a),
-        b_a=_corr(params.b_a, coeffs.theta_b_a),
-        k_h=_corr(params.k_h, coeffs.theta_k_h),
-        k_a=_corr(params.k_a, coeffs.theta_k_a),
+        mu_h=theta_correction(params.mu_h, coeffs.theta_mu_h, temperature, params.t_ref),
+        b_h=theta_correction(params.b_h, coeffs.theta_b_h, temperature, params.t_ref),
+        mu_a=theta_correction(params.mu_a, coeffs.theta_mu_a, temperature, params.t_ref),
+        b_a=theta_correction(params.b_a, coeffs.theta_b_a, temperature, params.t_ref),
+        k_h=theta_correction(params.k_h, coeffs.theta_k_h, temperature, params.t_ref),
+        k_a=theta_correction(params.k_a, coeffs.theta_k_a, temperature, params.t_ref),
     )
 
 
@@ -272,13 +268,13 @@ def asm1_reaction_rates(reads: jax.Array, params: ASM1Params):
 
 @dataclass(frozen=True)
 class ASM1Kinetics:
-    """ASM1 kinetics with rate constants Arrhenius-corrected from their `t_ref` (°C) values on every call."""
+    """ASM1 kinetics with rate constants θ-corrected from their `t_ref` (°C) values on every call."""
 
-    arrhenius: ArrheniusCoeffs = ArrheniusCoeffs()
+    theta: ThetaCoeffs = ThetaCoeffs()
 
     @property
     def access(self) -> NamedAccess:
         return ASM1_ACCESS
 
     def rates(self, reads: jax.Array, temperature_k: jax.Array, params: ASM1Params) -> jax.Array:
-        return asm1_reaction_rates(reads, apply_arrhenius(params, temperature_k - ZERO_CELSIUS, self.arrhenius))
+        return asm1_reaction_rates(reads, apply_theta_correction(params, temperature_k - ZERO_CELSIUS, self.theta))
