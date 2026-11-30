@@ -24,6 +24,7 @@ from process_control.chemistry.redox import HYPOCHLOROUS_CHLORIDE, SULFATE_SULFI
 from process_control.chemistry.speciation import DEFAULT_CONTROLS, STANDARD_CONCENTRATION_MOL_PER_M3, SolveControls, evaluate_constants, solve_ideal_charge_balance
 from process_control.chemistry.stocks import StockChannels, caustic_from_mass_fraction, hypochlorite_from_assay
 from process_control.components import ComponentSchema
+from process_control.rate_laws.monod import monod
 from process_control.temperature.arrhenius import arrhenius
 
 LIQUID_BASIS = make_aqueous_basis(
@@ -237,7 +238,7 @@ class FreeChlorineDemand:
 
     def add_to(self, total: jax.Array, state: jax.Array, signals: Mapping[str, jax.Array], temperature_k: jax.Array):
         free_chlorine = jnp.maximum(state[..., _FREE_CHLORINE_ROW], 0.0)
-        rate = signals[FREE_CHLORINE_DEMAND] * free_chlorine / (free_chlorine + signals[FREE_CHLORINE_DEMAND_HALF_SATURATION])
+        rate = signals[FREE_CHLORINE_DEMAND] * monod(free_chlorine, signals[FREE_CHLORINE_DEMAND_HALF_SATURATION])
         return total.at[..., _FREE_CHLORINE_ROW].add(-rate).at[..., _CHLORIDE_ROW].add(rate)
 
 

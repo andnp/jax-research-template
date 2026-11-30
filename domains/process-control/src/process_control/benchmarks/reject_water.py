@@ -24,6 +24,7 @@ import jax
 import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
+from process_control.rate_laws.monod import monod
 from process_control.scenarios.diurnal_source import DiurnalSourceParams, DiurnalSourceState
 from process_control.scenarios.diurnal_source import reset as source_reset
 from process_control.scenarios.diurnal_source import step as source_step
@@ -163,7 +164,7 @@ def make_reject_water_benchmark(config: RejectWaterConfig):
         dilution = (
             q_main * (config.influent_nh4 - state.main_nh4) + q_reject * (config.reject_nh4 - state.main_nh4)
         ) / config.plant_volume
-        nitrification_sink = config.nitrification_rate * state.main_nh4 / (config.k_nh + state.main_nh4)
+        nitrification_sink = config.nitrification_rate * monod(state.main_nh4, config.k_nh)
         new_main_nh4 = state.main_nh4 + (dilution - nitrification_sink) * config.dt
         new_main_nh4 = jnp.maximum(new_main_nh4, 0.0)
 

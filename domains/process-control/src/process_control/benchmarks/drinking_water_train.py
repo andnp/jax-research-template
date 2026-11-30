@@ -27,6 +27,7 @@ import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
 from process_control.chemistry.coagulation import CoagulationParams, coagulate
+from process_control.rate_laws.monod import monod
 from process_control.scenarios.diurnal_source import DiurnalSourceParams, DiurnalSourceState
 from process_control.scenarios.diurnal_source import reset as source_reset
 from process_control.scenarios.diurnal_source import step as source_step
@@ -286,7 +287,7 @@ def make_drinking_water_train_benchmark(config: DrinkingWaterTrainConfig):
         cl2_dose = jnp.clip(action[2], 0.0, 1.0) * cl2_max
         # Coagulation removes a saturating fraction of DOC with dose (Edwards
         # 1997); UF passes whatever DOC remains straight through, unlike TSS.
-        doc_removal = config.doc_removal_max * coag_dose / (coag_dose + config.doc_removal_half_dose)
+        doc_removal = config.doc_removal_max * monod(coag_dose, config.doc_removal_half_dose)
         raw_doc_now = jnp.clip(raw_doc + config.doc_per_ntu * (raw_turbidity - config.turb_mean), 2.0, 10.0)
         permeate_doc = raw_doc_now * (1.0 - doc_removal)
         # Chlorine demand depends on permeate quality: residual particulate
