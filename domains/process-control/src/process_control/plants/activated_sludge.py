@@ -22,7 +22,7 @@ from process_control.fields import Phase, PortSpec, PrescribedContext
 from process_control.flowsheet import Flowsheet, Mixer, Node, Port, Splitter, build_flowsheet
 from process_control.kinetics import KineticsModel, KineticSource
 from process_control.units.asm1 import ASM1_SCHEMA, BSM1_PRESSURE_PA, ASM1Kinetics, ASM1Params, bsm1_oxygen_saturation
-from process_control.units.exchange import ExchangeSource, OxygenExchange, OxygenExchangeParams
+from process_control.units.exchange import OXYGEN_BASIS, DissolvedGasExchange, DissolvedGasExchangeParams, ExchangeSource
 from process_control.units.layered_settler import BSM1_SETTLER, LayeredSettler, ParticulateOutlets, SettlerParams
 from process_control.units.reactive_cstr import ReactiveCSTR, ReactiveCSTRParams, nonnegative, unchanged
 
@@ -40,9 +40,9 @@ class ActivatedSludgeLayout[P]:
     schema: ComponentSchema
     kinetics: KineticsModel[P]
     kinetics_params: P
-    aeration: OxygenExchange
+    aeration: DissolvedGasExchange
     oxygen_channel: str
-    aeration_params: OxygenExchangeParams
+    aeration_params: DissolvedGasExchangeParams
     context: PrescribedContext
     projection: Callable[[jax.Array], jax.Array] = unchanged
     settler: SettlerParams = BSM1_SETTLER
@@ -66,9 +66,9 @@ BSM1_LAYOUT = ActivatedSludgeLayout(
     schema=ASM1_SCHEMA,
     kinetics=ASM1Kinetics(),
     kinetics_params=ASM1Params(),
-    aeration=OxygenExchange(bsm1_oxygen_saturation),
+    aeration=DissolvedGasExchange("O2", OXYGEN_BASIS, bsm1_oxygen_saturation),
     oxygen_channel="s_o",
-    aeration_params=OxygenExchangeParams(kla_theta=1.024, kla_reference_temperature=15.0),
+    aeration_params=DissolvedGasExchangeParams(kla_theta=1.024, kla_reference_temperature=15.0),
     context=PrescribedContext(pressure_pa=BSM1_PRESSURE_PA),
     projection=nonnegative,
 )

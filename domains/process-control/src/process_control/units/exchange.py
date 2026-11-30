@@ -29,7 +29,7 @@ class ExchangeModel[P](Protocol):
 
 
 @jax_dataclass
-class OxygenExchangeParams:
+class DissolvedGasExchangeParams:
     """Temperature correction of kLa as kLa · θ^(T − T_ref), with θ = 1.024 in BSM2 and T_ref in °C."""
 
     kla_theta: float | jax.Array = 1.024
@@ -37,27 +37,31 @@ class OxygenExchangeParams:
 
 
 @dataclass(frozen=True)
-class OxygenExchange:
-    """Volumetric oxygen transfer from an infinite gas reservoir into the liquid, as a concentration source.
+class DissolvedGasExchange:
+    """Volumetric gas transfer from an infinite reservoir into a dissolved channel.
 
-    The source, in g/m³/h, is kLa · θ^(T − T_ref) · (S_O,sat(T) − S_O) for the `kla` signal in h⁻¹ and
-    T in °C. `saturation` takes °C.
+    The source is kLa · ratio · θ^(T − T_ref) · (S_sat(T) − S) for the oxygen kLa signal in h⁻¹.
+    `saturation` takes °C and returns concentration in the declared component basis.
     """
 
+    gas: str
+    basis: ComponentBasis
     saturation: Callable[[jax.Array], jax.Array]
+    kla_ratio: float = 1.0
 
     @property
     def access(self) -> NamedAccess:
-        return NamedAccess(reads=(Requirement("O2", OXYGEN_BASIS),), writes=(Requirement("O2", OXYGEN_BASIS),))
+        channel = Requirement(self.gas, self.basis)
+        return NamedAccess(reads=(channel,), writes=(channel,))
 
     @property
     def signals(self) -> tuple[str, ...]:
         return ("kla",)
 
-    def rates(self, reads: jax.Array, signals: Mapping[str, jax.Array], temperature_k: jax.Array, params: OxygenExchangeParams) -> jax.Array:
+    def rates(self, reads: jax.Array, signals: Mapping[str, jax.Array], temperature_k: jax.Array, params: DissolvedGasExchangeParams) -> jax.Array:
         temperature = temperature_k - ZERO_CELSIUS
         corrected = theta_correction(signals["kla"], params.kla_theta, temperature, params.kla_reference_temperature)
-        return corrected * (self.saturation(temperature) - reads)
+        return corrected * self.kla_ratio * (self.saturation(temperature) - reads)
 
 
 @dataclass(frozen=True)

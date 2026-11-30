@@ -149,7 +149,7 @@ the leaf in the same change, with no parallel implementation left behind.
 | `gas_transfer/higbie_scaling.py` | kLa_i = kLa_O₂·√(D_i/D_O₂) (Foley et al. 2010 Eq. 10) | new |
 | `gas_transfer/diffusivity_*.py` | one module per diffusivity source (e.g. Tamimi et al. 1994 for N₂O) | new |
 | Henry constants for N₂O, NO, N₂ | rows in the existing `chemistry/aqueous.py` Henry table (Sander compilation) | extends |
-| `units/exchange.py` dissolved-gas exchange | one exchange model for any gas, built from the leaves above | generalises `OxygenExchange`, which becomes the O₂ instance |
+| `units/exchange.py` dissolved-gas exchange | one exchange model for any gas, built from the leaves above | the BSM1 oxygen transfer is its O₂ instance |
 | `conservation/continuity.py` | COD, element and charge continuity of a Petersen matrix | new; checks ASM1, ASM2d and ASMG1 |
 | `conservation/aggregates.py` | stream totals (COD, TN, TKN, TSS) from a composition matrix | replaces per-model `compute_tkn`, `compute_tn`, `compute_cod` |
 | `units/asmg1/schema.py` | ASMG1 components (Guo 2014 App. F) | new |

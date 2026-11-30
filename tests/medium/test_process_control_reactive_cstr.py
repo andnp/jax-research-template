@@ -15,7 +15,12 @@ from process_control.plants.activated_sludge import BSM1_LAYOUT
 from process_control.streams import Stream
 from process_control.units.asm1 import ASM1_SCHEMA, ASM1Kinetics, ASM1Params, bsm1_oxygen_saturation
 from process_control.units.contract import unit_outlets
-from process_control.units.exchange import OXYGEN_BASIS, ExchangeSource, OxygenExchange, OxygenExchangeParams
+from process_control.units.exchange import (
+    OXYGEN_BASIS,
+    DissolvedGasExchange,
+    DissolvedGasExchangeParams,
+    ExchangeSource,
+)
 from process_control.units.reactive_cstr import ReactiveCSTR, ReactiveCSTRParams, nonnegative
 
 TRACER = ComponentBasis("g/m3", Quantity.PROXY, "tracer")
@@ -55,7 +60,9 @@ def _constant_saturation(temperature: jax.Array) -> jax.Array:
     return jnp.full_like(temperature, SATURATION)
 
 
-AERATION = ExchangeSource.bind(OxygenExchange(_constant_saturation), OxygenExchangeParams(), SCHEMA, {"O2": "oxygen"})
+AERATION = ExchangeSource.bind(
+    DissolvedGasExchange("O2", OXYGEN_BASIS, _constant_saturation), DissolvedGasExchangeParams(), SCHEMA, {"O2": "oxygen"}
+)
 INERT = ReactiveCSTR(SCHEMA, (AERATION,), context=CONTEXT)
 INERT_PARAMS = ReactiveCSTRParams(volume=100.0)
 
@@ -65,7 +72,9 @@ def _asm1_reactor(schema: ComponentSchema) -> ReactiveCSTR:
         schema,
         (
             KineticSource.bind(ASM1Kinetics(), ASM1Params(), schema),
-            ExchangeSource.bind(OxygenExchange(bsm1_oxygen_saturation), OxygenExchangeParams(), schema, {"O2": "s_o"}),
+            ExchangeSource.bind(
+                DissolvedGasExchange("O2", OXYGEN_BASIS, bsm1_oxygen_saturation), DissolvedGasExchangeParams(), schema, {"O2": "s_o"}
+            ),
         ),
         context=CONTEXT,
     )
@@ -185,12 +194,14 @@ class TestSources:
     def test_source_parameters_are_pytree_data(self) -> None:
         """A bound source crosses jit and vmap with its parameters traced and its binding static."""
 
-        def warm_transfer(params: OxygenExchangeParams) -> jax.Array:
+        def warm_transfer(params: DissolvedGasExchangeParams) -> jax.Array:
             reactor = ReactiveCSTR(SCHEMA, (dataclasses.replace(AERATION, params=params),), context=CONTEXT)
             return reactor.derivatives(jnp.zeros(2), _feed(0.0, jnp.zeros(2)), _signals(1.0, temperature=20.0), INERT_PARAMS)[1]
 
         thetas = jnp.array([1.0, 1.024])
-        transfer = jax.jit(jax.vmap(warm_transfer))(OxygenExchangeParams(kla_theta=thetas, kla_reference_temperature=jnp.full(2, 15.0)))
+        transfer = jax.jit(jax.vmap(warm_transfer))(
+            DissolvedGasExchangeParams(kla_theta=thetas, kla_reference_temperature=jnp.full(2, 15.0))
+        )
 
         assert jnp.allclose(transfer, thetas**5 * SATURATION)
 
