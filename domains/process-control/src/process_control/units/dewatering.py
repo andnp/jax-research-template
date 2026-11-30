@@ -14,6 +14,8 @@ import jax
 import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
+from process_control.rate_laws.andrews import andrews
+from process_control.rate_laws.monod import monod
 
 
 @dataclass(frozen=True)
@@ -93,13 +95,12 @@ def step(
     # Capture: Haldane-type saturation-then-inhibition (overdose restabilises
     # floc / blinds the media past an optimum dose ratio).
     # The Haldane term peaks below 1 at sqrt(k*ki); normalise so max_capture is the true peak.
-    haldane_peak = 1.0 / (1.0 + 2.0 * jnp.sqrt(params.k_polymer_capture / params.ki_polymer_capture))
-    capture_response = dose_ratio / (
-        params.k_polymer_capture + dose_ratio + dose_ratio**2 / params.ki_polymer_capture
-    )
-    capture = params.base_capture + (params.max_capture - params.base_capture) * capture_response / haldane_peak
+    peak_dose_ratio = jnp.sqrt(params.k_polymer_capture * params.ki_polymer_capture)
+    peak_response = andrews(peak_dose_ratio, params.k_polymer_capture, params.ki_polymer_capture)
+    capture_response = andrews(dose_ratio, params.k_polymer_capture, params.ki_polymer_capture)
+    capture = params.base_capture + (params.max_capture - params.base_capture) * capture_response / peak_response
     # Dryness keeps a plain Monod saturation — no reported overdose penalty on dryness.
-    dryness = params.base_dryness + (params.max_dryness - params.base_dryness) * (dose_ratio / (params.k_polymer_dryness + dose_ratio))
+    dryness = params.base_dryness + (params.max_dryness - params.base_dryness) * monod(dose_ratio, params.k_polymer_dryness)
 
     # Speed penalty: running faster reduces both capture and cake dryness
     speed_excess = jnp.maximum(belt_speed - 0.5, 0.0)
