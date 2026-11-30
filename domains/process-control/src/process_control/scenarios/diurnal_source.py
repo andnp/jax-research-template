@@ -6,6 +6,7 @@ import jax.numpy as jnp
 from process_control._jax_dataclass import jax_dataclass
 from process_control.chemistry.demand_model import compute_demand
 from process_control.scenarios.diurnal_phase import diurnal_phase
+from process_control.scenarios.drift import random_walk_step
 from process_control.scenarios.sinusoidal_channel import ChannelParams, channel_step
 from process_control.transport import BulkProperties, Composition, Hydraulics, Transport
 
@@ -71,8 +72,11 @@ def step(
     )
 
     # Demand composition (drift-only, no sinusoidal pattern)
-    demand_drift_delta = jax.random.normal(k2) * params.drift_scale * 0.1
-    new_demand_drift = jnp.clip(state.demand_drift + demand_drift_delta, -0.25, 0.25)
+    new_demand_drift = jnp.clip(
+        random_walk_step(state.demand_drift, k2, params.drift_scale, 0.1),
+        -0.25,
+        0.25,
+    )
 
     demand_noise = jax.random.normal(k3) * params.demand_noise_std
 
