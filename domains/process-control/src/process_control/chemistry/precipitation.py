@@ -38,6 +38,8 @@ from dataclasses import dataclass
 import jax
 import jax.numpy as jnp
 
+from process_control.rate_laws.monod import monod
+
 
 @dataclass(frozen=True)
 class PrecipitationParams:
@@ -70,9 +72,9 @@ def precipitate(
     fe_moles = fe_dose / params.mw_fe
     p_removal_capacity = fe_moles * params.mw_p / params.stoich_fe_per_p
 
-    # Monod saturation: removal limited when P is low
-    monod = influent_p / (influent_p + params.k_half)
-    actual_removal = jnp.minimum(p_removal_capacity * monod, influent_p - params.p_min)
+    # Saturation limits removal when phosphate is scarce.
+    saturation = monod(influent_p, params.k_half)
+    actual_removal = jnp.minimum(p_removal_capacity * saturation, influent_p - params.p_min)
     actual_removal = jnp.maximum(actual_removal, 0.0)
 
     effluent_p = influent_p - actual_removal
