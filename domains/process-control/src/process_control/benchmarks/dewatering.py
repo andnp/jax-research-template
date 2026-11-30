@@ -33,6 +33,7 @@ import jax
 import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
+from process_control.scenarios.diurnal_phase import diurnal_phase
 from process_control.scenarios.sinusoidal_channel import ChannelParams, channel_step
 from process_control.sensors.lagged import LaggedSensorParams, LaggedSensorState
 from process_control.sensors.lagged import reset as analyzer_reset
@@ -199,7 +200,7 @@ def make_dewatering_benchmark(config: DewateringConfig):
         k1, k2, k3, k4, k5 = jax.random.split(rng_key, 5)
 
         # 1. Inflow to the holding tank
-        t = (state.step_count % config.steps_per_day) / config.steps_per_day
+        t = diurnal_phase(state.step_count, config.steps_per_day, config.steps_per_day)
         new_tss_drift, inflow_tss = channel_step(state.tss_drift, jnp.sin(2.0 * jnp.pi * t), tss_channel_params, k1)
         new_q_drift, q_in = channel_step(state.q_drift, jnp.cos(2.0 * jnp.pi * t), inflow_channel_params, k3)
         new_log_demand = jnp.clip(
