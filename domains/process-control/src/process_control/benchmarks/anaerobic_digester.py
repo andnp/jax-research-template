@@ -24,6 +24,7 @@ import jax.numpy as jnp
 from process_control._jax_dataclass import jax_dataclass
 from process_control.actuators.ramp_limited import RampLimitedActuatorParams, RampLimitedActuatorState
 from process_control.actuators.ramp_limited import step as ramp_limited_step
+from process_control.scenarios.diurnal_phase import diurnal_phase
 from process_control.scenarios.sinusoidal_channel import ChannelParams, channel_step
 from process_control.sensors.lagged import LaggedSensorParams, LaggedSensorState
 from process_control.sensors.lagged import reset as analyzer_reset
@@ -177,7 +178,7 @@ def make_anaerobic_digester_benchmark(config: AnaerobicDigesterConfig):
         k1, k2, k3, k4, k5, k6 = jax.random.split(rng_key, 6)
 
         # 1. Feed COD (slow variation, ~daily timescale)
-        t_frac = (state.step_count % config.steps_per_day) / config.steps_per_day
+        t_frac = diurnal_phase(state.step_count, config.steps_per_day, config.steps_per_day)
         cod_signal = jnp.sin(2.0 * jnp.pi * t_frac)
         new_cod_drift, feed_cod = channel_step(state.cod_drift, cod_signal, cod_channel_params, k1)
 
