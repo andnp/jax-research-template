@@ -17,6 +17,7 @@ import numpy as np
 
 from process_control._jax_dataclass import jax_dataclass
 from process_control.components import ComponentSchema
+from process_control.feeds.bsm1_influent import BSM1_INFLUENT
 from process_control.fields import Phase
 from process_control.kinetics import ZERO_CELSIUS
 from process_control.scenarios.drift import ou_ar1_step
@@ -175,17 +176,13 @@ def advance(state: TabularInfluentState, params: TabularInfluentParams, dt: jax.
     return dataclasses.replace(state, time=state.time + dt, flow_noise=flow_noise)
 
 
-# Alex et al. (2008) constant influent used to stabilise the plant before the weather files.
-_BSM1_STABILIZATION = np.array([30.0, 69.5, 51.2, 202.32, 28.17, 0.0, 0.0, 0.0, 0.0, 31.56, 6.95, 10.59, 7.0])
-
-
 @cache
 def bsm1_influent_profiles() -> Mapping[str, InfluentProfile]:
     """The BSM1 constant stabilisation influent and the dry, rain and storm weather files."""
     profiles = {
         "constant": InfluentProfile(
             times=np.zeros(1),
-            components=_BSM1_STABILIZATION[None, :],
+            components=BSM1_INFLUENT[None, :],
             flow=np.array([18446.0 / 24.0]),
             temperature=np.array([15.0]),
             period=24.0,
