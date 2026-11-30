@@ -33,7 +33,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from functools import cache, partial
-from math import inf, isclose, isfinite, pi
+from math import inf, isclose, isfinite, log, pi
 from types import MappingProxyType
 
 import jax
@@ -57,6 +57,7 @@ from process_control.fields import CONTEXT_TEMPERATURE, Phase, PrescribedContext
 from process_control.flowsheet import advance_unit
 from process_control.integration_records import AdvanceStatus, unless_failed
 from process_control.inventory import HoldupState, reconstruct
+from process_control.lag_chain import advance_lag_chain
 from process_control.scenarios.gas_source import (
     GasSourceParams,
     GasSourceState,
@@ -700,6 +701,12 @@ def make_h2s_scrubber_benchmark(
     plant_operation = constant_operation(config) if operation is None else operation
     config.loop_modes.check(plant_operation.modes)
     dt = jnp.array(config.dt)
+    if config.bleach_mixing_lag == 0.0:
+        bleach_mixing_time_constant = 0.0
+    elif config.bleach_mixing_lag == 1.0:
+        bleach_mixing_time_constant = inf
+    else:
+        bleach_mixing_time_constant = -config.dt / log(config.bleach_mixing_lag)
     inlet_co2_ppm = jnp.array(config.inlet_co2_ppm)
     makeup_quality = MakeupWater(jnp.array([config.makeup_alkalinity_mol_per_m3])) if makeup_water is None else makeup_water
     recirc_flow = jnp.array(config.recirc_flow)
@@ -945,7 +952,12 @@ def make_h2s_scrubber_benchmark(
         bleach_delivery = bleach_curves.deliver(bleach_pump, jnp.argmax(running.bleach_pumps), bleach_running)
         caustic_pump = caustic_delivery.realized_command
         bleach_pump = bleach_delivery.realized_command
-        mixed_bleach_flow = config.bleach_mixing_lag * state.mixed_bleach_flow + (1.0 - config.bleach_mixing_lag) * bleach_delivery.flow
+        mixed_bleach_flow = advance_lag_chain(
+            jnp.expand_dims(state.mixed_bleach_flow, axis=0),
+            bleach_delivery.flow,
+            bleach_mixing_time_constant,
+            dt,
+        )[0]
 
         liquid_temperature_k = state.sump_temperature_c + 273.15
         pressure_pa = jnp.array(_PRESSURE_PA)

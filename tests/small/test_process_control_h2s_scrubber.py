@@ -496,13 +496,20 @@ def test_replayed_bleach_pump_flow_overrides_the_configured_curve() -> None:
 
 
 def test_bleach_mixing_lag_delays_the_dose_reaching_the_liquor() -> None:
-    """A bleach step reaches the liquor's ORP later through a mixing lag."""
+    """A bleach step reaches the liquor's ORP later through a mixing lag.
+
+    The shared exact lag chain must match the previous discrete recurrence.
+    """
     orp = []
     for lag in (0.0, 0.9):
         reset_fn, step_fn = make_h2s_scrubber_benchmark(H2SScrubberConfig(bleach_mixing_lag=lag))
         state, _ = reset_fn(jax.random.key(0))
         for i in range(3):
+            previous_mixed = state.mixed_bleach_flow
             state, _, _, _, info = step_fn(state, jnp.array([9.8, 900.0, 20.0]), jax.random.key(i))
+            delivered_flow = info["bleach_flow"] * (60.0 / 1000.0)
+            expected_mixed = lag * previous_mixed + (1.0 - lag) * delivered_flow
+            assert jnp.allclose(state.mixed_bleach_flow, expected_mixed, rtol=1e-6, atol=1e-7)
         orp.append(float(info["true_orp"]))
 
     assert orp[1] < orp[0]
