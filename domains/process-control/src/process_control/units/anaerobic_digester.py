@@ -60,6 +60,7 @@ import jax
 import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
+from process_control.rate_laws.monod import monod
 from process_control.temperature.theta_correction import theta_correction
 
 # Inner integration substeps per external call. The external step is ~1h
@@ -381,7 +382,7 @@ def step(
         d_s_in_hyd = r_hyd * params.f_vfa_hyd * params.f_in_hyd
 
         # 2. Methanogenesis: S_VFA -> biomass + CH4 + CO2
-        mu = mu_max * s.s_vfa / (params.k_s_vfa + s.s_vfa) * i_ph
+        mu = mu_max * monod(s.s_vfa, params.k_s_vfa) * i_ph
         r_growth = mu * s.x_biomass
         r_vfa_consumed = r_growth / params.y_bio
         d_s_vfa_met = -r_vfa_consumed
