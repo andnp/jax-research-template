@@ -5,6 +5,7 @@ import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
 from process_control.chemistry.demand_model import compute_demand
+from process_control.scenarios.diurnal_phase import diurnal_phase
 from process_control.scenarios.sinusoidal_channel import ChannelParams, channel_step
 from process_control.transport import BulkProperties, Composition, Hydraulics, Transport
 
@@ -51,7 +52,7 @@ def step(
     k1, k2, k3 = jax.random.split(rng_key, 3)
 
     # Flow channel: double-harmonic diurnal waveform (sin + cos)
-    t = (step_count % params.steps_per_day) / params.steps_per_day
+    t = diurnal_phase(step_count, params.steps_per_day, params.steps_per_day)
     diurnal_signal = jnp.sin(2.0 * jnp.pi * t) + jnp.cos(4.0 * jnp.pi * t)
 
     flow_channel = ChannelParams(
