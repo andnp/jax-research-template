@@ -8,6 +8,8 @@ from process_control._jax_dataclass import jax_dataclass
 from process_control.binding import NamedAccess, Requirement
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.kinetics import ZERO_CELSIUS
+from process_control.rate_laws.monod import monod
+from process_control.rate_laws.noncompetitive_inhibition import noncompetitive_inhibition
 from process_control.temperature.theta_correction import theta_correction
 
 
@@ -230,20 +232,31 @@ def asm1_reaction_rates(reads: jax.Array, params: ASM1Params):
     """ASM1 biological reaction rates per hour of the `ASM1_ACCESS` writes, from its reads along the last axis."""
     s_s, x_s, x_bh, x_ba, s_o, s_no, s_nh, s_nd, x_nd = jnp.unstack(reads, axis=-1)
 
-    def monod(s: jax.Array, k: float) -> jax.Array:
-        return s / (k + s)
-
-    def inhibition(s: jax.Array, k: float) -> jax.Array:
-        return k / (k + s)
-
     rho_1 = params.mu_h * monod(s_s, params.k_s) * monod(s_o, params.k_o_h) * x_bh
-    rho_2 = params.mu_h * monod(s_s, params.k_s) * inhibition(s_o, params.k_o_h) * monod(s_no, params.k_no) * params.eta_g * x_bh
+    rho_2 = (
+        params.mu_h
+        * monod(s_s, params.k_s)
+        * noncompetitive_inhibition(s_o, params.k_o_h)
+        * monod(s_no, params.k_no)
+        * params.eta_g
+        * x_bh
+    )
     rho_3 = params.mu_a * monod(s_nh, params.k_nh) * monod(s_o, params.k_o_a) * x_ba
     rho_4 = params.b_h * x_bh
     rho_5 = params.b_a * x_ba
     rho_6 = params.k_a * s_nd * x_bh
     x_ratio = x_s / (x_bh + 1e-10)
-    rho_7 = params.k_h * x_ratio / (params.k_x + x_ratio) * (monod(s_o, params.k_o_h) + params.eta_h * inhibition(s_o, params.k_o_h) * monod(s_no, params.k_no)) * x_bh
+    rho_7 = (
+        params.k_h
+        * monod(x_ratio, params.k_x)
+        * (
+            monod(s_o, params.k_o_h)
+            + params.eta_h
+            * noncompetitive_inhibition(s_o, params.k_o_h)
+            * monod(s_no, params.k_no)
+        )
+        * x_bh
+    )
     rho_8 = rho_7 * (x_nd / (x_s + 1e-10))
 
     alk_anox = (1.0 - params.y_h) / (14.0 * 2.86 * params.y_h) - params.i_xb / 14.0
