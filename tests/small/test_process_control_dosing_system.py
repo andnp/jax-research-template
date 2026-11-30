@@ -69,6 +69,46 @@ class TestDosingSystem:
         new_state, _, pump, _ = step(state, jnp.array(9.5), jnp.array(5.0), params, dt, jax.random.PRNGKey(1))
         assert abs(float(pump) - 51.0) < 0.01
 
+    def test_ramp_limits_keep_asymmetric_rates(self) -> None:
+        """Upward and downward commands use their respective configured rates.
+
+        This protects the distinction between pump acceleration and coast-down.
+        """
+        params = DosingSystemParams(
+            control_mode=DIRECT,
+            output_min=0.0,
+            output_max=100.0,
+            max_ramp_up=2.0,
+            max_ramp_down=4.0,
+        )
+        state = reset(0.0, 50.0, jax.random.PRNGKey(0))
+        dt = jnp.array(0.5)
+
+        state, _, rising, _ = step(state, jnp.array(100.0), jnp.array(0.0), params, dt, jax.random.PRNGKey(1))
+        _, _, falling, _ = step(state, jnp.array(0.0), jnp.array(0.0), params, dt, jax.random.PRNGKey(2))
+
+        assert float(rising) == pytest.approx(51.0)
+        assert float(falling) == pytest.approx(49.0)
+
+    def test_startup_delay_still_holds_the_pump_off(self) -> None:
+        """The caller startup policy suppresses a command before ramp limiting.
+
+        The shared actuator must still see the effective off command.
+        """
+        params = DosingSystemParams(
+            control_mode=DIRECT,
+            output_min=0.0,
+            output_max=100.0,
+            startup_delay=0.5,
+        )
+        state = reset(0.0, 0.0, jax.random.PRNGKey(0))
+
+        state, _, first, _ = step(state, jnp.array(50.0), jnp.array(0.0), params, jnp.array(0.1), jax.random.PRNGKey(1))
+        _, _, second, _ = step(state, jnp.array(50.0), jnp.array(0.0), params, jnp.array(0.1), jax.random.PRNGKey(2))
+
+        assert float(first) == pytest.approx(0.0)
+        assert float(second) == pytest.approx(0.0)
+
     def test_sensor_lag_smooths_readings(self) -> None:
         """Sensor lag should smooth out sudden PV changes."""
         params = DosingSystemParams(

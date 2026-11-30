@@ -23,6 +23,8 @@ import jax.numpy as jnp
 from jax.typing import ArrayLike
 
 from process_control._jax_dataclass import jax_dataclass
+from process_control.actuators.ramp_limited import RampLimitedActuatorParams, RampLimitedActuatorState
+from process_control.actuators.ramp_limited import step as ramp_limited_step
 from process_control.controllers.derivative import DerivativeState
 from process_control.controllers.pi_controller import (
     PIControllerParams,
@@ -238,15 +240,17 @@ def step(
     effective_command = jnp.where(in_startup, params.output_min, command)
 
     # ── 5. Asymmetric ramp-rate limiting ──────────────────────────
-    delta = effective_command - state.actuator_output
-    max_up = params.max_ramp_up * dt
-    max_down = params.max_ramp_down * dt
-    clamped_delta = jnp.where(
-        delta > 0,
-        jnp.minimum(delta, max_up),
-        jnp.maximum(delta, -max_down),
+    _, new_output = ramp_limited_step(
+        RampLimitedActuatorState(current_output=state.actuator_output),
+        effective_command,
+        RampLimitedActuatorParams(
+            max_output=params.output_max,
+            min_output=params.output_min,
+            max_ramp_up=params.max_ramp_up,
+            max_ramp_down=params.max_ramp_down,
+        ),
+        dt,
     )
-    new_output = jnp.clip(state.actuator_output + clamped_delta, params.output_min, params.output_max)
 
     new_state = DosingSystemState(
         sensor_value=sensed_pv,
