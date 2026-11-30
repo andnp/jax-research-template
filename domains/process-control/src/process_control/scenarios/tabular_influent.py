@@ -19,6 +19,7 @@ from process_control._jax_dataclass import jax_dataclass
 from process_control.components import ComponentSchema
 from process_control.fields import Phase
 from process_control.kinetics import ZERO_CELSIUS
+from process_control.scenarios.drift import ou_ar1_step
 from process_control.streams import Stream
 from process_control.units.asm1 import ASM1_SCHEMA, BSM1_PRESSURE_PA
 
@@ -165,8 +166,13 @@ def advance(state: TabularInfluentState, params: TabularInfluentParams, dt: jax.
     """Move the episode on by dt, evolving the flow noise exactly for that interval."""
     randomization = params.randomization
     persistence = jnp.exp(-dt / randomization.flow_noise_correlation_time)
-    innovation = randomization.flow_noise_std * jnp.sqrt(1.0 - persistence**2) * jax.random.normal(rng_key)
-    return dataclasses.replace(state, time=state.time + dt, flow_noise=persistence * state.flow_noise + innovation)
+    flow_noise = ou_ar1_step(
+        state.flow_noise,
+        persistence,
+        randomization.flow_noise_std * jnp.sqrt(1.0 - persistence**2),
+        rng_key,
+    )
+    return dataclasses.replace(state, time=state.time + dt, flow_noise=flow_noise)
 
 
 # Alex et al. (2008) constant influent used to stabilise the plant before the weather files.

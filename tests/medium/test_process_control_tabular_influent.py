@@ -128,6 +128,20 @@ class TestEpisodeRandomization:
 
 
 class TestFlowNoise:
+    def test_advance_preserves_the_exact_finite_step_ar1_update(self) -> None:
+        """A fixed key produces the same OU flow-noise value as the original formula."""
+        randomization = dataclasses.replace(NO_RANDOMIZATION, flow_noise_std=0.1, flow_noise_correlation_time=2.0)
+        params = TabularInfluentParams(schema=SCHEMA, profiles={"flat": FLAT}, pressure_pa=101325.0, randomization=randomization)
+        state = dataclasses.replace(_state(), flow_noise=jnp.array(0.25))
+        dt = jnp.array(0.5)
+        key = jax.random.key(7)
+        persistence = jnp.exp(-dt / randomization.flow_noise_correlation_time)
+        expected = persistence * state.flow_noise + randomization.flow_noise_std * jnp.sqrt(1.0 - persistence**2) * jax.random.normal(key)
+
+        advanced = advance(state, params, dt, key)
+
+        assert jnp.array_equal(advanced.flow_noise, expected)
+
     def test_noise_has_unit_mean_and_the_configured_persistence(self) -> None:
         """AR(1) flow noise keeps the mean flow and decorrelates over its correlation time."""
         randomization = dataclasses.replace(NO_RANDOMIZATION, flow_noise_std=0.1, flow_noise_correlation_time=2.0)
