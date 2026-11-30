@@ -20,6 +20,7 @@ import jax
 import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
+from process_control.scenarios.diurnal_phase import diurnal_phase
 from process_control.scenarios.sinusoidal_channel import ChannelParams, channel_step
 from process_control.sensors.lagged import LaggedSensorParams, LaggedSensorState
 from process_control.sensors.lagged import reset as analyzer_reset
@@ -123,7 +124,7 @@ def make_membrane_fouling_benchmark(config: MembraneFoulingConfig):
     backwash_water_m3 = config.membrane.bw_flux_ratio * q_cap * config.membrane.bw_duration
 
     def demand_at(step_count: jax.Array):
-        phase = (step_count % config.steps_per_day) / config.steps_per_day
+        phase = diurnal_phase(step_count, config.steps_per_day, config.steps_per_day)
         return q_cap * (config.demand_mean + config.demand_amp * jnp.sin(2.0 * jnp.pi * phase - jnp.pi / 2.0))
 
     def _observe(
@@ -174,7 +175,7 @@ def make_membrane_fouling_benchmark(config: MembraneFoulingConfig):
         k1, k2 = jax.random.split(rng_key, 2)
 
         # 1. Feed TSS
-        t = (state.step_count % config.steps_per_day) / config.steps_per_day
+        t = diurnal_phase(state.step_count, config.steps_per_day, config.steps_per_day)
         tss_signal = jnp.sin(2.0 * jnp.pi * t)
         new_tss_drift, feed_tss = channel_step(state.tss_drift, tss_signal, tss_channel_params, k1)
 
