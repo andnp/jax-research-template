@@ -47,6 +47,8 @@ from process_control._jax_dataclass import jax_dataclass
 from process_control.binding import Binding
 from process_control.integration import advance_ode
 from process_control.integration_records import AdvanceResult
+from process_control.rate_laws.monod import monod
+from process_control.rate_laws.noncompetitive_inhibition import noncompetitive_inhibition
 from process_control.units.asm1 import ASM1_ACCESS, ASM1_SCHEMA, ASM1Params, asm1_reaction_rates
 
 N_COMPONENTS_ASM2D = 17
@@ -161,14 +163,6 @@ class ASM2dParams:
     t_ref: float = 15.0
 
 
-def _monod(s: jax.Array, k: float):
-    return s / (k + s)
-
-
-def _inhibition(s: jax.Array, k: float):
-    return k / (k + s)
-
-
 def reactions_asm2d(state: jax.Array, params: ASM2dParams):
     """Compute reaction rates for all 17 state variables.
 
@@ -201,24 +195,45 @@ def reactions_asm2d(state: jax.Array, params: ASM2dParams):
 
     # Process 9: Anaerobic PHA storage (VFA uptake + P release)
     # PAOs take up S_S anaerobically, store as PHA, release P from poly-P
-    rho_9 = params.q_pha * _monod(s_s, params.k_s_pao) * _inhibition(s_o, params.k_o_pao) * _inhibition(s_no, params.k_no_pao) * (f_pp / (params.k_pp + f_pp)) * x_pao
+    rho_9 = (
+        params.q_pha
+        * monod(s_s, params.k_s_pao)
+        * noncompetitive_inhibition(s_o, params.k_o_pao)
+        * noncompetitive_inhibition(s_no, params.k_no_pao)
+        * monod(f_pp, params.k_pp)
+        * x_pao
+    )
 
     # Process 10: Aerobic poly-P storage (P uptake). ASM2d's saturation term is
     # (K_MAX - f_pp) / (K_IPP + K_MAX - f_pp); clip the numerator at 0 so storage
     # simply stops (rather than reversing) once X_PP/X_PAO reaches K_MAX.
     headroom = jnp.maximum(params.k_max_pp - f_pp, 0.0)
-    storage_term = headroom / (params.k_ipp + headroom + 1e-10)
-    rho_10 = params.q_pp * _monod(s_po4, params.k_ps) * _monod(s_o, params.k_o_pao) * (f_pha / (params.k_pha + f_pha)) * storage_term * x_pao
+    storage_term = monod(headroom, params.k_ipp + 1e-10)
+    rho_10 = (
+        params.q_pp
+        * monod(s_po4, params.k_ps)
+        * monod(s_o, params.k_o_pao)
+        * monod(f_pha, params.k_pha)
+        * storage_term
+        * x_pao
+    )
 
     # Process 11: Aerobic growth of PAO on stored PHA
-    rho_11 = params.mu_pao * _monod(s_o, params.k_o_pao) * _monod(s_nh, p.k_nh) * _monod(s_po4, params.k_p) * (f_pha / (params.k_pha + f_pha)) * x_pao
+    rho_11 = (
+        params.mu_pao
+        * monod(s_o, params.k_o_pao)
+        * monod(s_nh, p.k_nh)
+        * monod(s_po4, params.k_p)
+        * monod(f_pha, params.k_pha)
+        * x_pao
+    )
 
     # Process 12: Anoxic growth of PAO
     rho_12 = (
         params.mu_pao
-        * _inhibition(s_o, params.k_o_pao)
-        * _monod(s_no, params.k_no_pao)
-        * (_monod(s_nh, p.k_nh) * _monod(s_po4, params.k_p) * f_pha / (params.k_pha + f_pha))
+        * noncompetitive_inhibition(s_o, params.k_o_pao)
+        * monod(s_no, params.k_no_pao)
+        * (monod(s_nh, p.k_nh) * monod(s_po4, params.k_p) * monod(f_pha, params.k_pha))
         * params.eta_pao_no
         * x_pao
     )
