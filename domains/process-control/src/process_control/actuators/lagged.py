@@ -23,7 +23,7 @@ class LaggedActuatorParams:
     high: float
 
     @property
-    def time_constant(self) -> float:
+    def time_constant(self) -> float | jax.Array:
         return time_constant_for_t90(self.t90, self.order)
 
 

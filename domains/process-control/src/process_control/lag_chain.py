@@ -9,9 +9,9 @@ import jax
 import jax.numpy as jnp
 
 
-def time_constant_for_t90(t90: float, order: int) -> float:
+def time_constant_for_t90(t90: float | jax.Array, order: int) -> float | jax.Array:
     """Stage time constant at which a chain of `order` lags reaches 90 % of a step after t90."""
-    if order < 1 or t90 <= 0:
+    if order < 1 or (isinstance(t90, float) and t90 <= 0):
         raise ValueError(f"a lag chain needs a positive order and T90, got order {order} and T90 {t90}")
 
     def step_response(ratio: float) -> float:
@@ -24,9 +24,13 @@ def time_constant_for_t90(t90: float, order: int) -> float:
     return t90 / low
 
 
-def advance_lag_chain(stages: jax.Array, target: jax.Array, time_constant: float, dt: jax.Array) -> jax.Array:
+def advance_lag_chain(stages: jax.Array, target: jax.Array, time_constant: float | jax.Array, dt: jax.Array) -> jax.Array:
     """Exact response over dt of lag stages, input side first, to a target held constant."""
     order = stages.shape[0]
+    if order == 1:
+        tau = jnp.asarray(time_constant)
+        retained = jnp.where(tau == 0.0, 0.0, jnp.exp(-dt / tau))
+        return (target + retained * (stages[0] - target))[None]
     ratio = dt / time_constant
     gap = jnp.arange(order)[:, None] - jnp.arange(order)[None, :]
     lag = jnp.maximum(gap, 0)

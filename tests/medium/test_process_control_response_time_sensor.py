@@ -47,6 +47,14 @@ class TestContinuousSensors:
 
         assert jnp.allclose(readings, 3.0)
 
+    def test_order_one_t90_can_be_traced(self) -> None:
+        """An order-one sensor accepts a T90 supplied as a traced value."""
+        def observe(t90: jax.Array) -> jax.Array:
+            params = _noiseless(SensorClass(t90=t90, order=1))
+            return _run(params, jnp.array([10.0]), t90 / 2)[0]
+
+        assert jax.jit(observe)(jnp.array(2.0)) == pytest.approx(10.0 * (1.0 - 10.0**-0.5))
+
     def test_readings_are_clipped_to_the_range(self) -> None:
         """Noise and out-of-range values never leave the measuring range."""
         params = SensorParams(BSM1_CLASS_A, low=0.0, high=10.0, noise_std=5.0)

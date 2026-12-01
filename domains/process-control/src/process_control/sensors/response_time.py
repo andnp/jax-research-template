@@ -4,7 +4,10 @@ Times are in hours. The BSM1 presets follow Alex et al. (2008), Sec. 7 and Table
 https://www2.iea.lth.se/publications/Reports/LTH-IEA-7229.pdf
 """
 
+from __future__ import annotations
+
 import dataclasses
+import math
 from dataclasses import dataclass
 
 import jax
@@ -23,7 +26,7 @@ class SensorClass:
     sample-and-hold every `sample_interval` (continuous when zero) that can report the previous sample.
     """
 
-    t90: float
+    t90: float | jax.Array
     order: int
     sample_interval: float = 0.0
     report_previous_sample: bool = False
@@ -35,7 +38,9 @@ class SensorClass:
             raise ValueError("only a sampling sensor can report its previous sample")
 
     @property
-    def time_constant(self) -> float:
+    def time_constant(self) -> float | jax.Array:
+        if self.order == 1:
+            return jnp.asarray(self.t90) / math.log(10.0)
         return time_constant_for_t90(self.t90, self.order) if self.order else 0.0
 
 
@@ -59,7 +64,7 @@ class SensorParams:
     sensor_class: SensorClass
     low: float
     high: float
-    noise_std: float
+    noise_std: float | jax.Array
     noise_period: float = _MINUTE
     drift_std_per_sqrt_h: float | jax.Array = 0.0
 
@@ -90,7 +95,7 @@ class SensorState:
     drift_step: jax.Array
 
 
-def reset(value: jax.Array, params: SensorParams, rng_key: jax.Array) -> SensorState:
+def reset(value: float | jax.Array, params: SensorParams, rng_key: jax.Array) -> SensorState:
     """A sensor settled at `value`, with a fresh sampling period and a noise path drawn from `rng_key`."""
     value = jnp.asarray(value)
     return SensorState(
@@ -111,7 +116,9 @@ def step(state: SensorState, true_value: jax.Array, params: SensorParams, dt: ja
     sensor = params.sensor_class
     drift_root = jax.random.fold_in(state.noise_key, 0xD21F)
     drift_key = jax.random.fold_in(drift_root, state.drift_step)
-    drift_bias = random_walk_step(state.drift_bias, drift_key, params.drift_std_per_sqrt_h, jnp.sqrt(dt))
+    drift_bias = random_walk_step(
+        state.drift_bias, drift_key, params.drift_std_per_sqrt_h, jnp.sqrt(dt)
+    )
     true_value = true_value + drift_bias
     knots_passed = jnp.floor((state.noise_phase + dt) / params.noise_period)
     advanced = dataclasses.replace(
