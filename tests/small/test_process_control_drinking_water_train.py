@@ -43,6 +43,26 @@ class TestContactTimeTracksFlow:
         assert jnp.allclose(info["contact_time"], expected_contact_time, rtol=1e-5)
 
 
+class TestChlorineBulkDecay:
+    def test_residual_uses_shared_bulk_decay_after_benchmark_demand(self) -> None:
+        """Apply the shared first-order law after this train computes its own chlorine demand."""
+        config = DrinkingWaterTrainConfig()
+        reset_fn, step_fn = make_drinking_water_train_benchmark(config)
+        key = jax.random.PRNGKey(11)
+        state, _ = reset_fn(key)
+
+        _, _, _, _, info = step_fn(state, jnp.array([0.4, 0.0, 1.0]), key)
+
+        demand = (
+            info["post_coag_tss"] * (1.0 - config.membrane.rejection) * config.cl2_demand_per_tss
+            + info["permeate_doc"] * config.cl2_demand_per_doc
+        )
+        applied = info["cl2_dose"] - demand
+        expected = jnp.maximum(0.0, applied * jnp.exp(-config.cl2_decay_rate * info["contact_time"]))
+
+        assert jnp.allclose(info["cl2_residual"], expected)
+
+
 class TestResetPressure:
     def test_clean_membrane_reset_tmp_is_a_small_fraction_of_the_limit(self) -> None:
         """compute_tmp takes flux in m/s, so a clean membrane must not start far above max TMP."""
