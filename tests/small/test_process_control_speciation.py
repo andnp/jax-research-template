@@ -12,6 +12,7 @@ from process_control.chemistry.speciation import (
     fractions,
     make_speciation_system,
     solve_ideal_charge_balance,
+    strong_ion_charge_for_ph,
 )
 
 T25 = jnp.float32(298.15)
@@ -237,3 +238,20 @@ class TestExecutionModes:
             assert np.allclose(batched.forms_mol_per_m3, other.forms_mol_per_m3, rtol=1e-3, atol=1e-5)
             assert other.converged.tolist() == batched.converged.tolist()
         assert np.allclose(batched.ph, jnp.stack(scalar), atol=1e-4)
+
+
+def test_target_ph_charge_helper_balances_the_same_family_residual():
+    """The shared charge helper supplies the strong-ion charge for the requested pH."""
+    system = _system("carbonate")
+    constants = evaluate_constants(system, T25)
+    total = jnp.array([2500.0])
+    target_ph = jnp.array(7.0)
+    strong_charge = strong_ion_charge_for_ph(system, total, constants, target_ph)
+    result = solve_ideal_charge_balance(system, total, strong_charge, constants)
+
+    assert bool(result.converged)
+    assert float(result.ph) == pytest.approx(7.0, abs=2e-3)
+    alpha = fractions(constants.log_ka, target_ph)
+    expected = -total[0] * jnp.sum(alpha * jnp.array([0.0, -1.0, -2.0]))
+    expected += 10.0 ** (7.0 + constants.log_kw + 3.0) - 10.0 ** (-7.0 + 3.0)
+    assert jnp.allclose(strong_charge, expected)
