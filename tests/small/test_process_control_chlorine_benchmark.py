@@ -126,7 +126,7 @@ class TestChlorineContactChainLength:
         quiet = dict(
             flow_noise_std=0.0,
             residual_noise_std=0.0,
-            residual_drift_rate=0.0,
+            residual_drift_std_per_sqrt_h=0.0,
             demand_noise_std=0.0,
             drift_scale=0.0,
         )

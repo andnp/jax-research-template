@@ -198,7 +198,7 @@ class TestDisturbanceSchedule:
             demand_noise_std=0.0,
             drift_scale=0.0,
             level_noise_std=0.0,
-            level_lag_coefficient=0.0,
+            level_t90=0.0,
             pump_max_ramp_rate=1_000.0,
         )
         nominal_config = EqualizationTankBenchmarkConfig(**common)
@@ -231,8 +231,8 @@ class TestDisturbanceSchedule:
             drift_scale=0.0,
             flow_noise_std=0.0,
             residual_noise_std=0.0,
-            residual_lag_coefficient=0.0,
-            residual_drift_rate=0.0,
+            residual_t90=0.0,
+            residual_drift_std_per_sqrt_h=0.0,
             pump_max_ramp_rate=100.0,
         )
         nominal_config = ChlorineBenchmarkConfig(**common)

@@ -78,8 +78,8 @@ class ChlorineBenchmarkConfig:
     flow_dropout_probability: float = 0.0
 
     residual_noise_std: float = 0.02
-    residual_lag_coefficient: float = 0.3
-    residual_drift_rate: float = 0.001
+    residual_t90: float = 0.4781223223482996  # old a=0.3 every 0.25 h: T90 = -ln10*0.25h/ln(0.3)
+    residual_drift_std_per_sqrt_h: float = 0.002  # old sigma=0.001/step at dt=0.25 h: sigma/sqrt(dt)
 
     mean_flow: float = 75.0
     diurnal_amplitude: float = 20.0
@@ -146,8 +146,8 @@ def make_chlorine_benchmark(
         control_mode=config.control_mode,
         base_setpoint=config.target_residual,
         sensor_noise_std=config.residual_noise_std,
-        sensor_t90=-jnp.log(10.0) * config.dt / jnp.log(config.residual_lag_coefficient),
-        sensor_drift_std_per_sqrt_h=config.residual_drift_rate / jnp.sqrt(config.dt),
+        sensor_t90=config.residual_t90,
+        sensor_drift_std_per_sqrt_h=config.residual_drift_std_per_sqrt_h,
         kp=config.pi_kp,
         ki=config.pi_ki,
         kd=config.pi_kd,
