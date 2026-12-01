@@ -1,5 +1,6 @@
 """Source-owned chemistry constants retain their published records and units."""
 
+from process_control.chemistry.aqueous_species import AQUEOUS_SPECIES
 from process_control.chemistry.constants.iupac_atomic_weights import MOLAR_MASSES_G_PER_MOL
 
 
@@ -31,3 +32,9 @@ def test_iupac_aqueous_molar_masses_match_the_existing_species_values():
         "S2O3--": 112.13,
         "S8(s)": 256.48,
     }
+
+
+def test_aqueous_species_records_preserve_order_and_provenance():
+    """The default species order and source metadata remain stable for registry assembly."""
+    assert tuple(species.name for species in AQUEOUS_SPECIES) == tuple(MOLAR_MASSES_G_PER_MOL)
+    assert all(species.sources == ("IUPAC standard atomic weights, https://iupac.qmul.ac.uk/AtWt/",) for species in AQUEOUS_SPECIES)
