@@ -5,6 +5,7 @@ import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
 from process_control.chemistry.demand_consumption import DemandConsumptionParams, compute_consumption
+from process_control.chemistry.demand_model import BREAKPOINT_CL2_TO_NH3_N_MASS_RATIO
 from process_control.transport import Transport
 
 
@@ -56,9 +57,12 @@ def step(
     # weight in clean water (practical plants target 8-10:1 for side
     # reactions); see White's Handbook of Chlorination & Alternative
     # Disinfectants, ch. 4, and EPA/WHO breakpoint chlorination guidance.
-    ammonia_demand = ammonia_col * 7.6
+    ammonia_demand = ammonia_col * BREAKPOINT_CL2_TO_NH3_N_MASS_RATIO
     ammonia_fraction = jnp.where(demand_col > 0.0, ammonia_demand / demand_col, 0.0)
-    ammonia_consumed = jnp.minimum(demand_consumed * ammonia_fraction / 7.6, ammonia_col)
+    ammonia_consumed = jnp.minimum(
+        demand_consumed * ammonia_fraction / BREAKPOINT_CL2_TO_NH3_N_MASS_RATIO,
+        ammonia_col,
+    )
     new_ammonia = jnp.maximum(ammonia_col - ammonia_consumed, 0.0)
 
     segments = jnp.stack([new_chlorine, new_demand, new_ammonia, turbidity_col, organics_col], axis=1)

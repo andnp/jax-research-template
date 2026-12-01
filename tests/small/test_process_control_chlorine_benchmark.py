@@ -4,6 +4,7 @@ from process_control.actuators.ramp_limited import RampLimitedActuatorParams
 from process_control.actuators.ramp_limited import reset as actuator_reset
 from process_control.actuators.ramp_limited import step as actuator_step
 from process_control.benchmarks.chlorine import ChlorineBenchmarkConfig, make_chlorine_benchmark
+from process_control.chemistry.demand_model import BREAKPOINT_CL2_TO_NH3_N_MASS_RATIO
 from process_control.controllers.pi_controller import PIControllerParams, PIControllerState
 from process_control.controllers.pi_controller import step as pi_step
 from process_control.transport import Transport
@@ -178,14 +179,16 @@ class TestContactBasinAmmoniaAttribution:
         params = ContactBasinParams(total_volume=100.0, n_segments=1, tau=1.0, bulk_decay_rate=0.0)
         key = jax.random.PRNGKey(0)
         ammonia = 1.0
-        # demand = ammonia * 7.6 (pure ammonia demand, no organics/turbidity)
-        state = ContactBasinState(segments=jnp.array([[10.0, ammonia * 7.6, ammonia, 0.0, 0.0]]))
+        # Demand is pure ammonia-derived breakpoint demand, without organics/turbidity.
+        state = ContactBasinState(
+            segments=jnp.array([[10.0, ammonia * BREAKPOINT_CL2_TO_NH3_N_MASS_RATIO, ammonia, 0.0, 0.0]])
+        )
         zero_transport = Transport.create(flow=0.0, chlorine_residual=0.0, demand=0.0)
 
         state, _ = basin_step(state, zero_transport, params, jnp.array(0.5), key)
 
         consumed = 10.0 - float(state.segments[0, 0])
-        expected_ammonia = ammonia - consumed / 7.6
+        expected_ammonia = ammonia - consumed / BREAKPOINT_CL2_TO_NH3_N_MASS_RATIO
         assert jnp.allclose(state.segments[0, 2], expected_ammonia, atol=1e-5)
 
 
