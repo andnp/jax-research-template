@@ -113,7 +113,11 @@ def compute_tmp(
 ):
     """Compute transmembrane pressure (Pa) for given flux."""
     r_total = params.r_membrane + state.r_reversible + state.r_irreversible
-    return flux * _water_viscosity(params.water_temp_c) * r_total
+    return _tmp_from_resistance(flux, r_total, params.water_temp_c)
+
+
+def _tmp_from_resistance(flux: jax.Array, resistance: jax.Array, water_temp_c: float) -> jax.Array:
+    return flux * _water_viscosity(water_temp_c) * resistance
 
 
 def step(
@@ -197,7 +201,7 @@ def step(
     # within the step; zero only when the whole step is a wash.
     flux_ms = jnp.where(operating_time > 0.0, flux, 0.0) / 3600.0  # m/h → m/s
     r_total = params.r_membrane + new_r_rev + new_r_irr
-    tmp = flux_ms * _water_viscosity(params.water_temp_c) * r_total
+    tmp = _tmp_from_resistance(flux_ms, r_total, params.water_temp_c)
 
     if params.forced_cip_duration is None:
         forced_cip_started = jnp.array(False)

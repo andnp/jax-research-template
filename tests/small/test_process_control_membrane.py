@@ -119,6 +119,17 @@ def test_pressure_triggered_cip_is_enabled_by_unit_parameters() -> None:
     assert float(new_state.r_irreversible) < 1e12
 
 
+def test_step_tmp_matches_public_tmp_calculation() -> None:
+    """Both membrane entry points report Darcy pressure for the same resistance state."""
+    params = replace(_cleaning_params(), alpha_cake=0.0)
+    state = membrane_reset(params, jax.random.PRNGKey(9))
+
+    new_state, tmp, _, _, _, _ = _step(state, params, 0.01, 0.0)
+    expected = compute_tmp(jnp.array(0.03 / 3600.0), new_state, params)
+
+    assert jnp.allclose(tmp, expected)
+
+
 def _foul(flux: float, params: MembraneParams, steps: int = 300) -> MembraneState:
     state = membrane_reset(params, jax.random.PRNGKey(3))
     for _ in range(steps):
