@@ -4,6 +4,7 @@ import jax.numpy as jnp
 from process_control.chemistry.aqueous_species import AQUEOUS_SPECIES
 from process_control.chemistry.constants.bates_pinching_1949 import AMMONIUM_KA, WATER_AUTOIONIZATION
 from process_control.chemistry.constants.plummer_busenberg_1982 import CARBON_DIOXIDE_STAR, CARBONATE_KA1, CARBONATE_KA2
+from process_control.chemistry.constants.hershey_1988 import SULFIDE_KA1
 from process_control.chemistry.constants.iupac_atomic_weights import MOLAR_MASSES_G_PER_MOL
 
 
@@ -70,3 +71,12 @@ def test_plummer_busenberg_carbonate_records_and_pool():
         0,
         "C",
     )
+
+
+def test_hershey_sulfide_constant_matches_the_cited_expression():
+    """The H2S dissociation fit retains its coefficients and fitted range."""
+    temperature_k = jnp.array([273.15, 298.15, 318.15])
+    expected = 98.080 - 5765.4 / temperature_k - 15.0455 * jnp.log(temperature_k)
+
+    assert jnp.allclose(SULFIDE_KA1.evaluate(temperature_k).value, expected)
+    assert (SULFIDE_KA1.t_min_k, SULFIDE_KA1.t_max_k) == (273.15, 318.15)
