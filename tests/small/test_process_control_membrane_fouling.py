@@ -1,5 +1,6 @@
 """Behavioural tests for the membrane_fouling benchmark."""
 
+import math
 from dataclasses import replace
 
 import jax
@@ -243,3 +244,9 @@ class TestFeedVariation:
 
         assert float(jnp.abs(drift).max()) > config.feed_tss_amplitude
         assert float(jnp.abs(drift).max()) <= config.feed_tss_drift_clip
+
+
+def test_tmp_t90_preserves_the_old_sampled_response() -> None:
+    """The TMP analyzer time settings preserve its former sample-step coefficient."""
+    config = MembraneFoulingConfig()
+    assert math.exp(-config.tmp_sample_interval * math.log(10.0) / config.tmp_t90) == pytest.approx(0.9)

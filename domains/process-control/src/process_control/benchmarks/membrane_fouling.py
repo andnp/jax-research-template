@@ -22,9 +22,9 @@ import jax.numpy as jnp
 from process_control._jax_dataclass import jax_dataclass
 from process_control.scenarios.diurnal_phase import diurnal_phase
 from process_control.scenarios.sinusoidal_channel import ChannelParams, channel_step
-from process_control.sensors.lagged import LaggedSensorParams, LaggedSensorState
-from process_control.sensors.lagged import reset as analyzer_reset
-from process_control.sensors.lagged import step as analyzer_step
+from process_control.sensors.response_time import SensorClass, SensorParams, SensorState
+from process_control.sensors.response_time import reset as analyzer_reset
+from process_control.sensors.response_time import step as analyzer_step
 from process_control.units.membrane import MembraneParams, MembraneState, compute_tmp
 from process_control.units.membrane import reset as membrane_reset
 from process_control.units.membrane import step as membrane_step
@@ -35,7 +35,7 @@ class MembraneFoulingBenchState:
     step_count: jax.Array
     membrane_state: MembraneState
     tss_drift: jax.Array
-    tmp_sensor: LaggedSensorState
+    tmp_sensor: SensorState
     last_feed_tss: jax.Array
     cip_remaining: jax.Array  # h of forced cleaning left
 
@@ -71,8 +71,8 @@ class MembraneFoulingConfig:
 
     # TMP sensor
     tmp_noise_std: float = 500.0  # Pa
-    tmp_lag: float = 0.9
-    tmp_sample_period: int = 5
+    tmp_t90: float = 1.3112607196069703  # old a=0.9 every 6 steps of 0.01 h: T90 = -ln10*0.06h/ln(0.9)
+    tmp_sample_interval: float = 0.06  # old sample period 5 at 0.01 h/step: (5+1)*0.01 h
 
     # Diurnal water demand as a fraction of full capacity (flux_max * area); the
     # trough is at step 0. Assumed levels: peak demand exceeds the critical flux.
@@ -106,10 +106,12 @@ def make_membrane_fouling_benchmark(config: MembraneFoulingConfig):
         drift_scale=config.feed_tss_drift_scale,
         drift_clip=config.feed_tss_drift_clip,
     )
-    tmp_analyzer_params = LaggedSensorParams(
+    tmp_analyzer_params = SensorParams(
+        sensor_class=SensorClass(t90=config.tmp_t90, order=1, sample_interval=config.tmp_sample_interval),
+        low=-jnp.inf,
+        high=jnp.inf,
         noise_std=config.tmp_noise_std,
-        lag_coefficient=config.tmp_lag,
-        sample_period=config.tmp_sample_period,
+        noise_period=config.dt,
     )
 
     dt = jnp.array(config.dt)
@@ -151,7 +153,7 @@ def make_membrane_fouling_benchmark(config: MembraneFoulingConfig):
     def reset(rng_key: jax.Array):
         k1, k2 = jax.random.split(rng_key, 2)
         mem = membrane_reset(config.membrane, k1)
-        tmp_sensor = analyzer_reset(compute_tmp(jnp.array(0.0), mem, config.membrane), k2)
+        tmp_sensor = analyzer_reset(compute_tmp(jnp.array(0.0), mem, config.membrane), tmp_analyzer_params, k2)
         state = MembraneFoulingBenchState(
             step_count=jnp.array(0, dtype=jnp.int32),
             membrane_state=mem,
@@ -161,7 +163,7 @@ def make_membrane_fouling_benchmark(config: MembraneFoulingConfig):
             cip_remaining=jnp.array(0.0),
         )
         obs = _observe(
-            tmp_sensor.held_value,
+            tmp_sensor.reading,
             jnp.array(0.0),
             jnp.array(0.0),
             mem.hours_since_bw,
@@ -208,7 +210,7 @@ def make_membrane_fouling_benchmark(config: MembraneFoulingConfig):
         cip_remaining = jnp.where(tripped, config.cip_duration, jnp.maximum(state.cip_remaining - dt, 0.0))
 
         # 4. TMP sensor
-        new_tmp_sensor, sensed_tmp = analyzer_step(state.tmp_sensor, tmp, tmp_analyzer_params, k2)
+        new_tmp_sensor, sensed_tmp = analyzer_step(state.tmp_sensor, tmp, tmp_analyzer_params, dt)
 
         # 5. Permeability ratio (clean vs current)
         r_total = config.membrane.r_membrane + new_mem.r_reversible + new_mem.r_irreversible
