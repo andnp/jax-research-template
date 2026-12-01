@@ -3,6 +3,7 @@
 import jax.numpy as jnp
 from process_control.chemistry.aqueous_species import AQUEOUS_SPECIES
 from process_control.chemistry.constants.bates_pinching_1949 import AMMONIUM_KA, WATER_AUTOIONIZATION
+from process_control.chemistry.constants.plummer_busenberg_1982 import CARBON_DIOXIDE_STAR, CARBONATE_KA1, CARBONATE_KA2
 from process_control.chemistry.constants.iupac_atomic_weights import MOLAR_MASSES_G_PER_MOL
 
 
@@ -52,3 +53,20 @@ def test_bates_pinching_water_and_ammonium_equations():
     assert jnp.allclose(AMMONIUM_KA.evaluate(temperature_k).value, expected_ammonium)
     assert (WATER_AUTOIONIZATION.t_min_k, WATER_AUTOIONIZATION.t_max_k) == (273.15, 323.15)
     assert (AMMONIUM_KA.t_min_k, AMMONIUM_KA.t_max_k) == (273.15, 323.15)
+
+
+def test_plummer_busenberg_carbonate_records_and_pool():
+    """The carbonate ladder and CO2-star pool retain their sourced conventions."""
+    temperature_k = jnp.array([273.15, 298.15, 363.15])
+    expected_ka1 = -356.3094 - 0.06091964 * temperature_k + 21834.37 / temperature_k
+    expected_ka1 += 126.8339 * jnp.log10(temperature_k) - 1684915.0 / temperature_k**2
+    expected_ka2 = -107.8871 - 0.03252849 * temperature_k + 5151.79 / temperature_k
+    expected_ka2 += 38.92561 * jnp.log10(temperature_k) - 563713.9 / temperature_k**2
+
+    assert jnp.allclose(CARBONATE_KA1.evaluate(temperature_k).value, expected_ka1)
+    assert jnp.allclose(CARBONATE_KA2.evaluate(temperature_k).value, expected_ka2)
+    assert (CARBON_DIOXIDE_STAR.name, CARBON_DIOXIDE_STAR.charge, CARBON_DIOXIDE_STAR.conserved_element) == (
+        "CO2_star",
+        0,
+        "C",
+    )
