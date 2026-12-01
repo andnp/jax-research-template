@@ -20,6 +20,10 @@ class DemandConsumptionParams:
     bulk_decay_rate: float = 0.02
 
 
+def bulk_decay(chlorine: jax.Array, bulk_decay_rate: float, dt: jax.Array) -> jax.Array:
+    return chlorine * jnp.exp(-bulk_decay_rate * dt)
+
+
 def compute_consumption(
     chlorine: jax.Array,
     demand: jax.Array,
@@ -54,5 +58,5 @@ def compute_consumption(
     demand_after = jnp.maximum(jnp.where(demand_limited, demand_after_limited, demand_after_excess), 0.0)
     demand_consumed = chlorine - chlorine_after_demand
 
-    new_chlorine = chlorine_after_demand * jnp.exp(-params.bulk_decay_rate * dt)
+    new_chlorine = bulk_decay(chlorine_after_demand, params.bulk_decay_rate, dt)
     return new_chlorine, demand_after, demand_consumed
