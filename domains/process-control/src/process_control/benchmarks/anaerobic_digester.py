@@ -26,9 +26,9 @@ from process_control.actuators.ramp_limited import RampLimitedActuatorParams, Ra
 from process_control.actuators.ramp_limited import step as ramp_limited_step
 from process_control.scenarios.diurnal_phase import diurnal_phase
 from process_control.scenarios.sinusoidal_channel import ChannelParams, channel_step
-from process_control.sensors.lagged import LaggedSensorParams, LaggedSensorState
-from process_control.sensors.lagged import reset as analyzer_reset
-from process_control.sensors.lagged import step as analyzer_step
+from process_control.sensors.response_time import SensorClass, SensorParams, SensorState
+from process_control.sensors.response_time import reset as analyzer_reset
+from process_control.sensors.response_time import step as analyzer_step
 from process_control.units.anaerobic_digester import DigesterParams, DigesterState, _speciate_inorganic_carbon
 from process_control.units.anaerobic_digester import reset as digester_reset
 from process_control.units.anaerobic_digester import step as digester_step
@@ -39,11 +39,11 @@ class AnaerobicDigesterBenchState:
     step_count: jax.Array
     digester_state: DigesterState
     cod_drift: jax.Array
-    vfa_sensor: LaggedSensorState
-    ph_sensor: LaggedSensorState
-    biogas_sensor: LaggedSensorState
-    alk_sensor: LaggedSensorState
-    cod_sensor: LaggedSensorState
+    vfa_sensor: SensorState
+    ph_sensor: SensorState
+    biogas_sensor: SensorState
+    alk_sensor: SensorState
+    cod_sensor: SensorState
     temperature: jax.Array
 
 
@@ -76,17 +76,17 @@ class AnaerobicDigesterConfig:
 
     # Sensors
     vfa_noise_std: float = 20.0
-    vfa_lag: float = 0.8
+    vfa_t90: float = 20.63935333321771  # old a=0.8 every 2 steps of 0.04167 d: T90 = -ln10*2dt/ln(0.8), in h
     ph_noise_std: float = 0.05
-    ph_lag: float = 0.9
+    ph_t90: float = 43.71218734881796  # old a=0.9 every 2 steps of 0.04167 d: T90 = -ln10*2dt/ln(0.9), in h
     biogas_noise_std: float = 50.0
-    biogas_lag: float = 0.5
+    biogas_t90: float = 6.644387698269908  # old a=0.5 every 2 steps of 0.04167 d: T90 = -ln10*2dt/ln(0.5), in h
     # ASSUMED analyzer settings (no source): alkalinity titration noise, and an influent COD
     # analyzer with composite-sample lag so feedforward on feed strength is not exact.
     alk_noise_std: float = 50.0  # mg/L
     cod_noise_std: float = 1000.0  # mg/L
-    cod_lag: float = 0.9
-    sensor_sample_period: int = 1
+    cod_t90: float = 43.71218734881796  # old a=0.9 every 2 steps of 0.04167 d: T90 = -ln10*2dt/ln(0.9), in h
+    sensor_sample_interval: float = 2.00016  # old sample period 1 at 0.04167 d/step: (1+1)*dt*24 h
 
     # Reward
     reward_w_biogas: float = 1.0  # reward for biogas production
@@ -111,33 +111,44 @@ def make_anaerobic_digester_benchmark(config: AnaerobicDigesterConfig):
         drift_scale=config.feed_cod_drift_scale,
         drift_clip=config.feed_cod_amplitude,
     )
-    vfa_analyzer = LaggedSensorParams(
+    vfa_analyzer = SensorParams(
+        sensor_class=SensorClass(t90=config.vfa_t90, order=1, sample_interval=config.sensor_sample_interval),
+        low=-jnp.inf,
+        high=jnp.inf,
         noise_std=config.vfa_noise_std,
-        lag_coefficient=config.vfa_lag,
-        sample_period=config.sensor_sample_period,
+        noise_period=config.dt * 24.0,
     )
-    ph_analyzer = LaggedSensorParams(
+    ph_analyzer = SensorParams(
+        sensor_class=SensorClass(t90=config.ph_t90, order=1, sample_interval=config.sensor_sample_interval),
+        low=-jnp.inf,
+        high=jnp.inf,
         noise_std=config.ph_noise_std,
-        lag_coefficient=config.ph_lag,
-        sample_period=config.sensor_sample_period,
+        noise_period=config.dt * 24.0,
     )
-    alk_analyzer = LaggedSensorParams(
+    alk_analyzer = SensorParams(
+        sensor_class=SensorClass(t90=config.vfa_t90, order=1, sample_interval=config.sensor_sample_interval),
+        low=-jnp.inf,
+        high=jnp.inf,
         noise_std=config.alk_noise_std,
-        lag_coefficient=config.vfa_lag,
-        sample_period=config.sensor_sample_period,
+        noise_period=config.dt * 24.0,
     )
-    cod_analyzer = LaggedSensorParams(
+    cod_analyzer = SensorParams(
+        sensor_class=SensorClass(t90=config.cod_t90, order=1, sample_interval=config.sensor_sample_interval),
+        low=-jnp.inf,
+        high=jnp.inf,
         noise_std=config.cod_noise_std,
-        lag_coefficient=config.cod_lag,
-        sample_period=config.sensor_sample_period,
+        noise_period=config.dt * 24.0,
     )
-    biogas_analyzer = LaggedSensorParams(
+    biogas_analyzer = SensorParams(
+        sensor_class=SensorClass(t90=config.biogas_t90, order=1, sample_interval=config.sensor_sample_interval),
+        low=-jnp.inf,
+        high=jnp.inf,
         noise_std=config.biogas_noise_std,
-        lag_coefficient=config.biogas_lag,
-        sample_period=config.sensor_sample_period,
+        noise_period=config.dt * 24.0,
     )
 
     dt = jnp.array(config.dt)
+    sensor_dt = dt * 24.0
     q_max = jnp.array(config.q_feed_max)
     q_min = jnp.array(config.q_feed_min)
     t_max = jnp.array(config.t_max)
@@ -152,11 +163,11 @@ def make_anaerobic_digester_benchmark(config: AnaerobicDigesterConfig):
             step_count=jnp.array(0, dtype=jnp.int32),
             digester_state=dig,
             cod_drift=jnp.array(0.0),
-            vfa_sensor=analyzer_reset(dig.s_vfa, k2),
-            ph_sensor=analyzer_reset(ph0, k3),
-            biogas_sensor=analyzer_reset(dig.q_gas, k4),
-            alk_sensor=analyzer_reset(dig.alkalinity, k5),
-            cod_sensor=analyzer_reset(config.feed_cod_mean, k6),
+            vfa_sensor=analyzer_reset(dig.s_vfa, vfa_analyzer, k2),
+            ph_sensor=analyzer_reset(ph0, ph_analyzer, k3),
+            biogas_sensor=analyzer_reset(dig.q_gas, biogas_analyzer, k4),
+            alk_sensor=analyzer_reset(dig.alkalinity, alk_analyzer, k5),
+            cod_sensor=analyzer_reset(config.feed_cod_mean, cod_analyzer, k6),
             temperature=jnp.array(35.0),
         )
         # Built from the same reset state fed to the sensors above, rather
@@ -208,11 +219,11 @@ def make_anaerobic_digester_benchmark(config: AnaerobicDigesterConfig):
         )
 
         # 4. Sensors
-        new_vfa_s, sensed_vfa = analyzer_step(state.vfa_sensor, new_dig.s_vfa, vfa_analyzer, k2)
-        new_ph_s, sensed_ph = analyzer_step(state.ph_sensor, ph, ph_analyzer, k3)
-        new_bg_s, sensed_biogas = analyzer_step(state.biogas_sensor, q_biogas, biogas_analyzer, k4)
-        new_alk_s, sensed_alk = analyzer_step(state.alk_sensor, new_dig.alkalinity, alk_analyzer, k5)
-        new_cod_s, sensed_cod = analyzer_step(state.cod_sensor, feed_cod, cod_analyzer, k6)
+        new_vfa_s, sensed_vfa = analyzer_step(state.vfa_sensor, new_dig.s_vfa, vfa_analyzer, sensor_dt)
+        new_ph_s, sensed_ph = analyzer_step(state.ph_sensor, ph, ph_analyzer, sensor_dt)
+        new_bg_s, sensed_biogas = analyzer_step(state.biogas_sensor, q_biogas, biogas_analyzer, sensor_dt)
+        new_alk_s, sensed_alk = analyzer_step(state.alk_sensor, new_dig.alkalinity, alk_analyzer, sensor_dt)
+        new_cod_s, sensed_cod = analyzer_step(state.cod_sensor, feed_cod, cod_analyzer, sensor_dt)
 
         # 5. Observation
         obs = jnp.array(

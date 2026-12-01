@@ -1,5 +1,7 @@
 """Overload behaviour of the anaerobic digester benchmark."""
 
+import math
+
 import jax
 import jax.numpy as jnp
 import pytest
@@ -150,3 +152,10 @@ class TestObservation:
             state, obs, _, _, info = step_fn(state, jnp.array([0.5, 0.75]), jax.random.PRNGKey(i))
             gaps.append(abs(float(obs[5]) * 50000.0 - float(info["feed_cod"])))
         assert max(gaps) > 100.0
+
+
+def test_analyzer_t90_preserves_the_old_sampled_response() -> None:
+    """Each two-hour analyzer sample interval preserves its former coefficient."""
+    config = AnaerobicDigesterConfig()
+    for t90, coefficient in ((config.vfa_t90, 0.8), (config.ph_t90, 0.9), (config.biogas_t90, 0.5), (config.cod_t90, 0.9)):
+        assert math.exp(-config.sensor_sample_interval * math.log(10.0) / t90) == pytest.approx(coefficient)
