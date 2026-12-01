@@ -1,6 +1,8 @@
 """Source-owned chemistry constants retain their published records and units."""
 
+import jax.numpy as jnp
 from process_control.chemistry.aqueous_species import AQUEOUS_SPECIES
+from process_control.chemistry.constants.bates_pinching_1949 import AMMONIUM_KA, WATER_AUTOIONIZATION
 from process_control.chemistry.constants.iupac_atomic_weights import MOLAR_MASSES_G_PER_MOL
 
 
@@ -38,3 +40,15 @@ def test_aqueous_species_records_preserve_order_and_provenance():
     """The default species order and source metadata remain stable for registry assembly."""
     assert tuple(species.name for species in AQUEOUS_SPECIES) == tuple(MOLAR_MASSES_G_PER_MOL)
     assert all(species.sources == ("IUPAC standard atomic weights, https://iupac.qmul.ac.uk/AtWt/",) for species in AQUEOUS_SPECIES)
+
+
+def test_bates_pinching_water_and_ammonium_equations():
+    """Water Kw and ammonium Ka retain the Bates-Pinching coefficient forms."""
+    temperature_k = jnp.array([273.15, 298.15, 323.15])
+    expected_kw = 6.0875 - 0.017060 * temperature_k - 4470.99 / temperature_k
+    expected_ammonium = 0.6322 - 0.001225 * temperature_k - 2835.76 / temperature_k
+
+    assert jnp.allclose(WATER_AUTOIONIZATION.evaluate(temperature_k).value, expected_kw)
+    assert jnp.allclose(AMMONIUM_KA.evaluate(temperature_k).value, expected_ammonium)
+    assert (WATER_AUTOIONIZATION.t_min_k, WATER_AUTOIONIZATION.t_max_k) == (273.15, 323.15)
+    assert (AMMONIUM_KA.t_min_k, AMMONIUM_KA.t_max_k) == (273.15, 323.15)
