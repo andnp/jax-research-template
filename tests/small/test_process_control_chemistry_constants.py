@@ -3,11 +3,17 @@
 import jax.numpy as jnp
 from process_control.chemistry.aqueous_species import AQUEOUS_SPECIES
 from process_control.chemistry.constants.bates_pinching_1949 import AMMONIUM_KA, WATER_AUTOIONIZATION
-from process_control.chemistry.constants.plummer_busenberg_1982 import CARBON_DIOXIDE_STAR, CARBONATE_KA1, CARBONATE_KA2
+from process_control.chemistry.constants.batstone_2002 import (
+    CARBON_DIOXIDE_HENRY_LOG10_MOL_L_ATM,
+    CARBONATE_KA1_LOG10,
+    METHANE_HENRY_LOG10_MOL_L_ATM,
+    REFERENCE_TEMPERATURE_K,
+)
 from process_control.chemistry.constants.hershey_1988 import SULFIDE_KA1
 from process_control.chemistry.constants.iupac_atomic_weights import MOLAR_MASSES_G_PER_MOL
 from process_control.chemistry.constants.morris_1966 import HYPOCHLOROUS_KA
 from process_control.chemistry.constants.phreeqc_wateq import BISULFATE_KA
+from process_control.chemistry.constants.plummer_busenberg_1982 import CARBON_DIOXIDE_STAR, CARBONATE_KA1, CARBONATE_KA2
 from process_control.chemistry.constants.sander_2011 import NO_HENRY
 from process_control.chemistry.constants.sander_2023 import HENRY_RECORDS
 
@@ -127,3 +133,21 @@ def test_jpl_nitric_oxide_henry_record_is_separate():
     assert (NO_HENRY.species, NO_HENRY.hcp_ref_mol_per_m3_pa, NO_HENRY.b_kelvin) == ("NO", 1.9e-5, 1600.0)
     assert (NO_HENRY.guard_t_min_k, NO_HENRY.guard_t_max_k) == (278.15, 308.15)
     assert "JPL Evaluation No. 17" in NO_HENRY.sources[1]
+
+
+def test_batstone_constants_use_shared_van_t_hoff_with_the_expected_drift():
+    """ADM1 reference values remain exact while CODATA R changes the temperature slope slightly."""
+    temperature_k = jnp.array([293.15, REFERENCE_TEMPERATURE_K, 313.15])
+    old_r = 8.3145
+    old_log_ka = -6.35 - 7646.0 / (old_r * jnp.log(10.0)) * (1.0 / temperature_k - 1.0 / REFERENCE_TEMPERATURE_K)
+    old_ch4 = 0.0014 * jnp.exp(14240.0 / old_r * (1.0 / temperature_k - 1.0 / REFERENCE_TEMPERATURE_K))
+    old_co2 = 0.035 * jnp.exp(19410.0 / old_r * (1.0 / temperature_k - 1.0 / REFERENCE_TEMPERATURE_K))
+    new_ch4 = 10.0**METHANE_HENRY_LOG10_MOL_L_ATM(temperature_k)
+    new_co2 = 10.0**CARBON_DIOXIDE_HENRY_LOG10_MOL_L_ATM(temperature_k)
+
+    assert jnp.allclose(CARBONATE_KA1_LOG10(temperature_k)[1], -6.35)
+    assert jnp.allclose(new_ch4[1], 0.0014)
+    assert jnp.allclose(new_co2[1], 0.035)
+    assert jnp.max(jnp.abs(CARBONATE_KA1_LOG10(temperature_k) - old_log_ka)) < 1e-6
+    assert jnp.max(jnp.abs(new_ch4 / old_ch4 - 1.0)) < 2e-6
+    assert jnp.max(jnp.abs(new_co2 / old_co2 - 1.0)) < 2e-6
