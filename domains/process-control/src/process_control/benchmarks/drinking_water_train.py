@@ -278,7 +278,7 @@ def make_drinking_water_train_benchmark(config: DrinkingWaterTrainConfig):
         # Air scour at constant 50% (could be action)
         air_scour = jnp.array(0.5)
 
-        new_mem, tmp, permeate_tss, q_permeate = membrane_step(
+        new_mem, tmp, permeate_tss, q_permeate, starts_bw = membrane_step(
             state.membrane_state,
             post_coag_tss,
             flux,
@@ -318,11 +318,6 @@ def make_drinking_water_train_benchmark(config: DrinkingWaterTrainConfig):
         # 8. Reward
         # Throughput is net product: gross permeate minus the wash water drawn
         # from it, charged once at the wash start.
-        starts_bw = (
-            (do_backwash > 0.5)
-            & ~state.membrane_state.is_backwashing
-            & ~state.membrane_state.backwash_trigger_latched
-        )
         backwash_water = wash_volume_per_flux * flux * starts_bw
         q_net = q_permeate - backwash_water / dt
         # Scored on true plant state: analyzers only feed the observation, so a

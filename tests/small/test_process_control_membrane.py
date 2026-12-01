@@ -39,14 +39,14 @@ def test_backwash_uses_duration_and_ignores_held_trigger() -> None:
     )
 
     for _ in range(3):
-        state, _, _, flow = _step(state, params, 0.01, 1.0)
+        state, _, _, flow, _ = _step(state, params, 0.01, 1.0)
         assert float(flow) == pytest.approx(0.0)
 
     assert not bool(state.is_backwashing)
     assert float(state.backwash_remaining) == pytest.approx(0.0)
     assert float(state.r_reversible) == pytest.approx(25.0, rel=1e-6)
 
-    state, _, _, flow = _step(state, params, 0.01, 1.0)
+    state, _, _, flow, _ = _step(state, params, 0.01, 1.0)
     assert float(flow) == pytest.approx(3.0)
     assert float(state.r_reversible) == pytest.approx(25.0, rel=1e-6)
 
@@ -58,11 +58,11 @@ def test_backwash_is_timestep_invariant() -> None:
         r_reversible=jnp.array(100.0),
     )
 
-    coarse, _, _, _ = _step(initial, params, 0.05, 1.0)
+    coarse, _, _, _, _ = _step(initial, params, 0.05, 1.0)
 
     fine = initial
     for index in range(5):
-        fine, _, _, _ = _step(fine, params, 0.01, float(index == 0))
+        fine, _, _, _, _ = _step(fine, params, 0.01, float(index == 0))
 
     assert float(coarse.r_reversible) == pytest.approx(float(fine.r_reversible), rel=1e-6)
     assert float(coarse.permeate_volume) == pytest.approx(float(fine.permeate_volume), rel=1e-6)
@@ -78,19 +78,35 @@ def test_backwash_retrigger_requires_command_release() -> None:
         r_reversible=jnp.array(100.0),
     )
 
-    state, _, _, _ = _step(state, params, 0.01, 1.0)
-    state, _, _, _ = _step(state, params, 0.01, 1.0)
+    state, _, _, _, _ = _step(state, params, 0.01, 1.0)
+    state, _, _, _, _ = _step(state, params, 0.01, 1.0)
     assert float(state.r_reversible) == pytest.approx(25.0, rel=1e-6)
 
-    state, _, _, _ = _step(state, params, 0.01, 0.0)
-    state, _, _, _ = _step(state, params, 0.01, 1.0)
+    state, _, _, _, _ = _step(state, params, 0.01, 0.0)
+    state, _, _, _, _ = _step(state, params, 0.01, 1.0)
     assert float(state.r_reversible) == pytest.approx(6.25, rel=1e-6)
+
+
+def test_step_reports_only_the_rising_edge_of_backwash() -> None:
+    """Report a backwash start once, suppress held commands, and rearm after release."""
+    params = _cleaning_params()
+    state = membrane_reset(params, jax.random.PRNGKey(7))
+
+    state, _, _, _, started = _step(state, params, 0.01, 1.0)
+    state, _, _, _, held = _step(state, params, 0.01, 1.0)
+    state, _, _, _, released = _step(state, params, 0.01, 0.0)
+    _, _, _, _, restarted = _step(state, params, 0.01, 1.0)
+
+    assert bool(started)
+    assert not bool(held)
+    assert not bool(released)
+    assert bool(restarted)
 
 
 def _foul(flux: float, params: MembraneParams, steps: int = 300) -> MembraneState:
     state = membrane_reset(params, jax.random.PRNGKey(3))
     for _ in range(steps):
-        state, _, _, _ = membrane_step(
+        state, _, _, _, _ = membrane_step(
             state, jnp.array(50.0), jnp.array(flux), jnp.array(0.0), jnp.array(0.0), params, jnp.array(0.01)
         )
     return state
@@ -128,8 +144,8 @@ def test_partial_wash_step_reports_operating_tmp() -> None:
         r_reversible=jnp.array(1e13),
     )
 
-    state, tmp_full_wash, _, _ = _step(state, params, 0.02, 1.0)
-    state, tmp_partial, _, flow = _step(state, params, 0.02, 1.0)
+    state, tmp_full_wash, _, _, _ = _step(state, params, 0.02, 1.0)
+    state, tmp_partial, _, flow, _ = _step(state, params, 0.02, 1.0)
 
     assert float(tmp_full_wash) == pytest.approx(0.0)
     assert float(flow) == pytest.approx(0.03 * params.area / 2.0)

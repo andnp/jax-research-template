@@ -188,7 +188,7 @@ def make_membrane_fouling_benchmark(config: MembraneFoulingConfig):
         do_backwash = jnp.where(offline, 0.0, action[2])
 
         # 3. Membrane step
-        new_mem, tmp, permeate_tss, q_permeate = membrane_step(
+        new_mem, tmp, permeate_tss, q_permeate, starts_bw = membrane_step(
             state.membrane_state,
             feed_tss,
             flux,
@@ -221,11 +221,6 @@ def make_membrane_fouling_benchmark(config: MembraneFoulingConfig):
 
         # 7. Reward: throughput benefit minus costs
         tmp_violation = jnp.maximum(tmp - tmp_target, 0.0)
-        starts_bw = (
-            (do_backwash > 0.5)
-            & ~state.membrane_state.is_backwashing
-            & ~state.membrane_state.backwash_trigger_latched
-        )
         pump_energy_kwh = tmp * q_permeate * config.dt / config.pump_eff / 3.6e6  # Pa * m3 = J
         scour_energy_kwh = config.scour_kw_per_m2 * config.membrane.area * air_scour * config.dt
         backwash_water = backwash_water_m3 * starts_bw

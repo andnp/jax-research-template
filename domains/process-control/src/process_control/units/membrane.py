@@ -132,7 +132,7 @@ def step(
         dt: timestep (h)
 
     Returns:
-        (new_state, operating tmp (Pa), permeate_tss, q_permeate)
+        (new_state, operating tmp (Pa), permeate_tss, q_permeate, backwash_started)
     """
     requested = do_backwash > 0.5
     rising_edge = requested & ~state.backwash_trigger_latched
@@ -214,4 +214,4 @@ def step(
         permeate_volume=state.permeate_volume + q_permeate * dt,
     )
 
-    return new_state, tmp, permeate_tss, q_permeate
+    return new_state, tmp, permeate_tss, q_permeate, start_backwash
