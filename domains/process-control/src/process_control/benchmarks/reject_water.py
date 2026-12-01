@@ -29,9 +29,9 @@ from process_control.scenarios.diurnal_phase import diurnal_phase
 from process_control.scenarios.diurnal_source import DiurnalSourceParams, DiurnalSourceState
 from process_control.scenarios.diurnal_source import reset as source_reset
 from process_control.scenarios.diurnal_source import step as source_step
-from process_control.sensors.lagged import LaggedSensorParams, LaggedSensorState
-from process_control.sensors.lagged import reset as analyzer_reset
-from process_control.sensors.lagged import step as analyzer_step
+from process_control.sensors.response_time import SensorClass, SensorParams, SensorState
+from process_control.sensors.response_time import reset as analyzer_reset
+from process_control.sensors.response_time import step as analyzer_step
 
 
 @jax_dataclass
@@ -40,7 +40,7 @@ class RejectWaterBenchState:
     source_state: DiurnalSourceState
     main_nh4: jax.Array  # main plant NH₄ (simplified model)
     reject_tank_volume: jax.Array  # reject water stored (m³)
-    main_nh4_sensor: LaggedSensorState
+    main_nh4_sensor: SensorState
     last_q_main: jax.Array
 
 
@@ -83,8 +83,8 @@ class RejectWaterConfig:
 
     # Sensors
     nh4_noise_std: float = 0.5
-    nh4_lag: float = 0.7
-    nh4_sample_period: int = 5
+    nh4_t90: float = 0.7746835482975458  # old a=0.7 every 6 steps of 0.02 h: T90 = -ln10*0.12h/ln(0.7)
+    nh4_sample_interval: float = 0.12  # old sample period 5 at 0.02 h/step: (5+1)*0.02 h
 
     # Reward
     reward_w_nh4: float = 1.0  # penalty for main plant NH₄ spike
@@ -106,10 +106,12 @@ def make_reject_water_benchmark(config: RejectWaterConfig):
         drift_scale=config.drift_scale,
         steps_per_day=config.steps_per_day,
     )
-    nh4_analyzer = LaggedSensorParams(
+    nh4_analyzer = SensorParams(
+        sensor_class=SensorClass(t90=config.nh4_t90, order=1, sample_interval=config.nh4_sample_interval),
+        low=-jnp.inf,
+        high=jnp.inf,
         noise_std=config.nh4_noise_std,
-        lag_coefficient=config.nh4_lag,
-        sample_period=config.nh4_sample_period,
+        noise_period=config.dt,
     )
 
     mean_flow = jnp.array(config.mean_flow)
@@ -126,7 +128,7 @@ def make_reject_water_benchmark(config: RejectWaterConfig):
             source_state=src,
             main_nh4=initial_main_nh4,
             reject_tank_volume=jnp.array(config.reject_tank_max * 0.5),
-            main_nh4_sensor=analyzer_reset(initial_main_nh4, k2),
+            main_nh4_sensor=analyzer_reset(initial_main_nh4, nh4_analyzer, k2),
             last_q_main=jnp.array(config.mean_flow),
         )
         obs = jnp.array(
@@ -142,7 +144,7 @@ def make_reject_water_benchmark(config: RejectWaterConfig):
         return state, obs
 
     def step(state: RejectWaterBenchState, action: jax.Array, rng_key: jax.Array):
-        k1, k2 = jax.random.split(rng_key, 2)
+        k1 = jax.random.split(rng_key, 2)[0]
 
         # 1. Main plant flow
         new_source, _transport, q_main, _demand = source_step(
@@ -174,7 +176,7 @@ def make_reject_water_benchmark(config: RejectWaterConfig):
             state.main_nh4_sensor,
             new_main_nh4,
             nh4_analyzer,
-            k2,
+            jnp.array(config.dt),
         )
 
         # 6. Time of day
