@@ -23,7 +23,7 @@ def _noiseless(sensor_class: SensorClass) -> SensorParams:
     return SensorParams(sensor_class, low=0.0, high=100.0, noise_std=0.0)
 
 
-def _run(params: SensorParams, values: jax.Array, dt: float, initial: float = 0.0, seed: int = 0) -> jax.Array:
+def _run(params: SensorParams, values: jax.Array, dt: float | jax.Array, initial: float = 0.0, seed: int = 0) -> jax.Array:
     def advance(state: SensorState, value: jax.Array) -> tuple[SensorState, jax.Array]:
         return step(state, value, params, jnp.array(dt))
 
@@ -129,3 +129,45 @@ class TestSampledSensors:
         """A continuous sensor has no previous sample to report."""
         with pytest.raises(ValueError, match="previous sample"):
             SensorClass(t90=1.0, order=2, report_previous_sample=True)
+
+
+class TestSensorDrift:
+    def test_drift_is_deterministic_from_the_sensor_key(self) -> None:
+        """A drift-enabled sensor owns a repeatable random-walk bias path."""
+        params = SensorParams(
+            SensorClass(t90=0.0, order=0),
+            low=-10.0,
+            high=10.0,
+            noise_std=0.0,
+            drift_std_per_sqrt_h=1.0,
+        )
+        key = jax.random.key(18)
+        def advance(state: SensorState) -> tuple[SensorState, jax.Array]:
+            return step(state, jnp.array(0.0), params, jnp.array(MINUTE))
+
+        advance = jax.jit(advance)
+        first_state, first_reading = advance(reset(jnp.array(0.0), params, key))
+        repeat_state, repeat_reading = advance(reset(jnp.array(0.0), params, key))
+
+        assert first_state.drift_bias != 0.0
+        assert jnp.array_equal(first_state.drift_bias, first_reading)
+        assert jnp.array_equal(first_state.drift_bias, repeat_state.drift_bias)
+        assert jnp.array_equal(first_reading, repeat_reading)
+
+    def test_brownian_drift_scales_with_the_square_root_of_dt(self) -> None:
+        """A quarter-hour step uses half the drift scale of an hour step."""
+        params = SensorParams(
+            SensorClass(t90=0.0, order=0),
+            low=-100.0,
+            high=100.0,
+            noise_std=0.0,
+            drift_std_per_sqrt_h=0.4,
+        )
+        key = jax.random.key(7)
+
+        def walk(dt: float) -> jax.Array:
+            state = reset(jnp.array(0.0), params, key)
+            next_state, _ = step(state, jnp.array(0.0), params, jnp.array(dt))
+            return next_state.drift_bias
+
+        assert walk(0.25) == pytest.approx(0.5 * walk(1.0), abs=1e-6)
