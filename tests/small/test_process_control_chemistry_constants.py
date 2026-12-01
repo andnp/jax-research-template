@@ -6,6 +6,7 @@ from process_control.chemistry.constants.bates_pinching_1949 import AMMONIUM_KA,
 from process_control.chemistry.constants.plummer_busenberg_1982 import CARBON_DIOXIDE_STAR, CARBONATE_KA1, CARBONATE_KA2
 from process_control.chemistry.constants.hershey_1988 import SULFIDE_KA1
 from process_control.chemistry.constants.iupac_atomic_weights import MOLAR_MASSES_G_PER_MOL
+from process_control.chemistry.constants.morris_1966 import HYPOCHLOROUS_KA
 
 
 def test_iupac_aqueous_molar_masses_match_the_existing_species_values():
@@ -80,3 +81,12 @@ def test_hershey_sulfide_constant_matches_the_cited_expression():
 
     assert jnp.allclose(SULFIDE_KA1.evaluate(temperature_k).value, expected)
     assert (SULFIDE_KA1.t_min_k, SULFIDE_KA1.t_max_k) == (273.15, 318.15)
+
+
+def test_morris_hypochlorous_constant_matches_equation_13():
+    """The HOCl dissociation fit retains the Morris coefficients and range."""
+    temperature_k = jnp.array([273.15, 298.15, 308.15])
+    expected = 10.0686 - 0.0253 * temperature_k - 3000.0 / temperature_k
+
+    assert jnp.allclose(HYPOCHLOROUS_KA.evaluate(temperature_k).value, expected)
+    assert (HYPOCHLOROUS_KA.t_min_k, HYPOCHLOROUS_KA.t_max_k) == (273.15, 308.15)
