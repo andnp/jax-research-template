@@ -49,7 +49,9 @@ from process_control.actuators.dosing_system import (
 )
 from process_control.actuators.dosing_system import reset as dosing_reset
 from process_control.actuators.dosing_system import step as dosing_step
+from process_control.chemistry.aqueous import WATER_AUTOIONIZATION
 from process_control.chemistry.redox import ElectrodeCalibration
+from process_control.chemistry.speciation import hydroxide_mol_per_m3
 from process_control.chemistry.thermo import GAS_CONSTANT_J_PER_MOL_K
 from process_control.controllers.hysteresis import hysteresis_state
 from process_control.controllers.loop_mode import LoopModeCodes
@@ -94,7 +96,6 @@ from process_control.units.scrubber_liquid import (
     ThiosulfateOxidationParams,
     caustic_stock,
     form,
-    hydroxide_mol_per_m3,
     hypochlorite_stock,
     orp_mv,
     oxidation,
@@ -982,7 +983,8 @@ def make_h2s_scrubber_benchmark(
         contactor_liquor = oxidation(config.sulfate_fraction).transform_amounts(contactor_stream.components)[0]
         contactor_speciation = speciate(contactor_liquor, liquid_temperature_k)
         contactor_ph = contactor_speciation.ph
-        contactor_hydroxide = hydroxide_mol_per_m3(contactor_ph, liquid_temperature_k)
+        water_log_kw = WATER_AUTOIONIZATION.evaluate(liquid_temperature_k).value
+        contactor_hydroxide = hydroxide_mol_per_m3(contactor_ph, water_log_kw)
         contactor_oxidant = contactor_liquor[_FREE_CHLORINE] * _NAOCL_G_PER_MOL
         contactor_alkalinity = LIQUID_BASIS.strong_charge(contactor_liquor)
         gas_inlet = GasInlet(gas_flow=gas_flow, h2s_ppm=h2s_ppm, temperature=gas_temperature)
