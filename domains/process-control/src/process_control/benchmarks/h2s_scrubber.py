@@ -33,7 +33,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from functools import cache, partial
-from math import inf, isclose, isfinite, log, pi
+from math import inf, isclose, isfinite, pi
 from types import MappingProxyType
 
 import jax
@@ -69,10 +69,10 @@ from process_control.scenarios.gas_source import reset as gas_reset
 from process_control.scenarios.gas_source import step as gas_step
 from process_control.scheduling import held_sample, periodic_event, sample_and_hold
 from process_control.sensors.analyzer_range import AnalyzerRange
-from process_control.sensors.lagged import LaggedSensorParams, LaggedSensorState
-from process_control.sensors.lagged import reset as sensor_reset
-from process_control.sensors.lagged import step as sensor_step
 from process_control.sensors.redundant import SensorSelection, select_redundant_measurement
+from process_control.sensors.response_time import SensorClass, SensorParams, SensorState
+from process_control.sensors.response_time import reset as sensor_reset
+from process_control.sensors.response_time import step as sensor_step
 from process_control.streams import Stream
 from process_control.streams import mix as mix_streams
 from process_control.units.gas_liquid_contactor import (
@@ -226,8 +226,8 @@ class H2SScrubberConfig:
     caustic_pump_flow_l_per_h_per_rpm: tuple[float, float] = (1.008, 0.576)
     caustic_pump_device: str = "A"
     caustic_sensor_noise: float = 0.05
-    caustic_sensor_lag: float = 0.85
-    caustic_sensor_drift: float = 0.001
+    caustic_sensor_t90: float = 1.1806753322569987  # old a=0.85 every 1/12 h: T90 = -ln10*(1/12)h/ln(0.85)
+    caustic_sensor_drift_std_per_sqrt_h: float = 0.0034641016151377543  # old sigma=0.001/step at dt=1/12 h: sigma/sqrt(dt)
     caustic_kp: float = 5.0 / _CAUSTIC_ML_PER_MIN_PER_RPM  # rpm per pH
     caustic_ki: float = 1.0 / _CAUSTIC_ML_PER_MIN_PER_RPM  # rpm per (pH·h)
     caustic_setpoint_weight: float = 1.0
@@ -245,8 +245,8 @@ class H2SScrubberConfig:
     bleach_pump_flow_l_per_h_per_rpm: tuple[float, float] = (1.632, 1.632)
     bleach_pump_device: str = "A"
     bleach_sensor_noise: float = 5.0  # mV
-    bleach_sensor_lag: float = 0.80
-    bleach_sensor_drift: float = 0.5
+    bleach_sensor_t90: float = 0.859904263209681  # old a=0.8 every 1/12 h: T90 = -ln10*(1/12)h/ln(0.8)
+    bleach_sensor_drift_std_per_sqrt_h: float = 1.7320508075688772  # old sigma=0.5/step at dt=1/12 h: sigma/sqrt(dt)
     bleach_kp: float = 0.1 / _BLEACH_ML_PER_MIN_PER_RPM  # mV → rpm (small gain, ORP range is large)
     bleach_ki: float = 0.02 / _BLEACH_ML_PER_MIN_PER_RPM  # rpm per (mV·h)
     bleach_setpoint_weight: float = 1.0
@@ -256,7 +256,7 @@ class H2SScrubberConfig:
     bleach_pump_stop_rpm: float = 0.0
     # Dosed hypochlorite reaches the mixed liquor through a first-order lag per step (dosing line, injection and
     # mixing), so a bleach change moves the ORP later than a pH change does.
-    bleach_mixing_lag: float = 0.0
+    bleach_mixing_time_constant: float = 0.0  # h; zero means no mixing lag
     # A metering pump follows its speed command within a control period, and the plant's bleach output steps
     # by tens of rpm in five minutes, so no ramp limit applies unless one is configured.
     bleach_max_ramp: float = inf  # rpm per hour
@@ -264,8 +264,8 @@ class H2SScrubberConfig:
     # ── Makeup flow loop (level control) ──────────────────────────
     makeup_control_mode: int = SUPERVISORY
     makeup_sensor_noise: float = 0.02  # L/min
-    makeup_sensor_lag: float = 0.7
-    makeup_sensor_drift: float = 0.0005
+    makeup_sensor_t90: float = 0.5379746863177401  # old a=0.7 every 1/12 h: T90 = -ln10*(1/12)h/ln(0.7)
+    makeup_sensor_drift_std_per_sqrt_h: float = 0.0017320508075688772  # old sigma=0.0005/step at dt=1/12 h: sigma/sqrt(dt)
     makeup_kp: float = 5.0  # valve position % per (L/min)
     makeup_ki: float = 2.0  # valve position % per (L/min·h)
     makeup_ff: float = 47.5  # valve position % for nominal 19 L/min at the illustrative linear curve
@@ -363,10 +363,10 @@ class H2SScrubberConfig:
 class H2SScrubberState:
     step_count: jax.Array
     supervisory_action: jax.Array
-    ph_analyzer_a: LaggedSensorState
-    ph_analyzer_b: LaggedSensorState
-    orp_analyzer_a: LaggedSensorState
-    orp_analyzer_b: LaggedSensorState
+    ph_analyzer_a: SensorState
+    ph_analyzer_b: SensorState
+    orp_analyzer_a: SensorState
+    orp_analyzer_b: SensorState
     mixed_bleach_flow: jax.Array  # L/h of dosed hypochlorite reaching the liquor
     gas_source: GasSourceState
     sump: HoldupState
@@ -624,8 +624,8 @@ def scrubber_dynamic_params(config: H2SScrubberConfig) -> H2SDynamicParams:
         control_mode=config.makeup_control_mode,
         base_setpoint=config.makeup_flow_sp_default,
         sensor_noise_std=config.makeup_sensor_noise,
-        sensor_t90=-jnp.log(10.0) * config.dt / jnp.log(config.makeup_sensor_lag),
-        sensor_drift_std_per_sqrt_h=config.makeup_sensor_drift / jnp.sqrt(config.dt),
+        sensor_t90=config.makeup_sensor_t90,
+        sensor_drift_std_per_sqrt_h=config.makeup_sensor_drift_std_per_sqrt_h,
         kp=config.makeup_kp,
         ki=config.makeup_ki,
         ff=config.makeup_ff,
@@ -702,12 +702,7 @@ def make_h2s_scrubber_benchmark(
     plant_operation = constant_operation(config) if operation is None else operation
     config.loop_modes.check(plant_operation.modes)
     dt = jnp.array(config.dt)
-    if config.bleach_mixing_lag == 0.0:
-        bleach_mixing_time_constant = 0.0
-    elif config.bleach_mixing_lag == 1.0:
-        bleach_mixing_time_constant = inf
-    else:
-        bleach_mixing_time_constant = -config.dt / log(config.bleach_mixing_lag)
+    bleach_mixing_time_constant = config.bleach_mixing_time_constant
     inlet_co2_ppm = jnp.array(config.inlet_co2_ppm)
     makeup_quality = MakeupWater(jnp.array([config.makeup_alkalinity_mol_per_m3])) if makeup_water is None else makeup_water
     recirc_flow = jnp.array(config.recirc_flow)
@@ -780,13 +775,21 @@ def make_h2s_scrubber_benchmark(
     h2s_scale = jnp.array(config.mean_h2s_ppm * 2.0)
     flow_scale = jnp.array(config.mean_gas_flow)
     steps_per_day = jnp.array(config.steps_per_day, dtype=jnp.float32)
-    ph_sensor_params = LaggedSensorParams(
+    ph_sensor_params = SensorParams(
+        sensor_class=SensorClass(t90=config.caustic_sensor_t90, order=1),
+        low=-jnp.inf,
+        high=jnp.inf,
         noise_std=config.caustic_sensor_noise,
-        lag_coefficient=config.caustic_sensor_lag,
-        drift_rate=config.caustic_sensor_drift,
+        drift_std_per_sqrt_h=config.caustic_sensor_drift_std_per_sqrt_h,
+        noise_period=config.dt,
     )
-    orp_sensor_params = LaggedSensorParams(
-        noise_std=config.bleach_sensor_noise, lag_coefficient=config.bleach_sensor_lag, drift_rate=config.bleach_sensor_drift
+    orp_sensor_params = SensorParams(
+        sensor_class=SensorClass(t90=config.bleach_sensor_t90, order=1),
+        low=-jnp.inf,
+        high=jnp.inf,
+        noise_std=config.bleach_sensor_noise,
+        drift_std_per_sqrt_h=config.bleach_sensor_drift_std_per_sqrt_h,
+        noise_period=config.dt,
     )
 
     def reset(
@@ -832,10 +835,10 @@ def make_h2s_scrubber_benchmark(
             supervisory_action=jnp.array(
                 [config.ph_sp_default, config.orp_sp_default, config.makeup_flow_sp_default]
             ),
-            ph_analyzer_a=sensor_reset(init_ph, k6),
-            ph_analyzer_b=sensor_reset(init_ph, k7),
-            orp_analyzer_a=sensor_reset(init_orp, k8),
-            orp_analyzer_b=sensor_reset(init_orp, k9),
+            ph_analyzer_a=sensor_reset(init_ph, ph_sensor_params, k6),
+            ph_analyzer_b=sensor_reset(init_ph, ph_sensor_params, k7),
+            orp_analyzer_a=sensor_reset(init_orp, orp_sensor_params, k8),
+            orp_analyzer_b=sensor_reset(init_orp, orp_sensor_params, k9),
             mixed_bleach_flow=bleach_pump_model.deliver(dynamic.bleach.ff, 0).flow,
             gas_source=gas_state,
             sump=sump_state,
@@ -855,7 +858,7 @@ def make_h2s_scrubber_benchmark(
         rng_key: jax.Array,
         dynamic: H2SDynamicParams = default_dynamic,
     ) -> tuple[H2SScrubberState, jax.Array, jax.Array, jax.Array, dict[str, jax.Array]]:
-        k_gas, k_caustic, k_bleach, k_makeup, k_ph_a, k_ph_b, k_orp_a, k_orp_b = jax.random.split(rng_key, 8)
+        k_gas, k_caustic, k_bleach, k_makeup = jax.random.split(rng_key, 8)[:4]
 
         running = held_sample(plant_operation, state.step_count)
         supervisor_due = periodic_event(state.step_count, supervisory_period_steps)
@@ -884,10 +887,10 @@ def make_h2s_scrubber_benchmark(
         # ── 3. Dosing loops: process true PVs from sump ──────────
         liquor = sump_concentrations(state.sump, config.sulfate_fraction)
         true_ph, true_orp = liquor_readings(liquor, state.sump_temperature_c, dynamic.liquid)
-        new_ph_a, ph_a = sensor_step(state.ph_analyzer_a, true_ph, ph_sensor_params, k_ph_a)
-        new_ph_b, ph_b = sensor_step(state.ph_analyzer_b, true_ph, ph_sensor_params, k_ph_b)
-        new_orp_a, orp_a = sensor_step(state.orp_analyzer_a, true_orp, orp_sensor_params, k_orp_a)
-        new_orp_b, orp_b = sensor_step(state.orp_analyzer_b, true_orp, orp_sensor_params, k_orp_b)
+        new_ph_a, ph_a = sensor_step(state.ph_analyzer_a, true_ph, ph_sensor_params, dt)
+        new_ph_b, ph_b = sensor_step(state.ph_analyzer_b, true_ph, ph_sensor_params, dt)
+        new_orp_a, orp_a = sensor_step(state.orp_analyzer_a, true_orp, orp_sensor_params, dt)
+        new_orp_b, orp_b = sensor_step(state.orp_analyzer_b, true_orp, orp_sensor_params, dt)
         sensed_ph = select_redundant_measurement(jnp.stack((ph_a, ph_b)), config.ph_analyzer_selection)
         sensed_orp = select_redundant_measurement(jnp.stack((orp_a, orp_b)), config.orp_analyzer_selection)
         true_level = state.sump.volume_m3

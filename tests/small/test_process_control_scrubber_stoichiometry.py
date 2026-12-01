@@ -30,11 +30,11 @@ from process_control.units.scrubber_liquid import (
 
 CONFIG = H2SScrubberConfig(
     caustic_sensor_noise=0.0,
-    caustic_sensor_drift=0.0,
+    caustic_sensor_drift_std_per_sqrt_h=0.0,
     bleach_sensor_noise=0.0,
-    bleach_sensor_drift=0.0,
+    bleach_sensor_drift_std_per_sqrt_h=0.0,
     makeup_sensor_noise=0.0,
-    makeup_sensor_drift=0.0,
+    makeup_sensor_drift_std_per_sqrt_h=0.0,
 )
 TEMPERATURE_C = jnp.array(25.0)
 INDEX = {name: i for i, name in enumerate(LIQUID_SCHEMA.names)}

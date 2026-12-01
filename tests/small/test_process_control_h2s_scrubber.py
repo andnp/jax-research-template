@@ -59,11 +59,11 @@ def _noise_free_config(scenario: H2SScenario) -> H2SScrubberConfig:
     return H2SScrubberConfig(
         scenario=scenario,
         caustic_sensor_noise=0.0,
-        caustic_sensor_drift=0.0,
+        caustic_sensor_drift_std_per_sqrt_h=0.0,
         bleach_sensor_noise=0.0,
-        bleach_sensor_drift=0.0,
+        bleach_sensor_drift_std_per_sqrt_h=0.0,
         makeup_sensor_noise=0.0,
-        makeup_sensor_drift=0.0,
+        makeup_sensor_drift_std_per_sqrt_h=0.0,
     )
 
 
@@ -133,11 +133,11 @@ class TestStep:
             sump_level_max_m=1.5,
             sump_nominal_level_m=0.5,
             caustic_sensor_noise=0.0,
-            caustic_sensor_drift=0.0,
+            caustic_sensor_drift_std_per_sqrt_h=0.0,
             bleach_sensor_noise=0.0,
-            bleach_sensor_drift=0.0,
+            bleach_sensor_drift_std_per_sqrt_h=0.0,
             makeup_sensor_noise=0.0,
-            makeup_sensor_drift=0.0,
+            makeup_sensor_drift_std_per_sqrt_h=0.0,
         )
         reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
         state, _ = reset_fn(rng)
@@ -376,7 +376,7 @@ class TestActions:
         """
         config = H2SScrubberConfig(
             makeup_sensor_noise=0.0,
-            makeup_sensor_drift=0.0,
+            makeup_sensor_drift_std_per_sqrt_h=0.0,
         )
         reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
 
@@ -495,20 +495,20 @@ def test_replayed_bleach_pump_flow_overrides_the_configured_curve() -> None:
     assert flows[2] == pytest.approx(2.0 * flows[0])
 
 
-def test_bleach_mixing_lag_delays_the_dose_reaching_the_liquor() -> None:
+def test_bleach_mixing_time_constant_delays_the_dose_reaching_the_liquor() -> None:
     """A bleach step reaches the liquor's ORP later through a mixing lag.
 
     The shared exact lag chain must match the previous discrete recurrence.
     """
     orp = []
-    for lag in (0.0, 0.9):
-        reset_fn, step_fn = make_h2s_scrubber_benchmark(H2SScrubberConfig(bleach_mixing_lag=lag))
+    for tau in (0.0, float(-H2SScrubberConfig().dt / jnp.log(0.9))):
+        reset_fn, step_fn = make_h2s_scrubber_benchmark(H2SScrubberConfig(bleach_mixing_time_constant=tau))
         state, _ = reset_fn(jax.random.key(0))
         for i in range(3):
             previous_mixed = state.mixed_bleach_flow
             state, _, _, _, info = step_fn(state, jnp.array([9.8, 900.0, 20.0]), jax.random.key(i))
             delivered_flow = info["bleach_flow"] * (60.0 / 1000.0)
-            expected_mixed = lag * previous_mixed + (1.0 - lag) * delivered_flow
+            expected_mixed = jnp.exp(-H2SScrubberConfig().dt / tau) * previous_mixed + (1.0 - jnp.exp(-H2SScrubberConfig().dt / tau)) * delivered_flow if tau else delivered_flow
             assert jnp.allclose(state.mixed_bleach_flow, expected_mixed, rtol=1e-6, atol=1e-7)
         orp.append(float(info["true_orp"]))
 
@@ -878,16 +878,24 @@ class TestAnalyzerSelection:
         """Route the chosen redundant pH reading to the dosing controller."""
         config = H2SScrubberConfig(
             caustic_sensor_noise=0.0,
-            caustic_sensor_lag=1.0,
-            caustic_sensor_drift=0.0,
+            caustic_sensor_t90=float("inf"),
+            caustic_sensor_drift_std_per_sqrt_h=0.0,
             ph_analyzer_selection=selection,
         )
         reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
         state, _ = reset_fn(rng)
         state = replace(
             state,
-            ph_analyzer_a=replace(state.ph_analyzer_a, held_value=jnp.array(2.0)),
-            ph_analyzer_b=replace(state.ph_analyzer_b, held_value=jnp.array(4.0)),
+            ph_analyzer_a=replace(
+                state.ph_analyzer_a,
+                stages=jnp.array([2.0]),
+                reading=jnp.array(2.0),
+            ),
+            ph_analyzer_b=replace(
+                state.ph_analyzer_b,
+                stages=jnp.array([4.0]),
+                reading=jnp.array(4.0),
+            ),
         )
 
         next_state, _, _, _, info = step_fn(state, jnp.zeros(3), rng)

@@ -24,11 +24,11 @@ from process_control.units.scrubber_liquid import LIQUID_SCHEMA
 
 CONFIG = H2SScrubberConfig(
     caustic_sensor_noise=0.0,
-    caustic_sensor_drift=0.0,
+    caustic_sensor_drift_std_per_sqrt_h=0.0,
     bleach_sensor_noise=0.0,
-    bleach_sensor_drift=0.0,
+    bleach_sensor_drift_std_per_sqrt_h=0.0,
     makeup_sensor_noise=0.0,
-    makeup_sensor_drift=0.0,
+    makeup_sensor_drift_std_per_sqrt_h=0.0,
 )
 WEIR = RectangularWeir(
     CONFIG.sump_overflow_crest_m,
