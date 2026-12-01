@@ -35,9 +35,9 @@ import jax.numpy as jnp
 from process_control._jax_dataclass import jax_dataclass
 from process_control.scenarios.diurnal_phase import diurnal_phase
 from process_control.scenarios.sinusoidal_channel import ChannelParams, channel_step
-from process_control.sensors.lagged import LaggedSensorParams, LaggedSensorState
-from process_control.sensors.lagged import reset as analyzer_reset
-from process_control.sensors.lagged import step as analyzer_step
+from process_control.sensors.response_time import SensorClass, SensorParams, SensorState
+from process_control.sensors.response_time import reset as analyzer_reset
+from process_control.sensors.response_time import step as analyzer_step
 from process_control.units.dewatering import DewateringParams, DewateringState
 from process_control.units.dewatering import reset as dewatering_reset
 from process_control.units.dewatering import step as dewatering_step
@@ -50,8 +50,8 @@ class DewateringBenchState:
     tss_drift: jax.Array
     q_drift: jax.Array
     log_polymer_demand: jax.Array
-    filtrate_sensor: LaggedSensorState
-    dryness_sensor: LaggedSensorState
+    filtrate_sensor: SensorState
+    dryness_sensor: SensorState
     tank_volume: jax.Array  # m³
     tank_solids: jax.Array  # kg
 
@@ -95,11 +95,11 @@ class DewateringConfig:
 
     # Sensor
     filtrate_noise_std: float = 10.0
-    filtrate_lag: float = 0.6
-    filtrate_sample_period: int = 3
+    filtrate_t90: float = 0.9015151103887696  # old a=0.6 every 4 steps of 0.05 h: T90 = -ln10*0.2h/ln(0.6)
+    filtrate_sample_interval: float = 0.2  # old sample period 3 at 0.05 h/step: (3+1)*0.05 h
     # Online cake-dryness analyzer (e.g. NIR or microwave); noise and lag are assumed for the benchmark.
     dryness_noise_std: float = 0.005  # dry-solids fraction
-    dryness_lag: float = 0.5
+    dryness_t90: float = 0.16609640474436815  # old a=0.5 every 0.05 h: T90 = -ln10*0.05h/ln(0.5)
 
     # Reward: operating cost in $/h plus a quadratic penalty on true filtrate above the limit.
     # Prices describe a nominal benchmark scenario (assumed, not site accounting data).
@@ -130,14 +130,19 @@ def make_dewatering_benchmark(config: DewateringConfig):
         drift_scale=config.q_in_drift_scale,
         drift_clip=config.q_in_drift_clip,
     )
-    filtrate_analyzer_params = LaggedSensorParams(
+    filtrate_analyzer_params = SensorParams(
+        sensor_class=SensorClass(t90=config.filtrate_t90, order=1, sample_interval=config.filtrate_sample_interval),
+        low=-jnp.inf,
+        high=jnp.inf,
         noise_std=config.filtrate_noise_std,
-        lag_coefficient=config.filtrate_lag,
-        sample_period=config.filtrate_sample_period,
+        noise_period=config.dt,
     )
-    dryness_analyzer_params = LaggedSensorParams(
+    dryness_analyzer_params = SensorParams(
+        sensor_class=SensorClass(t90=config.dryness_t90, order=1),
+        low=-jnp.inf,
+        high=jnp.inf,
         noise_std=config.dryness_noise_std,
-        lag_coefficient=config.dryness_lag,
+        noise_period=config.dt,
     )
     # The analyzer starts at the middle of the achievable dryness range (assumed)
     initial_dryness = 0.5 * (config.dewatering.base_dryness + config.dewatering.max_dryness)
@@ -181,14 +186,14 @@ def make_dewatering_benchmark(config: DewateringConfig):
             tss_drift=jnp.array(0.0),
             q_drift=jnp.array(0.0),
             log_polymer_demand=jnp.array(0.0),
-            filtrate_sensor=analyzer_reset(0.0, k2),
-            dryness_sensor=analyzer_reset(initial_dryness, k3),
+            filtrate_sensor=analyzer_reset(0.0, filtrate_analyzer_params, k2),
+            dryness_sensor=analyzer_reset(initial_dryness, dryness_analyzer_params, k3),
             tank_volume=jnp.array(initial_volume),
             tank_solids=jnp.array(initial_volume * config.feed_tss_mean / 1e3),
         )
         obs = _observe(
             jnp.array(0.0),
-            state.filtrate_sensor.held_value,
+            state.filtrate_sensor.reading,
             jnp.array(0.0),
             jnp.array(0.0),
             jnp.array(config.feed_tss_mean),
@@ -197,7 +202,7 @@ def make_dewatering_benchmark(config: DewateringConfig):
         return state, obs
 
     def step(state: DewateringBenchState, action: jax.Array, rng_key: jax.Array):
-        k1, k2, k3, k4, k5 = jax.random.split(rng_key, 5)
+        k1, _, k3, k4, _ = jax.random.split(rng_key, 5)
 
         # 1. Inflow to the holding tank
         t = diurnal_phase(state.step_count, config.steps_per_day, config.steps_per_day)
@@ -242,10 +247,10 @@ def make_dewatering_benchmark(config: DewateringConfig):
             state.filtrate_sensor,
             filtrate_tss,
             filtrate_analyzer_params,
-            k2,
+            dt,
         )
         new_filt_sensor = jax.tree.map(_select_if(running), new_filt_sensor, state.filtrate_sensor)
-        sensed_filtrate = jnp.where(running, sensed_filtrate, state.filtrate_sensor.held_value)
+        sensed_filtrate = jnp.where(running, sensed_filtrate, state.filtrate_sensor.reading)
 
         # 6. The dryness analyzer, like the filtrate analyzer, reads only while cake is made;
         # an idle belt reports 0
@@ -253,7 +258,7 @@ def make_dewatering_benchmark(config: DewateringConfig):
             state.dryness_sensor,
             dryness,
             dryness_analyzer_params,
-            k5,
+            dt,
         )
         new_dryness_sensor = jax.tree.map(_select_if(running), new_dryness_sensor, state.dryness_sensor)
         sensed_dryness = jnp.where(running, sensed_dryness, 0.0)

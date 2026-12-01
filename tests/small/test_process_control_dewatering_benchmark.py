@@ -1,3 +1,4 @@
+import math
 from collections.abc import Callable
 from dataclasses import replace
 
@@ -268,3 +269,10 @@ class TestDewateringPolymerDemand:
         bound = float(jnp.exp(config.polymer_demand_clip))
         assert max(demands) <= bound + 1e-4
         assert min(demands) >= 1 / bound - 1e-4
+
+
+def test_analyzer_t90_preserves_the_old_response_coefficients() -> None:
+    """The time-based filtrate and dryness settings preserve their former responses."""
+    config = DewateringConfig()
+    assert math.exp(-config.filtrate_sample_interval * math.log(10.0) / config.filtrate_t90) == pytest.approx(0.6)
+    assert math.exp(-config.dt * math.log(10.0) / config.dryness_t90) == pytest.approx(0.5)
