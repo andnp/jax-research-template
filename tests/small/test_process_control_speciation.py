@@ -10,6 +10,7 @@ from process_control.chemistry.speciation import (
     SpeciationSystem,
     evaluate_constants,
     fractions,
+    hydroxide_mol_per_m3,
     make_speciation_system,
     solve_ideal_charge_balance,
     strong_ion_charge_for_ph,
@@ -255,3 +256,12 @@ def test_target_ph_charge_helper_balances_the_same_family_residual():
     expected = -total[0] * jnp.sum(alpha * jnp.array([0.0, -1.0, -2.0]))
     expected += 10.0 ** (7.0 + constants.log_kw + 3.0) - 10.0 ** (-7.0 + 3.0)
     assert jnp.allclose(strong_charge, expected)
+
+
+def test_hydroxide_concentration_uses_the_molar_per_cubic_metre_basis():
+    """The shared hydroxide term retains the exact standard-concentration expression."""
+    ph = jnp.array([5.0, 7.0, 9.0])
+    log_kw = jnp.array([-14.0, -13.99, -13.9])
+
+    expected = 1000.0 * 10.0 ** (log_kw + ph)
+    assert jnp.array_equal(hydroxide_mol_per_m3(ph, log_kw), expected)
