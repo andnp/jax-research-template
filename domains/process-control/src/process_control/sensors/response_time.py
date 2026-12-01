@@ -12,6 +12,7 @@ import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
 from process_control.lag_chain import advance_lag_chain, time_constant_for_t90
+from process_control.scenarios.drift import random_walk_step
 
 _MINUTE = 1.0 / 60.0
 
@@ -60,6 +61,7 @@ class SensorParams:
     high: float
     noise_std: float
     noise_period: float = _MINUTE
+    drift_std_per_sqrt_h: float | jax.Array = 0.0
 
     def __post_init__(self) -> None:
         if self.noise_period <= 0:
@@ -84,6 +86,8 @@ class SensorState:
     noise_knot: jax.Array
     noise_phase: jax.Array
     noise_key: jax.Array
+    drift_bias: jax.Array
+    drift_step: jax.Array
 
 
 def reset(value: jax.Array, params: SensorParams, rng_key: jax.Array) -> SensorState:
@@ -97,18 +101,26 @@ def reset(value: jax.Array, params: SensorParams, rng_key: jax.Array) -> SensorS
         noise_knot=jnp.zeros((), dtype=jnp.int32),
         noise_phase=jnp.zeros_like(value),
         noise_key=rng_key,
+        drift_bias=jnp.zeros_like(value),
+        drift_step=jnp.zeros((), dtype=jnp.int32),
     )
 
 
 def step(state: SensorState, true_value: jax.Array, params: SensorParams, dt: jax.Array) -> tuple[SensorState, jax.Array]:
     """Advance the sensor over dt with the true value held, returning the reported measurement."""
     sensor = params.sensor_class
+    drift_root = jax.random.fold_in(state.noise_key, 0xD21F)
+    drift_key = jax.random.fold_in(drift_root, state.drift_step)
+    drift_bias = random_walk_step(state.drift_bias, drift_key, params.drift_std_per_sqrt_h, jnp.sqrt(dt))
+    true_value = true_value + drift_bias
     knots_passed = jnp.floor((state.noise_phase + dt) / params.noise_period)
     advanced = dataclasses.replace(
         state,
         stages=advance_lag_chain(state.stages, true_value, sensor.time_constant, dt),
         noise_knot=state.noise_knot + knots_passed.astype(jnp.int32),
         noise_phase=state.noise_phase + dt - knots_passed * params.noise_period,
+        drift_bias=drift_bias,
+        drift_step=state.drift_step + 1,
     )
     if not sensor.sample_interval:
         measured = _measure(state, true_value, params, dt)
