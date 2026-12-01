@@ -42,6 +42,9 @@ from process_control.controllers.pid_controller import (
 from process_control.controllers.pid_controller import (
     step_with_diagnostics as pid_step_with_diagnostics,
 )
+from process_control.sensors.response_time import SensorClass, SensorParams, SensorState
+from process_control.sensors.response_time import reset as sensor_reset
+from process_control.sensors.response_time import step as sensor_step
 
 # ── Control integration modes ────────────────────────────────────────
 DIRECT: int = 0
@@ -57,8 +60,8 @@ class DosingSystemParams:
 
     # ── Sensor (continuous probe: noise + lag + drift) ────────────
     sensor_noise_std: float | jax.Array = 0.05
-    sensor_lag: float | jax.Array = 0.9  # first-order smoothing (higher = more lag)
-    sensor_drift_rate: float | jax.Array = 0.001  # random-walk drift per step
+    sensor_t90: float | jax.Array = 1.0
+    sensor_drift_std_per_sqrt_h: float | jax.Array = 0.0
 
     # ── PI controller ─────────────────────────────────────────────
     kp: float | jax.Array = 2.0
@@ -78,8 +81,7 @@ class DosingSystemParams:
 
 @jax_dataclass
 class DosingSystemState:
-    sensor_value: jax.Array
-    sensor_drift: jax.Array
+    sensor: SensorState
     pi_integral: jax.Array
     pi_previous_measurement: jax.Array
     pi_initialized: jax.Array
@@ -88,11 +90,13 @@ class DosingSystemState:
 
     @staticmethod
     def create(
-        initial_pv: float | jax.Array = 0.0, initial_output: float | jax.Array = 50.0
+        sensor_key: jax.Array,
+        initial_pv: float | jax.Array = 0.0,
+        initial_output: float | jax.Array = 50.0,
     ) -> "DosingSystemState":
+        placeholder = SensorParams(SensorClass(t90=1.0, order=1), low=-jnp.inf, high=jnp.inf, noise_std=0.0)
         return DosingSystemState(
-            sensor_value=jnp.array(initial_pv),
-            sensor_drift=jnp.array(0.0),
+            sensor=sensor_reset(jnp.asarray(initial_pv), placeholder, sensor_key),
             pi_integral=jnp.array(0.0),
             pi_previous_measurement=jnp.array(0.0),
             pi_initialized=jnp.array(False),
@@ -118,7 +122,7 @@ def reset(
 ) -> DosingSystemState:
     """A loop whose integral holds the resting output `ff` at the base setpoint, whatever the setpoint weight; without
     `params` the integral starts at zero."""
-    state = DosingSystemState.create(initial_pv, initial_output)
+    state = DosingSystemState.create(rng_key, initial_pv, initial_output)
     if params is None:
         return state
     base = jnp.asarray(params.base_setpoint)
@@ -153,19 +157,20 @@ def step(
     ``measured_pv`` lets a composed sensor subsystem provide the controller input. While ``manual`` holds, the
     command is ``manual_output`` and the controller tracks it so the return to automatic is bumpless.
     """
-    # ── 1. Sensor: noise + drift + first-order lag ────────────────
+    del rng_key
+    # ── 1. Sensor: noise + response time + drift ────────────────
     if measured_pv is None:
-        k_drift, k_noise = jax.random.split(rng_key)
-        drift_step = jax.random.normal(k_drift) * params.sensor_drift_rate
-        new_drift = state.sensor_drift + drift_step
-
-        noise = jax.random.normal(k_noise) * params.sensor_noise_std
-        raw = true_pv + noise + new_drift
-
-        sensed_pv = params.sensor_lag * state.sensor_value + (1.0 - params.sensor_lag) * raw
+        sensor_params = SensorParams(
+            SensorClass(t90=params.sensor_t90, order=1),
+            low=-jnp.inf,
+            high=jnp.inf,
+            noise_std=params.sensor_noise_std,
+            drift_std_per_sqrt_h=params.sensor_drift_std_per_sqrt_h,
+        )
+        sensor_state, sensed_pv = sensor_step(state.sensor, true_pv, sensor_params, dt)
     else:
-        new_drift = state.sensor_drift
         sensed_pv = measured_pv
+        sensor_state = replace(state.sensor, reading=sensed_pv, pending=sensed_pv)
 
     # ── 2. PI controller (always runs) ────────────────────────────
     # In SUPERVISORY mode: action is the setpoint
@@ -253,8 +258,7 @@ def step(
     )
 
     new_state = DosingSystemState(
-        sensor_value=sensed_pv,
-        sensor_drift=new_drift,
+        sensor=sensor_state,
         pi_integral=new_integral,
         pi_previous_measurement=sensed_pv,
         pi_initialized=jnp.array(True),

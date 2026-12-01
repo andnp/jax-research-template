@@ -895,7 +895,7 @@ class TestAnalyzerSelection:
         assert jnp.isclose(info["ph_analyzer_a"], 2.0)
         assert jnp.isclose(info["ph_analyzer_b"], 4.0)
         assert jnp.isclose(info["ph_pv"], expected)
-        assert jnp.isclose(next_state.caustic_loop.sensor_value, expected)
+        assert jnp.isclose(next_state.caustic_loop.sensor.reading, expected)
 
 
 class TestStability:

@@ -592,8 +592,8 @@ def scrubber_dynamic_params(config: H2SScrubberConfig) -> H2SDynamicParams:
         control_mode=config.caustic_control_mode,
         base_setpoint=config.ph_sp_default,
         sensor_noise_std=0.0,
-        sensor_lag=0.0,
-        sensor_drift_rate=0.0,
+        sensor_t90=0.0,
+        sensor_drift_std_per_sqrt_h=0.0,
         kp=config.caustic_kp,
         ki=config.caustic_ki,
         setpoint_weight=config.caustic_setpoint_weight,
@@ -608,8 +608,8 @@ def scrubber_dynamic_params(config: H2SScrubberConfig) -> H2SDynamicParams:
         control_mode=config.bleach_control_mode,
         base_setpoint=config.orp_sp_default,
         sensor_noise_std=0.0,
-        sensor_lag=0.0,
-        sensor_drift_rate=0.0,
+        sensor_t90=0.0,
+        sensor_drift_std_per_sqrt_h=0.0,
         kp=config.bleach_kp,
         ki=config.bleach_ki,
         setpoint_weight=config.bleach_setpoint_weight,
@@ -624,8 +624,8 @@ def scrubber_dynamic_params(config: H2SScrubberConfig) -> H2SDynamicParams:
         control_mode=config.makeup_control_mode,
         base_setpoint=config.makeup_flow_sp_default,
         sensor_noise_std=config.makeup_sensor_noise,
-        sensor_lag=config.makeup_sensor_lag,
-        sensor_drift_rate=config.makeup_sensor_drift,
+        sensor_t90=-jnp.log(10.0) * config.dt / jnp.log(config.makeup_sensor_lag),
+        sensor_drift_std_per_sqrt_h=config.makeup_sensor_drift / jnp.sqrt(config.dt),
         kp=config.makeup_kp,
         ki=config.makeup_ki,
         ff=config.makeup_ff,
@@ -1174,8 +1174,8 @@ def make_h2s_scrubber_benchmark(
         day_frac = diurnal_phase(plant.step_count, config.steps_per_day, steps_per_day)
         return jnp.array(
             [
-                plant.caustic_loop.sensor_value / ph_scale,  # sensed pH (normalised)
-                plant.bleach_loop.sensor_value / orp_scale,  # sensed ORP (normalised)
+                plant.caustic_loop.sensor.reading / ph_scale,  # sensed pH (normalised)
+                plant.bleach_loop.sensor.reading / orp_scale,  # sensed ORP (normalised)
                 config.sump_geometry.level_m(plant.sump.volume_m3) / level_scale,  # sump level (normalised)
                 inlet_h2s / h2s_scale,  # inlet H₂S
                 outlet_h2s / h2s_scale,  # outlet H₂S
@@ -1183,7 +1183,7 @@ def make_h2s_scrubber_benchmark(
                 removal_eff,  # removal efficiency (0–1)
                 plant.caustic_loop.actuator_output / config.caustic_pump_max,
                 plant.bleach_loop.actuator_output / config.bleach_pump_max,
-                plant.makeup_loop.sensor_value / config.makeup_flow_max_l_per_min,
+                plant.makeup_loop.sensor.reading / config.makeup_flow_max_l_per_min,
                 plant.sump_temperature_c / 50.0,  # temperature (normalised)
                 day_frac,  # diurnal phase
             ]
