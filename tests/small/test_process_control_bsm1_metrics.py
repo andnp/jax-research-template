@@ -2,16 +2,15 @@ import jax.numpy as jnp
 from process_control.benchmarks.bsm1_metrics import (
     EffluentLimits,
     EQIWeights,
-    aeration_energy,
     effluent_quality_index,
     limit_violations,
     mixing_energy,
     operational_cost_index,
     percentile_95,
-    pumping_energy,
     sludge_production,
     time_above_limit,
 )
+from process_control.economics.bsm1_energy import aeration_energy, pumping_energy
 from process_control.units.asm1 import ASM1Params, ASM1State
 
 

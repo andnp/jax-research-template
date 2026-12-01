@@ -86,21 +86,6 @@ def percentile_95(concentration: jax.Array) -> jax.Array:
     return jnp.percentile(concentration, 95.0)
 
 
-def aeration_energy(kla_per_day: jax.Array, volumes: jax.Array, s_o_sat: float = 8.0) -> jax.Array:
-    """Time-averaged aeration energy AE (kWh/d).
-
-    `kla_per_day` has shape (T, n_reactors) in d⁻¹ (not h⁻¹); `volumes` (m³)
-    has shape (n_reactors,).
-    """
-    kla_volume = jnp.sum(kla_per_day * volumes, axis=-1)
-    return s_o_sat / (1.8 * 1000.0) * jnp.mean(kla_volume)
-
-
-def pumping_energy(q_a: jax.Array, q_r: jax.Array, q_w: jax.Array) -> jax.Array:
-    """Time-averaged pumping energy PE (kWh/d) for internal recycle, return sludge, and waste flows (m³/d)."""
-    return jnp.mean(0.004 * q_a + 0.008 * q_r + 0.05 * q_w)
-
-
 def mixing_energy(volumes: jax.Array, kla_per_day: jax.Array, unmixed_threshold: float = 20.0) -> jax.Array:
     """Time-averaged mixing energy ME (kWh/d).
 
