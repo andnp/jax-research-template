@@ -29,7 +29,7 @@ from process_control.scenarios.sinusoidal_channel import ChannelParams, channel_
 from process_control.sensors.response_time import SensorClass, SensorParams, SensorState
 from process_control.sensors.response_time import reset as analyzer_reset
 from process_control.sensors.response_time import step as analyzer_step
-from process_control.units.anaerobic_digester import DigesterParams, DigesterState, _speciate_inorganic_carbon
+from process_control.units.anaerobic_digester import DigesterParams, DigesterState, inorganic_carbon_state
 from process_control.units.anaerobic_digester import reset as digester_reset
 from process_control.units.anaerobic_digester import step as digester_step
 
@@ -158,7 +158,7 @@ def make_anaerobic_digester_benchmark(config: AnaerobicDigesterConfig):
     def reset(rng_key: jax.Array):
         k1, k2, k3, k4, k5, k6 = jax.random.split(rng_key, 6)
         dig = digester_reset(config.feed_cod_mean, config.digester, k1)
-        _, ph0 = _speciate_inorganic_carbon(dig.s_ic, dig.alkalinity, jnp.array(35.0))
+        _, ph0 = inorganic_carbon_state(dig.s_ic, dig.alkalinity, jnp.array(35.0))
         state = AnaerobicDigesterBenchState(
             step_count=jnp.array(0, dtype=jnp.int32),
             digester_state=dig,

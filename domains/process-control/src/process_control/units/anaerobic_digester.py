@@ -16,7 +16,7 @@ Dynamics:
    CH4:CO2 split follows Buswell substrate stoichiometry, not pure acetate)
 3. Carbonate speciation: dissolved inorganic carbon (S_IC) splits into
    CO2(aq) and HCO3- via the pKa1/alkalinity equilibrium; only CO2(aq) is
-   subject to gas transfer (`_speciate_inorganic_carbon`). The whole S_IC
+   subject to gas transfer (`inorganic_carbon_state`). The whole S_IC
    pool (both species) dilutes with the effluent — alkalinity (net
    charge) and S_IC (carbon mass) are separately conserved quantities,
    each with its own dilution term, not one double-counted loss.
@@ -60,6 +60,12 @@ import jax
 import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
+from process_control.chemistry.constants.batstone_2002 import (
+    CARBON_DIOXIDE_HENRY_LOG10_MOL_L_ATM,
+    CARBONATE_KA1_LOG10,
+    METHANE_HENRY_LOG10_MOL_L_ATM,
+)
+from process_control.chemistry.speciation import fractions
 from process_control.rate_laws.monod import monod
 from process_control.temperature.theta_correction import theta_correction
 
@@ -70,28 +76,11 @@ from process_control.temperature.theta_correction import theta_correction
 # stable without switching to an implicit solver.
 _N_SUBSTEPS = 10
 
-# ADM1/BSM2 Henry's-law reference temperature and gas constant (bar*L/(mol*K)).
-_T_BASE_K = 298.15
-_GAS_CONSTANT_BAR = 0.083145
-
 # Alkalinity bookkeeping (AM2-style, mg CaCO3-equivalent/L): 1 eq of acid or
 # base neutralises 50 g CaCO3-equivalent. VFA is tracked as acetate-COD
 # (64 g COD/eq); inorganic-N is tracked as mg-N (14 g N/eq for NH4+).
 _ALK_PER_COD = 50.0 / 64.0
 _ALK_PER_N = 50.0 / 14.0
-
-# Apparent first dissociation "constant" of the CO2(aq)/HCO3- carbonate
-# equilibrium (lumping true H2CO3 in with CO2(aq), the standard convention
-# in wastewater/ADM1 practice), pKa1=6.35 at 25 C, with a van't Hoff
-# temperature correction using effective enthalpy 7646 J/mol — both values
-# verified against the ADM1/BSM2 reference parameter set (Rosen & Jeppsson
-# 2006), specifically `pK_a_co2_base=6.35` and the `7646.0` coefficient in
-# `K_a_co2 = 10^-pK_a_co2_base * exp(7646.0*factor)` in the Java port of
-# the BSM2 Matlab code: DAEModel.java lines 152/150,
-# https://github.com/liampetti/jADM1 (this shift is <0.05 pH units over
-# 25-35 C either way).
-_PKA1_CO2_298 = 6.35
-_DH_PKA1_CO2 = 7646.0  # J/mol, verified — see note above
 
 # Composite substrate elemental formula (C_a H_b O_c N_d), representative of
 # municipal primary/WAS sludge: C10H19O3N (Tchobanoglous, Burton & Stensel,
@@ -187,10 +176,6 @@ class DigesterParams:
     # a Java port of Rosen & Jeppsson's BSM2 Matlab implementation).
     kla_ch4: float = 200.0  # gas transfer coefficient CH4 (1/d)
     kla_co2: float = 200.0  # gas transfer coefficient CO2 (1/d)
-    h_ch4_298: float = 0.0014  # Henry constant CH4 (mol/L/atm) at 298.15 K
-    h_co2_298: float = 0.035  # Henry constant CO2 (mol/L/atm) at 298.15 K
-    dh_r_ch4: float = 14240.0  # van't Hoff coefficient (see `_henry_constant`)
-    dh_r_co2: float = 19410.0
     # Fixed nominal headspace composition used only for the Henry's-law
     # equilibrium term below, not the reported (mass-balance-derived)
     # gas_ch4_frac. Feeding back the actual, still-transient composition
@@ -242,16 +227,8 @@ def _ph_inhibition(ph: jax.Array, ph_ll: float, ph_ul: float):
     )
 
 
-def _pka1_co2(t_celsius: jax.Array):
-    """Van't Hoff-corrected apparent pKa1 of the CO2(aq)/HCO3- equilibrium (see `_PKA1_CO2_298`)."""
-    t_kelvin = t_celsius + 273.15
-    return _PKA1_CO2_298 + (_DH_PKA1_CO2 / (_GAS_CONSTANT_BAR * 100.0 * jnp.log(10.0))) * (
-        1.0 / t_kelvin - 1.0 / _T_BASE_K
-    )
-
-
-def _speciate_inorganic_carbon(s_ic: jax.Array, alkalinity: jax.Array, t_celsius: jax.Array):
-    """Split total dissolved inorganic carbon into CO2(aq) and HCO3-, and derive pH.
+def inorganic_carbon_state(s_ic: jax.Array, alkalinity: jax.Array, temperature_c: jax.Array):
+    """Estimate dissolved CO2 and pH from total carbon and alkalinity.
 
     Alkalinity is taken as the HCO3- pool (mg/L as CO2-equivalent, i.e. same
     carbon-mass basis as `s_ic`) — the AM2-style simplification already used
@@ -262,24 +239,14 @@ def _speciate_inorganic_carbon(s_ic: jax.Array, alkalinity: jax.Array, t_celsius
     dilutes with the effluent there (`alkalinity`'s own, separate dilution
     term tracks net charge, not this carbon mass a second time).
     """
-    hco3_as_co2 = (alkalinity / 50.0) * 44.0  # mg CaCO3/L -> meq/L -> mg/L as CO2
+    hco3_as_co2 = (alkalinity / 50.0) * 44.0
     co2aq = jnp.maximum(s_ic - hco3_as_co2, 1e-3)
     ratio = hco3_as_co2 / co2aq
-    ph = jnp.clip(_pka1_co2(t_celsius) + jnp.log10(ratio + 1e-6), 5.0, 9.0)
-    return co2aq, ph
-
-
-def _henry_constant(k_h_298: float, dh_over_r: float, t_celsius: jax.Array):
-    """Van't Hoff-corrected Henry's-law constant (mol/(L*atm)) at `t_celsius`.
-
-    ADM1/BSM2 report KH at a 298.15 K (25°C) reference, not the digester's
-    operating temperature; using the reference value unmodified at 35°C
-    overstates solubility (both gases are less soluble as T rises).
-    """
-    t_kelvin = t_celsius + 273.15
-    return k_h_298 * jnp.exp(
-        (-dh_over_r / (_GAS_CONSTANT_BAR * 100.0)) * (1.0 / _T_BASE_K - 1.0 / t_kelvin)
-    )
+    temperature_k = temperature_c + 273.15
+    log_ka = CARBONATE_KA1_LOG10(temperature_k)
+    equilibrium_ph = -log_ka + jnp.log10(ratio + 1e-6)
+    co2_fraction = fractions(log_ka[..., None], equilibrium_ph)[..., 0]
+    return s_ic * co2_fraction, jnp.clip(equilibrium_ph, 5.0, 9.0)
 
 
 def _relax_to_gas_equilibrium(
@@ -357,18 +324,19 @@ def step(
     k_hyd = theta_correction(params.k_hyd, params.theta_hyd, temperature, params.t_ref)
     mu_max = theta_correction(params.mu_max, params.theta_met, temperature, params.t_ref)
     k_dec = theta_correction(params.k_dec, params.theta_hyd, temperature, params.t_ref)
-    kh_ch4 = _henry_constant(params.h_ch4_298, params.dh_r_ch4, temperature)
-    kh_co2 = _henry_constant(params.h_co2_298, params.dh_r_co2, temperature)
+    temperature_k = temperature + 273.15
+    kh_ch4 = 10.0 ** METHANE_HENRY_LOG10_MOL_L_ATM(temperature_k)
+    kh_co2 = 10.0 ** CARBON_DIOXIDE_HENRY_LOG10_MOL_L_ATM(temperature_k)
     dilution = q_feed / params.volume
 
     s = state
     ch4_frac = state.gas_ch4_frac
     ch4_transferred_total = jnp.zeros_like(dt)
     co2_transferred_total = jnp.zeros_like(dt)
-    _, ph = _speciate_inorganic_carbon(state.s_ic, state.alkalinity, temperature)
+    _, ph = inorganic_carbon_state(state.s_ic, state.alkalinity, temperature)
 
     for _ in range(_N_SUBSTEPS):
-        _, ph = _speciate_inorganic_carbon(s.s_ic, s.alkalinity, temperature)
+        _, ph = inorganic_carbon_state(s.s_ic, s.alkalinity, temperature)
         i_ph = _ph_inhibition(ph, params.ph_ll, params.ph_ul)
 
         # 1. Hydrolysis: X_sub -> S_VFA + X_inert + S_IN
