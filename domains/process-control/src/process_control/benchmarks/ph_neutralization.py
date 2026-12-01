@@ -39,6 +39,7 @@ from process_control.chemistry.speciation import (
     solve_ideal_charge_balance,
     strong_ion_charge_for_ph,
 )
+from process_control.chemistry.stocks import NAOH_MOLAR_MASS_G_PER_MOL
 from process_control.disturbances.schedule import (
     DisturbanceSchedule,
     add_event,
@@ -55,7 +56,6 @@ from process_control.transport import BulkProperties, Composition, Hydraulics, T
 from process_control.units.cstr import CSTRParams, CSTRState
 from process_control.units.cstr import step as cstr_step
 
-NAOH_MOLAR_MASS_KG_PER_MOL = 0.040
 HOURS_PER_MIN = 1.0 / 60.0
 
 
@@ -261,7 +261,7 @@ def make_ph_neutralization_benchmark(
         violation = jnp.maximum(c.band_low - ph[1], 0.0) + jnp.maximum(ph[1] - c.band_high, 0.0)
         margin_violation = jnp.maximum(c.margin_low - ph[1], 0.0) + jnp.maximum(ph[1] - c.margin_high, 0.0)
         band_cost = c.band_penalty * violation**2 * c.dt
-        naoh_cost = c.naoh_price_per_kg * NAOH_MOLAR_MASS_KG_PER_MOL * jnp.sum(dose) * c.dt
+        naoh_cost = c.naoh_price_per_kg * (NAOH_MOLAR_MASS_G_PER_MOL / 1000.0) * jnp.sum(dose) * c.dt
         reward = -(band_cost + naoh_cost)
         solver_valid = jnp.all(
             result.converged & result.bracket_ok & result.inputs_valid & result.model_ph_in_range & result.constants_in_domain & jnp.isfinite(ph)

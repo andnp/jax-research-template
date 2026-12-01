@@ -8,6 +8,7 @@ from process_control.benchmarks.ph_neutralization import (
     PhNeutralizationBenchmarkConfig,
     make_ph_neutralization_benchmark,
 )
+from process_control.chemistry.stocks import NAOH_MOLAR_MASS_G_PER_MOL
 from process_control.scenarios.pulse_train import PulseTrainParams
 
 NO_PULSES = PulseTrainParams(0.0, 1.0, 0.0, 0.0)
@@ -92,9 +93,16 @@ class TestContract:
 
 class TestReward:
     def test_reward_is_the_negative_band_plus_naoh_cost_from_info(self) -> None:
+        """The reported caustic cost uses the shared stock molar mass."""
         infos, rewards, _ = _rollout(PhNeutralizationBenchmarkConfig(), [1.0, 0.4], 200)
+        config = PhNeutralizationBenchmarkConfig()
 
         assert jnp.allclose(rewards, -(infos["band_cost"] + infos["naoh_cost"]))
+        assert jnp.allclose(
+            infos["naoh_cost"],
+            config.naoh_price_per_kg * (NAOH_MOLAR_MASS_G_PER_MOL / 1000.0)
+            * jnp.sum(infos["realized_dose"], axis=-1) * config.dt,
+        )
         assert jnp.all(infos["naoh_cost"] > 0.0)
 
     def test_reward_uses_true_state_so_sensor_noise_does_not_change_it(self) -> None:
