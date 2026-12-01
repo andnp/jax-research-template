@@ -21,9 +21,9 @@ from process_control.disturbances.schedule import (
 from process_control.scenarios.diurnal_source import DiurnalSourceParams, DiurnalSourceState
 from process_control.scenarios.diurnal_source import reset as source_reset
 from process_control.scenarios.diurnal_source import step as source_step
-from process_control.sensors.lagged import LaggedSensorParams, LaggedSensorState
-from process_control.sensors.lagged import reset as level_sensor_reset
-from process_control.sensors.lagged import step as level_sensor_step
+from process_control.sensors.response_time import SensorClass, SensorParams, SensorState
+from process_control.sensors.response_time import reset as level_sensor_reset
+from process_control.sensors.response_time import step as level_sensor_step
 from process_control.units.tank import TankParams, TankState
 from process_control.units.tank import reset as tank_reset
 from process_control.units.tank import step_with_result as tank_step
@@ -73,7 +73,7 @@ class EqualizationTankBenchmarkConfig:
 
     # Level sensor
     level_noise_std: float = 0.02
-    level_lag_coefficient: float = 0.1
+    level_t90: float = 0.25000000000000006  # old a=0.1 every 0.25 h: T90 = -ln10*0.25h/ln(0.1)
 
     # Inlet source (DiurnalSourceState)
     mean_flow: float = 75.0
@@ -96,7 +96,7 @@ class EqualizationPlantState:
     source_state: DiurnalSourceState
     tank_state: TankState
     outlet_pump_state: RampLimitedActuatorState
-    level_sensor_state: LaggedSensorState
+    level_sensor_state: SensorState
     pi_state: PIControllerState
     last_outlet_flow: jax.Array
     disturbance_schedule: DisturbanceSchedule
@@ -146,9 +146,12 @@ def make_equalization_tank_benchmark(
         output_min=config.pi_output_min,
         output_max=config.pi_output_max,
     )
-    level_sensor_params = LaggedSensorParams(
+    level_sensor_params = SensorParams(
+        sensor_class=SensorClass(t90=config.level_t90, order=1),
+        low=-jnp.inf,
+        high=jnp.inf,
         noise_std=config.level_noise_std,
-        lag_coefficient=config.level_lag_coefficient,
+        noise_period=config.dt,
     )
     source_params = DiurnalSourceParams(
         mean_flow=config.mean_flow,
@@ -175,7 +178,7 @@ def make_equalization_tank_benchmark(
         tank_state = tank_reset(tank_params)
         pump_state = actuator_reset(k2)
         level_initial = tank_state.level
-        ls_state = level_sensor_reset(level_initial, k3)
+        ls_state = level_sensor_reset(level_initial, level_sensor_params, k3)
         pi_state = pi_reset(k4)
         disturbance_schedule = create_empty(max_disturbance_events)
         for start_step, end_step, magnitude, type_id in config.disturbance_events:
@@ -214,7 +217,7 @@ def make_equalization_tank_benchmark(
         action: jax.Array,
         rng_key: jax.Array,
     ) -> tuple[EqualizationPlantState, jax.Array, jax.Array, jax.Array, dict[str, jax.Array]]:
-        k1, k2, k3 = jax.random.split(rng_key, 3)
+        k1 = jax.random.split(rng_key, 3)[0]
 
         # 1. Source generates inlet flow
         new_source_state, transport, inlet_flow, _demand = source_step(
@@ -254,7 +257,7 @@ def make_equalization_tank_benchmark(
             state.level_sensor_state,
             true_level,
             level_sensor_params,
-            k2,
+            dt,
         )
 
         # 5. PI controller (for info/comparison — acts on level error → outlet flow)
