@@ -7,6 +7,7 @@ from process_control.chemistry.constants.plummer_busenberg_1982 import CARBON_DI
 from process_control.chemistry.constants.hershey_1988 import SULFIDE_KA1
 from process_control.chemistry.constants.iupac_atomic_weights import MOLAR_MASSES_G_PER_MOL
 from process_control.chemistry.constants.morris_1966 import HYPOCHLOROUS_KA
+from process_control.chemistry.constants.phreeqc_wateq import BISULFATE_KA
 
 
 def test_iupac_aqueous_molar_masses_match_the_existing_species_values():
@@ -90,3 +91,12 @@ def test_morris_hypochlorous_constant_matches_equation_13():
 
     assert jnp.allclose(HYPOCHLOROUS_KA.evaluate(temperature_k).value, expected)
     assert (HYPOCHLOROUS_KA.t_min_k, HYPOCHLOROUS_KA.t_max_k) == (273.15, 308.15)
+
+
+def test_phreeqc_bisulfate_association_is_reversed_for_dissociation():
+    """The database association fit retains the reversed Ka coefficient signs."""
+    temperature_k = jnp.array([273.15, 298.15, 323.15])
+    expected = 56.889 - 0.006473 * temperature_k - 2307.9 / temperature_k - 19.8858 * jnp.log10(temperature_k)
+
+    assert jnp.allclose(BISULFATE_KA.evaluate(temperature_k).value, expected)
+    assert "provisional range" in BISULFATE_KA.quantity
