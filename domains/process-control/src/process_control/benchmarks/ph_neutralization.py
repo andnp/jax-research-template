@@ -32,7 +32,13 @@ import jax.numpy as jnp
 from process_control._jax_dataclass import jax_dataclass
 from process_control.actuators import metering_pump as pump
 from process_control.chemistry.aqueous import DEFAULT_REGISTRY
-from process_control.chemistry.speciation import SolveControls, evaluate_constants, fractions, make_speciation_system, solve_ideal_charge_balance
+from process_control.chemistry.speciation import (
+    SolveControls,
+    evaluate_constants,
+    make_speciation_system,
+    solve_ideal_charge_balance,
+    strong_ion_charge_for_ph,
+)
 from process_control.disturbances.schedule import (
     DisturbanceSchedule,
     add_event,
@@ -182,8 +188,7 @@ def make_ph_neutralization_benchmark(
         alk_drift = jax.random.uniform(k_alk, minval=-0.5, maxval=0.5) * c.alk_drift_clip
         alk = jnp.clip(c.alk_mean + alk_drift, c.alk_min, c.alk_max)
         # Both tanks start at pH 7 for the initial alkalinity: S balances the carbonate charge, OH- and H+.
-        mean_charge = jnp.sum(fractions(constants.log_ka[:2], jnp.asarray(7.0)) * jnp.array([0.0, -1.0, -2.0]))
-        s_0 = -alk * mean_charge + 10.0 ** (7.0 + constants.log_kw + 3.0) - 10.0 ** (-7.0 + 3.0)
+        s_0 = strong_ion_charge_for_ph(system, alk[None], constants, jnp.asarray(7.0))
         concentration = jnp.stack([jnp.stack([s_0, alk])] * 2)
         ph_0 = solve(concentration).ph
 
