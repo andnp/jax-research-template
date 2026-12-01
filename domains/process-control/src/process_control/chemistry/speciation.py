@@ -141,6 +141,11 @@ def _family_log_ka(system: SpeciationSystem, log_ka: jax.Array, index: int):
     return log_ka[..., start:stop]
 
 
+def hydroxide_mol_per_m3(ph: jax.Array, log_kw: jax.Array):
+    """Hydroxide concentration from pH and a temperature-evaluated log10 Kw."""
+    return STANDARD_CONCENTRATION_MOL_PER_M3 * 10.0 ** (jnp.asarray(log_kw) + ph)
+
+
 def strong_ion_charge_for_ph(
     system: SpeciationSystem,
     totals_mol_per_m3: jax.Array,
