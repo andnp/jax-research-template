@@ -1,5 +1,5 @@
 import jax.numpy as jnp
-from process_control.chemistry.demand_consumption import DemandConsumptionParams, compute_consumption
+from process_control.chemistry.demand_consumption import DemandConsumptionParams, bulk_decay, compute_consumption
 
 
 class TestTwoPhaseChlorineDecay:
@@ -43,3 +43,19 @@ class TestTwoPhaseChlorineDecay:
         )
         total_consumed = jnp.array(5.0) - new_chlorine
         assert float(demand_consumed) < float(total_consumed)
+
+
+class TestBulkDecay:
+    def test_bulk_decay_matches_first_order_solution(self) -> None:
+        """Apply exact exponential bulk decay to a chlorine concentration over elapsed time."""
+        chlorine = jnp.array([0.0, 1.0, 5.0])
+        rate = 0.2
+        dt = jnp.array(0.75)
+
+        assert jnp.allclose(bulk_decay(chlorine, rate, dt), chlorine * jnp.exp(-rate * dt))
+
+    def test_zero_bulk_rate_preserves_chlorine(self) -> None:
+        """A zero decay rate is the identity for any finite interval."""
+        chlorine = jnp.array([0.0, 1.0, 5.0])
+
+        assert jnp.allclose(bulk_decay(chlorine, 0.0, jnp.array(100.0)), chlorine)
