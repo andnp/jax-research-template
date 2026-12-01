@@ -1,6 +1,7 @@
 """Constructor-time validation of the chemistry registry."""
 
 import pytest
+from process_control.chemistry.aqueous import DEFAULT_REGISTRY
 from process_control.chemistry.species import (
     AcidBaseFamily,
     AnalyticalPool,
@@ -172,3 +173,18 @@ class TestRejectedData:
         """Non-positive Hcp, non-finite B, bad guard ranges or missing sources are rejected."""
         with pytest.raises(ValueError):
             HenrySolubility("GAS", hcp, b, t_min, 308.15, sources)
+
+
+def test_default_registry_preserves_its_source_record_order():
+    """The assembled registry retains aqueous species, family and Henry row ordering."""
+    assert tuple(species.name for species in DEFAULT_REGISTRY.species) == (
+        "H+", "OH-", "Na+", "Cl-", "HCO3-", "CO3--", "H2S", "HS-", "HOCl", "OCl-",
+        "NH4+", "NH3", "HSO4-", "SO4--", "CO2", "O2", "N2O", "N2", "NO", "CH4",
+        "H2O", "ClO3-", "S2O3--", "S8(s)",
+    )
+    assert tuple(family.name for family in DEFAULT_REGISTRY.families) == (
+        "carbonate", "sulfide", "hypochlorous", "ammonium", "bisulfate"
+    )
+    assert tuple(record.species for record in DEFAULT_REGISTRY.henry) == (
+        "H2S", "CO2", "O2", "N2O", "N2", "NO", "NH3", "CH4"
+    )
