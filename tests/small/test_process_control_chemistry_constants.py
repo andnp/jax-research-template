@@ -8,6 +8,7 @@ from process_control.chemistry.constants.hershey_1988 import SULFIDE_KA1
 from process_control.chemistry.constants.iupac_atomic_weights import MOLAR_MASSES_G_PER_MOL
 from process_control.chemistry.constants.morris_1966 import HYPOCHLOROUS_KA
 from process_control.chemistry.constants.phreeqc_wateq import BISULFATE_KA
+from process_control.chemistry.constants.sander_2023 import HENRY_RECORDS
 
 
 def test_iupac_aqueous_molar_masses_match_the_existing_species_values():
@@ -100,3 +101,21 @@ def test_phreeqc_bisulfate_association_is_reversed_for_dissociation():
 
     assert jnp.allclose(BISULFATE_KA.evaluate(temperature_k).value, expected)
     assert "provisional range" in BISULFATE_KA.quantity
+
+
+def test_sander_2023_henry_rows_preserve_values_units_and_keys():
+    """The compilation rows retain their Hcp basis, B coefficients, ranges and species keys."""
+    expected = (
+        ("H2S", 1.0e-3, 2100.0),
+        ("CO2", 3.4e-4, 2300.0),
+        ("O2", 1.3e-5, 1500.0),
+        ("N2O", 2.4e-4, 2600.0),
+        ("N2", 6.4e-6, 1300.0),
+        ("NH3", 5.9e-1, 4200.0),
+        ("CH4", 1.4e-5, 1600.0),
+    )
+    actual = tuple((row.species, row.hcp_ref_mol_per_m3_pa, row.b_kelvin) for row in HENRY_RECORDS)
+
+    assert actual == expected
+    assert all((row.guard_t_min_k, row.guard_t_max_k) == (278.15, 308.15) for row in HENRY_RECORDS)
+    assert all("Sander 2023" in row.sources[0] and "Burkholder et al. 2019" in row.sources[1] for row in HENRY_RECORDS)
