@@ -8,6 +8,7 @@ from process_control.chemistry.constants.hershey_1988 import SULFIDE_KA1
 from process_control.chemistry.constants.iupac_atomic_weights import MOLAR_MASSES_G_PER_MOL
 from process_control.chemistry.constants.morris_1966 import HYPOCHLOROUS_KA
 from process_control.chemistry.constants.phreeqc_wateq import BISULFATE_KA
+from process_control.chemistry.constants.sander_2011 import NO_HENRY
 from process_control.chemistry.constants.sander_2023 import HENRY_RECORDS
 
 
@@ -119,3 +120,10 @@ def test_sander_2023_henry_rows_preserve_values_units_and_keys():
     assert actual == expected
     assert all((row.guard_t_min_k, row.guard_t_max_k) == (278.15, 308.15) for row in HENRY_RECORDS)
     assert all("Sander 2023" in row.sources[0] and "Burkholder et al. 2019" in row.sources[1] for row in HENRY_RECORDS)
+
+
+def test_jpl_nitric_oxide_henry_record_is_separate():
+    """The corrected NO record stays on its JPL source and measured values."""
+    assert (NO_HENRY.species, NO_HENRY.hcp_ref_mol_per_m3_pa, NO_HENRY.b_kelvin) == ("NO", 1.9e-5, 1600.0)
+    assert (NO_HENRY.guard_t_min_k, NO_HENRY.guard_t_max_k) == (278.15, 308.15)
+    assert "JPL Evaluation No. 17" in NO_HENRY.sources[1]
