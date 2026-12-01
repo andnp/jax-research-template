@@ -141,6 +141,35 @@ def _family_log_ka(system: SpeciationSystem, log_ka: jax.Array, index: int):
     return log_ka[..., start:stop]
 
 
+def strong_ion_charge_for_ph(
+    system: SpeciationSystem,
+    totals_mol_per_m3: jax.Array,
+    constants: EvaluatedConstants,
+    ph: jax.Array,
+):
+    """Return the strong-ion charge that neutralizes the supplied families at pH."""
+    totals = jnp.asarray(totals_mol_per_m3)
+    ph = jnp.asarray(ph, dtype=totals.dtype)
+    batch = jnp.broadcast_shapes(
+        totals.shape[:-1], ph.shape, constants.log_kw.shape, constants.log_ka.shape[:-1]
+    )
+    totals = jnp.broadcast_to(totals, (*batch, len(system.families)))
+    ph = jnp.broadcast_to(ph, batch)
+    log_kw = jnp.broadcast_to(constants.log_kw, batch).astype(totals.dtype)
+    log_ka = jnp.broadcast_to(constants.log_ka, (*batch, system.n_constants)).astype(totals.dtype)
+
+    family_charge = jnp.zeros(batch, dtype=totals.dtype)
+    for i in range(len(system.families)):
+        start, stop = system.form_offsets[i : i + 2]
+        charges = jnp.asarray(system.form_charges[start:stop], dtype=ph.dtype)
+        alpha = fractions(_family_log_ka(system, log_ka, i), ph)
+        family_charge = family_charge + totals[..., i] * jnp.sum(alpha * charges, axis=-1)
+
+    hydroxide = 10.0 ** (ph + log_kw + 3.0)
+    hydrogen = 10.0 ** (-ph + 3.0)
+    return -family_charge + hydroxide - hydrogen
+
+
 def _balance(
     system: SpeciationSystem,
     totals: jax.Array,
