@@ -40,9 +40,9 @@ from process_control.integration_records import AdvanceStatus, first_failure, un
 from process_control.scenarios.diurnal_source import DiurnalSourceParams, DiurnalSourceState
 from process_control.scenarios.diurnal_source import reset as source_reset
 from process_control.scenarios.diurnal_source import step as source_step
-from process_control.sensors.lagged import LaggedSensorParams, LaggedSensorState
-from process_control.sensors.lagged import reset as analyzer_reset
-from process_control.sensors.lagged import step as analyzer_step
+from process_control.sensors.response_time import SensorClass, SensorParams, SensorState
+from process_control.sensors.response_time import reset as analyzer_reset
+from process_control.sensors.response_time import step as analyzer_step
 from process_control.units.asm2d import ASM2dParams, make_default_influent_asm2d, mix, perfect_clarifier, reactor_step
 
 
@@ -53,10 +53,10 @@ class CombinedNPState:
     anaerobic_state: jax.Array
     anoxic_state: jax.Array
     aerobic_state: jax.Array
-    po4_eff_sensor: LaggedSensorState
-    nh4_eff_sensor: LaggedSensorState
-    no3_eff_sensor: LaggedSensorState
-    po4_ana_sensor: LaggedSensorState
+    po4_eff_sensor: SensorState
+    nh4_eff_sensor: SensorState
+    no3_eff_sensor: SensorState
+    po4_ana_sensor: SensorState
     last_q_in: jax.Array
 
 
@@ -115,8 +115,8 @@ class CombinedNPConfig:
     po4_noise_std: float = 0.1
     nh4_noise_std: float = 0.3
     no3_noise_std: float = 0.3
-    sensor_lag: float = 0.7
-    sensor_sample_period: int = 5
+    sensor_t90: float = 0.7746835482975458  # old a=0.7 every 6 steps of 0.02 h: T90 = -ln10*0.12h/ln(0.7)
+    sensor_sample_interval: float = 0.12  # old sample period 5 at 0.02 h/step: (5+1)*0.02 h
 
     # Reward in euros per step. Prices and fines are benchmark utility
     # assumptions, not statutory charges; compliance limits are calibrated
@@ -146,20 +146,26 @@ def make_combined_np_benchmark(config: CombinedNPConfig):
         drift_scale=config.drift_scale,
         steps_per_day=config.steps_per_day,
     )
-    po4_analyzer = LaggedSensorParams(
+    po4_analyzer = SensorParams(
+        sensor_class=SensorClass(t90=config.sensor_t90, order=1, sample_interval=config.sensor_sample_interval),
+        low=-jnp.inf,
+        high=jnp.inf,
         noise_std=config.po4_noise_std,
-        lag_coefficient=config.sensor_lag,
-        sample_period=config.sensor_sample_period,
+        noise_period=config.dt,
     )
-    nh4_analyzer = LaggedSensorParams(
+    nh4_analyzer = SensorParams(
+        sensor_class=SensorClass(t90=config.sensor_t90, order=1, sample_interval=config.sensor_sample_interval),
+        low=-jnp.inf,
+        high=jnp.inf,
         noise_std=config.nh4_noise_std,
-        lag_coefficient=config.sensor_lag,
-        sample_period=config.sensor_sample_period,
+        noise_period=config.dt,
     )
-    no3_analyzer = LaggedSensorParams(
+    no3_analyzer = SensorParams(
+        sensor_class=SensorClass(t90=config.sensor_t90, order=1, sample_interval=config.sensor_sample_interval),
+        low=-jnp.inf,
+        high=jnp.inf,
         noise_std=config.no3_noise_std,
-        lag_coefficient=config.sensor_lag,
-        sample_period=config.sensor_sample_period,
+        noise_period=config.dt,
     )
 
     q_max = jnp.array(config.q_recycle_max)
@@ -209,17 +215,17 @@ def make_combined_np_benchmark(config: CombinedNPConfig):
             anaerobic_state=init_state.at[7].set(0.0),
             anoxic_state=init_state.at[7].set(0.0),
             aerobic_state=init_state.at[7].set(2.0),
-            po4_eff_sensor=analyzer_reset(initial_po4, k2),
-            nh4_eff_sensor=analyzer_reset(init_state[9], k3),
-            no3_eff_sensor=analyzer_reset(init_state[8], k4),
-            po4_ana_sensor=analyzer_reset(init_state[13], k5),
+            po4_eff_sensor=analyzer_reset(initial_po4, po4_analyzer, k2),
+            nh4_eff_sensor=analyzer_reset(init_state[9], nh4_analyzer, k3),
+            no3_eff_sensor=analyzer_reset(init_state[8], no3_analyzer, k4),
+            po4_ana_sensor=analyzer_reset(init_state[13], po4_analyzer, k5),
             last_q_in=jnp.array(config.mean_flow),
         )
         obs = _observe(
-            state.po4_eff_sensor.held_value,
-            state.nh4_eff_sensor.held_value,
-            state.no3_eff_sensor.held_value,
-            state.po4_ana_sensor.held_value,
+            state.po4_eff_sensor.reading,
+            state.nh4_eff_sensor.reading,
+            state.no3_eff_sensor.reading,
+            state.po4_ana_sensor.reading,
             state.aerobic_state[7],
             state.aerobic_state[15] / (state.aerobic_state[14] + 1e-10),
             mean_flow,
@@ -229,7 +235,7 @@ def make_combined_np_benchmark(config: CombinedNPConfig):
         return state, obs
 
     def step(state: CombinedNPState, action: jax.Array, rng_key: jax.Array):
-        k1, k2, k3, k4, k5 = jax.random.split(rng_key, 5)
+        k1 = jax.random.split(rng_key, 5)[0]
 
         # 1. Flow
         new_source, _transport, q_in, _demand = source_step(
@@ -318,10 +324,10 @@ def make_combined_np_benchmark(config: CombinedNPConfig):
         pha_pao_ratio = new_aerobic[15] / (new_aerobic[14] + 1e-10)
 
         # 9. Sensors
-        new_po4_s, sensed_po4 = analyzer_step(state.po4_eff_sensor, final_po4, po4_analyzer, k2)
-        new_nh4_s, sensed_nh4 = analyzer_step(state.nh4_eff_sensor, eff_nh4, nh4_analyzer, k3)
-        new_no3_s, sensed_no3 = analyzer_step(state.no3_eff_sensor, eff_no3, no3_analyzer, k4)
-        new_po4a_s, sensed_ana_po4 = analyzer_step(state.po4_ana_sensor, ana_po4, po4_analyzer, k5)
+        new_po4_s, sensed_po4 = analyzer_step(state.po4_eff_sensor, final_po4, po4_analyzer, jnp.array(config.dt))
+        new_nh4_s, sensed_nh4 = analyzer_step(state.nh4_eff_sensor, eff_nh4, nh4_analyzer, jnp.array(config.dt))
+        new_no3_s, sensed_no3 = analyzer_step(state.no3_eff_sensor, eff_no3, no3_analyzer, jnp.array(config.dt))
+        new_po4a_s, sensed_ana_po4 = analyzer_step(state.po4_ana_sensor, ana_po4, po4_analyzer, jnp.array(config.dt))
 
         # 10. Observation
         obs = _observe(sensed_po4, sensed_nh4, sensed_no3, sensed_ana_po4, aerobic_do, pha_pao_ratio, q_in, fe_dose, carbon_dose)

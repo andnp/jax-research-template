@@ -1,8 +1,10 @@
 import dataclasses
+import math
 from collections.abc import Callable
 
 import jax
 import jax.numpy as jnp
+import pytest
 from process_control.benchmarks.combined_np import CombinedNPConfig, make_combined_np_benchmark
 
 # ASM2d S_ALK component index in the aerobic zone state (combined_np.py precipitation step)
@@ -113,3 +115,9 @@ class TestCombinedNPChemicalPhosphorusSink:
         _, info_max_fe = _rollout(reset, step, jnp.array([0.5, 0.5, 1.0, 0.3]), n_steps, seed=20)
 
         assert float(info_max_fe["po4_eff"][-1]) < float(info_no_fe["po4_eff"][-1])
+
+
+def test_sensor_t90_preserves_the_old_sampled_response() -> None:
+    """The shared sensor T90 preserves the former six-step coefficient."""
+    config = CombinedNPConfig()
+    assert math.exp(-config.sensor_sample_interval * math.log(10.0) / config.sensor_t90) == pytest.approx(0.7)
