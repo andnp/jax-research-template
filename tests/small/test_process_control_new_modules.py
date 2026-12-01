@@ -114,7 +114,7 @@ class TestMembraneUnit:
 
         tmp_before = float(compute_tmp(flux / 3600.0, state, params))
 
-        state2, tmp_after, _, _, _ = mem_step(state, jnp.array(50.0), flux, air, jnp.array(0.0), params, dt)
+        state2, tmp_after, _, _, _, _ = mem_step(state, jnp.array(50.0), flux, air, jnp.array(0.0), params, dt)
         assert float(tmp_after) > tmp_before
 
     def test_backwash_reduces_reversible_fouling(self) -> None:
@@ -124,13 +124,13 @@ class TestMembraneUnit:
 
         # Accumulate fouling
         for _ in range(50):
-            state, _, _, _, _ = mem_step(state, jnp.array(50.0), jnp.array(0.03), jnp.array(0.0), jnp.array(0.0), params, dt)
+            state, _, _, _, _, _ = mem_step(state, jnp.array(50.0), jnp.array(0.03), jnp.array(0.0), jnp.array(0.0), params, dt)
 
         r_rev_before = float(state.r_reversible)
         assert r_rev_before > 0.0
 
         # Backwash
-        state_bw, _, _, _, _ = mem_step(state, jnp.array(50.0), jnp.array(0.03), jnp.array(0.0), jnp.array(1.0), params, dt)
+        state_bw, _, _, _, _, _ = mem_step(state, jnp.array(50.0), jnp.array(0.03), jnp.array(0.0), jnp.array(1.0), params, dt)
         assert float(state_bw.r_reversible) < r_rev_before
 
     def test_air_scour_slows_fouling(self) -> None:
@@ -141,15 +141,15 @@ class TestMembraneUnit:
         state_air = mem_reset(params, jax.random.PRNGKey(2))
 
         for _ in range(20):
-            state_no_air, _, _, _, _ = mem_step(state_no_air, jnp.array(50.0), jnp.array(0.03), jnp.array(0.0), jnp.array(0.0), params, dt)
-            state_air, _, _, _, _ = mem_step(state_air, jnp.array(50.0), jnp.array(0.03), jnp.array(1.0), jnp.array(0.0), params, dt)
+            state_no_air, _, _, _, _, _ = mem_step(state_no_air, jnp.array(50.0), jnp.array(0.03), jnp.array(0.0), jnp.array(0.0), params, dt)
+            state_air, _, _, _, _, _ = mem_step(state_air, jnp.array(50.0), jnp.array(0.03), jnp.array(1.0), jnp.array(0.0), params, dt)
 
         assert float(state_air.r_reversible) < float(state_no_air.r_reversible)
 
     def test_permeate_tss_much_lower_than_feed(self) -> None:
         params = MembraneParams()
         state = mem_reset(params, jax.random.PRNGKey(3))
-        _, _, perm_tss, _, _ = mem_step(state, jnp.array(50.0), jnp.array(0.03), jnp.array(0.5), jnp.array(0.0), params, jnp.array(0.01))
+        _, _, perm_tss, _, _, _ = mem_step(state, jnp.array(50.0), jnp.array(0.03), jnp.array(0.5), jnp.array(0.0), params, jnp.array(0.01))
         assert float(perm_tss) < 1.0  # 99.9% rejection
 
     def test_jit_compatible(self) -> None:
@@ -159,9 +159,10 @@ class TestMembraneUnit:
             return mem_step(s, jnp.array(50.0), jnp.array(0.03), jnp.array(0.5), jnp.array(0.0), params, jnp.array(0.01))
 
         jit_step = jax.jit(step_fn)
-        s2, tmp, pt, q, backwash_started = jit_step(state)
+        s2, tmp, pt, q, backwash_started, cip_started = jit_step(state)
         assert jnp.isfinite(tmp)
         assert not backwash_started
+        assert not cip_started
 
 
 # ---------------------------------------------------------------------------

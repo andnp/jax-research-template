@@ -183,7 +183,7 @@ class TestForcedCip:
 
         assert float(info["tmp"]) >= config.membrane.max_tmp
         assert bool(info["tripped"])
-        assert float(new_state.cip_remaining) == pytest.approx(config.cip_duration)
+        assert float(new_state.membrane_state.forced_cip_remaining) == pytest.approx(config.cip_duration)
         assert float(new_state.membrane_state.r_reversible) == pytest.approx(0.0)
         assert float(new_state.membrane_state.r_irreversible) < 0.25e13
         half_step_flow = config.flux_max * config.membrane.area / 2.0
@@ -194,7 +194,8 @@ class TestForcedCip:
     def test_membrane_is_offline_for_the_cip_duration_then_resumes(self) -> None:
         """No flow, scour, or wash happens while the CIP runs; production resumes when it ends."""
         config, step, state = _fouled_state(0.0)
-        state = replace(state, cip_remaining=jnp.array(config.dt))
+        membrane = replace(state.membrane_state, forced_cip_remaining=jnp.array(config.dt))
+        state = replace(state, membrane_state=membrane)
         command = jnp.array([1.0, 1.0, 1.0])
 
         state, obs, _, _, offline = step(state, command, jax.random.PRNGKey(1))

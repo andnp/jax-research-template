@@ -37,7 +37,6 @@ class MembraneFoulingBenchState:
     tss_drift: jax.Array
     tmp_sensor: SensorState
     last_feed_tss: jax.Array
-    cip_remaining: jax.Array  # h of forced cleaning left
 
 
 @dataclass(frozen=True)
@@ -98,6 +97,7 @@ class MembraneFoulingConfig:
 
 
 def make_membrane_fouling_benchmark(config: MembraneFoulingConfig):
+    membrane_params = replace(config.membrane, forced_cip_duration=config.cip_duration)
     tss_channel_params = ChannelParams(
         mean=config.feed_tss_mean,
         amplitude=config.feed_tss_amplitude,
@@ -117,13 +117,13 @@ def make_membrane_fouling_benchmark(config: MembraneFoulingConfig):
     dt = jnp.array(config.dt)
     flux_max = jnp.array(config.flux_max)
     flux_min = jnp.array(config.flux_min)
-    max_tmp = jnp.array(config.membrane.max_tmp)
+    max_tmp = jnp.array(membrane_params.max_tmp)
     tmp_target = jnp.array(config.tmp_target)
-    q_cap = config.flux_max * config.membrane.area
+    q_cap = config.flux_max * membrane_params.area
     # Reward is expressed per step of full-capacity production value.
     ref_value = config.water_value * q_cap * config.dt
     # Nominal wash flux is a multiple of the maximum operating flux.
-    backwash_water_m3 = config.membrane.bw_flux_ratio * q_cap * config.membrane.bw_duration
+    backwash_water_m3 = membrane_params.bw_flux_ratio * q_cap * membrane_params.bw_duration
 
     def demand_at(step_count: jax.Array):
         phase = diurnal_phase(step_count, config.steps_per_day, config.steps_per_day)
@@ -152,15 +152,14 @@ def make_membrane_fouling_benchmark(config: MembraneFoulingConfig):
 
     def reset(rng_key: jax.Array):
         k1, k2 = jax.random.split(rng_key, 2)
-        mem = membrane_reset(config.membrane, k1)
-        tmp_sensor = analyzer_reset(compute_tmp(jnp.array(0.0), mem, config.membrane), tmp_analyzer_params, k2)
+        mem = membrane_reset(membrane_params, k1)
+        tmp_sensor = analyzer_reset(compute_tmp(jnp.array(0.0), mem, membrane_params), tmp_analyzer_params, k2)
         state = MembraneFoulingBenchState(
             step_count=jnp.array(0, dtype=jnp.int32),
             membrane_state=mem,
             tss_drift=jnp.array(0.0),
             tmp_sensor=tmp_sensor,
             last_feed_tss=jnp.array(config.feed_tss_mean),
-            cip_remaining=jnp.array(0.0),
         )
         obs = _observe(
             tmp_sensor.reading,
@@ -182,39 +181,29 @@ def make_membrane_fouling_benchmark(config: MembraneFoulingConfig):
         new_tss_drift, feed_tss = channel_step(state.tss_drift, tss_signal, tss_channel_params, k1)
 
         # 2. Actions
-        offline = state.cip_remaining > 0.0
+        offline = state.membrane_state.forced_cip_remaining > 0.0
         flux = jnp.where(offline, 0.0, flux_min + jnp.clip(action[0], 0.0, 1.0) * (flux_max - flux_min))
         air_scour = jnp.where(offline, 0.0, jnp.clip(action[1], 0.0, 1.0))
         do_backwash = jnp.where(offline, 0.0, action[2])
 
         # 3. Membrane step
-        new_mem, tmp, permeate_tss, q_permeate, starts_bw = membrane_step(
+        new_mem, tmp, permeate_tss, q_permeate, starts_bw, tripped = membrane_step(
             state.membrane_state,
             feed_tss,
             flux,
             air_scour,
             do_backwash,
-            config.membrane,
+            membrane_params,
             dt,
         )
-
-        # Forced CIP: true operating TMP at the limit, whatever the analyzer reads.
-        tripped = tmp >= max_tmp
-        new_mem = replace(
-            new_mem,
-            r_reversible=jnp.where(tripped, 0.0, new_mem.r_reversible),
-            r_irreversible=jnp.where(
-                tripped, new_mem.r_irreversible * (1.0 - config.membrane.cip_recovery), new_mem.r_irreversible
-            ),
-        )
-        cip_remaining = jnp.where(tripped, config.cip_duration, jnp.maximum(state.cip_remaining - dt, 0.0))
+        cip_remaining = new_mem.forced_cip_remaining
 
         # 4. TMP sensor
         new_tmp_sensor, sensed_tmp = analyzer_step(state.tmp_sensor, tmp, tmp_analyzer_params, dt)
 
         # 5. Permeability ratio (clean vs current)
-        r_total = config.membrane.r_membrane + new_mem.r_reversible + new_mem.r_irreversible
-        perm_ratio = config.membrane.r_membrane / (r_total + 1e-10)
+        r_total = membrane_params.r_membrane + new_mem.r_reversible + new_mem.r_irreversible
+        perm_ratio = membrane_params.r_membrane / (r_total + 1e-10)
 
         # 6. Observation
         obs = _observe(sensed_tmp, q_permeate, air_scour, new_mem.hours_since_bw, feed_tss, demand_at(state.step_count + 1), cip_remaining)
@@ -237,7 +226,6 @@ def make_membrane_fouling_benchmark(config: MembraneFoulingConfig):
             tss_drift=new_tss_drift,
             tmp_sensor=new_tmp_sensor,
             last_feed_tss=feed_tss,
-            cip_remaining=cip_remaining,
         )
         info: dict[str, jax.Array] = {
             "tmp": tmp,

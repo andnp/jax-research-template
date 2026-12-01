@@ -278,7 +278,7 @@ def make_drinking_water_train_benchmark(config: DrinkingWaterTrainConfig):
         # Air scour at constant 50% (could be action)
         air_scour = jnp.array(0.5)
 
-        new_mem, tmp, permeate_tss, q_permeate, starts_bw = membrane_step(
+        new_mem, tmp, permeate_tss, q_permeate, starts_bw, _cip_started = membrane_step(
             state.membrane_state,
             post_coag_tss,
             flux,

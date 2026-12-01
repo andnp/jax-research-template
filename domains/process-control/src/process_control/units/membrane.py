@@ -65,6 +65,7 @@ class MembraneParams:
     # CIP (chemical in place cleaning)
     cip_recovery: float = 0.80  # fraction of irreversible fouling removed per CIP
     cip_interval: float = 720.0  # hours between CIPs (~30 days)
+    forced_cip_duration: float | None = None  # enabled when pressure-triggered CIP is configured
 
 
 @jax_dataclass
@@ -76,6 +77,7 @@ class MembraneState:
     backwash_remaining: jax.Array  # remaining backwash time (h)
     backwash_trigger_latched: jax.Array  # prevents a held-high command from retriggering
     hours_since_cip: jax.Array  # hours since last CIP
+    forced_cip_remaining: jax.Array  # hours remaining in pressure-triggered CIP
     permeate_volume: jax.Array  # cumulative permeate (m³)
 
 
@@ -88,6 +90,7 @@ def reset(params: MembraneParams, rng_key: jax.Array):
         backwash_remaining=jnp.array(0.0),
         backwash_trigger_latched=jnp.array(False),
         hours_since_cip=jnp.array(0.0),
+        forced_cip_remaining=jnp.array(0.0),
         permeate_volume=jnp.array(0.0),
     )
 
@@ -132,7 +135,7 @@ def step(
         dt: timestep (h)
 
     Returns:
-        (new_state, operating tmp (Pa), permeate_tss, q_permeate, backwash_started)
+        (new_state, operating tmp (Pa), permeate_tss, q_permeate, backwash_started, cip_started)
     """
     requested = do_backwash > 0.5
     rising_edge = requested & ~state.backwash_trigger_latched
@@ -196,6 +199,23 @@ def step(
     r_total = params.r_membrane + new_r_rev + new_r_irr
     tmp = flux_ms * _water_viscosity(params.water_temp_c) * r_total
 
+    if params.forced_cip_duration is None:
+        forced_cip_started = jnp.array(False)
+        forced_cip_remaining = jnp.maximum(state.forced_cip_remaining - dt, 0.0)
+    else:
+        forced_cip_started = tmp >= params.max_tmp
+        new_r_rev = jnp.where(forced_cip_started, 0.0, new_r_rev)
+        new_r_irr = jnp.where(
+            forced_cip_started,
+            new_r_irr * (1.0 - params.cip_recovery),
+            new_r_irr,
+        )
+        forced_cip_remaining = jnp.where(
+            forced_cip_started,
+            params.forced_cip_duration,
+            jnp.maximum(state.forced_cip_remaining - dt, 0.0),
+        )
+
     # Permeate quality
     permeate_tss = feed_tss * (1.0 - params.rejection)
 
@@ -211,7 +231,8 @@ def step(
         backwash_remaining=new_bw_remaining,
         backwash_trigger_latched=requested,
         hours_since_cip=jnp.where(do_cip, jnp.array(0.0), state.hours_since_cip + dt),
+        forced_cip_remaining=forced_cip_remaining,
         permeate_volume=state.permeate_volume + q_permeate * dt,
     )
 
-    return new_state, tmp, permeate_tss, q_permeate, start_backwash
+    return new_state, tmp, permeate_tss, q_permeate, start_backwash, forced_cip_started
