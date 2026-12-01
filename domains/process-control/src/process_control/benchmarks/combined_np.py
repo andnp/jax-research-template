@@ -36,6 +36,7 @@ import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
 from process_control.chemistry.precipitation import PrecipitationParams, precipitate
+from process_control.economics.bsm1_energy import INTERNAL_RECYCLE_KWH_PER_M3, KWH_PER_KG_OXYGEN
 from process_control.integration_records import AdvanceStatus, first_failure, unless_failed
 from process_control.scenarios.diurnal_source import DiurnalSourceParams, DiurnalSourceState
 from process_control.scenarios.diurnal_source import reset as source_reset
@@ -122,8 +123,8 @@ class CombinedNPConfig:
     # assumptions, not statutory charges; compliance limits are calibrated
     # component limits (NH4 and NO3 separately, not a total-nitrogen permit).
     price_kwh: float = 0.15  # EUR/kWh, assumed EU industrial tariff
-    kwh_per_kg_o2: float = 1.0 / 1.8  # BSM1 aeration energy: 1.8 kg O2/kWh (Copp 2002); zero-DO proxy
-    kwh_per_m3_recycle: float = 0.004  # BSM1 internal-recycle pumping energy (Copp 2002)
+    kwh_per_kg_o2: float = KWH_PER_KG_OXYGEN  # BSM1 zero-DO KLa proxy
+    kwh_per_m3_recycle: float = INTERNAL_RECYCLE_KWH_PER_M3  # Alex et al. (2008) BSM1 value
     price_fe_kg: float = 2.0  # EUR/kg Fe, assumed: 40% FeCl3 solution at ~0.30 EUR/kg
     price_cod_kg: float = 1.0  # EUR/kg COD, assumed external carbon (acetate/methanol class)
     fine_po4_kg: float = 50.0  # EUR/kg P exceeding the limit, calibrated so compliance beats paying
