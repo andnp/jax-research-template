@@ -53,6 +53,7 @@ from process_control.chemistry.reactive_absorption import (
     hatta_number,
 )
 from process_control.chemistry.solubility import equilibrium_partial_pressure, henry_hcp
+from process_control.chemistry.speciation import fractions
 from process_control.chemistry.thermo import GAS_CONSTANT_J_PER_MOL_K
 
 _H2S_KA1 = DEFAULT_REGISTRY.get_family("sulfide").log_ka[0]
@@ -167,7 +168,7 @@ def h2s_equilibrium_ppmv(
     """Gas-phase H₂S (ppmv) in equilibrium with dissolved total sulfide (mg/L) at the liquid's pH and temperature."""
     temperature_k = temperature_c + 273.15
     log_ka1 = _H2S_KA1.evaluate(temperature_k).value
-    unionized_fraction = 1.0 / (1.0 + jnp.power(10.0, ph + log_ka1))
+    unionized_fraction = fractions(log_ka1[..., None], ph)[..., 0]
     # mg/L equals g/m³, so this is mol/m³; sulfide is on an mg-H₂S basis like the sump's sulfide state.
     molecular_h2s = sulfide / _H2S_MOLAR_MASS * unionized_fraction
     hcp = henry_hcp(_H2S_HENRY, temperature_k).value

@@ -5,6 +5,7 @@ import math
 import jax.numpy as jnp
 import pytest
 from process_control.chemistry.aqueous import DEFAULT_REGISTRY
+from process_control.chemistry.speciation import fractions
 from process_control.units.gas_liquid_contactor import (
     ContactorParams,
     ContactorResult,
@@ -247,3 +248,22 @@ class TestCo2Absorption:
 
         assert uptake(0.0) > uptake(0.5 * equilibrium) > 0.0
         assert uptake(4.0 * equilibrium) < 0.0
+
+
+def test_h2s_equilibrium_uses_the_shared_neutral_fraction():
+    """Gas equilibrium reflects the neutral molecular fraction of total sulfide."""
+    ph = jnp.array(9.8)
+    temperature_c = jnp.array(25.0)
+    temperature_k = temperature_c + 273.15
+    total_sulfide = jnp.array(4.0)
+    log_ka = DEFAULT_REGISTRY.get_family("sulfide").log_ka[0].evaluate(temperature_k).value
+    neutral_fraction = fractions(log_ka[..., None], ph)[..., 0]
+    molecular_sulfide = total_sulfide / DEFAULT_REGISTRY.get_species("H2S").molar_mass_g_per_mol * neutral_fraction
+    henry = DEFAULT_REGISTRY.get_henry("H2S")
+    hcp = henry.hcp_ref_mol_per_m3_pa * jnp.exp(
+        henry.b_kelvin * (1.0 / temperature_k - 1.0 / henry.t_ref_k)
+    )
+    expected = molecular_sulfide / hcp / 101325.0 * 1e6
+
+    actual = h2s_equilibrium_ppmv(total_sulfide, ph, temperature_c, 101325.0)
+    assert jnp.allclose(actual, expected, rtol=1e-6)
