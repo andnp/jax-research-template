@@ -1,4 +1,5 @@
 import dataclasses
+import math
 from collections.abc import Callable
 
 import jax
@@ -260,3 +261,10 @@ class TestTmpFailureLoss:
         assert tmps[1] > tmps[0]
         assert rewards[0] == rewards[1]
         assert rewards[1] > -config.reward_w_tmp - 1.0
+
+
+def test_analyzer_t90_preserves_the_old_sampled_response_coefficients() -> None:
+    """The TMP and chlorine T90 settings preserve their former sample-step coefficients."""
+    config = DrinkingWaterTrainConfig()
+    assert math.exp(-config.sensor_sample_interval * math.log(10.0) / config.tmp_t90) == pytest.approx(0.9)
+    assert math.exp(-config.sensor_sample_interval * math.log(10.0) / config.cl2_t90) == pytest.approx(0.8)

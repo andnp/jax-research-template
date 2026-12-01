@@ -33,9 +33,9 @@ from process_control.scenarios.diurnal_source import DiurnalSourceParams, Diurna
 from process_control.scenarios.diurnal_source import reset as source_reset
 from process_control.scenarios.diurnal_source import step as source_step
 from process_control.scenarios.sinusoidal_channel import ChannelParams, channel_step
-from process_control.sensors.lagged import LaggedSensorParams, LaggedSensorState
-from process_control.sensors.lagged import reset as analyzer_reset
-from process_control.sensors.lagged import step as analyzer_step
+from process_control.sensors.response_time import SensorClass, SensorParams, SensorState
+from process_control.sensors.response_time import reset as analyzer_reset
+from process_control.sensors.response_time import step as analyzer_step
 from process_control.units.membrane import MembraneParams, MembraneState, compute_tmp
 from process_control.units.membrane import reset as membrane_reset
 from process_control.units.membrane import step as membrane_step
@@ -48,8 +48,8 @@ class DrinkingWaterTrainState:
     turbidity_drift: jax.Array
     membrane_state: MembraneState
     cl2_residual: jax.Array  # chlorine residual at basin outlet (mg/L)
-    tmp_sensor: LaggedSensorState
-    cl2_sensor: LaggedSensorState
+    tmp_sensor: SensorState
+    cl2_sensor: SensorState
     last_q_in: jax.Array
 
 
@@ -120,10 +120,10 @@ class DrinkingWaterTrainConfig:
 
     # Sensors
     tmp_noise_std: float = 500.0
-    tmp_lag: float = 0.9
+    tmp_t90: float = 1.3112607196069703  # old a=0.9 every 6 steps of 0.01 h: T90 = -ln10*0.06h/ln(0.9)
     cl2_noise_std: float = 0.05
-    cl2_lag: float = 0.8
-    sensor_sample_period: int = 5
+    cl2_t90: float = 0.6191310695109703  # old a=0.8 every 6 steps of 0.01 h: T90 = -ln10*0.06h/ln(0.8)
+    sensor_sample_interval: float = 0.06  # old sample period 5 at 0.01 h/step: (5+1)*0.01 h
 
     # Reward
     reward_w_cl2_low: float = 2.0  # penalty for residual < target
@@ -159,15 +159,19 @@ def make_drinking_water_train_benchmark(config: DrinkingWaterTrainConfig):
         drift_scale=config.turb_drift_scale,
         drift_clip=config.turb_amplitude * 2.0,
     )
-    tmp_analyzer = LaggedSensorParams(
+    tmp_analyzer = SensorParams(
+        sensor_class=SensorClass(t90=config.tmp_t90, order=1, sample_interval=config.sensor_sample_interval),
+        low=-jnp.inf,
+        high=jnp.inf,
         noise_std=config.tmp_noise_std,
-        lag_coefficient=config.tmp_lag,
-        sample_period=config.sensor_sample_period,
+        noise_period=config.dt,
     )
-    cl2_analyzer = LaggedSensorParams(
+    cl2_analyzer = SensorParams(
+        sensor_class=SensorClass(t90=config.cl2_t90, order=1, sample_interval=config.sensor_sample_interval),
+        low=-jnp.inf,
+        high=jnp.inf,
         noise_std=config.cl2_noise_std,
-        lag_coefficient=config.cl2_lag,
-        sample_period=config.sensor_sample_period,
+        noise_period=config.dt,
     )
 
     dt = jnp.array(config.dt)
@@ -221,8 +225,8 @@ def make_drinking_water_train_benchmark(config: DrinkingWaterTrainConfig):
             turbidity_drift=jnp.array(0.0),
             membrane_state=mem,
             cl2_residual=initial_cl2_residual,
-            tmp_sensor=analyzer_reset(compute_tmp(operating_flux / 3600.0, mem, config.membrane), k3),
-            cl2_sensor=analyzer_reset(initial_cl2_residual, k4),
+            tmp_sensor=analyzer_reset(compute_tmp(operating_flux / 3600.0, mem, config.membrane), tmp_analyzer, k3),
+            cl2_sensor=analyzer_reset(initial_cl2_residual, cl2_analyzer, k4),
             last_q_in=jnp.array(config.mean_flow),
         )
         raw_turbidity = jnp.array(source_params.base_turbidity)
@@ -230,9 +234,9 @@ def make_drinking_water_train_benchmark(config: DrinkingWaterTrainConfig):
         obs = _observe(
             raw_turbidity,
             post_coag_tss,
-            state.tmp_sensor.held_value,
+            state.tmp_sensor.reading,
             operating_flux * area,
-            state.cl2_sensor.held_value,
+            state.cl2_sensor.reading,
             mem.hours_since_bw,
             jnp.array(0.0),
             mean_flow,
@@ -240,7 +244,7 @@ def make_drinking_water_train_benchmark(config: DrinkingWaterTrainConfig):
         return state, obs
 
     def step(state: DrinkingWaterTrainState, action: jax.Array, rng_key: jax.Array):
-        k1, k2, k3, k4 = jax.random.split(rng_key, 4)
+        k1, k2, _, _ = jax.random.split(rng_key, 4)
 
         # 1. Raw water flow
         new_source, _transport, q_in, _demand = source_step(
@@ -305,8 +309,8 @@ def make_drinking_water_train_benchmark(config: DrinkingWaterTrainConfig):
         )
 
         # 6. Sensors
-        new_tmp_sensor, sensed_tmp = analyzer_step(state.tmp_sensor, tmp, tmp_analyzer, k3)
-        new_cl2_sensor, sensed_cl2 = analyzer_step(state.cl2_sensor, new_cl2_residual, cl2_analyzer, k4)
+        new_tmp_sensor, sensed_tmp = analyzer_step(state.tmp_sensor, tmp, tmp_analyzer, dt)
+        new_cl2_sensor, sensed_cl2 = analyzer_step(state.cl2_sensor, new_cl2_residual, cl2_analyzer, dt)
 
         # 7. Observation
         obs = _observe(raw_turbidity, post_coag_tss, sensed_tmp, q_permeate, sensed_cl2, new_mem.hours_since_bw, coag_dose, q_in)
