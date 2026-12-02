@@ -1,4 +1,5 @@
 from collections.abc import Iterator, Mapping
+from dataclasses import replace
 
 import jax
 import jax.numpy as jnp
@@ -6,10 +7,10 @@ import pytest
 from process_control.benchmarks.bsm1 import bsm1_open_loop_state
 from process_control.feeds.bsm1_profiles import bsm1_influent_profiles
 from process_control.fields import Phase
-from process_control.flowsheet import FlowsheetReport
+from process_control.flowsheet import FlowsheetReport, Port
 from process_control.integration_records import AdvanceStatus
 from process_control.kinetics import ZERO_CELSIUS
-from process_control.plants.activated_sludge import BSM1_LAYOUT, activated_sludge_flowsheet
+from process_control.plants.activated_sludge import BSM1_LAYOUT, AdditionalFeedInlet, activated_sludge_flowsheet
 from process_control.streams import Stream
 from process_control.units.asm1 import ASM1_SCHEMA
 from process_control.units.bsm1_oxygen import BSM1_PRESSURE_PA
@@ -91,6 +92,33 @@ def _run(state: Mapping[str, object], days: float) -> Mapping[str, object]:
 def _array(value: object) -> jax.Array:
     assert isinstance(value, jax.Array)
     return value
+
+
+def test_additional_feed_is_mixed_at_its_named_reactor() -> None:
+    """A declared external stream joins the upstream stream immediately before its selected reactor."""
+    layout = replace(BSM1_LAYOUT, additional_inlets=(AdditionalFeedInlet("carbon", "reactor_2"),))
+    flowsheet = activated_sludge_flowsheet(layout)
+    carbon_components = jnp.zeros((len(ASM1_SCHEMA.names),)).at[ASM1_SCHEMA.index("s_s")].set(100.0)
+    carbon = Stream(
+        flow=jnp.array(0.5),
+        components=carbon_components,
+        temperature_k=jnp.array(288.15),
+        pressure_pa=jnp.array(BSM1_PRESSURE_PA),
+        schema=ASM1_SCHEMA,
+        phase=Phase.LIQUID,
+    )
+    report = flowsheet.report(bsm1_open_loop_state(), {**_inlets(), "carbon": carbon}, _signals())
+    upstream = report.streams[Port("reactor_1", "out")]
+    mixed = report.streams[Port("reactor_2_feed_mixer", "out")]
+    expected_s_s = (upstream.flow * upstream.components[ASM1_SCHEMA.index("s_s")] + carbon.flow * 100.0) / mixed.flow
+
+    assert jnp.allclose(mixed.flow, upstream.flow + carbon.flow)
+    assert jnp.allclose(mixed.components[ASM1_SCHEMA.index("s_s")], expected_s_s)
+
+
+def test_default_layout_has_no_additional_external_inlets() -> None:
+    """The existing BSM1 layout keeps its single influent inlet when no extra feeds are declared."""
+    assert FLOWSHEET.external_inlets == {"influent": Port("inlet", "influent")}
 
 
 @pytest.fixture(scope="module")
