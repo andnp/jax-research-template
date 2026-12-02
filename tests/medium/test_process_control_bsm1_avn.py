@@ -1,0 +1,187 @@
+import dataclasses
+from collections.abc import Iterator
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+from process_control.benchmarks.bsm1 import (
+    BSM1_OPEN_LOOP_LAYER_TSS,
+    BSM1State,
+    SeasonalTemperature,
+    make_bsm1_benchmark_with_layout,
+)
+from process_control.benchmarks.bsm1_avn import (
+    AVN_OBSERVATIONS,
+    AvNComplianceExtension,
+    BSM1AvNBenchmarkConfig,
+    avn_layout_with_carbon,
+    bsm1_avn_action_bounds,
+    decode_observation,
+    encode_action,
+    make_bsm1_avn_benchmark,
+    make_bsm1_avn_config,
+)
+from process_control.benchmarks.bsm1_avn_initial_state import BSM1AvNInitialState, avn_layout, seeded_reactors
+from process_control.controllers.pi_controller import PIControllerState
+from process_control.controllers.ratio import RatioParams
+from process_control.plants.activated_sludge import settled_state
+from process_control.scenarios.tabular_influent import NO_RANDOMIZATION
+from process_control.strategies.avn_regmi_2014 import make_strategy as make_avn_strategy
+from process_control.strategies.nh4_do_cascade import make_strategy as make_cascade_strategy
+from process_control.units.asmg1.parameters import ASMG1Params
+
+
+@pytest.fixture(scope="module", autouse=True)
+def float64() -> Iterator[None]:
+    with jax.enable_x64(True):
+        yield
+
+
+def test_bsm1_avn_assembles_three_actions_and_complete_observations() -> None:
+    """
+    The ASMG1 preset runs one deterministic hour with compliance, cost and action observations.
+    """
+    reactors = jnp.asarray(seeded_reactors())
+    layer_tss = jnp.asarray(BSM1_OPEN_LOOP_LAYER_TSS)
+    settler_components = settled_state(avn_layout(), reactors, layer_tss)["settler"]
+    seed = BSM1AvNInitialState(
+        np.asarray(reactors), np.asarray(layer_tss), np.asarray(settler_components), np.asarray(0.0)
+    )
+    config = BSM1AvNBenchmarkConfig(initial_state=seed, influent=NO_RANDOMIZATION)
+    low, high = bsm1_avn_action_bounds(config)
+    reset, step = make_bsm1_avn_benchmark(config)
+    state, observation = reset(jax.random.key(0))
+
+    end, next_observation, reward, failed, info = jax.jit(step)(
+        state, jnp.asarray([(lower + upper) / 2 for lower, upper in zip(low, high, strict=True)]), jax.random.key(1)
+    )
+
+    assert observation.shape == (14,)
+    assert jnp.allclose(observation[9:11], jnp.asarray([0.0, 1.0]))
+    assert next_observation.shape == (14,)
+    angle = 2.0 * jnp.pi * (59.0 / 60.0) / 24.0
+    assert jnp.allclose(next_observation[9:11], jnp.asarray([jnp.sin(angle), jnp.cos(angle)]))
+    assert not failed
+    assert jnp.isfinite(reward)
+    assert all(bool(jnp.all(jnp.isfinite(leaf))) for leaf in jax.tree.leaves(end))
+    assert set(("do_setpoint", "aerated_fraction", "carbon_flow_m3_h", "energy_eur", "n2o_eur")) <= set(info)
+    assert make_bsm1_avn_config(config).substeps == 64
+
+
+def test_reward_scale_keeps_a_nonviolating_hour_near_unit_cost() -> None:
+    """
+    The measured recurring-cost scale produces an order-one reward before compliance levies apply.
+    """
+    dry = dataclasses.replace(NO_RANDOMIZATION, profile_weights=(0.0, 1.0, 0.0, 0.0))
+    config = BSM1AvNBenchmarkConfig(initial_state=_seed(), influent=dry)
+    reset, step = make_bsm1_avn_benchmark(config)
+    state, _ = reset(jax.random.key(71))
+    _, _, reward, failed, info = jax.jit(step)(state, jnp.asarray([2.0, 1.0, 0.0]), jax.random.key(72))
+
+    assert not failed
+    assert info["permit_levy_increment_eur"] == 0.0
+    assert -3.0 <= reward <= -0.3
+
+
+def _seed() -> BSM1AvNInitialState:
+    reactors = jnp.asarray(seeded_reactors())
+    layer_tss = jnp.asarray(BSM1_OPEN_LOOP_LAYER_TSS)
+    settler_components = settled_state(avn_layout(), reactors, layer_tss)["settler"]
+    return BSM1AvNInitialState(
+        np.asarray(reactors), np.asarray(layer_tss), np.asarray(settler_components), np.asarray(0.0)
+    )
+
+
+def test_real_env_closes_one_assessed_two_hour_composite_after_three_hours() -> None:
+    """
+    The interval extension advances once per minute and closes one two-hour composite in three hours.
+    """
+    config = BSM1AvNBenchmarkConfig(initial_state=_seed(), influent=NO_RANDOMIZATION)
+    reset, step = make_bsm1_avn_benchmark(config)
+    state, _ = reset(jax.random.key(2))
+    action = jnp.asarray([1.5, 0.65, 0.0])
+    compiled_step = jax.jit(step)
+
+    for hour in range(3):
+        state, _, _, failed, _ = compiled_step(state, action, jax.random.key(hour + 3))
+        assert not failed
+
+    assert state.extension_state["composite_count"] == 1
+    assert state.extension_state["assessed_composite_count"] == 1
+
+
+def test_each_policy_decodes_and_encodes_two_real_environment_steps() -> None:
+    """
+    Every exported AvN strategy consumes decoded preset observations and emits actions in the env order.
+    """
+    config = BSM1AvNBenchmarkConfig(initial_state=_seed(), influent=NO_RANDOMIZATION)
+    reset, step = make_bsm1_avn_benchmark(config)
+    policies = (
+        make_cascade_strategy(),
+        make_avn_strategy(),
+        make_avn_strategy(carbon=RatioParams((5.0 / 24.0) / 4.0, 0.0, 5.0 / 24.0)),
+    )
+    compiled_step = jax.jit(step)
+
+    for policy_index, policy in enumerate(policies):
+        plant_state, observation = reset(jax.random.key(10 + policy_index))
+        controller_state = PIControllerState.create()
+        for step_index in range(2):
+            actions, controller_state = policy(decode_observation(observation), controller_state)
+            plant_state, observation, _, failed, _ = compiled_step(
+                plant_state, encode_action(actions), jax.random.key(20 + policy_index * 2 + step_index)
+            )
+            assert not failed
+            assert observation.shape == (len(AVN_OBSERVATIONS),)
+
+
+def test_preset_threads_custom_ph_biology_and_temperature_parameters() -> None:
+    """
+    An E0 pH sensitivity arm reaches ASMG1 kinetics and accepts constant 25 °C via zero seasonal amplitude.
+    """
+    biology_params = ASMG1Params(ph=6.8)
+    temperature = SeasonalTemperature(mean=25.0, amplitude=0.0, phase=0.0)
+    preset = BSM1AvNBenchmarkConfig(
+        initial_state=_seed(), biology_params=biology_params, temperature=temperature, influent=NO_RANDOMIZATION
+    )
+
+    assembled = make_bsm1_avn_config(preset)
+
+    assert isinstance(assembled.state_extension, AvNComplianceExtension)
+    assert assembled.state_extension.layout.biology.kinetics_params.ph == 6.8
+    assert assembled.temperature == temperature
+
+
+def test_storm_trace_keeps_n2o_and_nitrogen_emissions_bounded() -> None:
+    """
+    The 64-substep AvN preset remains physical over a storm day at both action extremes.
+    """
+    storm = dataclasses.replace(NO_RANDOMIZATION, profile_weights=(0.0, 0.0, 0.0, 1.0))
+    preset = BSM1AvNBenchmarkConfig(initial_state=_seed(), influent=storm)
+    assembled = dataclasses.replace(make_bsm1_avn_config(preset), intervals_per_step=1)
+    layout = avn_layout_with_carbon(preset.biology_params)
+    reset, step = make_bsm1_benchmark_with_layout(assembled, layout)
+    actions = jnp.asarray([[3.0, 0.3, 5.0 / 24.0], [0.3, 1.0, 0.0]])
+    reset_keys = jax.random.split(jax.random.key(41), actions.shape[0])
+
+    def rollout(action: jax.Array, reset_key: jax.Array):
+        state, _ = reset(reset_key)
+        interval_keys = jax.random.split(reset_key, 24 * 60)
+
+        def advance(state: BSM1State, key: jax.Array):
+            next_state, _, _, failed, info = step(state, action, key)
+            reactors = jnp.stack([next_state.plant[name] for name in layout.reactors])
+            max_n2o = jnp.max(reactors[:, layout.biology.schema.index("s_n2o")])
+            return next_state, (max_n2o, info["n2o_n_kg"], info["influent_n_kg"], failed)
+
+        _, trace = jax.lax.scan(advance, state, interval_keys)
+        peak_n2o, n2o_n, influent_n, failed = trace
+        emission_factor = jnp.sum(n2o_n) / jnp.sum(influent_n)
+        return jnp.max(peak_n2o), emission_factor, jnp.any(failed)
+
+    maximum_n2o, emission_factor, failed = jax.jit(jax.vmap(rollout))(actions, reset_keys)
+
+    assert not jnp.any(failed)
+    assert jnp.all(maximum_n2o < 5.0)
+    assert jnp.all(emission_factor < 0.05)
