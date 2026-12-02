@@ -11,7 +11,7 @@ The BSM1 layout follows Alex et al. (2008), Sec. 2:
 https://www2.iea.lth.se/publications/Reports/LTH-IEA-7229.pdf
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 import jax
@@ -48,6 +48,7 @@ class ActivatedSludgeLayout[P]:
     projection: Callable[[jax.Array], jax.Array] = unchanged
     settler: SettlerParams = BSM1_SETTLER
     particulates: ParticulateOutlets = ParticulateOutlets.FEED_FRACTIONS
+    additional_exchanges: tuple[tuple[DissolvedGasExchange, DissolvedGasExchangeParams, Mapping[str, str]], ...] = ()
 
     def __post_init__(self) -> None:
         if not self.volumes or any(volume <= 0 for volume in self.volumes):
@@ -88,6 +89,10 @@ def activated_sludge_flowsheet[P](layout: ActivatedSludgeLayout[P]) -> Flowsheet
     sources = (
         KineticSource.bind(biology.kinetics, biology.kinetics_params, schema),
         ExchangeSource.bind(layout.aeration, layout.aeration_params, schema, {"O2": biology.oxygen_channel}),
+        *(
+            ExchangeSource.bind(model, params, schema, channel_map)
+            for model, params, channel_map in layout.additional_exchanges
+        ),
     )
     port = PortSpec(schema, Phase.LIQUID)
     reactor = ReactiveCSTR(schema, sources, projection=layout.projection, context=layout.context)
