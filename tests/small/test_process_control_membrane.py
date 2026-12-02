@@ -5,7 +5,7 @@ from dataclasses import replace
 import jax
 import jax.numpy as jnp
 import pytest
-from process_control.units.membrane import MembraneParams, MembraneState, compute_tmp
+from process_control.units.membrane import MembraneParams, MembraneState, compute_tmp, relative_permeability
 from process_control.units.membrane import reset as membrane_reset
 from process_control.units.membrane import step as membrane_step
 
@@ -45,10 +45,23 @@ def test_backwash_uses_duration_and_ignores_held_trigger() -> None:
     assert not bool(state.is_backwashing)
     assert float(state.backwash_remaining) == pytest.approx(0.0)
     assert float(state.r_reversible) == pytest.approx(25.0, rel=1e-6)
-
     state, _, _, flow, _, _ = _step(state, params, 0.01, 1.0)
     assert float(flow) == pytest.approx(3.0)
     assert float(state.r_reversible) == pytest.approx(25.0, rel=1e-6)
+
+
+def test_relative_permeability_decreases_with_fouling() -> None:
+    """The clean-to-current resistance ratio falls as reversible and irreversible fouling accumulate."""
+    params = MembraneParams()
+    clean = membrane_reset(params, jax.random.PRNGKey(4))
+    fouled = replace(clean, r_reversible=jnp.array(2e12), r_irreversible=jnp.array(3e12))
+
+    clean_ratio = relative_permeability(clean, params)
+    fouled_ratio = relative_permeability(fouled, params)
+
+    assert jnp.allclose(clean_ratio, params.r_membrane / (params.r_membrane + 1e-10))
+    assert jnp.allclose(fouled_ratio, 1.0 / 6.0)
+    assert float(fouled_ratio) < float(clean_ratio)
 
 
 def test_backwash_is_timestep_invariant() -> None:
