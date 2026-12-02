@@ -198,11 +198,27 @@ and the benchmark's claim narrows to what E1/E2 support.
 
 ## Open decisions
 
-- Default pH (FA and FNA are sensitive: at pH 7 and 15 °C about 0.27 % of NH4-N is
-  free ammonia, so K_FA = 0.004 acts like an NH4 half-saturation near 1.5 mg N/L).
-- NO and N₂ physical constants and their source.
+- **Resolved: pH.** Use configurable pH fixed within each run, default 7.0. E0/E1
+  also get a 6.8–7.5 sensitivity arm in Phase I; Phase G only adds the parameter.
+- **Resolved: NO/N₂ diffusivities.** Use measured liquid values: N₂
+  2.01×10⁻⁹ m²/s at 25 °C (Ferrell & Himmelblau 1967, Table II, p. 112), and NO
+  (2.21±0.02)×10⁻⁹ m²/s at 25 °C (Zacharia & Deen 2005, p. 214). Use separate
+  source modules and the 25 °C Ferrell O₂ value as their Higbie reference.
+- **Resolved: gas stripping floor.** For N₂O, NO and N₂ use
+  `kLa_gas = max(higbie_ratio * kLa_O2, rest_kla)` in every reactor, including
+  anoxic reactors 1–2. Set configurable `rest_kla=3.5 d⁻¹` (zero is allowed), the
+  midpoint of Foley et al.’s indicative 3–4 d⁻¹ for quiescent zones, which include
+  anoxic zones (2010, p. 837). O₂ retains the BSM1 kLa convention without a floor.
+- **Resolved: gas-side equilibrium.** Use dry-air N₂ at 0.780848 mole fraction
+  (Picard et al. 2008, as published by NIST), N₂O at 339.1 ppb from the Japan
+  Meteorological Agency's "Nitrous Oxide (N₂O)" page, Global average section
+  (WDCGG 2025 global mean annual mole fraction), and zero NO partial pressure
+  as a trace-gas stripping boundary.
+  Convert the Sander Hcp rows to g N/m³ at the BSM1 pressure.
 - Electricity, methanol and effluent-levy prices and their sources.
-- Rest-period kLa for N₂O stripping: 0 (Snip 2015) or 3–4 d⁻¹ (Foley 2010).
+- **Open source conflict:** Foley et al. (2010, Eq. 10, p. 838) gives the N₂O/O₂
+  diffusivity pair 1.84×10⁻⁹/1.98×10⁻⁹ m²/s at 20 °C; Guo (2014, App. B, p. 180)
+  gives 1.77×10⁻⁹/2.12×10⁻⁹. Phase G keeps the already adopted Foley pair.
 
 ## References
 
@@ -215,6 +231,8 @@ and the benchmark's claim narrows to what E1/E2 support.
 - Hiatt, W. C. & Grady, C. P. L. (2008a). Water Environ. Res. 80(11):2145–2156.
 - Hiatt, W. C. & Grady, C. P. L. (2008b). Water Environ. Res. 80(11):2134–2144.
 - Mampaey, K. E. et al. (2013). Water Res. 47(14):5160 (cited via G&V 2014).
+- Picard, A. et al. (2008). Revised formula for the density of moist air (CIPM-2007), Metrologia 45:149–155.
 - Ratkowsky, D. A. et al. (1983). J. Bacteriol. 154(3):1222.
 - Regmi, P. et al. (2014). Water Res. 57:162–171.
+- Japan Meteorological Agency / WDCGG (2025). Global mean atmospheric N₂O mole fraction.
 - Snip, L. (2015). PhD thesis, Technical University of Denmark.
