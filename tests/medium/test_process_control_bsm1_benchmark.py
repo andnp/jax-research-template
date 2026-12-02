@@ -15,6 +15,7 @@ from process_control.benchmarks.bsm1 import (
     BSM1Handles,
     BSM1State,
     BSM1StateExtension,
+    BSM1Scorer,
     Fixed,
     Observation,
     OperatingPoint,
@@ -62,6 +63,20 @@ class CountingExtension(BSM1StateExtension):
     @override
     def advance(self, state: dict[str, jax.Array], record: Mapping[str, jax.Array], time: jax.Array, dt: jax.Array):
         return {"steps": state["steps"] + 1, "time": time + dt, "flow": record["effluent_flow"]}
+
+
+@dataclass(frozen=True)
+class FixedScorer(BSM1Scorer):
+    @override
+    def score(
+        self,
+        record: Mapping[str, jax.Array],
+        start: BSM1State,
+        end: BSM1State,
+        info: Mapping[str, jax.Array],
+    ) -> tuple[jax.Array, dict[str, jax.Array]]:
+        del record, start, end
+        return jnp.asarray(-3.5), {"custom_metric": info["effluent_flow"]}
 
 
 def _toy_influent(components: np.ndarray) -> np.ndarray:
@@ -139,6 +154,26 @@ class TestReset:
         assert end.extension_state["steps"] == 1
         assert end.extension_state["time"] == state.time + config.control_interval
         assert end.extension_state["flow"] == info["effluent_flow"]
+
+    def test_custom_scorer_replaces_reward_and_adds_info(self) -> None:
+        """
+        A custom benchmark scorer supplies its reward while standard BSM1 metrics remain available.
+        """
+        config = BSM1Config(
+            observations=IDEAL,
+            influent=CONSTANT_INFLUENT,
+            scorer=FixedScorer(),
+            intervals_per_step=1,
+            substeps=1,
+        )
+        reset, step = make_bsm1_benchmark(config)
+        state, _ = reset(jax.random.key(0))
+
+        _, _, reward, _, info = step(state, jnp.zeros(3), jax.random.key(1))
+
+        assert reward == -3.5
+        assert info["custom_metric"] == info["effluent_flow"]
+        assert "effluent_quality" in info
 
     def test_bsm1_assembles_with_a_toy_biology(self) -> None:
         """The BSM1 plant maps toy feed data and observes NOx summed from nitrate plus nitrite."""
