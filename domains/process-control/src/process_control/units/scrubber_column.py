@@ -7,13 +7,16 @@ import jax.numpy as jnp
 
 from process_control.chemistry.aqueous import WATER_AUTOIONIZATION
 from process_control.chemistry.speciation import hydroxide_mol_per_m3
-from process_control.streams import Stream, mix as mix_streams
+from process_control.streams import Stream
+from process_control.streams import mix as mix_streams
 from process_control.units.gas_liquid_contactor import ContactorParams, ContactorResult, GasInlet, compute_removal
 from process_control.units.scrubber_liquid_chemistry import LIQUID_BASIS, LIQUID_SCHEMA, form, speciate
 from process_control.units.sulfide_oxidation import oxidation
 
 _SULFIDE = LIQUID_SCHEMA.index("total_sulfide")
 _FREE_CHLORINE = LIQUID_SCHEMA.index("free_chlorine")
+# Contactors express oxidant on an mg-NaOCl/L basis.
+_NAOCL_G_PER_MOL = 74.44
 
 
 class ScrubberColumnResult(NamedTuple):
@@ -43,7 +46,7 @@ def process_column(
     ph = speciation.ph
     water_log_kw = WATER_AUTOIONIZATION.evaluate(temperature_k).value
     hydroxide = hydroxide_mol_per_m3(ph, water_log_kw)
-    oxidant = liquor[_FREE_CHLORINE] * 74.44
+    oxidant = liquor[_FREE_CHLORINE] * _NAOCL_G_PER_MOL
     alkalinity = LIQUID_BASIS.strong_charge(liquor)
     removal = compute_removal(
         gas,
