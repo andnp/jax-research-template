@@ -103,6 +103,7 @@ class AgentSetpoint:
 
     low: float
     high: float
+    action: str | None = None
 
 
 @dataclass(frozen=True)
@@ -179,13 +180,18 @@ def action_space(handles: BSM1Handles) -> ActionSpace:
         action = control.action or name
         if limits.setdefault(action, HANDLE_LIMITS[name]) != HANDLE_LIMITS[name]:
             raise ValueError(f"action {action!r} drives handles with different limits")
+    setpoint_limits: dict[str, tuple[float, float]] = {}
     for name, control in handles.items():
         if not isinstance(control, PIControl) or not isinstance(control.setpoint, AgentSetpoint):
             continue
-        action = f"{name}_setpoint"
+        action = control.setpoint.action or f"{name}_setpoint"
+        bounds = (control.setpoint.low, control.setpoint.high)
         if action in limits:
             raise ValueError(f"action {action!r} is already a handle command")
-        limits[action] = (control.setpoint.low, control.setpoint.high)
+        if action in setpoint_limits and setpoint_limits[action] != bounds:
+            raise ValueError(f"setpoint action {action!r} has different limits")
+        setpoint_limits[action] = bounds
+    limits.update(setpoint_limits)
     return ActionSpace(
         names=tuple(limits), low=tuple(low for low, _ in limits.values()), high=tuple(high for _, high in limits.values())
     )
@@ -458,7 +464,9 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
 
     def setpoints_from(actions: Mapping[str, jax.Array]) -> dict[str, jax.Array]:
         return {
-            name: actions[f"{name}_setpoint"] if isinstance(control.setpoint, AgentSetpoint) else jnp.asarray(control.setpoint)
+            name: actions[control.setpoint.action or f"{name}_setpoint"]
+            if isinstance(control.setpoint, AgentSetpoint)
+            else jnp.asarray(control.setpoint)
             for name, control in supervised.items()
         }
 
