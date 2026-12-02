@@ -1,0 +1,95 @@
+"""Euro cost accounting for BSM1 AvN, per one-hour agent step."""
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+
+import jax
+import jax.numpy as jnp
+
+from process_control.benchmarks.bsm1 import BSM1State
+from process_control.economics.bsm1_energy import aeration_energy, mixing_energy, pumping_energy
+from process_control.economics.de_abwag import assessed_annual_levy_eur
+from process_control.economics.eu_ets_2025 import ALLOWANCE_EUR_PER_KG_CO2E
+from process_control.economics.eurostat_electricity_2026s1 import ELECTRICITY_EUR_PER_KWH
+from process_control.economics.gwp_ipcc_ar6 import N2O_GWP_100
+from process_control.economics.methanex_methanol_2026q4 import EXTERNAL_CARBON_COD_G_M3, METHANOL_EUR_PER_KG_COD
+from process_control.permits.de_abwv_annex1 import ABWV_CLASS_4
+from process_control.units.exchange import DissolvedGasExchange, DissolvedGasExchangeParams
+from process_control.components import ComponentSchema
+from process_control.kinetics import ZERO_CELSIUS
+
+REWARD_SCALE = 1.0
+CARBON_COD_KG_M3 = EXTERNAL_CARBON_COD_G_M3 / 1000.0
+
+
+@dataclass(frozen=True)
+class AvNCostScorer:
+    volumes: tuple[float, ...]
+    schema: ComponentSchema
+    exchanges: tuple[tuple[DissolvedGasExchange, DissolvedGasExchangeParams, Mapping[str, str]], ...]
+    annual_influent_flow_m3: float
+    interval_hours: float
+    reward_scale: float = REWARD_SCALE
+
+    def score(
+        self,
+        record: Mapping[str, jax.Array],
+        start: BSM1State,
+        end: BSM1State,
+        info: Mapping[str, jax.Array],
+    ) -> tuple[jax.Array, dict[str, jax.Array]]:
+        del info
+        duration_h = record["kla"].shape[0] * self.interval_hours
+        duration_days = duration_h / 24.0
+        kla_per_day = record["kla"] * 24.0
+        aeration_eur = aeration_energy(kla_per_day, jnp.asarray(self.volumes)) * duration_days * ELECTRICITY_EUR_PER_KWH
+        pumping_eur = pumping_energy(record["q_a"] * 24.0, record["q_r"] * 24.0, record["q_w"] * 24.0) * duration_days * ELECTRICITY_EUR_PER_KWH
+        mixing_eur = mixing_energy(jnp.asarray(self.volumes), kla_per_day) * duration_days * ELECTRICITY_EUR_PER_KWH
+        energy = aeration_eur + pumping_eur + mixing_eur
+        carbon_flow = record.get("carbon_flow", jnp.zeros_like(record["q_in"]))
+        carbon_proxy = jnp.sum(carbon_flow) * self.interval_hours * CARBON_COD_KG_M3 * METHANOL_EUR_PER_KG_COD
+        n2o_n_kg = self._stripped_n2o(record) * self.interval_hours / 1000.0
+        n2o_eur = n2o_n_kg * (44.0 / 28.0) * N2O_GWP_100 * ALLOWANCE_EUR_PER_KG_CO2E
+        permit_previous = self._assessed_levy(start.extension_state)
+        permit_current = self._assessed_levy(end.extension_state)
+        permit_increment = permit_current - permit_previous
+        influent_n_kg = jnp.sum(record["q_in"] * record["influent_n_tot"]) * self.interval_hours / 1000.0
+        emission_factor = n2o_n_kg / jnp.maximum(influent_n_kg, jnp.finfo(influent_n_kg.dtype).tiny)
+        total = energy + carbon_proxy + n2o_eur + permit_increment
+        cost_info = {
+            "aeration_eur": aeration_eur,
+            "pumping_eur": pumping_eur,
+            "mixing_eur": mixing_eur,
+            "carbon_proxy_eur": carbon_proxy,
+            "n2o_eur": n2o_eur,
+            "permit_levy_increment_eur": permit_increment,
+            "total_cost_eur": total,
+            "n2o_emission_factor": emission_factor,
+        }
+        return -self.reward_scale * total, cost_info
+
+    def _assessed_levy(self, state: Mapping[str, jax.Array]) -> jax.Array:
+        return assessed_annual_levy_eur(
+            ABWV_CLASS_4.total_n_mg_l,
+            self.annual_influent_flow_m3,
+            state["maximum_n_tot_exceedance_percent"],
+            state["n_tot_violation_count"],
+        )
+
+    def _stripped_n2o(self, record: Mapping[str, jax.Array]) -> jax.Array:
+        exchange, params, channel_map = next(
+            (exchange, params, channel_map) for exchange, params, channel_map in self.exchanges if exchange.gas == "N2O"
+        )
+        component_index = self.schema.index(channel_map["N2O"])
+        reactor_indices = tuple(range(len(self.volumes)))
+        volumes = jnp.asarray(self.volumes)
+
+        def interval_flux(reactors: jax.Array, kla: jax.Array, temperature_k: jax.Array) -> jax.Array:
+            def reactor_flux(index: int) -> jax.Array:
+                concentration = reactors[index, component_index]
+                rate = exchange.rates(jnp.array([concentration]), {"kla": kla[index]}, temperature_k, params)[0]
+                return jnp.maximum(-rate, 0.0) * volumes[index]
+
+            return sum((reactor_flux(index) for index in reactor_indices), jnp.zeros(()))
+
+        return jnp.sum(jax.vmap(interval_flux)(record["reactors"], record["kla"], record["temperature_k"]))

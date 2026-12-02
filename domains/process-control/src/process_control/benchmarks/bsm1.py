@@ -595,8 +595,14 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
         effluent = plant_now.effluent
         record = {
             "readings": jnp.stack(readings),
+            "reactors": plant_now.reactors,
             "effluent": effluent.components,
             "effluent_flow": effluent.flow,
+            "influent_n_tot": stream_qualities(
+                plant_now.influent.components,
+                layout.biology.composition_matrix(layout.biology.kinetics_params),
+                layout.biology.schema,
+            )["n_tot"],
             "waste_solids": plant_now.waste.flow * layout.biology.schema.tss(plant_now.waste.components),
             "kla": jnp.stack([plant_now.handles[name] for name in KLA_HANDLES]),
             "q_in": plant_now.influent.flow,
@@ -604,6 +610,7 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
             "q_r": plant_now.handles["q_r"],
             "q_w": plant_now.handles["q_w"],
             "temperature": temperature,
+            "temperature_k": temperature + ZERO_CELSIUS,
             "split_deficit": plant_now.split_deficit,
             "integration_status": plant.status,
         }
