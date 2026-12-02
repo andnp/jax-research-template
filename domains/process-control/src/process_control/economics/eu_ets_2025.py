@@ -1,0 +1,5 @@
+"""ESMA Carbon Markets Report 2026 annual average EU allowance price for 2025."""
+
+
+ALLOWANCE_EUR_PER_TONNE_CO2E = 74.0
+ALLOWANCE_EUR_PER_KG_CO2E = ALLOWANCE_EUR_PER_TONNE_CO2E / 1000.0
