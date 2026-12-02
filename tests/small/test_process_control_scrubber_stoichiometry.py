@@ -8,7 +8,6 @@ import pytest
 from process_control.benchmarks.h2s_scrubber import (
     H2SScrubberConfig,
     H2SScrubberState,
-    liquor_readings,
     make_h2s_scrubber_benchmark,
     scrubber_liquid_params,
     scrubber_sump_params,
@@ -18,7 +17,7 @@ from process_control.inventory import HoldupState
 from process_control.streams import Stream
 from process_control.units.free_chlorine_demand import FreeChlorineDemandParams
 from process_control.units.hypochlorite_decay import HypochloriteDecayParams
-from process_control.units.scrubber_liquid_chemistry import LIQUID_SCHEMA, speciate
+from process_control.units.scrubber_liquid_chemistry import LIQUID_SCHEMA, liquor_readings, speciate
 from process_control.units.scrubber_sump import absorbed_load, advance_sump, initial_sump, sump_concentrations
 from process_control.units.thiosulfate_oxidation import ThiosulfateOxidationParams
 
@@ -100,8 +99,8 @@ class TestSulfideOxidation:
 
         assert _amounts(after)["free_chlorine"] == pytest.approx(0.0, abs=1e-9)
         assert _amounts(after)["total_sulfide"] == pytest.approx(0.75 * free_chlorine_mol, rel=1e-4)
-        _, orp_before = liquor_readings(sump_concentrations(before, CONFIG.sulfate_fraction), TEMPERATURE_C, liquid)
-        _, orp_after = liquor_readings(sump_concentrations(after, CONFIG.sulfate_fraction), TEMPERATURE_C, liquid)
+        _, orp_before = liquor_readings(sump_concentrations(before, CONFIG.sulfate_fraction), TEMPERATURE_C, liquid.electrode)
+        _, orp_after = liquor_readings(sump_concentrations(after, CONFIG.sulfate_fraction), TEMPERATURE_C, liquid.electrode)
         assert float(orp_after) < float(orp_before) - 300.0
 
 
@@ -248,8 +247,8 @@ class TestRetainedSulfurPool:
         free_chlorine_mol = _amounts(before)["free_chlorine"]
         after = _absorb_split(before, mol_per_h=free_chlorine_mol, hours=1.0, retained=1.0, rate=1.0)
         end = _amounts(after)
-        _, orp_before = liquor_readings(sump_concentrations(before, CONFIG.sulfate_fraction), TEMPERATURE_C, liquid)
-        _, orp_after = liquor_readings(sump_concentrations(after, CONFIG.sulfate_fraction), TEMPERATURE_C, liquid)
+        _, orp_before = liquor_readings(sump_concentrations(before, CONFIG.sulfate_fraction), TEMPERATURE_C, liquid.electrode)
+        _, orp_after = liquor_readings(sump_concentrations(after, CONFIG.sulfate_fraction), TEMPERATURE_C, liquid.electrode)
 
         assert end["total_sulfide"] == pytest.approx(0.0, abs=1e-9)
         assert end["free_chlorine"] > end["total_sulfide"]

@@ -32,13 +32,11 @@ min(target_efficiency, 1 - limit/inlet), which encodes that OR.
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from enum import StrEnum
-from functools import cache, partial
 from math import inf, isclose, isfinite, pi
 from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
-from jax.typing import ArrayLike
 
 from process_control._jax_dataclass import jax_dataclass
 from process_control.actuators.calibrated_flow import CalibratedFlowActuator
@@ -76,22 +74,20 @@ from process_control.units.free_chlorine_demand import FreeChlorineDemandParams
 from process_control.units.gas_liquid_contactor import (
     ContactorParams,
     GasInlet,
-    co2_absorption_mol_per_h,
 )
 from process_control.units.holdup import HoldupParams
 from process_control.units.hydraulics import LevelGeometry, PrismaticGeometry
 from process_control.units.hypochlorite_decay import HypochloriteDecayParams
+from process_control.units.scrubber_column import process_column
 from process_control.units.scrubber_liquid_chemistry import (
     LIQUID_SCHEMA,
     caustic_stock,
     hypochlorite_stock,
-    orp_mv,
-    speciate,
+    liquor_readings,
 )
-from process_control.units.scrubber_column import process_column
 from process_control.units.scrubber_sump import (
-    advance_sump,
     absorbed_gas_load,
+    advance_sump,
     heat_balance,
     initial_sump,
     makeup_and_evaporation_streams,
@@ -475,13 +471,6 @@ def scrubber_liquid_params(config: H2SScrubberConfig) -> ScrubberLiquidParams:
     )
 
 
-def liquor_readings(concentrations: jax.Array, temperature_c: jax.Array, liquid: ScrubberLiquidParams):
-    """True pH and electrode ORP (mV) of a liquor."""
-    temperature_k = temperature_c + 273.15
-    speciation = speciate(concentrations, temperature_k)
-    return speciation.ph, orp_mv(concentrations, speciation.ph, speciation.forms_mol_per_m3, temperature_k, liquid.electrode)
-
-
 def scrubber_dynamic_params(config: H2SScrubberConfig) -> H2SDynamicParams:
     """The calibratable parameters a scrubber configuration sets, as the traced pytree `reset`/`step` accept."""
     contactor_params = ContactorParams(
@@ -708,7 +697,9 @@ def make_h2s_scrubber_benchmark(
             config.sump_initial_excess_base_mol_per_m3,
         )
         sump_temperature = jnp.array(config.sump_initial_temperature_c)
-        init_ph, init_orp = liquor_readings(sump_concentrations(sump_state, config.sulfate_fraction), sump_temperature, dynamic.liquid)
+        init_ph, init_orp = liquor_readings(
+            sump_concentrations(sump_state, config.sulfate_fraction), sump_temperature, dynamic.liquid.electrode
+        )
         caustic_state = dosing_reset(
             init_ph,
             dynamic.caustic.ff,
@@ -793,7 +784,7 @@ def make_h2s_scrubber_benchmark(
 
         # ── 3. Dosing loops: process true PVs from sump ──────────
         liquor = sump_concentrations(state.sump, config.sulfate_fraction)
-        true_ph, true_orp = liquor_readings(liquor, state.sump_temperature_c, dynamic.liquid)
+        true_ph, true_orp = liquor_readings(liquor, state.sump_temperature_c, dynamic.liquid.electrode)
         new_ph_a, ph_a = sensor_step(state.ph_analyzer_a, true_ph, ph_sensor_params, dt)
         new_ph_b, ph_b = sensor_step(state.ph_analyzer_b, true_ph, ph_sensor_params, dt)
         new_orp_a, orp_a = sensor_step(state.orp_analyzer_a, true_orp, orp_sensor_params, dt)
@@ -894,7 +885,6 @@ def make_h2s_scrubber_benchmark(
             config.sulfate_fraction,
             replace(dynamic.contactor, ntu_ref=dynamic.contactor.ntu_ref * running.contactor_ntu_scale),
         )
-        contactor_stream = column.stream
         contactor_liquor = column.liquor
         contactor_ph = column.ph
         contactor_hydroxide = column.hydroxide
