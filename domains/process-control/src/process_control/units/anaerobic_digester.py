@@ -48,10 +48,8 @@ References:
   as typical for sludge-digestion systems of this type.
   Metcalf & Eddy / Tchobanoglous, Burton & Stensel (2003), Wastewater
   Engineering, 4th ed., Ch.4 — primary sludge approximated as C10H19O3N,
-  the default composite formula used below (`_SUBSTRATE_C/H/O/N`), which
-  also fixes the substrate's ammonification (N-release) yield: both are
-  derived from the same Buswell equation and elemental formula so they
-  cannot drift apart independently (see `_SUBSTRATE_CO2_MOL` etc. below).
+  the default composite formula in `chemistry.buswell_stoichiometry`, which
+  also fixes the substrate's ammonification yield from the same element balance.
 """
 
 from dataclasses import dataclass
@@ -60,6 +58,7 @@ import jax
 import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
+from process_control.chemistry.buswell_stoichiometry import CO2_CH4_MOLAR_RATIO, NITROGEN_RELEASE_MG_PER_MG_COD
 from process_control.chemistry.constants.batstone_2002 import (
     CARBON_DIOXIDE_HENRY_LOG10_MOL_L_ATM,
     CARBONATE_KA1_LOG10,
@@ -82,36 +81,6 @@ _N_SUBSTEPS = 10
 _ALK_PER_COD = 50.0 / 64.0
 _ALK_PER_N = 50.0 / 14.0
 
-# Composite substrate elemental formula (C_a H_b O_c N_d), representative of
-# municipal primary/WAS sludge: C10H19O3N (Tchobanoglous, Burton & Stensel,
-# "Wastewater Engineering", 4th ed., Metcalf & Eddy, 2003, Ch.4). Both the
-# CH4:CO2 production ratio (`DigesterParams.co2_ch4_molar_ratio`) and the
-# ammonification N-release yield (`DigesterParams.f_in_hyd`) are derived from
-# these SAME four numbers via the Buswell equation, so they cannot drift
-# out of stoichiometric consistency with each other:
-#   CnHaObNc -> CH4*(n/2+a/8-b/4-3c/8) + CO2*(n/2-a/8+b/4+3c/8) + c*NH3
-#   (Buswell & Mueller 1952, Ind. Eng. Chem. 44(3):550, doi:10.1021/ie50507a033)
-_SUBSTRATE_C = 10.0
-_SUBSTRATE_H = 19.0
-_SUBSTRATE_O = 3.0
-_SUBSTRATE_N = 1.0
-_SUBSTRATE_CH4_MOL = (
-    _SUBSTRATE_C / 2.0 + _SUBSTRATE_H / 8.0 - _SUBSTRATE_O / 4.0 - 3.0 * _SUBSTRATE_N / 8.0
-)  # 6.25 mol CH4 per mol substrate
-_SUBSTRATE_CO2_MOL = (
-    _SUBSTRATE_C / 2.0 - _SUBSTRATE_H / 8.0 + _SUBSTRATE_O / 4.0 + 3.0 * _SUBSTRATE_N / 8.0
-)  # 3.75 mol CO2 per mol substrate
-# Theoretical oxygen demand (g O2/mol substrate) — same electron-balance
-# identity used to derive Henry-consistent COD, so that dividing the fixed
-# N release (c mol N -> 14*c g N) by it gives an N-release-per-COD yield
-# consistent with the same elemental formula, not an independently chosen
-# number: ThOD = 8*(4a+b-2c-3d) for CaHbOcNd (verified against acetate,
-# C2H4O2: ThOD=64 g O2/mol, matching its known 1.067 g O2/g COD factor).
-_SUBSTRATE_THOD = 8.0 * (
-    4.0 * _SUBSTRATE_C + _SUBSTRATE_H - 2.0 * _SUBSTRATE_O - 3.0 * _SUBSTRATE_N
-)  # 400 g O2/mol substrate
-
-
 @dataclass(frozen=True)
 class DigesterParams:
     volume: float = 3400.0  # digester volume (m³)
@@ -127,7 +96,7 @@ class DigesterParams:
     # (ADM1 routes disintegration/hydrolysis products it does not track as
     # VFA to particulate/soluble inert pools rather than discarding them;
     # f_vfa_hyd + f_xi_hyd = 1.0 keeps hydrolysis COD-conserving)
-    f_in_hyd: float = _SUBSTRATE_N * 14.0 / _SUBSTRATE_THOD  # ~0.035 mg-N/mg-COD hydrolysed TO VFA
+    f_in_hyd: float = NITROGEN_RELEASE_MG_PER_MG_COD  # ~0.035 mg-N/mg-COD hydrolysed TO VFA
     # (a nitrogen yield, not a COD fraction, on the SAME `f_vfa_hyd`-scaled
     # flux as the VFA/CH4/CO2 pathway below — see `step()` — not on gross
     # r_hyd. Buswell releases 1 mol NH3 per mol C10H19O3N alongside its
@@ -154,7 +123,7 @@ class DigesterParams:
 
     # CO2:CH4 molar production ratio from the Buswell equation applied to
     # the same C10H19O3N composite substrate formula as `f_in_hyd` above
-    # (`_SUBSTRATE_CO2_MOL`/`_SUBSTRATE_CH4_MOL` = 3.75/6.25 = 0.6), giving
+    # (3.75/6.25 = 0.6), giving
     # a produced-gas CH4 fraction of 1/(1+0.6) = 62.5%, within the 60-65%
     # Buswell & Mueller (1952, Ind. Eng. Chem. 44(3):550,
     # doi:10.1021/ie50507a033) report as typical for sludge-digestion
@@ -162,7 +131,7 @@ class DigesterParams:
     # ratio 1.0, used previously). This is a fixed composition, not a
     # state — real sludge composition varies, but the model does not track
     # carbohydrate/protein/lipid fractions separately.
-    co2_ch4_molar_ratio: float = _SUBSTRATE_CO2_MOL / _SUBSTRATE_CH4_MOL
+    co2_ch4_molar_ratio: float = CO2_CH4_MOLAR_RATIO
 
     # pH inhibition on methanogenesis (ADM1 default acetoclastic-methanogen limits)
     ph_ll: float = 6.0  # lower pH limit (complete inhibition)
