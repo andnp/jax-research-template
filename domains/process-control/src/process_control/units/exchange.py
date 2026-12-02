@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 import jax
+import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
 from process_control.binding import Binding, NamedAccess, Requirement
@@ -41,6 +42,7 @@ class DissolvedGasExchange:
     """Volumetric gas transfer from an infinite reservoir into a dissolved channel.
 
     The source is kLa · ratio · θ^(T − T_ref) · (S_sat(T) − S) for the oxygen kLa signal in h⁻¹.
+    The configured minimum applies to the scaled gas kLa; its zero default is the identity for physical kLa signals.
     `saturation` takes °C and returns concentration in the declared component basis.
     """
 
@@ -48,6 +50,7 @@ class DissolvedGasExchange:
     basis: ComponentBasis
     saturation: Callable[[jax.Array], jax.Array]
     kla_ratio: float = 1.0
+    kla_minimum: float = 0.0
 
     @property
     def access(self) -> NamedAccess:
@@ -61,7 +64,8 @@ class DissolvedGasExchange:
     def rates(self, reads: jax.Array, signals: Mapping[str, jax.Array], temperature_k: jax.Array, params: DissolvedGasExchangeParams) -> jax.Array:
         temperature = temperature_k - ZERO_CELSIUS
         corrected = theta_correction(signals["kla"], params.kla_theta, temperature, params.kla_reference_temperature)
-        return corrected * self.kla_ratio * (self.saturation(temperature) - reads)
+        gas_kla = jnp.maximum(corrected * self.kla_ratio, self.kla_minimum)
+        return gas_kla * (self.saturation(temperature) - reads)
 
 
 @dataclass(frozen=True)
