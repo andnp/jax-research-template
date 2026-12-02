@@ -5,6 +5,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
+from process_control.feeds.bsm1_profiles import bsm1_influent
 from process_control.scenarios.tabular_influent import (
     NO_RANDOMIZATION,
     InfluentProfile,
@@ -13,7 +14,6 @@ from process_control.scenarios.tabular_influent import (
     TabularInfluentState,
     Uniform,
     advance,
-    bsm1_influent,
     influent,
     reset,
 )

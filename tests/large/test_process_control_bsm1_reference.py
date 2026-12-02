@@ -20,11 +20,11 @@ from process_control.benchmarks.bsm1 import (
     make_bsm1_benchmark,
 )
 from process_control.benchmarks.bsm1_metrics import evaluate
+from process_control.feeds.bsm1_profiles import bsm1_influent_profiles
 from process_control.fields import Phase
 from process_control.integration_records import AdvanceStatus
 from process_control.kinetics import ZERO_CELSIUS
 from process_control.plants.activated_sludge import BSM1_LAYOUT, BSM1_OPEN_LOOP_REACTORS, activated_sludge_flowsheet, settled_state
-from process_control.scenarios.tabular_influent import bsm1_influent_profiles
 from process_control.streams import Stream
 from process_control.units.asm1 import ASM1_SCHEMA
 from process_control.units.bsm1_oxygen import BSM1_PRESSURE_PA

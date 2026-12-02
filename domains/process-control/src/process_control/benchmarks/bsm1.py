@@ -44,6 +44,7 @@ from process_control.benchmarks.bsm1_metrics import (
 from process_control.controllers import pi_controller
 from process_control.controllers.pi_controller import BSM1_NITRATE_CONTROLLER, BSM1_OXYGEN_CONTROLLER, PIControllerParams, PIControllerState
 from process_control.economics.bsm1_energy import aeration_energy, pumping_energy
+from process_control.feeds.bsm1_profiles import bsm1_influent, bsm1_influent_profiles
 from process_control.integration_records import AdvanceStatus, first_failure, unless_failed
 from process_control.kinetics import ZERO_CELSIUS
 from process_control.plants.activated_sludge import (
@@ -60,8 +61,6 @@ from process_control.scenarios.tabular_influent import (
     NO_RANDOMIZATION,
     InfluentRandomization,
     TabularInfluentState,
-    bsm1_influent,
-    bsm1_influent_profiles,
 )
 from process_control.sensors import response_time
 from process_control.sensors.response_time import (
