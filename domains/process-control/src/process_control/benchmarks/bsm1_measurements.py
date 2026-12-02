@@ -62,11 +62,6 @@ def take_snapshot[P](
     )
 
 
-def asm1_state(components: jax.Array) -> ASM1State:
-    """ASM1 fields from component vectors whose last axis follows the ASM1 schema."""
-    return ASM1State(**{name: components[..., index] for index, name in enumerate(ASM1_SCHEMA.names)})
-
-
 def stream_qualities(components: jax.Array, composition_matrix: jax.Array, schema: ComponentSchema) -> dict[str, jax.Array]:
     """Every named component plus the seven aggregate qualities of a stream."""
     # Preserve the original contraction width for COD through BOD5; widening it changes accumulation bits.
@@ -138,6 +133,7 @@ def measurements[P](
     catalog: dict[str, Measure] = {
         f"{quality}_{index + 1}": reactor(index, quality) for index in range(len(layout.volumes)) for quality in qualities
     }
+    catalog.update({f"oxygen_{index + 1}": reactor(index, biology.oxygen_channel) for index in range(len(layout.volumes))})
     for prefix, pick in streams.items():
         catalog[f"{prefix}_flow"] = flow(pick)
         catalog.update({f"{prefix}_{quality}": stream(pick, quality) for quality in qualities})

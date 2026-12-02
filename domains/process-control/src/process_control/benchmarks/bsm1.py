@@ -66,8 +66,6 @@ from process_control.sensors.response_time import (
     SensorParams,
     SensorState,
 )
-from process_control.units.asm1 import ASM1_SCHEMA
-from process_control.units.asm1_parameters import ASM1Params
 from process_control.units.layered_settler import reactor_solids, settler_solids
 
 _DAY = 24.0
@@ -119,8 +117,8 @@ class PIControl:
 type HandleControl = Fixed | Agent | PIControl
 
 # The BSM1 default controllers of Sec. 5: DO in reactor 5 by kLa5, nitrate in reactor 2 by Qa.
-BSM1_OXYGEN_CONTROL = PIControl("s_o_5", 2.0, BSM1_OXYGEN_CONTROLLER, BSM1_OXYGEN_SENSOR)
-BSM1_NITRATE_CONTROL = PIControl("s_no_2", 1.0, BSM1_NITRATE_CONTROLLER, BSM1_NITRATE_SENSOR)
+BSM1_OXYGEN_CONTROL = PIControl("oxygen_5", 2.0, BSM1_OXYGEN_CONTROLLER, BSM1_OXYGEN_SENSOR)
+BSM1_NITRATE_CONTROL = PIControl("s_nox_2", 1.0, BSM1_NITRATE_CONTROLLER, BSM1_NITRATE_SENSOR)
 
 BSM1_OPEN_LOOP_REACTORS = (
     (30.0, 2.8082, 1149.1183, 82.1349, 2551.7631, 148.3886, 448.8459, 0.0042984, 5.3699, 7.9179, 1.2166, 5.2849, 4.9277),
@@ -235,11 +233,11 @@ TEMPERATURE_SENSOR = SensorParams(BSM1_CLASS_A, low=5.0, high=25.0, noise_std=0.
 # Concentrations are scaled by their sensor's range, flows by the handle limits or Q0,stab, so each
 # reads roughly within [0, 1] at dry weather.
 DEFAULT_OBSERVATIONS = (
-    Observation("s_o_3", 10.0, BSM1_OXYGEN_SENSOR),
-    Observation("s_o_4", 10.0, BSM1_OXYGEN_SENSOR),
-    Observation("s_o_5", 10.0, BSM1_OXYGEN_SENSOR),
-    Observation("s_no_2", 20.0, BSM1_NITRATE_SENSOR),
-    Observation("s_no_5", 20.0, BSM1_NITRATE_SENSOR),
+    Observation("oxygen_3", 10.0, BSM1_OXYGEN_SENSOR),
+    Observation("oxygen_4", 10.0, BSM1_OXYGEN_SENSOR),
+    Observation("oxygen_5", 10.0, BSM1_OXYGEN_SENSOR),
+    Observation("s_nox_2", 20.0, BSM1_NITRATE_SENSOR),
+    Observation("s_nox_5", 20.0, BSM1_NITRATE_SENSOR),
     Observation("s_nh_5", 20.0, AMMONIA_SENSOR),
     Observation("effluent_s_nh", 20.0, AMMONIA_SENSOR),
     Observation("effluent_tss", 200.0, EFFLUENT_SOLIDS_SENSOR),
@@ -302,7 +300,7 @@ class OperatingPoint:
 class BSM1Config:
     """The configurable BSM1 benchmark.
 
-    The plant starts from `initial_reactors` (flow order, ASM1 schema) and settler layer TSS bottom first,
+    The plant starts from `initial_reactors` (flow order, biology schema) and settler layer TSS bottom first,
     with handles, actuators and controllers at `operating_point` and every sensor settled, so a plant at
     that steady state starts without a transient. `substeps` RK4 steps per control interval keep the
     anoxic oxygen balance stable, which needs steps of at most about 20 s.
@@ -313,7 +311,6 @@ class BSM1Config:
     reward: RewardWeights = field(default_factory=RewardWeights)
     temperature: TemperatureModel = field(default_factory=InfluentTemperature)
     influent: InfluentRandomization = DEFAULT_RANDOMIZATION
-    layout: ActivatedSludgeLayout[ASM1Params] = BSM1_LAYOUT
     initial_reactors: tuple[tuple[float, ...], ...] = BSM1_OPEN_LOOP_REACTORS
     initial_layer_tss: tuple[float, ...] = BSM1_OPEN_LOOP_LAYER_TSS
     operating_point: OperatingPoint = field(default_factory=OperatingPoint)
@@ -323,10 +320,8 @@ class BSM1Config:
     substeps: int = 4
 
     def __post_init__(self) -> None:
-        if len(self.layout.volumes) != len(KLA_HANDLES):
-            raise ValueError(f"BSM1 aerates {len(KLA_HANDLES)} reactors, the layout has {len(self.layout.volumes)}")
-        if self.layout.biology.schema != ASM1_SCHEMA:
-            raise ValueError("BSM1 observations read ASM1 channels by position, so the layout must carry ASM1_SCHEMA")
+        if len(BSM1_LAYOUT.volumes) != len(KLA_HANDLES):
+            raise ValueError(f"BSM1 aerates {len(KLA_HANDLES)} reactors, the layout has {len(BSM1_LAYOUT.volumes)}")
         if self.control_interval <= 0 or self.intervals_per_step < 1 or self.substeps < 1:
             raise ValueError("the control interval must be positive, with at least one interval per step and one substep")
 
@@ -370,8 +365,15 @@ def bsm1_action_bounds(config: BSM1Config) -> tuple[tuple[float, ...], tuple[flo
 
 
 def make_bsm1_benchmark(config: BSM1Config) -> tuple[ResetFn, StepFn]:
+    return _make_bsm1_benchmark(config, BSM1_LAYOUT)
+
+
+def make_bsm1_benchmark_with_layout[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]) -> tuple[ResetFn, StepFn]:
+    return _make_bsm1_benchmark(config, layout)
+
+
+def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]) -> tuple[ResetFn, StepFn]:
     require_float64()
-    layout = config.layout
     flowsheet = activated_sludge_flowsheet(layout)
     modes = flowsheet.initial_context({})
     influent_params = bsm1_influent(config.influent)

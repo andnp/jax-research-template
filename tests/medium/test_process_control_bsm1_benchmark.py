@@ -19,7 +19,7 @@ from process_control.benchmarks.bsm1 import (
 from process_control.scenarios.tabular_influent import NO_RANDOMIZATION
 
 CONSTANT_INFLUENT = dataclasses.replace(NO_RANDOMIZATION, profile_weights=(1.0, 0.0, 0.0, 0.0))
-QUANTITIES = ("s_o_3", "s_o_5", "s_no_2", "s_nh_5", "effluent_s_nh", "mlss", "underflow_tss", "blanket_height")
+QUANTITIES = ("oxygen_3", "oxygen_5", "s_nox_2", "s_nh_5", "effluent_s_nh", "mlss", "underflow_tss", "blanket_height")
 # Exact observations, so tests read the plant rather than one noise realisation.
 IDEAL = tuple(Observation(quantity, 1.0) for quantity in QUANTITIES)
 STEPS_PER_DAY = 96
@@ -78,7 +78,7 @@ class TestReset:
 
         assert observation.dtype == jnp.float32
         assert observation.shape == (len(QUANTITIES),)
-        assert jnp.allclose(_observed(observation, "s_o_5"), BSM1_OPEN_LOOP_REACTORS[4][7], rtol=1e-4)
+        assert jnp.allclose(_observed(observation, "oxygen_5"), BSM1_OPEN_LOOP_REACTORS[4][7], rtol=1e-4)
         assert jnp.array_equal(observation, again)
 
     def test_operating_point_holds_without_a_transient(self) -> None:
@@ -121,7 +121,7 @@ class TestDefaultProblem:
         _, (observations, _, info) = default_runs
         high, low = 1, 2
 
-        assert jnp.mean(_observed(observations[high], "s_o_3")) > jnp.mean(_observed(observations[low], "s_o_3"))
+        assert jnp.mean(_observed(observations[high], "oxygen_3")) > jnp.mean(_observed(observations[low], "oxygen_3"))
         assert jnp.mean(info["aeration_energy"][high]) > jnp.mean(info["aeration_energy"][low])
         assert jnp.mean(info["effluent_s_nh"][high]) < jnp.mean(info["effluent_s_nh"][low])
         assert jnp.mean(info["effluent_quality"][high]) < jnp.mean(info["effluent_quality"][low])
@@ -138,7 +138,7 @@ class TestDefaultProblem:
     def test_maximum_aeration_keeps_oxygen_below_saturation(self, default_runs: Rollout) -> None:
         """At the kLa limit the stiff oxygen balance stays within [0, S_O,sat], the 8 g/m³ of 15 °C water."""
         _, (observations, _, _) = default_runs
-        oxygen = jnp.stack([_observed(observations[4], "s_o_3"), _observed(observations[4], "s_o_5")])
+        oxygen = jnp.stack([_observed(observations[4], "oxygen_3"), _observed(observations[4], "oxygen_5")])
 
         assert jnp.all((oxygen >= 0.0) & (oxygen <= 8.0))
 
@@ -160,7 +160,7 @@ class TestDefaultProblem:
         """Qa on the BSM1 nitrate controller brings reactor 2 nitrate to 1 g N/m³ within a day."""
         _, (observations, _, info) = default_runs
 
-        assert jnp.allclose(jnp.mean(_observed(observations[0, -STEPS_PER_DAY // 4 :], "s_no_2")), 1.0, atol=0.1)
+        assert jnp.allclose(jnp.mean(_observed(observations[0, -STEPS_PER_DAY // 4 :], "s_nox_2")), 1.0, atol=0.1)
         assert info["q_a"][0, -1] < 55338.0 / 24.0
 
 

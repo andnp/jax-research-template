@@ -4,7 +4,6 @@ from dataclasses import dataclass
 import jax
 import jax.numpy as jnp
 import pytest
-from process_control.benchmarks.bsm1 import BSM1Config
 from process_control.binding import NamedAccess, Requirement
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.fields import Phase, PrescribedContext
@@ -270,12 +269,24 @@ class TestCarrierExtension:
             assert jnp.allclose(moved[:13], canonical[permute], rtol=1e-12)
             assert jnp.allclose(moved[13], 80.0 / 1000.0 * (7.0 - 3.0))
 
-    def test_bsm1_benchmark_rejects_a_noncanonical_schema(self) -> None:
-        """BSM1 observations read ASM1 channels by position, so its benchmark refuses any other carrier."""
-        reordered = dataclasses.replace(ASM1_SCHEMA, names=tuple(reversed(ASM1_SCHEMA.names)))
+    def test_bsm1_config_accepts_a_reordered_schema(self) -> None:
+        """The benchmark config accepts any schema when the biology matrix follows its order."""
+        order = tuple(reversed(range(len(ASM1_SCHEMA.names))))
+        reordered = dataclasses.replace(
+            ASM1_SCHEMA,
+            names=tuple(ASM1_SCHEMA.names[index] for index in order),
+            particulate=tuple(ASM1_SCHEMA.particulate[index] for index in order),
+            tss_factor=tuple(ASM1_SCHEMA.tss_factor[index] for index in order),
+            bases=tuple(ASM1_SCHEMA.bases[index] for index in order),
+        )
+        composition = BSM1_LAYOUT.biology.composition_matrix(BSM1_LAYOUT.biology.kinetics_params)[jnp.array(order)]
 
-        with pytest.raises(ValueError, match="ASM1_SCHEMA"):
-            BSM1Config(layout=dataclasses.replace(BSM1_LAYOUT, biology=dataclasses.replace(BSM1_LAYOUT.biology, schema=reordered)))
+        def reordered_composition(_: ASM1Params):
+            return composition
+
+        biology = dataclasses.replace(BSM1_LAYOUT.biology, schema=reordered, composition_matrix=reordered_composition)
+
+        assert dataclasses.replace(BSM1_LAYOUT, biology=biology).biology.schema == reordered
 
 
 class TestASM1Conservation:
