@@ -110,17 +110,28 @@ it is not the benchmark's premise. The mechanisms the model does carry:
 - **Influent:** the BSM1 dry, rain and storm profiles mapped onto ASMG1: S_NO → S_NO3;
   S_NO2 = S_NO = S_N2O = 0; S_N2 = 13.32 g N/m³ (saturated, Guo 2014 Fig. 4.10);
   X_BA → 0 (BSM1 influent carries none).
-- **Actions (hourly):** aerobic-zone DO setpoint (PI to kLa as in BSM1), aerated
-  fraction of a 20–30 min aerate/rest cycle, external carbon dose to reactor 1
-  (BSM1 carbon source: 400 kg COD/m³). Internal recycle stays on the BSM1 nitrate PI.
+- **Actions (hourly):** one shared aerobic-zone DO setpoint for separate PIs in
+  reactors 3–5, aerated fraction of a 24-minute aerate/rest cycle, and external
+  carbon flow into reactor 1. The flow bound is 0–5 m³/d (Alex et al. 2008,
+  Table 15, p. 28); the feed has 400 kg COD/m³ of readily biodegradable
+  substrate (Alex et al. 2008, §7, p. 18). Internal recycle stays on the BSM1
+  nitrate PI.
 - **Observations:** NH4, NO2, NO3 and DO in the last aerobic reactor, NO3 in
   reactor 2, influent flow and NH4, running 24-h effluent NH4 and TN, time of day,
   realised actions.
-- **Reward:** negative cost per hour in euros: aeration and pumping energy (BSM1
-  energy formulas × electricity price), carbon (kg COD × price), N₂O as CO₂e
-  (IPCC AR6 GWP-100 for N₂O), and a permit penalty. Every price cites a source.
-- **Permits:** NH4 and TN on a rolling 24-h average (realistic) or instantaneous;
-  both run through the acceptance sweep so the lag effect is measured, not assumed.
+- **Reward:** negative cost in euros per one-hour agent step. Integrate energy,
+  carbon and N₂O flow costs over the hour; add the full AbwAG levy increment on
+  the step when a compliance composite closes. Price the unchanged BSM1 COD
+  feed using Methanex methanol €/kg COD as a cost proxy.
+- **Permits:** German AbwV Anhang 1 is the default in-episode regime. The dry
+  BSM1 profile's mean raw BOD₅ load is 3,569.93 kg/d, selecting size class 4
+  (600–6,000 kg/d): NH₄-N 10 mg/L and N_ges 18 mg/L, where N_ges = NH₄-N +
+  NO₂-N + NO₃-N. Assess non-overlapping, flow-weighted two-hour composites
+  only while reactor-5 temperature is at least 12 °C. Assess the AbwAG levy
+  from permit N_ges and annual flow, applying the compliant half-rate and
+  §4(4) exceedance schedule. Do not apply a 5 mg/L threshold or multiplier.
+  Report TN and rolling 24-hour signals separately; EU directive limits are
+  annual-mean context and are not priced.
 - **Episodes:** weeks long, starting from states pre-run for at least three
   sludge ages, because AOB/NOB populations shift over 3–6 weeks at 9 d SRT.
 
@@ -215,7 +226,29 @@ and the benchmark's claim narrows to what E1/E2 support.
   (WDCGG 2025 global mean annual mole fraction), and zero NO partial pressure
   as a trace-gas stripping boundary.
   Convert the Sander Hcp rows to g N/m³ at the BSM1 pressure.
-- Electricity, methanol and effluent-levy prices and their sources.
+- **Resolved: permits.** Default to German AbwV Anhang 1, size class 4 from the
+  pinned dry-weather raw BOD₅ load of 3,569.93 kg/d. The limits are NH₄-N
+  10 mg/L and N_ges 18 mg/L, with N_ges = NH₄-N + NO₂-N + NO₃-N. Use
+  non-overlapping, flow-weighted two-hour composites; assess only at reactor-5
+  temperature ≥12 °C. AbwAG levy = permit N_ges × annual flow / 25 kg N per SE
+  × 35.79 €/SE-year, halved while compliant, with the §4(4) max-exceedance
+  increase (half the percentage after one violation, full percentage after
+  repeated violations). EU limits remain annual-mean context; TN and rolling
+  24-hour values are reported but are not permit signals.
+- **Resolved: prices.** Electricity 0.1559 €/kWh (Eurostat `nrg_pc_205`, EU27,
+  band ID, excluding recoverable taxes, 2026-S1); methanol 875 €/t (Methanex
+  European Posted Contract Price, Q4 2026); EUA 74 €/t CO₂e (ESMA 2026 report,
+  2025 annual average); N₂O GWP-100 273 (IPCC AR6 WG1 Ch. 7, Table 7.15).
+  Methanol's COD content is 1.5 g O₂/g by stoichiometry, yielding 0.583 €/kg
+  COD. This prices the BSM1 generic COD feed as a proxy; it does not change the
+  feed substance.
+- **Resolved: external carbon.** q_EC1 is bounded 0–5 m³/d into reactor 1
+  (Alex et al. 2008, Table 15, p. 28); COD_EC = 400,000 g COD/m³ (Alex et al.
+  2008, §7, p. 18).
+- **Resolved: AvN transcription.** Regmi et al. (2014) is the control-law
+  origin; use Sadowski (2015), §3.2.3 p. 74 and §4.2.3.3 p. 85, for the
+  transcription. Mark the PI tuning as a gap-fill unless a matching published
+  tuning is verified.
 - **Open source conflict:** Foley et al. (2010, Eq. 10, p. 838) gives the N₂O/O₂
   diffusivity pair 1.84×10⁻⁹/1.98×10⁻⁹ m²/s at 20 °C; Guo (2014, App. B, p. 180)
   gives 1.77×10⁻⁹/2.12×10⁻⁹. Phase G keeps the already adopted Foley pair.
