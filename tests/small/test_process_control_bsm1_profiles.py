@@ -1,5 +1,6 @@
 import numpy as np
 from process_control.feeds.bsm1_profiles import bsm1_influent, bsm1_influent_profiles
+from process_control.plants.activated_sludge import BSM1_BIOLOGY
 from process_control.units.asm1 import ASM1_SCHEMA
 from process_control.units.bsm1_oxygen import BSM1_PRESSURE_PA
 
@@ -18,7 +19,7 @@ def test_bsm1_profile_loader_keeps_the_four_reference_profiles() -> None:
 
 def test_bsm1_influent_uses_the_asm1_schema_and_benchmark_pressure() -> None:
     """The feed factory preserves the existing BSM1 schema and pressure settings."""
-    params = bsm1_influent()
+    params = bsm1_influent(BSM1_BIOLOGY)
 
     assert params.schema == ASM1_SCHEMA
     assert params.pressure_pa == BSM1_PRESSURE_PA

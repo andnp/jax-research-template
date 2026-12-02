@@ -4,6 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 import jax
+import numpy as np
 
 from process_control.components import ComponentSchema
 from process_control.kinetics import KineticsModel
@@ -11,7 +12,7 @@ from process_control.kinetics import KineticsModel
 BIOLOGY_QUALITIES = ("cod", "tkn", "n_tot", "tss", "bod5", "s_nh", "s_nox")
 
 type CompositionMatrix[P] = Callable[[P], jax.Array]
-type InfluentMapping = Callable[[jax.Array], jax.Array]
+type InfluentMapping = Callable[[np.ndarray], np.ndarray]
 
 
 @dataclass(frozen=True)

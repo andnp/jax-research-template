@@ -1,5 +1,6 @@
 """BSM1 influent profiles from Alex et al. (2008), report LTH-IEA-7229."""
 
+import dataclasses
 from collections.abc import Mapping
 from functools import cache
 from importlib.resources import files
@@ -7,8 +8,8 @@ from importlib.resources import files
 import numpy as np
 
 from process_control.feeds.bsm1_influent import BSM1_INFLUENT
+from process_control.plants.biology import ActivatedSludgeBiology
 from process_control.scenarios.tabular_influent import DEFAULT_RANDOMIZATION, InfluentProfile, InfluentRandomization, TabularInfluentParams
-from process_control.units.asm1 import ASM1_SCHEMA
 from process_control.units.bsm1_oxygen import BSM1_PRESSURE_PA
 
 
@@ -38,6 +39,10 @@ def bsm1_influent_profiles() -> Mapping[str, InfluentProfile]:
     return profiles
 
 
-def bsm1_influent(randomization: InfluentRandomization = DEFAULT_RANDOMIZATION) -> TabularInfluentParams:
-    """The BSM1 profiles over the ASM1 schema, in constant, dry, rain, storm order."""
-    return TabularInfluentParams(schema=ASM1_SCHEMA, profiles=bsm1_influent_profiles(), pressure_pa=BSM1_PRESSURE_PA, randomization=randomization)
+def bsm1_influent[P](biology: ActivatedSludgeBiology[P], randomization: InfluentRandomization = DEFAULT_RANDOMIZATION) -> TabularInfluentParams:
+    """Map the BSM1 source profiles into a biology schema, in constant, dry, rain, storm order."""
+    profiles = {
+        name: dataclasses.replace(profile, components=biology.influent_mapping(profile.components))
+        for name, profile in bsm1_influent_profiles().items()
+    }
+    return TabularInfluentParams(schema=biology.schema, profiles=profiles, pressure_pa=BSM1_PRESSURE_PA, randomization=randomization)

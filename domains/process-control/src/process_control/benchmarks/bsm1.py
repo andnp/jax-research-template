@@ -376,7 +376,7 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
     require_float64()
     flowsheet = activated_sludge_flowsheet(layout)
     modes = flowsheet.initial_context({})
-    influent_params = bsm1_influent(config.influent)
+    influent_params = bsm1_influent(layout.biology, config.influent)
     space = action_space(config.handles)
     controls = config.handles.items()
     supervised = {name: control for name, control in controls if isinstance(control, PIControl)}

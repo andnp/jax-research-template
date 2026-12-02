@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.feeds.bsm1_profiles import bsm1_influent
+from process_control.plants.activated_sludge import BSM1_BIOLOGY
 from process_control.scenarios.tabular_influent import (
     NO_RANDOMIZATION,
     InfluentProfile,
@@ -202,7 +203,7 @@ class TestValidation:
 class TestBSM1Preset:
     def test_bundles_the_stabilisation_and_weather_profiles(self) -> None:
         """The preset offers the constant influent and the three 14-day weather files in hours."""
-        params = bsm1_influent()
+        params = bsm1_influent(BSM1_BIOLOGY)
 
         assert list(params.profiles) == ["constant", "dry", "rain", "storm"]
         for weather in ("dry", "rain", "storm"):
@@ -213,7 +214,7 @@ class TestBSM1Preset:
 
     def test_records_are_converted_to_hourly_units(self) -> None:
         """The first dry-weather sample carries 21477 m³/d and the constant influent 18446 m³/d."""
-        params = bsm1_influent(NO_RANDOMIZATION)
+        params = bsm1_influent(BSM1_BIOLOGY, NO_RANDOMIZATION)
 
         dry, _ = influent(_state(profile=1), params)
         constant, _ = influent(_state(profile=0), params)
