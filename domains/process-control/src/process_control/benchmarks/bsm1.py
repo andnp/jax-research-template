@@ -332,6 +332,7 @@ class BSM1Config:
     intervals_per_step: int = 15
     substeps: int = 4
     state_extension: BSM1StateExtension | None = None
+    scorer: "BSM1Scorer | None" = None
 
     def __post_init__(self) -> None:
         if len(BSM1_LAYOUT.volumes) != len(KLA_HANDLES):
@@ -353,6 +354,16 @@ class BSM1State:
     controller_sensors: dict[str, SensorState]
     observation_sensors: dict[str, SensorState]
     extension_state: dict[str, jax.Array]
+
+
+class BSM1Scorer(Protocol):
+    def score(
+        self,
+        record: Mapping[str, jax.Array],
+        start: BSM1State,
+        end: BSM1State,
+        info: Mapping[str, jax.Array],
+    ) -> tuple[jax.Array, dict[str, jax.Array]]: ...
 
 
 type ResetFn = Callable[[jax.Array], tuple[BSM1State, jax.Array]]
@@ -645,9 +656,14 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
 
         end, record = jax.lax.scan(scan_interval, state, jax.random.split(rng_key, config.intervals_per_step))
         info = summarize(record, state, end)
+        if config.scorer is None:
+            reward = reward_of(info)
+        else:
+            reward, score_info = config.scorer.score(record, state, end, info)
+            info = {**info, **score_info}
         observation = (record["readings"][-1] / scales).astype(jnp.float32)
         failed = info["integration_status"] != AdvanceStatus.SUCCESS
-        return end, observation, reward_of(info).astype(jnp.float32), failed, info
+        return end, observation, reward.astype(jnp.float32), failed, info
 
     return reset, step
 
