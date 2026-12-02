@@ -27,7 +27,7 @@ import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
 from process_control.chemistry.coagulation import CoagulationParams
-from process_control.chemistry.demand_consumption import bulk_decay
+from process_control.chemistry.drinking_water_disinfection import chlorine_residual
 from process_control.chemistry.drinking_water_quality import coagulated_tss, permeate_doc
 from process_control.scenarios.diurnal_phase import diurnal_phase
 from process_control.scenarios.diurnal_source import DiurnalSourceParams, DiurnalSourceState
@@ -304,12 +304,16 @@ def make_drinking_water_train_benchmark(config: DrinkingWaterTrainConfig):
         # Chlorine demand depends on permeate quality: residual particulate
         # (TSS, now tiny post-membrane) plus dissolved organics (DOC, which
         # the membrane does not reject).
-        cl2_demand = permeate_tss * config.cl2_demand_per_tss + permeate_doc_value * config.cl2_demand_per_doc
-        # Contact time is basin HRT = volume / post-membrane flow, which dips
-        # while a backwash interrupts production.
-        contact_time = basin_volume / jnp.maximum(q_permeate, 1e-6)
-        applied_cl2 = cl2_dose - cl2_demand
-        new_cl2_residual = jnp.maximum(0.0, bulk_decay(applied_cl2, config.cl2_decay_rate, contact_time))
+        new_cl2_residual, contact_time = chlorine_residual(
+            permeate_tss,
+            permeate_doc_value,
+            cl2_dose,
+            q_permeate,
+            config.cl2_demand_per_tss,
+            config.cl2_demand_per_doc,
+            basin_volume,
+            config.cl2_decay_rate,
+        )
 
         # 6. Sensors
         new_tmp_sensor, sensed_tmp = analyzer_step(state.tmp_sensor, tmp, tmp_analyzer, dt)
