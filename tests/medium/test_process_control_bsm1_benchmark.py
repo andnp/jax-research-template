@@ -1,6 +1,7 @@
 import dataclasses
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
+from typing import override
 
 import jax
 import jax.numpy as jnp
@@ -8,10 +9,12 @@ import numpy as np
 import pytest
 from process_control.benchmarks.bsm1 import (
     BSM1_OPEN_LOOP_REACTORS,
+    BSM1_OXYGEN_CONTROL,
     HANDLE_LIMITS,
     BSM1Config,
     BSM1Handles,
     BSM1State,
+    BSM1StateExtension,
     Fixed,
     Observation,
     OperatingPoint,
@@ -19,6 +22,7 @@ from process_control.benchmarks.bsm1 import (
     make_bsm1_benchmark,
     make_bsm1_benchmark_with_layout,
 )
+from process_control.benchmarks.bsm1_measurements import PlantSnapshot
 from process_control.binding import NamedAccess
 from process_control.components import ComponentSchema
 from process_control.plants.activated_sludge import BSM1_LAYOUT, ActivatedSludgeLayout
@@ -46,6 +50,18 @@ class NoOpKinetics:
 
     def rates(self, reads: jax.Array, temperature_k: jax.Array, params: None):
         return jnp.zeros((*reads.shape[:-1], 0))
+
+
+@dataclass(frozen=True)
+class CountingExtension(BSM1StateExtension):
+    @override
+    def reset(self, snapshot: PlantSnapshot):
+        del snapshot
+        return {"steps": jnp.zeros(()), "time": jnp.zeros(()), "flow": jnp.zeros(())}
+
+    @override
+    def advance(self, state: dict[str, jax.Array], record: Mapping[str, jax.Array], time: jax.Array, dt: jax.Array):
+        return {"steps": state["steps"] + 1, "time": time + dt, "flow": record["effluent_flow"]}
 
 
 def _toy_influent(components: np.ndarray) -> np.ndarray:
@@ -102,6 +118,27 @@ class TestReset:
         assert observation.shape == (len(QUANTITIES),)
         assert jnp.allclose(_observed(observation, "oxygen_5"), BSM1_OPEN_LOOP_REACTORS[4][7], rtol=1e-4)
         assert jnp.array_equal(observation, again)
+
+    def test_optional_extension_state_tracks_interval_records(self) -> None:
+        """
+        An extension initializes at reset and advances once with each completed interval.
+        """
+        config = BSM1Config(
+            observations=IDEAL,
+            influent=CONSTANT_INFLUENT,
+            state_extension=CountingExtension(),
+            intervals_per_step=1,
+            substeps=1,
+        )
+        reset, step = make_bsm1_benchmark(config)
+        state, _ = reset(jax.random.key(0))
+        assert state.extension_state == {"steps": jnp.zeros(()), "time": jnp.zeros(()), "flow": jnp.zeros(())}
+
+        end, _, _, _, info = step(state, jnp.zeros(3), jax.random.key(1))
+
+        assert end.extension_state["steps"] == 1
+        assert end.extension_state["time"] == state.time + config.control_interval
+        assert end.extension_state["flow"] == info["effluent_flow"]
 
     def test_bsm1_assembles_with_a_toy_biology(self) -> None:
         """The BSM1 plant maps toy feed data and observes NOx summed from nitrate plus nitrite."""
