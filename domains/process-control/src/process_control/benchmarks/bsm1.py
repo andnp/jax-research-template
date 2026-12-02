@@ -24,6 +24,7 @@ import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
 from process_control.actuators import lagged
+from process_control.actuators.duty_cycle import is_on as duty_cycle_is_on
 from process_control.actuators.lagged import BSM1_KLA_ACTUATOR, LaggedActuatorState
 from process_control.benchmarks.bsm1_measurements import (
     Measure,
@@ -116,6 +117,15 @@ class PIControl:
     sensor: SensorParams
 
 
+@dataclass(frozen=True)
+class DutyCycleControl:
+    handles: tuple[str, ...]
+    action: str
+    cycle: float
+    minimum_fraction: float
+    maximum_fraction: float
+
+
 type HandleControl = Fixed | Agent | PIControl
 
 # The BSM1 default controllers of Sec. 5: DO in reactor 5 by kLa5, nitrate in reactor 2 by Qa.
@@ -171,7 +181,7 @@ class ActionSpace:
     high: tuple[float, ...]
 
 
-def action_space(handles: BSM1Handles) -> ActionSpace:
+def action_space(handles: BSM1Handles, extra_actions: tuple[tuple[str, float, float], ...] = ()) -> ActionSpace:
     """The agent's actions in order of first use: shared handle commands, then any supervised setpoints."""
     limits: dict[str, tuple[float, float]] = {}
     for name, control in handles.items():
@@ -192,6 +202,10 @@ def action_space(handles: BSM1Handles) -> ActionSpace:
             raise ValueError(f"setpoint action {action!r} has different limits")
         setpoint_limits[action] = bounds
     limits.update(setpoint_limits)
+    for action, low, high in extra_actions:
+        if action in limits:
+            raise ValueError(f"action {action!r} is already declared")
+        limits[action] = (low, high)
     return ActionSpace(
         names=tuple(limits), low=tuple(low for low, _ in limits.values()), high=tuple(high for _, high in limits.values())
     )
@@ -339,12 +353,19 @@ class BSM1Config:
     substeps: int = 4
     state_extension: BSM1StateExtension | None = None
     scorer: "BSM1Scorer | None" = None
+    duty_cycle: DutyCycleControl | None = None
 
     def __post_init__(self) -> None:
         if len(BSM1_LAYOUT.volumes) != len(KLA_HANDLES):
             raise ValueError(f"BSM1 aerates {len(KLA_HANDLES)} reactors, the layout has {len(BSM1_LAYOUT.volumes)}")
         if self.control_interval <= 0 or self.intervals_per_step < 1 or self.substeps < 1:
             raise ValueError("the control interval must be positive, with at least one interval per step and one substep")
+        if self.duty_cycle is not None:
+            cycle = self.duty_cycle
+            if cycle.cycle <= 0 or not 0 <= cycle.minimum_fraction <= cycle.maximum_fraction <= 1:
+                raise ValueError("duty-cycle period and fraction bounds must be physical")
+            if not cycle.handles or any(name not in KLA_HANDLES for name in cycle.handles):
+                raise ValueError("duty cycling requires one or more aeration handles")
 
 
 @jax_dataclass
@@ -392,7 +413,8 @@ def require_float64() -> None:
 
 
 def bsm1_action_bounds(config: BSM1Config) -> tuple[tuple[float, ...], tuple[float, ...]]:
-    space = action_space(config.handles)
+    extra_actions = () if config.duty_cycle is None else ((config.duty_cycle.action, config.duty_cycle.minimum_fraction, config.duty_cycle.maximum_fraction),)
+    space = action_space(config.handles, extra_actions)
     return space.low, space.high
 
 
@@ -409,7 +431,8 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
     flowsheet = activated_sludge_flowsheet(layout)
     modes = flowsheet.initial_context({})
     influent_params = bsm1_influent(layout.biology, config.influent)
-    space = action_space(config.handles)
+    extra_actions = () if config.duty_cycle is None else ((config.duty_cycle.action, config.duty_cycle.minimum_fraction, config.duty_cycle.maximum_fraction),)
+    space = action_space(config.handles, extra_actions)
     controls = config.handles.items()
     supervised = {name: control for name, control in controls if isinstance(control, PIControl)}
     catalog = measurements(layout, config.blanket_threshold, HANDLES, tuple(supervised))
@@ -526,6 +549,10 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
         commands: dict[str, jax.Array] = {}
         controller_sensors: dict[str, SensorState] = {}
         controllers: dict[str, PIControllerState] = {}
+        active = jnp.asarray(True)
+        if config.duty_cycle is not None:
+            fraction = actions[config.duty_cycle.action]
+            active = duty_cycle_is_on(state.time, fraction, jnp.asarray(config.duty_cycle.cycle))
         for name, control in controls:
             if isinstance(control, Fixed):
                 commands[name] = jnp.asarray(control.value)
@@ -535,7 +562,18 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
                 controller_sensors[name], reading = response_time.step(
                     state.controller_sensors[name], controller_measures[name](plant_now), control.sensor, dt
                 )
-                controllers[name], commands[name] = pi_controller.step(state.controllers[name], reading, setpoints[name], control.controller, dt)
+                held = False
+                if config.duty_cycle is not None and name in config.duty_cycle.handles:
+                    held = ~active
+                controllers[name], commands[name] = pi_controller.step(
+                    state.controllers[name], reading, setpoints[name], control.controller, dt, hold=held
+                )
+
+        if config.duty_cycle is not None:
+            commands = {
+                name: jnp.where(active, command, 0.0) if name in config.duty_cycle.handles else command
+                for name, command in commands.items()
+            }
 
         actuators: dict[str, LaggedActuatorState] = {}
         handles: dict[str, jax.Array] = {}
