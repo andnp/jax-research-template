@@ -1,0 +1,219 @@
+"""Variable-volume scrubber sump; air Cp follows Engineering ToolBox, with standard liquid-water heat capacity."""
+
+from collections.abc import Mapping
+from functools import cache, partial
+from math import pi
+from typing import NamedTuple
+
+import jax
+import jax.numpy as jnp
+from jax.typing import ArrayLike
+
+from process_control.chemistry.thermo import GAS_CONSTANT_J_PER_MOL_K
+from process_control.fields import CONTEXT_TEMPERATURE, Phase, PrescribedContext
+from process_control.flowsheet import advance_unit
+from process_control.inventory import HoldupState, reconstruct
+from process_control.streams import Stream
+from process_control.units.free_chlorine_demand import FreeChlorineDemand, FreeChlorineDemandParams
+from process_control.units.gas_liquid_contactor import ContactorParams, ContactorResult, co2_absorption_mol_per_h
+from process_control.units.holdup import HoldupParams, HoldupTolerance, VariableHoldup, holdup_policy, load_signal
+from process_control.units.hydraulics import LevelGeometry, RectangularWeir
+from process_control.units.hypochlorite_decay import HypochloriteDecay, HypochloriteDecayParams
+from process_control.units.scrubber_column import relaxation_average
+from process_control.units.scrubber_liquid_chemistry import LIQUID_SCHEMA
+from process_control.units.sulfide_oxidation import oxidation
+from process_control.units.thiosulfate_oxidation import ThiosulfateOxidation, ThiosulfateOxidationParams
+
+SCRUBBER_PRESSURE_PA = 101325.0
+_AIR_KG_PER_MOL = 0.02897
+_WATER_G_PER_M3 = 1e6
+_AIR_CP_J_PER_KG_K = 1006.0
+_WATER_HEAT_CAPACITY_J_PER_M3_K = 998.0 * 4184.0
+_H2S_G_PER_MOL = 34.08
+_SULFIDE = LIQUID_SCHEMA.index("total_sulfide")
+_THIOSULFATE = LIQUID_SCHEMA.index("thiosulfate")
+_CARBONATE = LIQUID_SCHEMA.index("total_carbonate")
+_SODIUM = LIQUID_SCHEMA.index("sodium")
+_NO_DECAY = HypochloriteDecayParams()
+_NO_DEMAND = FreeChlorineDemandParams()
+_NO_THIOSULFATE_OXIDATION = ThiosulfateOxidationParams()
+
+
+def sump_params(
+    min_level_m: float,
+    geometry: LevelGeometry,
+    overflow_crest_m: float,
+    overflow_pipe_diameter_m: float,
+    overflow_discharge_coefficient: float,
+) -> HoldupParams:
+    return HoldupParams(
+        v_min_m3=geometry.volume_m3(min_level_m),
+        geometry=geometry,
+        weir=RectangularWeir(
+            crest_m=overflow_crest_m,
+            width_m=pi * overflow_pipe_diameter_m,
+            discharge_coefficient=overflow_discharge_coefficient,
+        ),
+    )
+
+
+@cache
+def sump_unit(sulfate_fraction: float):
+    unit = VariableHoldup(
+        LIQUID_SCHEMA,
+        ("makeup", "caustic", "bleach", "evaporation"),
+        (),
+        "overflow",
+        sources=(HypochloriteDecay(), FreeChlorineDemand(), ThiosulfateOxidation()),
+        chart=oxidation(sulfate_fraction),
+        loads=("absorbed",),
+        context=PrescribedContext(pressure_pa=SCRUBBER_PRESSURE_PA),
+    )
+    # Float32 inventories of tens of mol cannot locate the oxidant/sulfide crossing to the default 1e-9 mol.
+    return unit, holdup_policy(unit, HoldupTolerance(time_h=1e-6, amount=1e-5))
+
+
+def absorbed_load(sulfide_mol_per_h: ArrayLike, co2_mol_per_h: ArrayLike, retained_fraction: ArrayLike) -> jax.Array:
+    return (
+        jnp.zeros(len(LIQUID_SCHEMA.names))
+        .at[_SULFIDE]
+        .set((1.0 - retained_fraction) * sulfide_mol_per_h)
+        .at[_THIOSULFATE]
+        .set(retained_fraction * sulfide_mol_per_h / 2.0)
+        .at[_CARBONATE]
+        .set(co2_mol_per_h)
+    )
+
+
+class ScrubberAbsorbedLoad(NamedTuple):
+    load: jax.Array
+    co2_mol_per_h: jax.Array
+
+
+def absorbed_gas_load(
+    contactor: ContactorResult,
+    gas_flow: jax.Array,
+    co2_ppm: jax.Array,
+    hydroxide_mol_per_m3: jax.Array,
+    dissolved_co2_mol_per_m3: jax.Array,
+    carbonate_mol_per_m3: jax.Array,
+    gas_temperature_c: jax.Array,
+    params: ContactorParams,
+    sump_volume_m3: jax.Array,
+    dt: jax.Array,
+    retained_fraction: ArrayLike,
+) -> ScrubberAbsorbedLoad:
+    sulfide_load = contactor.sulfide_load * relaxation_average(contactor.equilibration_flow / sump_volume_m3 * dt)
+    co2_inputs = (gas_flow, co2_ppm, hydroxide_mol_per_m3)
+    unbacked_co2 = co2_absorption_mol_per_h(*co2_inputs, jnp.zeros(()), gas_temperature_c, params)
+    backed_co2 = co2_absorption_mol_per_h(*co2_inputs, dissolved_co2_mol_per_m3, gas_temperature_c, params)
+    cancelled_per_co2 = unbacked_co2 - co2_absorption_mol_per_h(
+        *co2_inputs, jnp.ones(()), gas_temperature_c, params
+    )
+    co2_equilibration_flow = cancelled_per_co2 * dissolved_co2_mol_per_m3 / jnp.maximum(carbonate_mol_per_m3, 1e-12)
+    absorbed_co2 = backed_co2 * relaxation_average(co2_equilibration_flow / sump_volume_m3 * dt)
+    load = absorbed_load(sulfide_load * 60.0 / 1000.0 / _H2S_G_PER_MOL, absorbed_co2, retained_fraction)
+    return ScrubberAbsorbedLoad(load, absorbed_co2)
+
+
+def makeup_and_evaporation_streams(
+    makeup_flow_l_per_min: jax.Array,
+    makeup_alkalinity_mol_per_m3: jax.Array,
+    temperature_k: jax.Array,
+    pressure_pa: jax.Array,
+    gas_flow_m3_per_h: jax.Array,
+    humidity_gain_g_per_m3: ArrayLike,
+) -> tuple[Stream, Stream]:
+    makeup = Stream(
+        makeup_flow_l_per_min * (60.0 / 1000.0),
+        jnp.zeros(len(LIQUID_SCHEMA.names))
+        .at[_SODIUM]
+        .set(makeup_alkalinity_mol_per_m3)
+        .at[_CARBONATE]
+        .set(makeup_alkalinity_mol_per_m3),
+        temperature_k,
+        pressure_pa,
+        LIQUID_SCHEMA,
+        Phase.LIQUID,
+    )
+    evaporation = Stream(
+        -gas_flow_m3_per_h * humidity_gain_g_per_m3 / _WATER_G_PER_M3,
+        jnp.zeros(len(LIQUID_SCHEMA.names)),
+        temperature_k,
+        pressure_pa,
+        LIQUID_SCHEMA,
+        Phase.LIQUID,
+    )
+    return makeup, evaporation
+
+
+def sump_concentrations(sump: HoldupState, sulfate_fraction: float) -> jax.Array:
+    return reconstruct(oxidation(sulfate_fraction), sump).concentrations
+
+
+def initial_sump(
+    volume_m3: jax.Array | float,
+    sulfate_fraction: float,
+    free_chlorine_mol_per_m3: float,
+    chloride_mol_per_m3: float,
+    excess_base_mol_per_m3: float,
+) -> HoldupState:
+    concentrations = {
+        "sodium": free_chlorine_mol_per_m3 + chloride_mol_per_m3 + excess_base_mol_per_m3,
+        "chloride": chloride_mol_per_m3,
+        "free_chlorine": free_chlorine_mol_per_m3,
+    }
+    amounts = jnp.array([concentrations.get(name, 0.0) for name in LIQUID_SCHEMA.names]) * volume_m3
+    return HoldupState(jnp.asarray(volume_m3), oxidation(sulfate_fraction).coordinates(amounts))
+
+
+@partial(jax.jit, static_argnames=("substeps", "sulfate_fraction"))
+def advance_sump(
+    sump: HoldupState,
+    inlets: Mapping[str, Stream],
+    absorbed_mol_per_h: jax.Array,
+    temperature_c: jax.Array,
+    params: HoldupParams,
+    dt: jax.Array,
+    substeps: int,
+    sulfate_fraction: float,
+    decay: HypochloriteDecayParams = _NO_DECAY,
+    demand: FreeChlorineDemandParams = _NO_DEMAND,
+    thiosulfate: ThiosulfateOxidationParams = _NO_THIOSULFATE_OXIDATION,
+):
+    inputs = {
+        CONTEXT_TEMPERATURE: temperature_c + 273.15,
+        load_signal("absorbed"): absorbed_mol_per_h,
+        **decay.signals(),
+        **demand.signals(),
+        **thiosulfate.signals(),
+    }
+    unit, policy = sump_unit(sulfate_fraction)
+    return advance_unit(unit, sump, inlets, inputs, params, dt, substeps, policy)
+
+
+def heat_balance(
+    gas_flow: jax.Array,
+    gas_temperature_c: jax.Array,
+    sump_temperature_c: jax.Array,
+    sump_volume_m3: jax.Array,
+    previous_volume_m3: jax.Array,
+    new_volume_m3: jax.Array,
+    makeup_flow_m3_per_h: jax.Array,
+    caustic_flow_m3_per_h: jax.Array,
+    bleach_flow_m3_per_h: jax.Array,
+    evaporation_flow_m3_per_h: jax.Array,
+    dt: jax.Array,
+) -> tuple[jax.Array, jax.Array]:
+    heat_flow = (
+        gas_flow
+        * SCRUBBER_PRESSURE_PA
+        * _AIR_KG_PER_MOL
+        / (GAS_CONSTANT_J_PER_MOL_K * (gas_temperature_c + 273.15))
+        * _AIR_CP_J_PER_KG_K
+    )
+    heat_decay = jnp.exp(-heat_flow / (sump_volume_m3 * _WATER_HEAT_CAPACITY_J_PER_M3_K) * dt)
+    new_temperature_c = gas_temperature_c + (sump_temperature_c - gas_temperature_c) * heat_decay
+    inflow_m3 = (makeup_flow_m3_per_h + caustic_flow_m3_per_h + bleach_flow_m3_per_h + evaporation_flow_m3_per_h) * dt
+    overflow_m3 = jnp.maximum(previous_volume_m3 + inflow_m3 - new_volume_m3, 0.0)
+    return new_temperature_c, overflow_m3
