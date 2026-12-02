@@ -26,9 +26,9 @@ import jax
 import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
-from process_control.chemistry.coagulation import CoagulationParams, coagulate
+from process_control.chemistry.coagulation import CoagulationParams
 from process_control.chemistry.demand_consumption import bulk_decay
-from process_control.rate_laws.monod import monod
+from process_control.chemistry.drinking_water_quality import coagulated_tss, permeate_doc
 from process_control.scenarios.diurnal_phase import diurnal_phase
 from process_control.scenarios.diurnal_source import DiurnalSourceParams, DiurnalSourceState
 from process_control.scenarios.diurnal_source import reset as source_reset
@@ -231,7 +231,7 @@ def make_drinking_water_train_benchmark(config: DrinkingWaterTrainConfig):
             last_q_in=jnp.array(config.mean_flow),
         )
         raw_turbidity = jnp.array(source_params.base_turbidity)
-        post_coag_tss, _ = coagulate(raw_turbidity * raw_tss_per_turbidity, raw_turbidity, jnp.array(0.0), config.coag)
+        post_coag_tss, _ = coagulated_tss(raw_turbidity, jnp.array(0.0), raw_tss_per_turbidity, config.coag)
         obs = _observe(
             raw_turbidity,
             post_coag_tss,
@@ -268,8 +268,7 @@ def make_drinking_water_train_benchmark(config: DrinkingWaterTrainConfig):
         # 3. Coagulation stage
         coag_dose = jnp.clip(action[0], 0.0, 1.0) * dose_max
         # Approximate TSS from turbidity (rough NTU → mg/L)
-        raw_tss = raw_turbidity * raw_tss_per_turbidity
-        post_coag_tss, coag_eta = coagulate(raw_tss, raw_turbidity, coag_dose, config.coag)
+        post_coag_tss, coag_eta = coagulated_tss(raw_turbidity, coag_dose, raw_tss_per_turbidity, config.coag)
 
         # 4. Membrane filtration
         # Production follows raw feed up to the rated flux; air scour and flux
@@ -293,13 +292,19 @@ def make_drinking_water_train_benchmark(config: DrinkingWaterTrainConfig):
         cl2_dose = jnp.clip(action[2], 0.0, 1.0) * cl2_max
         # Coagulation removes a saturating fraction of DOC with dose (Edwards
         # 1997); UF passes whatever DOC remains straight through, unlike TSS.
-        doc_removal = config.doc_removal_max * monod(coag_dose, config.doc_removal_half_dose)
-        raw_doc_now = jnp.clip(raw_doc + config.doc_per_ntu * (raw_turbidity - config.turb_mean), 2.0, 10.0)
-        permeate_doc = raw_doc_now * (1.0 - doc_removal)
+        permeate_doc_value = permeate_doc(
+            raw_turbidity,
+            config.turb_mean,
+            raw_doc,
+            config.doc_per_ntu,
+            coag_dose,
+            config.doc_removal_max,
+            config.doc_removal_half_dose,
+        )
         # Chlorine demand depends on permeate quality: residual particulate
         # (TSS, now tiny post-membrane) plus dissolved organics (DOC, which
         # the membrane does not reject).
-        cl2_demand = permeate_tss * config.cl2_demand_per_tss + permeate_doc * config.cl2_demand_per_doc
+        cl2_demand = permeate_tss * config.cl2_demand_per_tss + permeate_doc_value * config.cl2_demand_per_doc
         # Contact time is basin HRT = volume / post-membrane flow, which dips
         # while a backwash interrupts production.
         contact_time = basin_volume / jnp.maximum(q_permeate, 1e-6)
@@ -354,7 +359,7 @@ def make_drinking_water_train_benchmark(config: DrinkingWaterTrainConfig):
             "q_net": q_net,
             "coag_dose": coag_dose,
             "cl2_dose": cl2_dose,
-            "permeate_doc": permeate_doc,
+            "permeate_doc": permeate_doc_value,
             "contact_time": contact_time,
         }
         done = jnp.array(False)
