@@ -49,3 +49,4 @@ class TestASM1Composition:
         assert float(qualities[2]) == pytest.approx(float(n_tot))
         assert float(qualities[3]) == pytest.approx(float(tss))
         assert float(qualities[4]) == pytest.approx(float(bod5))
+        assert jnp.array_equal(qualities[5:], jnp.array([state.s_nh, state.s_no]))

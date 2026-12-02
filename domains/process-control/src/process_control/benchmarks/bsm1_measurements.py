@@ -96,7 +96,7 @@ def measurements(
     `traditional_sludge_age` holds the reactors' solids, as the BSM1 reference results report it, and the
     `plant_sludge_age` the reactors' and settler's, as an actual plant measures it (Sec. 2.3.3).
     """
-    params = layout.kinetics_params
+    params = layout.biology.kinetics_params
     volumes = jnp.array(layout.volumes)
 
     def reactor(index: int, quality: str) -> Measure:
@@ -115,14 +115,15 @@ def measurements(
         return lambda snapshot: snapshot.setpoints[name]
 
     def solids_leaving(snapshot: PlantSnapshot) -> jax.Array:
-        leaving = snapshot.waste.flow * ASM1_SCHEMA.tss(snapshot.waste.components) + snapshot.effluent.flow * ASM1_SCHEMA.tss(snapshot.effluent.components)
+        schema = layout.biology.schema
+        leaving = snapshot.waste.flow * schema.tss(snapshot.waste.components) + snapshot.effluent.flow * schema.tss(snapshot.effluent.components)
         return jnp.maximum(leaving, 1e-9)
 
     def traditional_sludge_age(snapshot: PlantSnapshot) -> jax.Array:
-        return reactor_solids(snapshot.reactors, volumes, ASM1_SCHEMA) / solids_leaving(snapshot)
+        return reactor_solids(snapshot.reactors, volumes, layout.biology.schema) / solids_leaving(snapshot)
 
     def plant_sludge_age(snapshot: PlantSnapshot) -> jax.Array:
-        held = reactor_solids(snapshot.reactors, volumes, ASM1_SCHEMA) + settler_solids(snapshot.settler, layout.settler, ASM1_SCHEMA)
+        held = reactor_solids(snapshot.reactors, volumes, layout.biology.schema) + settler_solids(snapshot.settler, layout.settler, layout.biology.schema)
         return held / solids_leaving(snapshot)
 
     qualities = (*ASM1_SCHEMA.names, "tss", "cod", "bod5", "tkn", "n_tot")

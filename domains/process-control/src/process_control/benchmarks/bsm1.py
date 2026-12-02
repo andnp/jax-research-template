@@ -315,7 +315,7 @@ class BSM1Config:
     def __post_init__(self) -> None:
         if len(self.layout.volumes) != len(KLA_HANDLES):
             raise ValueError(f"BSM1 aerates {len(KLA_HANDLES)} reactors, the layout has {len(self.layout.volumes)}")
-        if self.layout.schema != ASM1_SCHEMA:
+        if self.layout.biology.schema != ASM1_SCHEMA:
             raise ValueError("BSM1 observations read ASM1 channels by position, so the layout must carry ASM1_SCHEMA")
         if self.control_interval <= 0 or self.intervals_per_step < 1 or self.substeps < 1:
             raise ValueError("the control interval must be positive, with at least one interval per step and one substep")
@@ -415,7 +415,8 @@ def make_bsm1_benchmark(config: BSM1Config) -> tuple[ResetFn, StepFn]:
 
     def solids_inventory(plant: Mapping[str, jax.Array]) -> jax.Array:
         reactors = jnp.stack([plant[name] for name in layout.reactors])
-        return (reactor_solids(reactors, volumes, ASM1_SCHEMA) + settler_solids(plant["settler"], layout.settler, ASM1_SCHEMA)) / 1000.0
+        schema = layout.biology.schema
+        return (reactor_solids(reactors, volumes, schema) + settler_solids(plant["settler"], layout.settler, schema)) / 1000.0
 
     def setpoints_from(actions: Mapping[str, jax.Array]) -> dict[str, jax.Array]:
         return {
@@ -504,7 +505,7 @@ def make_bsm1_benchmark(config: BSM1Config) -> tuple[ResetFn, StepFn]:
             "readings": jnp.stack(readings),
             "effluent": effluent.components,
             "effluent_flow": effluent.flow,
-            "waste_solids": plant_now.waste.flow * ASM1_SCHEMA.tss(plant_now.waste.components),
+            "waste_solids": plant_now.waste.flow * layout.biology.schema.tss(plant_now.waste.components),
             "kla": jnp.stack([plant_now.handles[name] for name in KLA_HANDLES]),
             "q_in": plant_now.influent.flow,
             "q_a": plant_now.handles["q_a"],
@@ -530,7 +531,7 @@ def make_bsm1_benchmark(config: BSM1Config) -> tuple[ResetFn, StepFn]:
         return unless_failed(plant.status, advanced, state), record
 
     def summarize(record: Mapping[str, jax.Array], start: BSM1State, end: BSM1State) -> dict[str, jax.Array]:
-        params = layout.kinetics_params
+        params = layout.biology.kinetics_params
         effluent_flow = record["effluent_flow"]
         load = effluent_flow[:, None] * record["effluent"]
         mean_flow = jnp.mean(effluent_flow)

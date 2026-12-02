@@ -275,7 +275,7 @@ class TestCarrierExtension:
         reordered = dataclasses.replace(ASM1_SCHEMA, names=tuple(reversed(ASM1_SCHEMA.names)))
 
         with pytest.raises(ValueError, match="ASM1_SCHEMA"):
-            BSM1Config(layout=dataclasses.replace(BSM1_LAYOUT, schema=reordered))
+            BSM1Config(layout=dataclasses.replace(BSM1_LAYOUT, biology=dataclasses.replace(BSM1_LAYOUT.biology, schema=reordered)))
 
 
 class TestASM1Conservation:

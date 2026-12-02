@@ -17,11 +17,12 @@ from dataclasses import dataclass
 import jax
 import jax.numpy as jnp
 
-from process_control.components import ComponentSchema
 from process_control.fields import Phase, PortSpec, PrescribedContext
 from process_control.flowsheet import Flowsheet, Mixer, Node, Port, Splitter, build_flowsheet
-from process_control.kinetics import KineticsModel, KineticSource
+from process_control.kinetics import KineticSource
+from process_control.plants.biology import ActivatedSludgeBiology
 from process_control.units.asm1 import ASM1_SCHEMA
+from process_control.units.asm1_composition import asm1_composition
 from process_control.units.asm1_parameters import ASM1Params
 from process_control.units.asm1_rates import ASM1Kinetics
 from process_control.units.bsm1_oxygen import BSM1_PRESSURE_PA, bsm1_oxygen_saturation
@@ -32,19 +33,16 @@ from process_control.units.reactive_cstr import ReactiveCSTR, ReactiveCSTRParams
 
 @dataclass(frozen=True)
 class ActivatedSludgeLayout[P]:
-    """Reactor volumes in flow order (m³), the carrier schema, what every reactor shares, and the secondary settler.
+    """Reactor volumes in flow order (m³), the biology every reactor shares, and the secondary settler.
 
-    Each reactor runs the kinetics and the aeration, whose oxygen binds to `oxygen_channel`, and
+    Each reactor runs the biology kinetics and the aeration, whose oxygen binds to its oxygen channel, and
     `projection` keeps each integration substep's reactor state admissible. `context` sets the outlet
     temperature and pressure of every unit that does not forward its inlet's.
     """
 
     volumes: tuple[float, ...]
-    schema: ComponentSchema
-    kinetics: KineticsModel[P]
-    kinetics_params: P
+    biology: ActivatedSludgeBiology[P]
     aeration: DissolvedGasExchange
-    oxygen_channel: str
     aeration_params: DissolvedGasExchangeParams
     context: PrescribedContext
     projection: Callable[[jax.Array], jax.Array] = unchanged
@@ -64,13 +62,19 @@ class ActivatedSludgeLayout[P]:
         return tuple(f"kla_{index}" for index in range(1, len(self.volumes) + 1))
 
 
-BSM1_LAYOUT = ActivatedSludgeLayout(
-    volumes=(1000.0, 1000.0, 1333.0, 1333.0, 1333.0),
+BSM1_BIOLOGY = ActivatedSludgeBiology(
     schema=ASM1_SCHEMA,
     kinetics=ASM1Kinetics(),
     kinetics_params=ASM1Params(),
-    aeration=DissolvedGasExchange("O2", OXYGEN_BASIS, bsm1_oxygen_saturation),
+    composition_matrix=asm1_composition,
     oxygen_channel="s_o",
+    influent_mapping=lambda components: components,
+)
+
+BSM1_LAYOUT = ActivatedSludgeLayout(
+    volumes=(1000.0, 1000.0, 1333.0, 1333.0, 1333.0),
+    biology=BSM1_BIOLOGY,
+    aeration=DissolvedGasExchange("O2", OXYGEN_BASIS, bsm1_oxygen_saturation),
     aeration_params=DissolvedGasExchangeParams(kla_theta=1.024, kla_reference_temperature=15.0),
     context=PrescribedContext(pressure_pa=BSM1_PRESSURE_PA),
     projection=nonnegative,
@@ -79,10 +83,11 @@ BSM1_LAYOUT = ActivatedSludgeLayout(
 
 def activated_sludge_flowsheet[P](layout: ActivatedSludgeLayout[P]) -> Flowsheet:
     """The plant with external inlet `influent` and external outlets `effluent` and `waste`."""
-    schema = layout.schema
+    biology = layout.biology
+    schema = biology.schema
     sources = (
-        KineticSource.bind(layout.kinetics, layout.kinetics_params, schema),
-        ExchangeSource.bind(layout.aeration, layout.aeration_params, schema, {"O2": layout.oxygen_channel}),
+        KineticSource.bind(biology.kinetics, biology.kinetics_params, schema),
+        ExchangeSource.bind(layout.aeration, layout.aeration_params, schema, {"O2": biology.oxygen_channel}),
     )
     port = PortSpec(schema, Phase.LIQUID)
     reactor = ReactiveCSTR(schema, sources, projection=layout.projection, context=layout.context)
@@ -116,7 +121,7 @@ def settled_state[P](layout: ActivatedSludgeLayout[P], reactors: jax.Array, laye
     Settler layers carry the last reactor's solubles and its particulate fractions of TSS, as the BSM1
     settler outlets do.
     """
-    schema = layout.schema
+    schema = layout.biology.schema
     feed = reactors[-1]
     fractions = jnp.where(schema.particulate_mask, feed / schema.tss(feed), 0.0)
     settler = jnp.where(schema.particulate_mask, layer_tss[:, None] * fractions, feed)
