@@ -27,7 +27,6 @@ from process_control.actuators.lagged import BSM1_KLA_ACTUATOR, LaggedActuatorSt
 from process_control.benchmarks.bsm1_measurements import (
     Measure,
     PlantSnapshot,
-    asm1_state,
     measurements,
     stream_qualities,
     take_snapshot,
@@ -555,9 +554,20 @@ def make_bsm1_benchmark(config: BSM1Config) -> tuple[ResetFn, StepFn]:
         waste_solids = record["waste_solids"] * _DAY / 1000.0
         info = {
             "effluent_flow": mean_flow,
-            **{f"effluent_{quality}": concentrations[quality] for quality in ("cod", "bod5", "tkn", "n_tot", "tss", "s_nh", "s_no")},
+            **{
+                f"effluent_{name}": concentrations[quality]
+                for name, quality in (
+                    ("cod", "cod"),
+                    ("bod5", "bod5"),
+                    ("tkn", "tkn"),
+                    ("n_tot", "n_tot"),
+                    ("tss", "tss"),
+                    ("s_nh", "s_nh"),
+                    ("s_no", "s_nox"),
+                )
+            },
             "effluent_load": jnp.mean(load, axis=0),
-            "effluent_quality": effluent_quality_index(asm1_state(record["effluent"]), params, effluent_flow * _DAY),
+            "effluent_quality": effluent_quality_index(record["effluent"], layout.biology, effluent_flow * _DAY),
             "aeration_energy": aeration_energy(kla_per_day, volumes),
             "pumping_energy": pumping_energy(record["q_a"] * _DAY, record["q_r"] * _DAY, record["q_w"] * _DAY),
             "mixing_energy": mixing_energy(volumes, kla_per_day),

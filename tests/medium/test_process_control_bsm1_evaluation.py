@@ -45,8 +45,9 @@ class TestAverages:
         report = evaluate(dry_day, *WINDOW)
         flow = _window(dry_day, "effluent_flow")
 
-        for quality in ("s_nh", "s_no", "tss", "tkn", "n_tot", "cod", "bod5"):
-            expected = jnp.sum(_window(dry_day, f"effluent_{quality}") * flow) / jnp.sum(flow)
+        for quality in ("s_nh", "s_no", "s_nox", "tss", "tkn", "n_tot", "cod", "bod5"):
+            info_quality = "s_no" if quality == "s_nox" else quality
+            expected = jnp.sum(_window(dry_day, f"effluent_{info_quality}") * flow) / jnp.sum(flow)
             assert jnp.allclose(report.effluent[quality], expected, rtol=1e-9), quality
 
     def test_indices_average_the_window(self, dry_day: Info) -> None:

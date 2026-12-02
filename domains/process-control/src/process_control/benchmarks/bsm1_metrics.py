@@ -18,9 +18,8 @@ import jax
 import jax.numpy as jnp
 
 from process_control.benchmarks.bsm1_measurements import stream_qualities
-from process_control.units.asm1 import ASM1_SCHEMA, ASM1State
-from process_control.units.asm1_composition import asm1_composition
-from process_control.units.asm1_parameters import ASM1Params
+from process_control.plants.activated_sludge import BSM1_BIOLOGY
+from process_control.plants.biology import ActivatedSludgeBiology
 
 
 @dataclass(frozen=True)
@@ -34,25 +33,25 @@ class EQIWeights:
     b_bod5: float = 2.0
 
 
-def effluent_quality_index(
-    effluent: ASM1State,
-    params: ASM1Params,
+def effluent_quality_index[P](
+    effluent: jax.Array,
+    biology: ActivatedSludgeBiology[P],
     q_e: jax.Array,
     weights: EQIWeights | None = None,
 ) -> jax.Array:
     """Time-averaged Effluent Quality Index (kg pollution units/d).
 
-    `effluent` fields and `q_e` (m³/d) share a leading time axis.
+    Component vectors and `q_e` (m³/d) share a leading time axis.
     """
     if weights is None:
         weights = EQIWeights()
-    components = jnp.stack(jax.tree.leaves(effluent), axis=-1)
-    qualities = stream_qualities(components, asm1_composition(params), ASM1_SCHEMA)
+    composition = biology.composition_matrix(biology.kinetics_params)
+    qualities = stream_qualities(effluent, composition, biology.schema)
     pollution_load = (
         weights.b_ss * qualities["tss"]
         + weights.b_cod * qualities["cod"]
         + weights.b_nkj * qualities["tkn"]
-        + weights.b_no * qualities["s_no"]
+        + weights.b_no * qualities["s_nox"]
         + weights.b_bod5 * qualities["bod5"]
     ) * q_e
     return jnp.mean(pollution_load) / 1000.0
@@ -129,11 +128,11 @@ class BSM1EvaluationReport:
     percentile_95: Mapping[str, jax.Array]
 
 
-def evaluate(
+def evaluate[P](
     info: Mapping[str, jax.Array],
     start: int,
     end: int,
-    params: ASM1Params | None = None,
+    biology: ActivatedSludgeBiology[P] | None = None,
     limits: EffluentLimits | None = None,
 ) -> BSM1EvaluationReport:
     """Report a BSM1 rollout over agent steps [start, end) from its per-step `info`, stacked along time.
@@ -141,8 +140,12 @@ def evaluate(
     Every step spans the same time, so each index over the window is the mean of its per-step values,
     and the per-step flow-weighted effluent qualities are the samples the limits and percentiles read.
     """
-    if params is None:
-        params = ASM1Params()
+    if biology is None:
+        composition = BSM1_BIOLOGY.composition_matrix(BSM1_BIOLOGY.kinetics_params)
+        schema = BSM1_BIOLOGY.schema
+    else:
+        composition = biology.composition_matrix(biology.kinetics_params)
+        schema = biology.schema
     if limits is None:
         limits = EffluentLimits()
     window = {name: values[start:end] for name, values in info.items()}
@@ -150,7 +153,11 @@ def evaluate(
     average = jnp.sum(window["effluent_load"], axis=0) / jnp.sum(window["effluent_flow"])
     samples = {quality: window[f"effluent_{quality}"] for quality, _ in limits.items()}
     return BSM1EvaluationReport(
-        effluent=stream_qualities(average, asm1_composition(params), ASM1_SCHEMA),
+        effluent=stream_qualities(
+            average,
+            composition,
+            schema,
+        ),
         indices={name: jnp.mean(window[name]) for name in INDICES},
         percent_time_above_limit={quality: 100.0 * time_above_limit(samples[quality], limit) for quality, limit in limits.items()},
         violations={quality: limit_violations(samples[quality], limit) for quality, limit in limits.items()},

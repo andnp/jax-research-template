@@ -1,3 +1,4 @@
+import jax
 import jax.numpy as jnp
 from process_control.benchmarks.bsm1_metrics import (
     EffluentLimits,
@@ -10,21 +11,24 @@ from process_control.benchmarks.bsm1_metrics import (
     time_above_limit,
 )
 from process_control.economics.bsm1_energy import aeration_energy, mixing_energy, pumping_energy
+from process_control.plants.activated_sludge import BSM1_LAYOUT
 from process_control.units.asm1 import ASM1State
-from process_control.units.asm1_parameters import ASM1Params
+
+
+def _components(state: ASM1State) -> jax.Array:
+    return jnp.stack(jax.tree.leaves(state), axis=-1)
 
 
 class TestEffluentQualityIndex:
     def test_matches_hand_computed_example(self) -> None:
         """Single-timestep EQI against a hand-computed weighted pollutant load."""
-        params = ASM1Params(f_p=0.08, i_xb=0.08, i_xp=0.06)
         effluent = ASM1State.create(
             s_i=30.0, s_s=1.0, x_i=5.0, x_s=2.0, x_bh=3.0, x_ba=1.0, x_p=1.0,
             s_no=10.0, s_nh=2.0, s_nd=0.5, x_nd=0.3,
         )
         q_e = jnp.array(1000.0)
 
-        eqi = effluent_quality_index(effluent, params, q_e)
+        eqi = effluent_quality_index(_components(effluent), BSM1_LAYOUT.biology, q_e)
 
         ss = 0.75 * (5.0 + 2.0 + 3.0 + 1.0 + 1.0)
         cod = 30.0 + 1.0 + 5.0 + 2.0 + 3.0 + 1.0 + 1.0
@@ -35,7 +39,6 @@ class TestEffluentQualityIndex:
 
     def test_time_averages_over_trajectory(self) -> None:
         """EQI over a two-step trajectory is the mean of the per-step loads."""
-        params = ASM1Params()
         effluent = ASM1State(
             s_i=jnp.array([30.0, 30.0]),
             s_s=jnp.array([1.0, 2.0]),
@@ -53,32 +56,31 @@ class TestEffluentQualityIndex:
         )
         q_e = jnp.array([1000.0, 1000.0])
 
-        eqi_traj = effluent_quality_index(effluent, params, q_e)
+        eqi_traj = effluent_quality_index(_components(effluent), BSM1_LAYOUT.biology, q_e)
         eqi_step0 = effluent_quality_index(
-            ASM1State.create(
+            _components(ASM1State.create(
                 s_i=30.0, s_s=1.0, x_i=5.0, x_s=2.0, x_bh=3.0, x_ba=1.0, x_p=1.0,
                 s_no=10.0, s_nh=2.0, s_nd=0.5, x_nd=0.3,
-            ),
-            params,
+            )),
+            BSM1_LAYOUT.biology,
             jnp.array(1000.0),
         )
         eqi_step1 = effluent_quality_index(
-            ASM1State.create(
+            _components(ASM1State.create(
                 s_i=30.0, s_s=2.0, x_i=5.0, x_s=2.0, x_bh=3.0, x_ba=1.0, x_p=1.0,
                 s_no=10.0, s_nh=2.0, s_nd=0.5, x_nd=0.3,
-            ),
-            params,
+            )),
+            BSM1_LAYOUT.biology,
             jnp.array(1000.0),
         )
         assert jnp.allclose(eqi_traj, (eqi_step0 + eqi_step1) / 2.0, atol=1e-6)
 
     def test_custom_weights_change_result(self) -> None:
-        params = ASM1Params()
         effluent = ASM1State.create(s_no=10.0)
         q_e = jnp.array(1000.0)
 
-        default_eqi = effluent_quality_index(effluent, params, q_e)
-        heavier_no_eqi = effluent_quality_index(effluent, params, q_e, weights=EQIWeights(b_no=100.0))
+        default_eqi = effluent_quality_index(_components(effluent), BSM1_LAYOUT.biology, q_e)
+        heavier_no_eqi = effluent_quality_index(_components(effluent), BSM1_LAYOUT.biology, q_e, weights=EQIWeights(b_no=100.0))
 
         assert float(heavier_no_eqi) > float(default_eqi)
 
