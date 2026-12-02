@@ -11,13 +11,12 @@ from typing import NamedTuple
 import jax
 import jax.numpy as jnp
 
+from process_control.components import ComponentSchema
 from process_control.conservation.composition import totals
 from process_control.flowsheet import Flowsheet, Port
 from process_control.plants.activated_sludge import ActivatedSludgeLayout
+from process_control.plants.biology import BIOLOGY_QUALITIES
 from process_control.streams import Stream
-from process_control.units.asm1 import ASM1_SCHEMA, ASM1State
-from process_control.units.asm1_composition import asm1_composition
-from process_control.units.asm1_parameters import ASM1Params
 from process_control.units.layered_settler import blanket_height, reactor_solids, settler_solids
 
 
@@ -68,27 +67,30 @@ def asm1_state(components: jax.Array) -> ASM1State:
     return ASM1State(**{name: components[..., index] for index, name in enumerate(ASM1_SCHEMA.names)})
 
 
-def stream_qualities(components: jax.Array, params: ASM1Params) -> dict[str, jax.Array]:
-    """Every ASM1 component plus the BSM1 aggregate qualities of a stream."""
-    quality_values = totals(components, asm1_composition(params))
+def stream_qualities(components: jax.Array, composition_matrix: jax.Array, schema: ComponentSchema) -> dict[str, jax.Array]:
+    """Every named component plus the seven aggregate qualities of a stream."""
+    # Preserve the original contraction width for COD through BOD5; widening it changes accumulation bits.
+    quality_values = jnp.concatenate(
+        (
+            totals(components, composition_matrix[:, :5]),
+            totals(components, composition_matrix[:, 5:]),
+        ),
+        axis=-1,
+    )
     return {
-        **{name: components[..., index] for index, name in enumerate(ASM1_SCHEMA.names)},
-        "cod": quality_values[..., 0],
-        "tkn": quality_values[..., 1],
-        "n_tot": quality_values[..., 2],
-        "tss": quality_values[..., 3],
-        "bod5": quality_values[..., 4],
+        **{name: components[..., index] for index, name in enumerate(schema.names)},
+        **{quality: quality_values[..., index] for index, quality in enumerate(BIOLOGY_QUALITIES)},
     }
 
 
-def measurements(
-    layout: ActivatedSludgeLayout[ASM1Params], blanket_threshold: float, handles: tuple[str, ...], setpoints: tuple[str, ...]
+def measurements[P](
+    layout: ActivatedSludgeLayout[P], blanket_threshold: float, handles: tuple[str, ...], setpoints: tuple[str, ...]
 ) -> dict[str, Measure]:
     """Every named quantity the plant offers.
 
     Reactor quantities are `<quality>_<i>` with reactors counted from 1; stream quantities are
-    `influent_`, `effluent_` or `underflow_` followed by a quality or `flow`. Qualities are the ASM1
-    components and `tss`, `cod`, `bod5`, `tkn` and `n_tot`. `mlss` is the last reactor's TSS,
+    `influent_`, `effluent_` or `underflow_` followed by a component, quality or `flow`. Qualities are
+    the biology's components and composition totals. `mlss` is the last reactor's TSS,
     `blanket_height` the settler's solids blanket, `temperature` the reactors' temperature, each handle
     name its realised value, and `<handle>_setpoint` the setpoint of a supervised controller.
 
@@ -96,14 +98,16 @@ def measurements(
     `traditional_sludge_age` holds the reactors' solids, as the BSM1 reference results report it, and the
     `plant_sludge_age` the reactors' and settler's, as an actual plant measures it (Sec. 2.3.3).
     """
-    params = layout.biology.kinetics_params
+    biology = layout.biology
+    composition_matrix = biology.composition_matrix(biology.kinetics_params)
+    schema = biology.schema
     volumes = jnp.array(layout.volumes)
 
     def reactor(index: int, quality: str) -> Measure:
-        return lambda snapshot: stream_qualities(snapshot.reactors[index], params)[quality]
+        return lambda snapshot: stream_qualities(snapshot.reactors[index], composition_matrix, schema)[quality]
 
     def stream(pick: Callable[[PlantSnapshot], Stream], quality: str) -> Measure:
-        return lambda snapshot: stream_qualities(pick(snapshot).components, params)[quality]
+        return lambda snapshot: stream_qualities(pick(snapshot).components, composition_matrix, schema)[quality]
 
     def flow(pick: Callable[[PlantSnapshot], Stream]) -> Measure:
         return lambda snapshot: pick(snapshot).flow
@@ -115,7 +119,6 @@ def measurements(
         return lambda snapshot: snapshot.setpoints[name]
 
     def solids_leaving(snapshot: PlantSnapshot) -> jax.Array:
-        schema = layout.biology.schema
         leaving = snapshot.waste.flow * schema.tss(snapshot.waste.components) + snapshot.effluent.flow * schema.tss(snapshot.effluent.components)
         return jnp.maximum(leaving, 1e-9)
 
@@ -126,7 +129,7 @@ def measurements(
         held = reactor_solids(snapshot.reactors, volumes, layout.biology.schema) + settler_solids(snapshot.settler, layout.settler, layout.biology.schema)
         return held / solids_leaving(snapshot)
 
-    qualities = (*ASM1_SCHEMA.names, "tss", "cod", "bod5", "tkn", "n_tot")
+    qualities = (*schema.names, *BIOLOGY_QUALITIES)
     streams: dict[str, Callable[[PlantSnapshot], Stream]] = {
         "influent": lambda snapshot: snapshot.influent,
         "effluent": lambda snapshot: snapshot.effluent,
@@ -140,16 +143,16 @@ def measurements(
         catalog.update({f"{prefix}_{quality}": stream(pick, quality) for quality in qualities})
     catalog.update({name: handle(name) for name in handles})
     catalog.update({f"{name}_setpoint": setpoint(name) for name in setpoints})
-    catalog["mlss"] = lambda snapshot: ASM1_SCHEMA.tss(snapshot.reactors[-1])
-    catalog["blanket_height"] = lambda snapshot: blanket_height(ASM1_SCHEMA.tss(snapshot.settler), layout.settler, blanket_threshold)
+    catalog["mlss"] = lambda snapshot: schema.tss(snapshot.reactors[-1])
+    catalog["blanket_height"] = lambda snapshot: blanket_height(schema.tss(snapshot.settler), layout.settler, blanket_threshold)
     catalog["traditional_sludge_age"] = traditional_sludge_age
     catalog["plant_sludge_age"] = plant_sludge_age
     catalog["temperature"] = lambda snapshot: snapshot.temperature
     return catalog
 
 
-def measurement(
-    quantity: str, layout: ActivatedSludgeLayout[ASM1Params], blanket_threshold: float, handles: tuple[str, ...], setpoints: tuple[str, ...]
+def measurement[P](
+    quantity: str, layout: ActivatedSludgeLayout[P], blanket_threshold: float, handles: tuple[str, ...], setpoints: tuple[str, ...]
 ) -> Measure:
     catalog = measurements(layout, blanket_threshold, handles, setpoints)
     if quantity not in catalog:

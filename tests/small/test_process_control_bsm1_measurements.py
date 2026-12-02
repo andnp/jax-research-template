@@ -8,6 +8,7 @@ from process_control.kinetics import ZERO_CELSIUS
 from process_control.plants.activated_sludge import BSM1_LAYOUT, activated_sludge_flowsheet
 from process_control.streams import Stream
 from process_control.units.asm1 import ASM1_SCHEMA
+from process_control.units.asm1_composition import asm1_composition
 from process_control.units.asm1_parameters import ASM1Params
 from process_control.units.bsm1_oxygen import BSM1_PRESSURE_PA
 from process_control.units.layered_settler import BSM1_SETTLER, blanket_height
@@ -50,7 +51,8 @@ class TestStreamQualities:
     def test_aggregates_follow_the_bsm1_definitions(self) -> None:
         """TSS, COD, BOD5, TKN and total N match the BSM1 effluent formulas by hand."""
         effluent = jnp.array([30.0, 0.889, 4.39, 0.188, 9.78, 0.573, 1.73, 0.491, 10.4, 1.73, 0.688, 0.0135, 4.13])
-        qualities = stream_qualities(effluent, ASM1Params())
+        params = ASM1Params()
+        qualities = stream_qualities(effluent, asm1_composition(params), ASM1_SCHEMA)
 
         biomass = 9.78 + 0.573
         tkn = 1.73 + 0.688 + 0.0135 + 0.08 * biomass + 0.06 * (1.73 + 4.39)

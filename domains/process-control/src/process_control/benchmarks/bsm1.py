@@ -546,8 +546,10 @@ def make_bsm1_benchmark(config: BSM1Config) -> tuple[ResetFn, StepFn]:
         effluent_flow = record["effluent_flow"]
         load = effluent_flow[:, None] * record["effluent"]
         mean_flow = jnp.mean(effluent_flow)
-        concentrations = stream_qualities(jnp.mean(load, axis=0) / jnp.maximum(mean_flow, 1e-9), params)
-        per_interval = stream_qualities(record["effluent"], params)
+        composition = layout.biology.composition_matrix(params)
+        schema = layout.biology.schema
+        concentrations = stream_qualities(jnp.mean(load, axis=0) / jnp.maximum(mean_flow, 1e-9), composition, schema)
+        per_interval = stream_qualities(record["effluent"], composition, schema)
         kla_per_day = record["kla"] * _DAY
 
         waste_solids = record["waste_solids"] * _DAY / 1000.0

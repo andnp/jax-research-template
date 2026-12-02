@@ -18,7 +18,8 @@ import jax
 import jax.numpy as jnp
 
 from process_control.benchmarks.bsm1_measurements import stream_qualities
-from process_control.units.asm1 import ASM1State
+from process_control.units.asm1 import ASM1_SCHEMA, ASM1State
+from process_control.units.asm1_composition import asm1_composition
 from process_control.units.asm1_parameters import ASM1Params
 
 
@@ -46,7 +47,7 @@ def effluent_quality_index(
     if weights is None:
         weights = EQIWeights()
     components = jnp.stack(jax.tree.leaves(effluent), axis=-1)
-    qualities = stream_qualities(components, params)
+    qualities = stream_qualities(components, asm1_composition(params), ASM1_SCHEMA)
     pollution_load = (
         weights.b_ss * qualities["tss"]
         + weights.b_cod * qualities["cod"]
@@ -149,7 +150,7 @@ def evaluate(
     average = jnp.sum(window["effluent_load"], axis=0) / jnp.sum(window["effluent_flow"])
     samples = {quality: window[f"effluent_{quality}"] for quality, _ in limits.items()}
     return BSM1EvaluationReport(
-        effluent=stream_qualities(average, params),
+        effluent=stream_qualities(average, asm1_composition(params), ASM1_SCHEMA),
         indices={name: jnp.mean(window[name]) for name in INDICES},
         percent_time_above_limit={quality: 100.0 * time_above_limit(samples[quality], limit) for quality, limit in limits.items()},
         violations={quality: limit_violations(samples[quality], limit) for quality, limit in limits.items()},
