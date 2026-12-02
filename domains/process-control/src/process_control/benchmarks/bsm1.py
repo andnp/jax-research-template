@@ -68,6 +68,7 @@ from process_control.sensors.response_time import (
     SensorParams,
     SensorState,
 )
+from process_control.streams import Stream
 from process_control.units.layered_settler import reactor_solids, settler_solids
 
 _DAY = 24.0
@@ -211,6 +212,12 @@ def action_space(handles: BSM1Handles, extra_actions: tuple[tuple[str, float, fl
     )
 
 
+def _extra_action_bounds(config: "BSM1Config") -> tuple[tuple[str, float, float], ...]:
+    duty_cycle = config.duty_cycle
+    duty_action = () if duty_cycle is None else ((duty_cycle.action, duty_cycle.minimum_fraction, duty_cycle.maximum_fraction),)
+    return (*duty_action, *config.additional_action_bounds)
+
+
 @dataclass(frozen=True)
 class InfluentTemperature:
     """The reactors run at the temperature recorded with the influent profile."""
@@ -346,6 +353,7 @@ class BSM1Config:
     influent: InfluentRandomization = DEFAULT_RANDOMIZATION
     initial_reactors: tuple[tuple[float, ...], ...] = BSM1_OPEN_LOOP_REACTORS
     initial_layer_tss: tuple[float, ...] = BSM1_OPEN_LOOP_LAYER_TSS
+    initial_settler_components: tuple[tuple[float, ...], ...] | None = None
     operating_point: OperatingPoint = field(default_factory=OperatingPoint)
     blanket_threshold: float = 1500.0
     control_interval: float = 1.0 / 60.0
@@ -354,6 +362,9 @@ class BSM1Config:
     state_extension: BSM1StateExtension | None = None
     scorer: "BSM1Scorer | None" = None
     duty_cycle: DutyCycleControl | None = None
+    additional_action_bounds: tuple[tuple[str, float, float], ...] = ()
+    additional_inlets: Callable[[Mapping[str, jax.Array]], Mapping[str, Stream]] | None = None
+    extension_observations: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if len(BSM1_LAYOUT.volumes) != len(KLA_HANDLES):
@@ -413,7 +424,7 @@ def require_float64() -> None:
 
 
 def bsm1_action_bounds(config: BSM1Config) -> tuple[tuple[float, ...], tuple[float, ...]]:
-    extra_actions = () if config.duty_cycle is None else ((config.duty_cycle.action, config.duty_cycle.minimum_fraction, config.duty_cycle.maximum_fraction),)
+    extra_actions = _extra_action_bounds(config)
     space = action_space(config.handles, extra_actions)
     return space.low, space.high
 
@@ -431,7 +442,7 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
     flowsheet = activated_sludge_flowsheet(layout)
     modes = flowsheet.initial_context({})
     influent_params = bsm1_influent(layout.biology, config.influent)
-    extra_actions = () if config.duty_cycle is None else ((config.duty_cycle.action, config.duty_cycle.minimum_fraction, config.duty_cycle.maximum_fraction),)
+    extra_actions = _extra_action_bounds(config)
     space = action_space(config.handles, extra_actions)
     controls = config.handles.items()
     supervised = {name: control for name, control in controls if isinstance(control, PIControl)}
@@ -443,7 +454,19 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
         return catalog[quantity]
 
     controller_measures = {name: lookup(control.measurement) for name, control in supervised.items()}
-    observation_measures = [lookup(observation.quantity) for observation in config.observations]
+    extension_keys = set(config.extension_observations)
+
+    def empty_extension_measure(snapshot: PlantSnapshot) -> jax.Array:
+        del snapshot
+        return jnp.zeros(())
+
+    observation_measures = [
+        empty_extension_measure if observation.quantity in extension_keys else lookup(observation.quantity)
+        for observation in config.observations
+    ]
+    extension_observation_indices = {
+        index: observation.quantity for index, observation in enumerate(config.observations) if observation.quantity in extension_keys
+    }
     sensed = {str(index): observation.sensor for index, observation in enumerate(config.observations) if observation.sensor is not None}
     scales = jnp.array([observation.scale for observation in config.observations])
     action_low, action_high = jnp.array(space.low), jnp.array(space.high)
@@ -467,12 +490,19 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
             "temperature_k": temperature + ZERO_CELSIUS,
         }
 
-    def snapshot(state: BSM1State, setpoints: Mapping[str, jax.Array]) -> PlantSnapshot:
+    def inlet_streams(actions: Mapping[str, jax.Array]) -> Mapping[str, Stream]:
+        return {} if config.additional_inlets is None else config.additional_inlets(actions)
+
+    def snapshot(
+        state: BSM1State,
+        setpoints: Mapping[str, jax.Array],
+        additional_inlets: Mapping[str, Stream],
+    ) -> PlantSnapshot:
         profile_stream, profile_temperature = tabular_influent.influent(state.influent, influent_params)
         temperature = temperature_at(state.time, state.temperature_phase, profile_temperature)
         signals = signals_of(state.handles, temperature)
         stream = dataclasses.replace(profile_stream, temperature_k=signals["temperature_k"])
-        return take_snapshot(flowsheet, layout, state.plant, stream, signals, state.handles, setpoints)
+        return take_snapshot(flowsheet, layout, state.plant, stream, signals, state.handles, setpoints, additional_inlets, state.time)
 
     def initial_phase(rng_key: jax.Array) -> jax.Array:
         model = config.temperature
@@ -502,8 +532,13 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
             name: jnp.asarray((control.setpoint.low + control.setpoint.high) / 2 if isinstance(control.setpoint, AgentSetpoint) else control.setpoint)
             for name, control in supervised.items()
         }
+        initial_actions = {name: jnp.asarray(low) for name, low in zip(space.names, space.low, strict=True)}
+        initial_inlets = inlet_streams(initial_actions)
         unsensed = BSM1State(
-            plant=settled_state(layout, jnp.array(config.initial_reactors), jnp.array(config.initial_layer_tss)),
+            plant={
+                **settled_state(layout, jnp.array(config.initial_reactors), jnp.array(config.initial_layer_tss)),
+                **({} if config.initial_settler_components is None else {"settler": jnp.array(config.initial_settler_components)}),
+            },
             influent=tabular_influent.reset(influent_params, influent_key),
             temperature_phase=initial_phase(phase_key),
             time=jnp.zeros(()),
@@ -515,7 +550,7 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
             observation_sensors={},
             extension_state={},
         )
-        plant_now = snapshot(unsensed, setpoints)
+        plant_now = snapshot(unsensed, setpoints, initial_inlets)
         extension_state = {} if config.state_extension is None else config.state_extension.reset(plant_now)
 
         controller_sensors = {
@@ -539,11 +574,15 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
             observation_sensors=observation_sensors,
             extension_state=extension_state,
         )
+        readings = readings.at[jnp.array(tuple(extension_observation_indices), dtype=jnp.int32)].set(
+            jnp.stack([extension_state[key] for key in extension_observation_indices.values()])
+        ) if extension_observation_indices else readings
         return state, (readings / scales).astype(jnp.float32)
 
     def interval(state: BSM1State, actions: Mapping[str, jax.Array], rng_key: jax.Array) -> tuple[BSM1State, dict[str, jax.Array]]:
         setpoints = setpoints_from(actions)
-        plant_now = snapshot(state, setpoints)
+        additional_inlets = inlet_streams(actions)
+        plant_now = snapshot(state, setpoints, additional_inlets)
         temperature = plant_now.temperature
 
         commands: dict[str, jax.Array] = {}
@@ -582,7 +621,14 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
         for name in HANDLES[len(KLA_HANDLES) :]:
             handles[name] = jnp.clip(commands[name], *HANDLE_LIMITS[name])
 
-        plant = flowsheet.advance(state.plant, {"influent": plant_now.influent}, signals_of(handles, temperature), dt, config.substeps, modes)
+        plant = flowsheet.advance(
+            state.plant,
+            {"influent": plant_now.influent, **additional_inlets},
+            signals_of(handles, temperature),
+            dt,
+            config.substeps,
+            modes,
+        )
         observation_sensors: dict[str, SensorState] = {}
         readings = []
         for index, measure in enumerate(observation_measures):
@@ -604,13 +650,15 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
                 layout.biology.schema,
             )["n_tot"],
             "waste_solids": plant_now.waste.flow * layout.biology.schema.tss(plant_now.waste.components),
-            "kla": jnp.stack([plant_now.handles[name] for name in KLA_HANDLES]),
+            "kla": jnp.stack([handles[name] for name in KLA_HANDLES]),
             "q_in": plant_now.influent.flow,
             "q_a": plant_now.handles["q_a"],
             "q_r": plant_now.handles["q_r"],
             "q_w": plant_now.handles["q_w"],
+            **{f"additional_inlet_{name}_flow": stream.flow for name, stream in additional_inlets.items()},
             "temperature": temperature,
             "temperature_k": temperature + ZERO_CELSIUS,
+            **{f"action_{name}": value for name, value in actions.items()},
             "split_deficit": plant_now.split_deficit,
             "integration_status": plant.status,
         }
@@ -714,7 +762,12 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
         else:
             reward, score_info = config.scorer.score(record, state, end, info)
             info = {**info, **score_info}
-        observation = (record["readings"][-1] / scales).astype(jnp.float32)
+        readings = record["readings"][-1]
+        if extension_observation_indices:
+            readings = readings.at[jnp.array(tuple(extension_observation_indices), dtype=jnp.int32)].set(
+                jnp.stack([end.extension_state[key] for key in extension_observation_indices.values()])
+            )
+        observation = (readings / scales).astype(jnp.float32)
         failed = info["integration_status"] != AdvanceStatus.SUCCESS
         return end, observation, reward.astype(jnp.float32), failed, info
 

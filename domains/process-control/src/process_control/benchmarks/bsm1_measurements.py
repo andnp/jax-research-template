@@ -33,6 +33,7 @@ class PlantSnapshot(NamedTuple):
     handles: Mapping[str, jax.Array]
     setpoints: Mapping[str, jax.Array]
     split_deficit: jax.Array
+    time: jax.Array
 
 
 type Measure = Callable[[PlantSnapshot], jax.Array]
@@ -47,6 +48,7 @@ def take_snapshot[P](
     handles: Mapping[str, jax.Array],
     setpoints: Mapping[str, jax.Array],
     additional_inlets: Mapping[str, Stream] | None = None,
+    time: jax.Array | None = None,
 ) -> PlantSnapshot:
     inlets = {"influent": influent, **(additional_inlets or {})}
     report = flowsheet.report(plant, inlets, signals)
@@ -61,6 +63,7 @@ def take_snapshot[P](
         handles=handles,
         setpoints=setpoints,
         split_deficit=sum(report.split_deficits.values(), jnp.zeros(())),
+        time=jnp.zeros(()) if time is None else time,
     )
 
 
@@ -146,6 +149,8 @@ def measurements[P](
     catalog["traditional_sludge_age"] = traditional_sludge_age
     catalog["plant_sludge_age"] = plant_sludge_age
     catalog["temperature"] = lambda snapshot: snapshot.temperature
+    catalog["time_of_day_sin"] = lambda snapshot: jnp.sin(2.0 * jnp.pi * jnp.mod(snapshot.time, 24.0) / 24.0)
+    catalog["time_of_day_cos"] = lambda snapshot: jnp.cos(2.0 * jnp.pi * jnp.mod(snapshot.time, 24.0) / 24.0)
     return catalog
 
 
