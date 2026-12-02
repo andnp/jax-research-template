@@ -41,6 +41,7 @@ from process_control.sensors.response_time import step as analyzer_step
 from process_control.units.dewatering import DewateringParams, DewateringState
 from process_control.units.dewatering import reset as dewatering_reset
 from process_control.units.dewatering import step as dewatering_step
+from process_control.units.dewatering_tank import DewateringTankState, add_inflow, remove_throughput
 
 
 @jax_dataclass
@@ -52,8 +53,7 @@ class DewateringBenchState:
     log_polymer_demand: jax.Array
     filtrate_sensor: SensorState
     dryness_sensor: SensorState
-    tank_volume: jax.Array  # m³
-    tank_solids: jax.Array  # kg
+    tank_inventory: DewateringTankState
 
 
 @dataclass(frozen=True)
@@ -188,8 +188,10 @@ def make_dewatering_benchmark(config: DewateringConfig):
             log_polymer_demand=jnp.array(0.0),
             filtrate_sensor=analyzer_reset(0.0, filtrate_analyzer_params, k2),
             dryness_sensor=analyzer_reset(initial_dryness, dryness_analyzer_params, k3),
-            tank_volume=jnp.array(initial_volume),
-            tank_solids=jnp.array(initial_volume * config.feed_tss_mean / 1e3),
+            tank_inventory=DewateringTankState(
+                volume=jnp.array(initial_volume),
+                solids=jnp.array(initial_volume * config.feed_tss_mean / 1e3),
+            ),
         )
         obs = _observe(
             jnp.array(0.0),
@@ -197,7 +199,7 @@ def make_dewatering_benchmark(config: DewateringConfig):
             jnp.array(0.0),
             jnp.array(0.0),
             jnp.array(config.feed_tss_mean),
-            state.tank_volume,
+            state.tank_inventory.volume,
         )
         return state, obs
 
@@ -213,9 +215,9 @@ def make_dewatering_benchmark(config: DewateringConfig):
             -config.polymer_demand_clip,
             config.polymer_demand_clip,
         )
-        volume = state.tank_volume + q_in * dt
-        solids = state.tank_solids + inflow_tss * q_in * dt / 1e3  # kg
-        tank_tss = 1e3 * solids / volume  # g/m³
+        mixed_tank = add_inflow(state.tank_inventory, inflow_tss, q_in, dt)
+        tank_tss = mixed_tank.tss
+        volume = mixed_tank.state.volume
 
         # 2. Actions
         polymer_dose = jnp.clip(action[0], 0.0, 1.0) * dose_max
@@ -233,14 +235,11 @@ def make_dewatering_benchmark(config: DewateringConfig):
         )
         throughput = volume / dt - bypass_flow
         running = throughput > 1e-6
-        volume = volume - throughput * dt
-        solids = solids - tank_tss * throughput * dt / 1e3
-
-        # 4. Volume above the tank limit overflows at tank concentration
-        overflow_volume = jnp.maximum(volume - tank_volume_max, 0.0)
-        overflow_solids = tank_tss * overflow_volume / 1e3
-        volume = volume - overflow_volume
-        solids = solids - overflow_solids
+        # 4. Press draw precedes overflow, both at the mixed tank concentration
+        tank_result = remove_throughput(mixed_tank, throughput, tank_volume_max, dt)
+        volume = tank_result.state.volume
+        overflow_volume = tank_result.overflow_volume
+        overflow_solids = tank_result.overflow_solids
 
         # 5. Filtrate analyzer samples only while filtrate is flowing
         new_filt_sensor, sensed_filtrate = analyzer_step(
@@ -287,8 +286,7 @@ def make_dewatering_benchmark(config: DewateringConfig):
             log_polymer_demand=new_log_demand,
             filtrate_sensor=new_filt_sensor,
             dryness_sensor=new_dryness_sensor,
-            tank_volume=volume,
-            tank_solids=solids,
+            tank_inventory=tank_result.state,
         )
         info: dict[str, jax.Array] = {
             "dryness": dryness,

@@ -81,11 +81,14 @@ class TestDewateringTankBalance:
         def total(key: str) -> float:
             return float(sum(info[key] for info in infos))
 
-        volume_in = float(initial.tank_volume) + dt * total("inflow")
-        volume_out = dt * total("throughput") + total("overflow_volume") + float(final.tank_volume)
-        solids_in = float(initial.tank_solids) + dt * sum(float(i["inflow"] * i["inflow_tss"]) for i in infos) / 1e3
+        volume_in = float(initial.tank_inventory.volume) + dt * total("inflow")
+        volume_out = dt * total("throughput") + total("overflow_volume") + float(final.tank_inventory.volume)
+        solids_in = float(initial.tank_inventory.solids) + dt * sum(float(i["inflow"] * i["inflow_tss"]) for i in infos) / 1e3
         solids_out = (
-            total("cake_solids") + total("filtrate_solids") + total("overflow_solids") + float(final.tank_solids)
+            total("cake_solids")
+            + total("filtrate_solids")
+            + total("overflow_solids")
+            + float(final.tank_inventory.solids)
         )
 
         assert abs(volume_in - volume_out) < 1e-2
@@ -96,7 +99,7 @@ class TestDewateringTankBalance:
         """With the belt idle the tank level saturates at 1 rather than growing without bound."""
         _, final, _ = _rollout(DewateringConfig(), (0.0, 0.0), 200)
 
-        assert abs(float(final.tank_volume) - DewateringConfig().tank_volume_max) < 1e-3
+        assert abs(float(final.tank_inventory.volume) - DewateringConfig().tank_volume_max) < 1e-3
 
 
 class TestDewateringAnalyzer:
