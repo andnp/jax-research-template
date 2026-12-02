@@ -59,6 +59,7 @@ from process_control.scenarios.tabular_influent import (
     InfluentRandomization,
     TabularInfluentState,
 )
+from process_control.scenarios.temperature import seasonal_temperature
 from process_control.sensors import response_time
 from process_control.sensors.response_time import (
     BSM1_CLASS_A,
@@ -387,7 +388,7 @@ def make_bsm1_benchmark(config: BSM1Config) -> tuple[ResetFn, StepFn]:
         model = config.temperature
         if isinstance(model, InfluentTemperature):
             return profile_temperature
-        return model.mean + model.amplitude * jnp.sin(2.0 * jnp.pi * (time / model.period + phase))
+        return seasonal_temperature(time, phase, model.mean, model.amplitude, model.period)
 
     def signals_of(handles: Mapping[str, jax.Array], temperature: jax.Array) -> dict[str, jax.Array]:
         return {
