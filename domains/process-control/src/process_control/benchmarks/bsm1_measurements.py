@@ -18,7 +18,7 @@ from process_control.streams import Stream
 from process_control.units.asm1 import ASM1_SCHEMA, ASM1State
 from process_control.units.asm1_composition import asm1_composition
 from process_control.units.asm1_parameters import ASM1Params
-from process_control.units.layered_settler import SettlerParams
+from process_control.units.layered_settler import blanket_height, reactor_solids, settler_solids
 
 
 class PlantSnapshot(NamedTuple):
@@ -81,33 +81,6 @@ def stream_qualities(components: jax.Array, params: ASM1Params) -> dict[str, jax
     }
 
 
-def reactor_solids(reactors: jax.Array, volumes: jax.Array) -> jax.Array:
-    """Suspended solids held in the reactors (g), from their compositions in flow order and volumes (m³)."""
-    return jnp.sum(ASM1_SCHEMA.tss(reactors) * volumes)
-
-
-def settler_solids(layers: jax.Array, params: SettlerParams) -> jax.Array:
-    """Suspended solids held in the settler (g), from its layer compositions."""
-    return params.area * params.height / params.n_layers * jnp.sum(ASM1_SCHEMA.tss(layers))
-
-
-def blanket_height(layer_tss: jax.Array, params: SettlerParams, threshold: float) -> jax.Array:
-    """Height above the floor where solids fall below `threshold`, interpolated linearly between layer centres.
-
-    The blanket top is the crossing above the highest layer still at the threshold; with no layer that
-    thick it shrinks toward the floor in proportion to the bottom layer's solids.
-    """
-    layer_height = params.height / params.n_layers
-    centres = (jnp.arange(params.n_layers) + 0.5) * layer_height
-    thick = layer_tss >= threshold
-    top = params.n_layers - 1 - jnp.argmax(thick[::-1])
-    above = jnp.minimum(top + 1, params.n_layers - 1)
-    drop = layer_tss[top] - layer_tss[above]
-    crossing = centres[top] + jnp.where(drop > 0.0, (layer_tss[top] - threshold) / jnp.where(drop > 0.0, drop, 1.0), 0.0) * layer_height
-    floor = centres[0] * layer_tss[0] / threshold
-    return jnp.where(jnp.any(thick), jnp.minimum(crossing, centres[-1]), floor)
-
-
 def measurements(
     layout: ActivatedSludgeLayout[ASM1Params], blanket_threshold: float, handles: tuple[str, ...], setpoints: tuple[str, ...]
 ) -> dict[str, Measure]:
@@ -146,10 +119,10 @@ def measurements(
         return jnp.maximum(leaving, 1e-9)
 
     def traditional_sludge_age(snapshot: PlantSnapshot) -> jax.Array:
-        return reactor_solids(snapshot.reactors, volumes) / solids_leaving(snapshot)
+        return reactor_solids(snapshot.reactors, volumes, ASM1_SCHEMA) / solids_leaving(snapshot)
 
     def plant_sludge_age(snapshot: PlantSnapshot) -> jax.Array:
-        held = reactor_solids(snapshot.reactors, volumes) + settler_solids(snapshot.settler, layout.settler)
+        held = reactor_solids(snapshot.reactors, volumes, ASM1_SCHEMA) + settler_solids(snapshot.settler, layout.settler, ASM1_SCHEMA)
         return held / solids_leaving(snapshot)
 
     qualities = (*ASM1_SCHEMA.names, "tss", "cod", "bod5", "tkn", "n_tot")

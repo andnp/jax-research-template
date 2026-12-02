@@ -29,8 +29,6 @@ from process_control.benchmarks.bsm1_measurements import (
     PlantSnapshot,
     asm1_state,
     measurements,
-    reactor_solids,
-    settler_solids,
     stream_qualities,
     take_snapshot,
 )
@@ -73,6 +71,7 @@ from process_control.sensors.response_time import (
 )
 from process_control.units.asm1 import ASM1_SCHEMA
 from process_control.units.asm1_parameters import ASM1Params
+from process_control.units.layered_settler import reactor_solids, settler_solids
 
 _DAY = 24.0
 Q0_STAB = 18446.0 / _DAY
@@ -416,7 +415,7 @@ def make_bsm1_benchmark(config: BSM1Config) -> tuple[ResetFn, StepFn]:
 
     def solids_inventory(plant: Mapping[str, jax.Array]) -> jax.Array:
         reactors = jnp.stack([plant[name] for name in layout.reactors])
-        return (reactor_solids(reactors, volumes) + settler_solids(plant["settler"], layout.settler)) / 1000.0
+        return (reactor_solids(reactors, volumes, ASM1_SCHEMA) + settler_solids(plant["settler"], layout.settler, ASM1_SCHEMA)) / 1000.0
 
     def setpoints_from(actions: Mapping[str, jax.Array]) -> dict[str, jax.Array]:
         return {

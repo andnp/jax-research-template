@@ -1,6 +1,6 @@
 import jax.numpy as jnp
 import pytest
-from process_control.benchmarks.bsm1_measurements import PlantSnapshot, blanket_height, measurement, stream_qualities, take_snapshot
+from process_control.benchmarks.bsm1_measurements import PlantSnapshot, measurement, stream_qualities, take_snapshot
 from process_control.feeds.bsm1_profiles import bsm1_influent_profiles
 from process_control.fields import Phase
 from process_control.kinetics import ZERO_CELSIUS
@@ -9,7 +9,7 @@ from process_control.streams import Stream
 from process_control.units.asm1 import ASM1_SCHEMA
 from process_control.units.asm1_parameters import ASM1Params
 from process_control.units.bsm1_oxygen import BSM1_PRESSURE_PA
-from process_control.units.layered_settler import BSM1_SETTLER
+from process_control.units.layered_settler import BSM1_SETTLER, blanket_height
 
 THRESHOLD = 1500.0
 # Alex et al. (2008) Table 7 layer TSS, bottom first.

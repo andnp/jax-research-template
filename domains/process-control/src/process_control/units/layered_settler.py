@@ -60,6 +60,29 @@ BSM1_SETTLER = SettlerParams(
 )
 
 
+def reactor_solids(reactors: jax.Array, volumes: jax.Array, schema: ComponentSchema) -> jax.Array:
+    """Total suspended solids held across reactors, in grams."""
+    return jnp.sum(schema.tss(reactors) * volumes)
+
+
+def settler_solids(layers: jax.Array, params: SettlerParams, schema: ComponentSchema) -> jax.Array:
+    """Total suspended solids held across settler layers, in grams."""
+    return params.area * params.height / params.n_layers * jnp.sum(schema.tss(layers))
+
+
+def blanket_height(layer_tss: jax.Array, params: SettlerParams, threshold: float) -> jax.Array:
+    """Height above the floor where solids fall below the threshold, interpolated between layer centres."""
+    layer_height = params.height / params.n_layers
+    centres = (jnp.arange(params.n_layers) + 0.5) * layer_height
+    thick = layer_tss >= threshold
+    top = params.n_layers - 1 - jnp.argmax(thick[::-1])
+    above = jnp.minimum(top + 1, params.n_layers - 1)
+    drop = layer_tss[top] - layer_tss[above]
+    crossing = centres[top] + jnp.where(drop > 0.0, (layer_tss[top] - threshold) / jnp.where(drop > 0.0, drop, 1.0), 0.0) * layer_height
+    floor = centres[0] * layer_tss[0] / threshold
+    return jnp.where(jnp.any(thick), jnp.minimum(crossing, centres[-1]), floor)
+
+
 class ParticulateOutlets(Enum):
     """How the settler outlets compose their particulates."""
 
