@@ -3,6 +3,7 @@ from types import SimpleNamespace
 import pytest
 from process_control.actuators.dosing_system import DIRECT, SUPERVISORY
 from process_control.benchmarks.bsm1 import BSM1Config, bsm1_recycle_control
+from process_control.benchmarks.bsm1_avn import BSM1AvNBenchmarkConfig
 from process_control.benchmarks.chlorine import ChlorineBenchmarkConfig
 from process_control.benchmarks.h2s_scrubber import H2SScrubberConfig
 from process_control.benchmarks.registry import get_action_bounds, get_action_dim, get_benchmark_entry
@@ -56,6 +57,17 @@ def test_bsm1_action_space_follows_its_handle_configuration() -> None:
     assert get_action_dim(entry, BSM1Config()) == 3
     assert get_action_dim(entry, recycle) == 2
     assert get_action_bounds(entry, recycle) == ((0.0, 0.0), (92230.0 / 24.0, 36892.0 / 24.0))
+
+
+def test_bsm1_avn_registers_its_three_physical_actions() -> None:
+    """
+    The AvN benchmark exposes DO setpoint, aerated fraction and carbon flow with x64 enabled.
+    """
+    entry = get_benchmark_entry("bsm1_avn")
+
+    assert entry.requires_x64
+    assert get_action_dim(entry, BSM1AvNBenchmarkConfig()) == 3
+    assert get_action_bounds(entry, BSM1AvNBenchmarkConfig()) == ((0.3, 0.3, 0.0), (3.0, 1.0, 5.0 / 24.0))
 
 
 def test_get_action_bounds_omits_non_direct_chlorine_bounds() -> None:
