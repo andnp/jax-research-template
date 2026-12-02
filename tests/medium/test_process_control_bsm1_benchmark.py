@@ -1,8 +1,10 @@
 import dataclasses
 from collections.abc import Iterator
+from dataclasses import dataclass
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 import pytest
 from process_control.benchmarks.bsm1 import (
     BSM1_OPEN_LOOP_REACTORS,
@@ -15,8 +17,14 @@ from process_control.benchmarks.bsm1 import (
     OperatingPoint,
     SeasonalTemperature,
     make_bsm1_benchmark,
+    make_bsm1_benchmark_with_layout,
 )
+from process_control.binding import NamedAccess
+from process_control.components import ComponentSchema
+from process_control.plants.activated_sludge import BSM1_LAYOUT, ActivatedSludgeLayout
+from process_control.plants.biology import BIOLOGY_QUALITIES, ActivatedSludgeBiology
 from process_control.scenarios.tabular_influent import NO_RANDOMIZATION
+from process_control.units.asm1 import ASM1_SCHEMA
 
 CONSTANT_INFLUENT = dataclasses.replace(NO_RANDOMIZATION, profile_weights=(1.0, 0.0, 0.0, 0.0))
 QUANTITIES = ("oxygen_3", "oxygen_5", "s_nox_2", "s_nh_5", "effluent_s_nh", "mlss", "underflow_tss", "blanket_height")
@@ -28,6 +36,20 @@ KLA_MAX = HANDLE_LIMITS["kla_5"][1]
 
 type Rollout = tuple[BSM1State, tuple[jax.Array, jax.Array, dict[str, jax.Array]]]
 Q_W_MAX = HANDLE_LIMITS["q_w"][1]
+
+
+@dataclass(frozen=True)
+class NoOpKinetics:
+    @property
+    def access(self) -> NamedAccess:
+        return NamedAccess()
+
+    def rates(self, reads: jax.Array, temperature_k: jax.Array, params: None):
+        return jnp.zeros((*reads.shape[:-1], 0))
+
+
+def _toy_influent(components: np.ndarray) -> np.ndarray:
+    return np.stack((components[..., 7], components[..., 9], components[..., 8], np.zeros_like(components[..., 8])), axis=-1)
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -80,6 +102,48 @@ class TestReset:
         assert observation.shape == (len(QUANTITIES),)
         assert jnp.allclose(_observed(observation, "oxygen_5"), BSM1_OPEN_LOOP_REACTORS[4][7], rtol=1e-4)
         assert jnp.array_equal(observation, again)
+
+    def test_bsm1_assembles_with_a_toy_biology(self) -> None:
+        """The BSM1 plant maps toy feed data and observes NOx summed from nitrate plus nitrite."""
+        schema = ComponentSchema(
+            names=("s_o", "s_nh", "s_no3", "s_no2"),
+            particulate=(False, False, False, False),
+            tss_factor=(0.0, 0.0, 0.0, 0.0),
+            bases=(ASM1_SCHEMA.bases[7], ASM1_SCHEMA.bases[9], ASM1_SCHEMA.bases[8], ASM1_SCHEMA.bases[8]),
+        )
+        matrix = jnp.zeros((4, len(BIOLOGY_QUALITIES)))
+        matrix = matrix.at[1, 5].set(1.0).at[2, 6].set(1.0).at[3, 6].set(1.0)
+        biology = ActivatedSludgeBiology(schema, NoOpKinetics(), None, lambda _: matrix, "s_o", _toy_influent)
+        layout = ActivatedSludgeLayout(
+            volumes=BSM1_LAYOUT.volumes,
+            biology=biology,
+            aeration=BSM1_LAYOUT.aeration,
+            aeration_params=BSM1_LAYOUT.aeration_params,
+            context=BSM1_LAYOUT.context,
+            projection=BSM1_LAYOUT.projection,
+            settler=BSM1_LAYOUT.settler,
+            particulates=BSM1_LAYOUT.particulates,
+        )
+        initial = tuple((2.0, 1.0, 3.0, 4.0) for _ in range(5))
+        no_randomization = dataclasses.replace(NO_RANDOMIZATION, profile_weights=(1.0, 0.0, 0.0, 0.0))
+        config = BSM1Config(
+            initial_reactors=initial,
+            initial_layer_tss=(0.0,) * 10,
+            observations=(Observation("s_nox_2", 20.0),),
+            influent=no_randomization,
+            intervals_per_step=1,
+            substeps=1,
+        )
+
+        reset, step = make_bsm1_benchmark_with_layout(config, layout)
+        state, observation = reset(jax.random.key(0))
+        end, next_observation, reward, _, _ = step(state, jnp.zeros(3), jax.random.key(1))
+
+        assert jnp.allclose(observation, jnp.array([0.35]))
+        assert state.plant["reactor_1"].shape == (4,)
+        assert end.plant["settler"].shape == (10, 4)
+        assert next_observation.shape == (1,)
+        assert jnp.isfinite(reward)
 
     def test_operating_point_holds_without_a_transient(self) -> None:
         """Every handle fixed at the open-loop point under constant influent keeps the plant where it started."""
