@@ -120,6 +120,11 @@ def _tmp_from_resistance(flux: jax.Array, resistance: jax.Array, water_temp_c: f
     return flux * _water_viscosity(water_temp_c) * resistance
 
 
+def relative_permeability(state: MembraneState, params: MembraneParams) -> jax.Array:
+    resistance = params.r_membrane + state.r_reversible + state.r_irreversible
+    return params.r_membrane / (resistance + 1e-10)
+
+
 def step(
     state: MembraneState,
     feed_tss: jax.Array,
