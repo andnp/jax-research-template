@@ -11,7 +11,7 @@ class DemandConsumptionParams:
     # the fast demand pool is satisfied. Field-fit bulk decay coefficients
     # cluster around 0.02-0.2 h^-1 in distribution-system studies (Powell et
     # al., "Factors which control bulk chlorine decay rates", Water Research
-    # 34(1), 2000, https://doi.org/10.1016/S0043-1354(99)00140-6). Default
+    # 34(1), 2000, https://doi.org/10.1016/S0043-1354(99)00097-4). Default
     # picks the low end of that range: the basin benchmarks' fast-phase tau
     # and demand levels were tuned pre-existing this two-phase model, and a
     # basin-scale (multi-hour) residence time compounds even a modest bulk

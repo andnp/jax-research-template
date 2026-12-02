@@ -14,7 +14,7 @@ _SMALL_HATTA = 1e-4
 def co2_hydroxide_rate_constant_m3_per_mol_s(temperature_k: ArrayLike):
     """Second-order rate constant of CO2 + OH- -> HCO3- at infinite dilution.
 
-    Pohorecki & Moniuk 1988, https://doi.org/10.1016/0009-2509(88)85127-3:
+    Pohorecki & Moniuk 1988, https://doi.org/10.1016/0009-2509(88)85159-5:
     log10 k = 11.895 - 2382/T with k in L/(mol s).
     """
     return 10.0 ** (11.895 - 2382.0 / jnp.asarray(temperature_k)) / _LITERS_PER_M3
