@@ -32,6 +32,7 @@ from process_control.scenarios.diurnal_source import step as source_step
 from process_control.sensors.response_time import SensorClass, SensorParams, SensorState
 from process_control.sensors.response_time import reset as analyzer_reset
 from process_control.sensors.response_time import step as analyzer_step
+from process_control.units.tank import TankParams, TankState, step_with_result
 
 
 @jax_dataclass
@@ -117,6 +118,7 @@ def make_reject_water_benchmark(config: RejectWaterConfig):
     mean_flow = jnp.array(config.mean_flow)
     q_reject_max = jnp.array(config.q_reject_max)
     tank_max = jnp.array(config.reject_tank_max)
+    tank_params = TankParams(max_level=config.reject_tank_max, min_level=0.0, cross_section_area=1.0)
     nh4_limit = jnp.array(config.nh4_limit)
 
     def reset(rng_key: jax.Array):
@@ -159,9 +161,15 @@ def make_reject_water_benchmark(config: RejectWaterConfig):
         q_reject = jnp.minimum(q_reject, state.reject_tank_volume / config.dt)
 
         # 3. Reject tank mass balance
-        new_tank = state.reject_tank_volume + config.reject_production * config.dt - q_reject * config.dt
-        overflow = jnp.maximum(new_tank - tank_max, 0.0)
-        new_tank = jnp.clip(new_tank, 0.0, tank_max)
+        tank_result = step_with_result(
+            TankState(level=state.reject_tank_volume),
+            jnp.array(config.reject_production),
+            q_reject,
+            tank_params,
+            jnp.array(config.dt),
+        )
+        new_tank = tank_result.state.level
+        overflow = tank_result.overflow_flow * config.dt
 
         # 4. Main plant NH₄: CSTR balance with Monod nitrification
         dilution = (
