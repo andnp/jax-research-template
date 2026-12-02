@@ -15,6 +15,11 @@ FEED_COMPONENTS = LocalField("feed", StreamField.COMPONENTS)
 OUTLETS = ("effluent", "return_sludge", "waste_sludge")
 
 
+def underflow_components(schema: ComponentSchema, components: jax.Array, feed_flow: jax.Array, q_ras: jax.Array, q_waste: jax.Array) -> jax.Array:
+    factor = feed_flow / jnp.maximum(q_ras + q_waste, 1.0)
+    return jnp.where(schema.particulate_mask, components * factor, components)
+
+
 @dataclass(frozen=True)
 class IdealClarifier:
     schema: ComponentSchema
@@ -35,7 +40,7 @@ class IdealClarifier:
             EvaluationGroup(
                 "composition",
                 outputs=tuple(LocalField(name, StreamField.COMPONENTS) for name in OUTLETS),
-                reads=(FEED_COMPONENTS,),
+                reads=(FEED_FLOW, FEED_COMPONENTS),
                 input_names=("q_ras", "q_waste"),
             ),
             self.context.group(OUTLETS),
@@ -43,7 +48,7 @@ class IdealClarifier:
 
     @property
     def input_ports(self) -> tuple[str, ...]:
-        return ("q_ras", "q_waste", "temperature_k", "pressure_pa")
+        return ("q_ras", "q_waste", "temperature_k")
 
     @property
     def stateful(self) -> bool:
@@ -64,10 +69,9 @@ class IdealClarifier:
                 return GroupResult((effluent, q_ras, q_waste))
             case "composition":
                 feed = reads[FEED_COMPONENTS]
-                factor = reads[FEED_FLOW] / jnp.maximum(inputs["q_ras"] + inputs["q_waste"], 1.0)
                 particulate = self.schema.particulate_mask
                 effluent = jnp.where(particulate, 0.0, feed)
-                underflow = jnp.where(particulate, feed * factor, feed)
+                underflow = underflow_components(self.schema, feed, reads[FEED_FLOW], inputs["q_ras"], inputs["q_waste"])
                 return GroupResult((effluent, underflow, underflow))
             case "context":
                 return self.context.evaluate(OUTLETS, inputs)

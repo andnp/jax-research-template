@@ -19,10 +19,11 @@ from process_control.benchmarks.membrane_fouling import (
 )
 from process_control.benchmarks.reject_water import RejectWaterBenchState, RejectWaterConfig, make_reject_water_benchmark
 from process_control.chemistry.coagulation import CoagulationParams, coagulate
+from process_control.feeds.asm2d_influent import ASM2D_INFLUENT
 from process_control.units.anaerobic_digester import DigesterParams, DigesterState
 from process_control.units.anaerobic_digester import reset as digester_reset
 from process_control.units.anaerobic_digester import step as digester_step
-from process_control.units.asm2d import N_COMPONENTS_ASM2D, ASM2dParams, make_default_influent_asm2d, reactions_asm2d
+from process_control.units.asm2d import N_COMPONENTS_ASM2D, ASM2dParams, reactions_asm2d
 from process_control.units.dewatering import DewateringParams, DewateringState
 from process_control.units.dewatering import reset as dw_reset
 from process_control.units.dewatering import step as dw_step
@@ -319,7 +320,7 @@ class TestDigesterCODConservation:
 class TestASM2dUnit:
     def test_reactions_output_shape(self) -> None:
         params = ASM2dParams()
-        state = make_default_influent_asm2d()
+        state = ASM2D_INFLUENT
         state = state.at[4].set(2500.0).at[5].set(150.0)
         state = state.at[7].set(0.0)  # anaerobic
         state = state.at[14].set(500.0).at[15].set(100.0).at[16].set(100.0)
@@ -329,7 +330,7 @@ class TestASM2dUnit:
 
     def test_anaerobic_pao_releases_phosphate(self) -> None:
         params = ASM2dParams()
-        state = make_default_influent_asm2d()
+        state = ASM2D_INFLUENT
         state = state.at[4].set(2500.0).at[5].set(150.0)
         state = state.at[7].set(0.0).at[8].set(0.0)  # anaerobic: no O2, no NO3
         state = state.at[14].set(500.0).at[15].set(50.0).at[16].set(150.0)
@@ -341,7 +342,7 @@ class TestASM2dUnit:
 
     def test_aerobic_pao_takes_up_phosphate(self) -> None:
         params = ASM2dParams()
-        state = make_default_influent_asm2d()
+        state = ASM2D_INFLUENT
         state = state.at[4].set(2500.0).at[5].set(150.0)
         state = state.at[7].set(4.0)  # aerobic
         state = state.at[14].set(500.0).at[15].set(200.0).at[16].set(50.0)
@@ -352,12 +353,12 @@ class TestASM2dUnit:
         assert float(dc[13]) < 0.0
 
     def test_default_influent_correct_size(self) -> None:
-        inf = make_default_influent_asm2d()
+        inf = ASM2D_INFLUENT
         assert inf.shape == (N_COMPONENTS_ASM2D,)
 
     def test_jit_compatible(self) -> None:
         params = ASM2dParams()
-        state = make_default_influent_asm2d().at[4].set(2500.0).at[14].set(500.0)
+        state = ASM2D_INFLUENT.at[4].set(2500.0).at[14].set(500.0)
         def reactions_fn(s: jax.Array):
             return reactions_asm2d(s, params)
 
@@ -647,3 +648,17 @@ class TestDrinkingWaterTrainBenchmark:
 class TestCombinedNPBenchmark:
     def test_shapes_jit_stability(self) -> None:
         _run_benchmark_suite(make_combined_np_benchmark, CombinedNPConfig(), action_dim=4, obs_dim=9)
+
+    def test_flowsheet_exposes_effluent_and_recycle_results(self) -> None:
+        """One coupled plant step returns bounded effluent, successful integration and finite cost."""
+        reset_fn, step_fn = make_combined_np_benchmark(CombinedNPConfig())
+        state, _ = reset_fn(jax.random.PRNGKey(7))
+        _, observation, reward, done, info = step_fn(
+            state, jnp.array([0.4, 0.3, 0.1, 0.2]), jax.random.PRNGKey(8)
+        )
+
+        assert not bool(done)
+        assert int(info["integration_status"]) == 0
+        assert observation.shape == (9,)
+        assert bool(jnp.isfinite(reward))
+        assert bool(jnp.all(jnp.isfinite(jnp.array([info["po4_eff"], info["nh4_eff"], info["no3_eff"]]))))

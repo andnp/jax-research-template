@@ -45,9 +45,6 @@ import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
 from process_control.binding import Binding
-from process_control.feeds.bsm1_influent import BSM1_INFLUENT
-from process_control.integration import advance_ode
-from process_control.integration_records import AdvanceResult
 from process_control.rate_laws.monod import monod
 from process_control.rate_laws.noncompetitive_inhibition import noncompetitive_inhibition
 from process_control.units.asm1 import ASM1_ACCESS, ASM1_SCHEMA
@@ -58,66 +55,6 @@ N_COMPONENTS_ASM2D = 17
 
 # The first 13 ASM2d channels are the ASM1 schema, so its ASM1 indices address the ASM2d vector.
 _ASM1_BINDING = Binding.resolve(ASM1_ACCESS, ASM1_SCHEMA)
-
-
-def mix(state_a: jax.Array, q_a: jax.Array, state_b: jax.Array, q_b: jax.Array):
-    """Flow-weight two ASM2d states."""
-    q_total = q_a + q_b + 1e-10
-    return (state_a * q_a + state_b * q_b) / q_total
-
-
-_ASM2D_PARTICULATE = jnp.array([2, 3, 4, 5, 6, 11, 14, 15, 16])
-
-
-def perfect_clarifier(state: jax.Array, q_in: jax.Array, q_underflow: jax.Array, q_waste: jax.Array):
-    """Ideal clarifier: soluble fractions leave in the overflow, particulates concentrate in the underflow."""
-    concentration_factor = q_in / jnp.maximum(q_underflow + q_waste, 1.0)
-    effluent = state.at[_ASM2D_PARTICULATE].set(0.0)
-    return_sludge = state.at[_ASM2D_PARTICULATE].multiply(concentration_factor)
-    return effluent, return_sludge
-
-
-# The heterotrophic/autotrophic O2-Monod terms (K_OH=0.2, K_OA=0.4 mg/L,
-# ASM1.py) make d(dO2-consumption)/dS_O ~ mu*X_biomass/K_O near S_O=0 — at
-# BSM1's X_BH~2500 mg COD/L this Jacobian entry is ~1.1e3 h^-1 (measured via
-# jax.jacfwd on the combined dilution+kla+reaction derivative at S_O=0,
-# kla=10), and grows further with the concentrated RAS biomass this
-# benchmark's clarifier can return under high recycle actions. A single RK4
-# step over dt=0.02 h gives |dt*lambda| ~20+, far outside RK4's real-axis
-# stability limit (~2.785), so DO can spuriously overshoot s_o_sat by 10x+
-# instead of staying inside its Monod-saturated physical range.
-_REACTOR_SUBSTEPS = 10
-
-
-@jax.jit
-def reactor_step(
-    state: jax.Array,
-    inlet: jax.Array,
-    q_total: jax.Array,
-    volume: float,
-    kla: jax.Array,
-    s_o_sat: float,
-    params: "ASM2dParams",
-    dt: jax.Array,
-) -> AdvanceResult[jax.Array]:
-    """Advance one ASM2d reactor with the guarded integrator's fourth-order Runge–Kutta sub-stepping.
-
-    Splits `dt` into `_REACTOR_SUBSTEPS` RK4 sub-steps with physical-bound
-    clamping after each one, which
-    keeps the O2-Monod stiffness described above inside RK4's stability
-    region without shrinking the external step. The result's status says
-    whether the whole step was accepted.
-    """
-    def derivative(current_state: jax.Array) -> jax.Array:
-        dilution = q_total / volume
-        result = reactions_asm2d(current_state, params) + dilution * (inlet - current_state)
-        return result.at[7].add(kla * (s_o_sat - current_state[7]))
-
-    return advance_ode(derivative, _non_negative, state, dt, _REACTOR_SUBSTEPS)
-
-
-def _non_negative(state: jax.Array):
-    return jnp.maximum(state, 0.0)
 
 
 @jax_dataclass
@@ -318,16 +255,3 @@ def reactions_asm2d(state: jax.Array, params: ASM2dParams):
     )
 
     return dc
-
-
-def make_default_influent_asm2d():
-    """Default ASM2d influent composition (BSM1 influent + phosphorus)."""
-    phosphorus_extension = jnp.array(
-        [
-            6.0,  # S_PO4 — typical municipal P
-            0.0,  # X_PAO
-            0.0,  # X_PHA
-            0.0,  # X_PP
-        ]
-    )
-    return jnp.concatenate([jnp.asarray(BSM1_INFLUENT), phosphorus_extension])

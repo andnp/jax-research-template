@@ -1,13 +1,4 @@
-"""Numerical stability of the ASM2d-based combined N+P benchmark across its action space.
-
-units/asm2d.reactor_step sub-steps its RK4 integration (see the module for the
-stiffness derivation): the O2-Monod terms make the reaction Jacobian's S_O
-entry huge near S_O=0, which put a single dt=0.02 h RK4 step outside the
-integrator's stability region and let dissolved oxygen overshoot its physical
-ceiling (s_o_sat) by 10x or more. These tests sweep the corners of the
-action space over a multi-day rollout and assert every reactor state stays
-finite and physically bounded.
-"""
+"""Numerical stability of the flowsheet-based combined N+P benchmark across its action space."""
 
 import itertools
 from collections.abc import Callable

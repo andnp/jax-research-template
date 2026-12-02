@@ -29,6 +29,8 @@ Observation (9D):
   carbon dose / carbon_max
 """
 
+from __future__ import annotations
+
 from dataclasses import dataclass
 
 import jax
@@ -37,14 +39,69 @@ import jax.numpy as jnp
 from process_control._jax_dataclass import jax_dataclass
 from process_control.chemistry.precipitation import PrecipitationParams, precipitate
 from process_control.economics.bsm1_energy import INTERNAL_RECYCLE_KWH_PER_M3, KWH_PER_KG_OXYGEN
-from process_control.integration_records import AdvanceStatus, first_failure, unless_failed
+from process_control.feeds.asm2d_influent import ASM2D_INFLUENT
+from process_control.fields import Phase, PortSpec, PrescribedContext
+from process_control.flowsheet import Flowsheet, Mixer, Node, Port, Splitter, build_flowsheet
+from process_control.integration_records import AdvanceStatus, unless_failed
+from process_control.kinetics import KineticSource
 from process_control.scenarios.diurnal_source import DiurnalSourceParams, DiurnalSourceState
 from process_control.scenarios.diurnal_source import reset as source_reset
 from process_control.scenarios.diurnal_source import step as source_step
 from process_control.sensors.response_time import SensorClass, SensorParams, SensorState
 from process_control.sensors.response_time import reset as analyzer_reset
 from process_control.sensors.response_time import step as analyzer_step
-from process_control.units.asm2d import ASM2dParams, make_default_influent_asm2d, mix, perfect_clarifier, reactor_step
+from process_control.streams import Stream
+from process_control.units.asm2d import ASM2dParams
+from process_control.units.asm2d_kinetics import ASM2D_SCHEMA, ASM2dKinetics
+from process_control.units.bsm1_oxygen import BSM1_PRESSURE_PA
+from process_control.units.exchange import OXYGEN_BASIS, DissolvedGasExchange, DissolvedGasExchangeParams, ExchangeSource
+from process_control.units.ideal_clarifier import IdealClarifier, underflow_components
+from process_control.units.reactive_cstr import ReactiveCSTR, ReactiveCSTRParams
+
+
+def _combined_np_flowsheet(config: CombinedNPConfig) -> Flowsheet:
+    context = PrescribedContext(pressure_pa=BSM1_PRESSURE_PA)
+    port = PortSpec(ASM2D_SCHEMA, Phase.LIQUID)
+    kinetic = KineticSource.bind(ASM2dKinetics(), config.asm2d, ASM2D_SCHEMA)
+    exchange = ExchangeSource.bind(
+        DissolvedGasExchange("O2", OXYGEN_BASIS, lambda _: jnp.asarray(config.s_o_sat)),
+        DissolvedGasExchangeParams(kla_theta=1.0),
+        ASM2D_SCHEMA,
+        {"O2": "s_o"},
+    )
+    reactor = ReactiveCSTR(ASM2D_SCHEMA, (kinetic, exchange), projection=lambda state: jnp.maximum(state, 0.0), context=context)
+    nodes = {
+        "anaerobic_mixer": Node(Mixer(port, ("influent", "return_sludge"), context), None),
+        "anaerobic": Node(reactor, ReactiveCSTRParams(config.v_anaerobic), {"kla": "kla_anaerobic"}),
+        "anoxic_mixer": Node(Mixer(port, ("anaerobic", "internal_recycle"), context), None),
+        "anoxic": Node(reactor, ReactiveCSTRParams(config.v_anoxic), {"kla": "kla_anoxic"}),
+        "aerobic": Node(reactor, ReactiveCSTRParams(config.v_aerobic), {"kla": "kla_aerobic"}),
+        "recycle_split": Node(Splitter(port, ("internal_recycle",), "clarifier_feed"), None, {"internal_recycle": "q_recycle"}),
+        "clarifier": Node(IdealClarifier(ASM2D_SCHEMA, context), None),
+    }
+    connections = (
+        (Port("anaerobic_mixer", "out"), Port("anaerobic", "in")),
+        (Port("anaerobic", "out"), Port("anoxic_mixer", "anaerobic")),
+        (Port("anoxic_mixer", "out"), Port("anoxic", "in")),
+        (Port("anoxic", "out"), Port("aerobic", "in")),
+        (Port("aerobic", "out"), Port("recycle_split", "in")),
+        (Port("recycle_split", "clarifier_feed"), Port("clarifier", "feed")),
+    )
+    return build_flowsheet(
+        nodes,
+        connections,
+        inlets={
+            "influent": Port("anaerobic_mixer", "influent"),
+            "return_sludge": Port("anaerobic_mixer", "return_sludge"),
+            "internal_recycle": Port("anoxic_mixer", "internal_recycle"),
+        },
+        outlets={
+            "effluent": Port("clarifier", "effluent"),
+            "next_return_sludge": Port("clarifier", "return_sludge"),
+            "waste": Port("clarifier", "waste_sludge"),
+            "next_internal_recycle": Port("recycle_split", "internal_recycle"),
+        },
+    )
 
 
 @jax_dataclass
@@ -93,7 +150,7 @@ class CombinedNPConfig:
     # (aerobic → anaerobic). Without wastage, SRT = HRT (~7 h) and
     # PAOs/nitrifiers wash out well before they can establish; the waste
     # ratio sets SRT ≈ 12 d given the reactor volumes and mean_flow.
-    # The clarifier is asm2d.perfect_clarifier (solids-free overflow, RAS and waste underflows).
+    # The flowsheet uses an ideal clarifier with solids-free overflow and concentrated sludge outlets.
     q_recycle_max: float = 1500.0
     return_sludge_ratio: float = 1.0
     waste_sludge_ratio: float = 0.0123
@@ -174,8 +231,9 @@ def make_combined_np_benchmark(config: CombinedNPConfig):
     fe_max = jnp.array(config.fe_dose_max)
     carbon_max = jnp.array(config.carbon_dose_max)
     mean_flow = jnp.array(config.mean_flow)
-    influent = make_default_influent_asm2d()
-    zero_kla = jnp.array(0.0)
+    flowsheet = _combined_np_flowsheet(config)
+    plant_context = flowsheet.initial_context({})
+    influent = ASM2D_INFLUENT
     initial_po4 = influent[13]
 
     def _observe(
@@ -252,59 +310,67 @@ def make_combined_np_benchmark(config: CombinedNPConfig):
         fe_dose = jnp.clip(action[2], 0.0, 1.0) * fe_max
         carbon_dose = jnp.clip(action[3], 0.0, 1.0) * carbon_max
 
-        # 3. Clarifier (ideal): settles the *previous* step's aerobic-zone
-        # liquor into a solids-free overflow and a concentrated RAS underflow
-        # (one-step lag avoids an algebraic loop)
+        # 3. Assemble the influent and hold the external recycle requests for the plant graph.
         q_ras = q_in * config.return_sludge_ratio
         q_waste = q_in * config.waste_sludge_ratio
-        _, return_sludge = perfect_clarifier(state.aerobic_state, q_in + q_ras, q_ras, q_waste)
-
-        # 4. Anaerobic zone: influent + carbon + RAS (A2O: no nitrate/DO here)
         load = 1.0 + config.load_swing * (q_in - config.mean_flow) / config.diurnal_amplitude
         loaded_influent = influent.at[9].set(influent[9] * load).at[13].set(influent[13] * load)
         inf_with_carbon = loaded_influent.at[1].set(loaded_influent[1] + carbon_dose)
-        anaerobic_inlet = mix(inf_with_carbon, q_in, return_sludge, q_ras)
-        anaerobic = reactor_step(
-            state.anaerobic_state,
-            anaerobic_inlet,
-            q_in + q_ras,
-            config.v_anaerobic,
-            zero_kla,
-            config.s_o_sat,
-            config.asm2d,
-            jnp.array(config.dt),
+        influent_stream = Stream(
+            q_in,
+            inf_with_carbon,
+            jnp.asarray(288.15),
+            jnp.asarray(BSM1_PRESSURE_PA),
+            ASM2D_SCHEMA,
+            Phase.LIQUID,
         )
-        new_anaerobic = anaerobic.state
-
-        # 5. Anoxic zone: anaerobic effluent + internal nitrate recycle from
-        # aerobic (A2O: the recycle carrying NO3/DO goes here, not anaerobic)
-        anoxic_inlet = mix(new_anaerobic, q_in + q_ras, state.aerobic_state, q_recycle)
-        anoxic = reactor_step(
-            state.anoxic_state,
-            anoxic_inlet,
-            q_in + q_ras + q_recycle,
-            config.v_anoxic,
-            zero_kla,
-            config.s_o_sat,
-            config.asm2d,
-            jnp.array(config.dt),
+        liquid_temperature_k = jnp.asarray(288.15)
+        return_sludge_stream = Stream(
+            q_ras,
+            underflow_components(ASM2D_SCHEMA, state.aerobic_state, q_in + q_ras, q_ras, q_waste),
+            liquid_temperature_k,
+            jnp.asarray(BSM1_PRESSURE_PA),
+            ASM2D_SCHEMA,
+            Phase.LIQUID,
         )
-        new_anoxic = anoxic.state
-
-        # 6. Aerobic zone (with variable aeration); carries the internal
-        # recycle flow, which splits off again at this outlet
-        aerobic = reactor_step(
+        internal_recycle_stream = Stream(
+            q_recycle,
             state.aerobic_state,
-            new_anoxic,
-            q_in + q_ras + q_recycle,
-            config.v_aerobic,
-            kla,
-            config.s_o_sat,
-            config.asm2d,
-            jnp.array(config.dt),
+            liquid_temperature_k,
+            jnp.asarray(BSM1_PRESSURE_PA),
+            ASM2D_SCHEMA,
+            Phase.LIQUID,
         )
-        new_aerobic = aerobic.state
-        status = first_failure(jnp.stack([anaerobic.status, anoxic.status, aerobic.status]))
+        plant_state = {
+            "anaerobic": state.anaerobic_state,
+            "anoxic": state.anoxic_state,
+            "aerobic": state.aerobic_state,
+        }
+        plant_inputs = {
+            "kla_anaerobic": jnp.asarray(0.0),
+            "kla_anoxic": jnp.asarray(0.0),
+            "kla_aerobic": kla,
+            "q_recycle": q_recycle,
+            "q_ras": q_ras,
+            "q_waste": q_waste,
+            "temperature": jnp.asarray(15.0),
+            "temperature_k": jnp.asarray(288.15),
+        }
+        plant_result = flowsheet.advance(
+            plant_state,
+            {"influent": influent_stream, "return_sludge": return_sludge_stream, "internal_recycle": internal_recycle_stream},
+            plant_inputs,
+            jnp.asarray(config.dt),
+            10,
+            plant_context,
+        )
+        status = plant_result.status
+        new_anaerobic = plant_result.state["anaerobic"]
+        new_anoxic = plant_result.state["anoxic"]
+        new_aerobic = plant_result.state["aerobic"]
+        assert isinstance(new_anaerobic, jax.Array)
+        assert isinstance(new_anoxic, jax.Array)
+        assert isinstance(new_aerobic, jax.Array)
 
         # 7. Simultaneous precipitation in the aerobic zone. fe_dose is mg Fe per
         # L of influent; alkalinity is consumed by all dosed Fe (hydrolysis),
@@ -314,12 +380,18 @@ def make_combined_np_benchmark(config: CombinedNPConfig):
         alk_consumed = config.precip.alk_per_fe * fe_conc / config.precip.mw_fe
         p_captured_kg = (new_aerobic[13] - final_po4) * config.v_aerobic / 1000.0
         new_aerobic = new_aerobic.at[13].set(final_po4)
-        # Non-negative concentration invariant, as in reactor_step (asm2d.py)
+        # Non-negative concentration invariant for the post-reactor precipitation balance.
         new_aerobic = new_aerobic.at[12].set(jnp.maximum(new_aerobic[12] - alk_consumed, 0.0))
+        report_state = {**plant_result.state, "aerobic": new_aerobic}
+        effluent = flowsheet.report(
+            report_state,
+            {"influent": influent_stream, "return_sludge": return_sludge_stream, "internal_recycle": internal_recycle_stream},
+            plant_inputs,
+        ).outlets["effluent"].components
 
         # 8. Effluent quality
-        eff_nh4 = new_aerobic[9]
-        eff_no3 = new_aerobic[8]
+        eff_nh4 = effluent[9]
+        eff_no3 = effluent[8]
         ana_po4 = new_anaerobic[13]
         aerobic_do = new_aerobic[7]
         pha_pao_ratio = new_aerobic[15] / (new_aerobic[14] + 1e-10)

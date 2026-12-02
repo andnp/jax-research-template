@@ -4,7 +4,7 @@ import jax
 import jax.numpy as jnp
 from process_control.benchmarks.combined_np import CombinedNPConfig, make_combined_np_benchmark
 
-_INFLUENT_NH4 = 31.56  # make_default_influent_asm2d, index 9 (S_NH, g N/m³)
+_INFLUENT_NH4 = 31.56  # ASM2D_INFLUENT, index 9 (S_NH, g N/m³)
 
 
 def _rollout(reset: Callable, step: Callable, action: jax.Array, n_steps: int, seed: int = 0):

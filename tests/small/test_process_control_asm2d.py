@@ -1,17 +1,12 @@
 from dataclasses import replace
 
 import jax.numpy as jnp
-from process_control.units.asm2d import (
-    N_COMPONENTS_ASM2D,
-    ASM2dParams,
-    make_default_influent_asm2d,
-    perfect_clarifier,
-    reactions_asm2d,
-)
+from process_control.feeds.asm2d_influent import ASM2D_INFLUENT
+from process_control.units.asm2d import ASM2dParams, reactions_asm2d
 
 
 def _typical_state() -> jnp.ndarray:
-    state = make_default_influent_asm2d()
+    state = ASM2D_INFLUENT
     state = state.at[4].set(2500.0)  # X_BH
     state = state.at[5].set(150.0)  # X_BA
     state = state.at[7].set(2.0)  # S_O
@@ -48,7 +43,7 @@ def test_default_influent_keeps_the_bsm1_prefix_and_phosphorus_extension() -> No
         ]
     )
 
-    assert jnp.array_equal(make_default_influent_asm2d(), expected)
+    assert jnp.array_equal(ASM2D_INFLUENT, expected)
 
 
 class TestPaoKineticTimescale:
@@ -98,24 +93,3 @@ class TestConservation:
         # Total N: S_NO + S_NH + S_ND + X_ND + N bound in biomass.
         d_total_n = dc[8] + dc[9] + dc[10] + dc[11] + p.i_xb * (dc[4] + dc[5]) + p.i_xp * dc[6] + params.i_n_bm * dc[14]
         assert abs(float(d_total_n)) < 1e-4
-
-
-class TestPerfectClarifier:
-    def test_effluent_has_no_particulates(self) -> None:
-        state = _typical_state()
-        effluent, _ = perfect_clarifier(state, jnp.array(600.0), jnp.array(500.0), jnp.array(10.0))
-        assert float(effluent[14]) == 0.0  # X_PAO
-        assert float(effluent[2]) == 0.0  # X_I
-        assert float(effluent[13]) == float(state[13])  # S_PO4 passes through
-
-    def test_return_sludge_concentrates_solids(self) -> None:
-        state = _typical_state()
-        _, return_sludge = perfect_clarifier(state, jnp.array(600.0), jnp.array(500.0), jnp.array(10.0))
-        assert float(return_sludge[14]) > float(state[14])
-        assert float(return_sludge[13]) == float(state[13])
-
-    def test_shape(self) -> None:
-        state = _typical_state()
-        effluent, return_sludge = perfect_clarifier(state, jnp.array(600.0), jnp.array(500.0), jnp.array(10.0))
-        assert effluent.shape == (N_COMPONENTS_ASM2D,)
-        assert return_sludge.shape == (N_COMPONENTS_ASM2D,)
