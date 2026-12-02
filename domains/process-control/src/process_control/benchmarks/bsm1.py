@@ -17,6 +17,7 @@ weeks of simulated time. Observations and rewards are returned as float32.
 import dataclasses
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from typing import Protocol
 
 import jax
 import jax.numpy as jnp
@@ -296,6 +297,18 @@ class OperatingPoint:
         return dict(zip(HANDLES, values, strict=True))
 
 
+class BSM1StateExtension(Protocol):
+    def reset(self, snapshot: PlantSnapshot) -> dict[str, jax.Array]: ...
+
+    def advance(
+        self,
+        state: dict[str, jax.Array],
+        record: Mapping[str, jax.Array],
+        time: jax.Array,
+        dt: jax.Array,
+    ) -> dict[str, jax.Array]: ...
+
+
 @dataclass(frozen=True)
 class BSM1Config:
     """The configurable BSM1 benchmark.
@@ -318,6 +331,7 @@ class BSM1Config:
     control_interval: float = 1.0 / 60.0
     intervals_per_step: int = 15
     substeps: int = 4
+    state_extension: BSM1StateExtension | None = None
 
     def __post_init__(self) -> None:
         if len(BSM1_LAYOUT.volumes) != len(KLA_HANDLES):
@@ -338,6 +352,7 @@ class BSM1State:
     controllers: dict[str, PIControllerState]
     controller_sensors: dict[str, SensorState]
     observation_sensors: dict[str, SensorState]
+    extension_state: dict[str, jax.Array]
 
 
 type ResetFn = Callable[[jax.Array], tuple[BSM1State, jax.Array]]
@@ -456,8 +471,10 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
             controllers={},
             controller_sensors={},
             observation_sensors={},
+            extension_state={},
         )
         plant_now = snapshot(unsensed, setpoints)
+        extension_state = {} if config.state_extension is None else config.state_extension.reset(plant_now)
 
         controller_sensors = {
             name: response_time.reset(controller_measures[name](plant_now), control.sensor, jax.random.fold_in(controller_key, index))
@@ -473,7 +490,13 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
         observation_sensors = {
             key: response_time.reset(readings[int(key)], sensor, jax.random.fold_in(observation_key, int(key))) for key, sensor in sensed.items()
         }
-        state = dataclasses.replace(unsensed, controllers=controllers, controller_sensors=controller_sensors, observation_sensors=observation_sensors)
+        state = dataclasses.replace(
+            unsensed,
+            controllers=controllers,
+            controller_sensors=controller_sensors,
+            observation_sensors=observation_sensors,
+            extension_state=extension_state,
+        )
         return state, (readings / scales).astype(jnp.float32)
 
     def interval(state: BSM1State, actions: Mapping[str, jax.Array], rng_key: jax.Array) -> tuple[BSM1State, dict[str, jax.Array]]:
@@ -538,6 +561,11 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
             controllers=controllers,
             controller_sensors=controller_sensors,
             observation_sensors=observation_sensors,
+            extension_state=(
+                state.extension_state
+                if config.state_extension is None
+                else config.state_extension.advance(state.extension_state, record, state.time, dt)
+            ),
         )
         # A partial plant advance moves nothing, so influent, sensors and clocks never run a full interval ahead of the plant.
         return unless_failed(plant.status, advanced, state), record
