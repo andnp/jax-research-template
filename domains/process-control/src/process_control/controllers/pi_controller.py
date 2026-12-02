@@ -65,10 +65,12 @@ def step(
     setpoint: jax.Array,
     params: PIControllerParams,
     dt: jax.Array,
+    hold: bool | jax.Array = False,
 ) -> tuple[PIControllerState, jax.Array]:
     """Advance the PI controller using conditional-integration anti-windup."""
     new_state, result = step_with_diagnostics(state, measurement, setpoint, params, dt)
-    return new_state, result.saturated
+    integral = jnp.where(hold, state.integral, new_state.integral)
+    return PIControllerState(integral=integral), result.saturated
 
 
 def step_with_diagnostics(
