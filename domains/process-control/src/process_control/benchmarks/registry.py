@@ -80,6 +80,16 @@ BENCHMARK_REGISTRY: tuple[BenchmarkEntry, ...] = (
         requires_x64=True,
     ),
     BenchmarkEntry(
+        "bsm1_avn",
+        "process_control.benchmarks.bsm1_avn",
+        "BSM1AvNBenchmarkConfig",
+        "make_bsm1_avn_benchmark",
+        3,
+        "BSM1 activated-sludge AvN control with ASMG1 biology",
+        action_space_fn="bsm1_avn_action_bounds",
+        requires_x64=True,
+    ),
+    BenchmarkEntry(
         "h2s_scrubber",
         "process_control.benchmarks.h2s_scrubber",
         "H2SScrubberConfig",
