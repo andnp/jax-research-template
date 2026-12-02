@@ -20,12 +20,13 @@ import jax
 import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
+from process_control.economics.membrane_energy import membrane_energy
 from process_control.scenarios.diurnal_phase import diurnal_phase
 from process_control.scenarios.sinusoidal_channel import ChannelParams, channel_step
 from process_control.sensors.response_time import SensorClass, SensorParams, SensorState
 from process_control.sensors.response_time import reset as analyzer_reset
 from process_control.sensors.response_time import step as analyzer_step
-from process_control.units.membrane import MembraneParams, MembraneState, compute_tmp
+from process_control.units.membrane import MembraneParams, MembraneState, compute_tmp, relative_permeability
 from process_control.units.membrane import reset as membrane_reset
 from process_control.units.membrane import step as membrane_step
 
@@ -202,16 +203,22 @@ def make_membrane_fouling_benchmark(config: MembraneFoulingConfig):
         new_tmp_sensor, sensed_tmp = analyzer_step(state.tmp_sensor, tmp, tmp_analyzer_params, dt)
 
         # 5. Permeability ratio (clean vs current)
-        r_total = membrane_params.r_membrane + new_mem.r_reversible + new_mem.r_irreversible
-        perm_ratio = membrane_params.r_membrane / (r_total + 1e-10)
+        perm_ratio = relative_permeability(new_mem, membrane_params)
 
         # 6. Observation
         obs = _observe(sensed_tmp, q_permeate, air_scour, new_mem.hours_since_bw, feed_tss, demand_at(state.step_count + 1), cip_remaining)
 
         # 7. Reward: throughput benefit minus costs
         tmp_violation = jnp.maximum(tmp - tmp_target, 0.0)
-        pump_energy_kwh = tmp * q_permeate * config.dt / config.pump_eff / 3.6e6  # Pa * m3 = J
-        scour_energy_kwh = config.scour_kw_per_m2 * config.membrane.area * air_scour * config.dt
+        pump_energy_kwh, scour_energy_kwh = membrane_energy(
+            tmp,
+            q_permeate,
+            config.dt,
+            config.pump_eff,
+            config.scour_kw_per_m2,
+            config.membrane.area,
+            air_scour,
+        )
         backwash_water = backwash_water_m3 * starts_bw
         cost = config.elec_price * (pump_energy_kwh + scour_energy_kwh) + config.bw_water_price * backwash_water
         demand = demand_at(state.step_count)
