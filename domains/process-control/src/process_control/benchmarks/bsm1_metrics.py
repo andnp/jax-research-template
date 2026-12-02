@@ -87,19 +87,6 @@ def percentile_95(concentration: jax.Array) -> jax.Array:
     return jnp.percentile(concentration, 95.0)
 
 
-def mixing_energy(volumes: jax.Array, kla_per_day: jax.Array, unmixed_threshold: float = 20.0) -> jax.Array:
-    """Time-averaged mixing energy ME (kWh/d).
-
-    Any compartment with KLa below `unmixed_threshold` (d⁻¹) needs mechanical
-    mixing to keep solids in suspension; aerated compartments normally clear
-    the threshold and contribute zero. `volumes`/`kla_per_day` cover all
-    reactors, shapes matching `aeration_energy`.
-    """
-    needs_mixing = kla_per_day < unmixed_threshold
-    mixing_load = jnp.sum(jnp.where(needs_mixing, 0.005 * volumes, 0.0), axis=-1)
-    return 24.0 * jnp.mean(mixing_load)
-
-
 def sludge_production(solids_start: jax.Array, solids_end: jax.Array, waste_solids: jax.Array, period: float) -> jax.Array:
     """Sludge production SP (kg SS/d) over `period` days.
 

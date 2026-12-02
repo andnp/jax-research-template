@@ -4,13 +4,12 @@ from process_control.benchmarks.bsm1_metrics import (
     EQIWeights,
     effluent_quality_index,
     limit_violations,
-    mixing_energy,
     operational_cost_index,
     percentile_95,
     sludge_production,
     time_above_limit,
 )
-from process_control.economics.bsm1_energy import aeration_energy, pumping_energy
+from process_control.economics.bsm1_energy import aeration_energy, mixing_energy, pumping_energy
 from process_control.units.asm1 import ASM1State
 from process_control.units.asm1_parameters import ASM1Params
 

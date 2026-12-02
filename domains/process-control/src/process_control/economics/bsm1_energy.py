@@ -24,3 +24,10 @@ def pumping_energy(q_a: jax.Array, q_r: jax.Array, q_w: jax.Array) -> jax.Array:
         + RETURN_SLUDGE_KWH_PER_M3 * q_r
         + WASTE_SLUDGE_KWH_PER_M3 * q_w
     )
+
+
+def mixing_energy(volumes: jax.Array, kla_per_day: jax.Array, unmixed_threshold: float = 20.0) -> jax.Array:
+    """Time-averaged mechanical mixing energy in kWh/d for compartments below the KLa threshold."""
+    needs_mixing = kla_per_day < unmixed_threshold
+    mixing_load = jnp.sum(jnp.where(needs_mixing, 0.005 * volumes, 0.0), axis=-1)
+    return 24.0 * jnp.mean(mixing_load)
