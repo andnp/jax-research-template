@@ -21,13 +21,13 @@ from process_control.benchmarks.h2s_scrubber import (
     constant_operation,
     make_h2s_scrubber_benchmark,
     scrubber_dynamic_params,
-    sump_concentrations,
 )
 from process_control.controllers.loop_mode import LoopModeCodes
 from process_control.scenarios.gas_source import GasSourceTrajectory
 from process_control.sensors.redundant import SensorSelection
 from process_control.units.hydraulics import PrismaticGeometry, RectangularWeir
 from process_control.units.scrubber_liquid_chemistry import LIQUID_SCHEMA
+from process_control.units.scrubber_sump import sump_concentrations
 
 _H2SResetFn = Callable[[jax.Array], tuple[H2SScrubberState, jax.Array]]
 _H2SStepFn = Callable[

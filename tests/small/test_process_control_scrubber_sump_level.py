@@ -9,11 +9,8 @@ import pytest
 from process_control.benchmarks.h2s_scrubber import (
     H2SScrubberConfig,
     H2SScrubberState,
-    advance_sump,
-    initial_sump,
     make_h2s_scrubber_benchmark,
     scrubber_sump_params,
-    sump_concentrations,
 )
 from process_control.fields import Phase
 from process_control.integration_records import AdvanceStatus
@@ -21,6 +18,7 @@ from process_control.inventory import HoldupState
 from process_control.streams import Stream
 from process_control.units.hydraulics import GRAVITY_M_PER_S2, RectangularWeir
 from process_control.units.scrubber_liquid_chemistry import LIQUID_SCHEMA
+from process_control.units.scrubber_sump import advance_sump, initial_sump, sump_concentrations
 
 CONFIG = H2SScrubberConfig(
     caustic_sensor_noise=0.0,
@@ -50,7 +48,14 @@ def _makeup_only(l_per_min: float) -> dict[str, Stream]:
 
 
 def _at_level(level_m: float) -> HoldupState:
-    return replace(initial_sump(CONFIG, 1.0), volume_m3=jnp.asarray(CONFIG.sump_geometry.volume_m3(level_m)))
+    state = initial_sump(
+        CONFIG.sump_geometry.volume_m3(CONFIG.sump_nominal_level_m),
+        CONFIG.sulfate_fraction,
+        1.0,
+        CONFIG.sump_initial_chloride_mol_per_m3,
+        CONFIG.sump_initial_excess_base_mol_per_m3,
+    )
+    return replace(state, volume_m3=jnp.asarray(CONFIG.sump_geometry.volume_m3(level_m)))
 
 
 def _advance(state: HoldupState, inlets: dict[str, Stream], dt_h: float, n_steps: int) -> tuple[HoldupState, float]:

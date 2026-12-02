@@ -50,13 +50,11 @@ from process_control.actuators.dosing_system import (
 from process_control.actuators.dosing_system import reset as dosing_reset
 from process_control.actuators.dosing_system import step as dosing_step
 from process_control.chemistry.redox import ElectrodeCalibration
-from process_control.chemistry.thermo import GAS_CONSTANT_J_PER_MOL_K
 from process_control.controllers.hysteresis import hysteresis_state
 from process_control.controllers.loop_mode import LoopModeCodes
-from process_control.fields import CONTEXT_TEMPERATURE, Phase, PrescribedContext
-from process_control.flowsheet import advance_unit
+from process_control.fields import Phase
 from process_control.integration_records import AdvanceStatus, unless_failed
-from process_control.inventory import HoldupState, reconstruct
+from process_control.inventory import HoldupState
 from process_control.lag_chain import advance_lag_chain
 from process_control.scenarios.diurnal_phase import diurnal_phase
 from process_control.scenarios.gas_source import (
@@ -74,15 +72,15 @@ from process_control.sensors.response_time import SensorClass, SensorParams, Sen
 from process_control.sensors.response_time import reset as sensor_reset
 from process_control.sensors.response_time import step as sensor_step
 from process_control.streams import Stream
-from process_control.units.free_chlorine_demand import FreeChlorineDemand, FreeChlorineDemandParams
+from process_control.units.free_chlorine_demand import FreeChlorineDemandParams
 from process_control.units.gas_liquid_contactor import (
     ContactorParams,
     GasInlet,
     co2_absorption_mol_per_h,
 )
-from process_control.units.holdup import HoldupParams, HoldupTolerance, VariableHoldup, holdup_policy, load_signal
-from process_control.units.hydraulics import LevelGeometry, PrismaticGeometry, RectangularWeir
-from process_control.units.hypochlorite_decay import HypochloriteDecay, HypochloriteDecayParams
+from process_control.units.holdup import HoldupParams
+from process_control.units.hydraulics import LevelGeometry, PrismaticGeometry
+from process_control.units.hypochlorite_decay import HypochloriteDecayParams
 from process_control.units.scrubber_liquid_chemistry import (
     LIQUID_SCHEMA,
     caustic_stock,
@@ -90,9 +88,17 @@ from process_control.units.scrubber_liquid_chemistry import (
     orp_mv,
     speciate,
 )
-from process_control.units.scrubber_column import process_column, relaxation_average
-from process_control.units.sulfide_oxidation import oxidation
-from process_control.units.thiosulfate_oxidation import ThiosulfateOxidation, ThiosulfateOxidationParams
+from process_control.units.scrubber_column import process_column
+from process_control.units.scrubber_sump import (
+    advance_sump,
+    absorbed_gas_load,
+    heat_balance,
+    initial_sump,
+    makeup_and_evaporation_streams,
+    sump_concentrations,
+    sump_params,
+)
+from process_control.units.thiosulfate_oxidation import ThiosulfateOxidationParams
 
 # ── Configuration ─────────────────────────────────────────────────────
 
@@ -160,21 +166,6 @@ _CAUSTIC_ML_PER_MIN_PER_RPM = 1.008 * 1000.0 / 60.0
 _BLEACH_ML_PER_MIN_PER_RPM = 1.632 * 1000.0 / 60.0
 _PUMP_DEVICE_NAMES = ("A", "B")
 _PRESSURE_PA = 101325.0
-# Dry air near 15 C: molar mass 28.97 g/mol and cp 1.006 kJ/(kg K); liquid water 998 kg/m3 at 4.184 kJ/(kg K)
-# (Engineering ToolBox, https://www.engineeringtoolbox.com/air-specific-heat-capacity-d_705.html).
-_AIR_KG_PER_MOL = 0.02897
-_WATER_G_PER_M3 = 1e6
-_AIR_CP_J_PER_KG_K = 1006.0
-_WATER_HEAT_CAPACITY_J_PER_M3_K = 998.0 * 4184.0
-_H2S_G_PER_MOL = 34.08
-# The contactor's enhancement constants are on an mg-NaOCl/L oxidant basis.
-_SULFIDE = LIQUID_SCHEMA.index("total_sulfide")
-_THIOSULFATE = LIQUID_SCHEMA.index("thiosulfate")
-_CARBONATE = LIQUID_SCHEMA.index("total_carbonate")
-_SODIUM = LIQUID_SCHEMA.index("sodium")
-_NO_DECAY = HypochloriteDecayParams()
-_NO_DEMAND = FreeChlorineDemandParams()
-_NO_THIOSULFATE_OXIDATION = ThiosulfateOxidationParams()
 
 
 @dataclass(frozen=True)
@@ -457,15 +448,12 @@ def constant_operation(config: H2SScrubberConfig) -> ScrubberOperation:
 
 def scrubber_sump_params(config: H2SScrubberConfig) -> HoldupParams:
     """Sump wet-domain floor, level geometry and overflow weir for a scrubber configuration."""
-    return HoldupParams(
-        v_min_m3=config.sump_geometry.volume_m3(config.sump_level_min_m),
+    return sump_params(
+        config.sump_level_min_m,
         geometry=config.sump_geometry,
-        weir=RectangularWeir(
-            crest_m=config.sump_overflow_crest_m,
-            # A vertical pipe inlet at low head behaves as a weir around its circumference.
-            width_m=pi * config.sump_overflow_pipe_diameter_m,
-            discharge_coefficient=config.sump_overflow_discharge_coefficient,
-        ),
+        overflow_crest_m=config.sump_overflow_crest_m,
+        overflow_pipe_diameter_m=config.sump_overflow_pipe_diameter_m,
+        overflow_discharge_coefficient=config.sump_overflow_discharge_coefficient,
     )
 
 
@@ -487,84 +475,11 @@ def scrubber_liquid_params(config: H2SScrubberConfig) -> ScrubberLiquidParams:
     )
 
 
-@cache
-def scrubber_sump(sulfate_fraction: float):
-    """The reactive sump unit for a sulfur oxidation split, with its integration policy."""
-    unit = VariableHoldup(
-        LIQUID_SCHEMA,
-        ("makeup", "caustic", "bleach", "evaporation"),
-        (),
-        "overflow",
-        sources=(HypochloriteDecay(), FreeChlorineDemand(), ThiosulfateOxidation()),
-        chart=oxidation(sulfate_fraction),
-        loads=("absorbed",),
-        context=PrescribedContext(pressure_pa=_PRESSURE_PA),
-    )
-    # Float32 inventories of tens of mol cannot locate the oxidant/sulfide crossing to the default 1e-9 mol.
-    return unit, holdup_policy(unit, HoldupTolerance(time_h=1e-6, amount=1e-5))
-
-
-def absorbed_load(sulfide_mol_per_h: ArrayLike, co2_mol_per_h: ArrayLike, retained_fraction: ArrayLike):
-    """The sump's absorbed load over `LIQUID_SCHEMA`: the retained share of sulfide as thiosulfate (two S each), the rest free."""
-    return (
-        jnp.zeros(len(LIQUID_SCHEMA.names))
-        .at[_SULFIDE]
-        .set((1.0 - retained_fraction) * sulfide_mol_per_h)
-        .at[_THIOSULFATE]
-        .set(retained_fraction * sulfide_mol_per_h / 2.0)
-        .at[_CARBONATE]
-        .set(co2_mol_per_h)
-    )
-
-
-def sump_concentrations(sump: HoldupState, sulfate_fraction: float):
-    """Physical liquor concentrations (mol/m3 over `LIQUID_SCHEMA`) of a sump state."""
-    return reconstruct(oxidation(sulfate_fraction), sump).concentrations
-
-
 def liquor_readings(concentrations: jax.Array, temperature_c: jax.Array, liquid: ScrubberLiquidParams):
     """True pH and electrode ORP (mV) of a liquor."""
     temperature_k = temperature_c + 273.15
     speciation = speciate(concentrations, temperature_k)
     return speciation.ph, orp_mv(concentrations, speciation.ph, speciation.forms_mol_per_m3, temperature_k, liquid.electrode)
-
-
-def initial_sump(config: H2SScrubberConfig, free_chlorine_mol_per_m3: float) -> HoldupState:
-    """The configured initial liquor at the nominal level."""
-    concentrations = {
-        "sodium": free_chlorine_mol_per_m3 + config.sump_initial_chloride_mol_per_m3 + config.sump_initial_excess_base_mol_per_m3,
-        "chloride": config.sump_initial_chloride_mol_per_m3,
-        "free_chlorine": free_chlorine_mol_per_m3,
-    }
-    volume = config.sump_geometry.volume_m3(config.sump_nominal_level_m)
-    amounts = jnp.array([concentrations.get(name, 0.0) for name in LIQUID_SCHEMA.names]) * volume
-    return HoldupState(jnp.asarray(volume), oxidation(config.sulfate_fraction).coordinates(amounts))
-
-
-@partial(jax.jit, static_argnames=("substeps", "sulfate_fraction"))
-def advance_sump(
-    sump: HoldupState,
-    inlets: dict[str, Stream],
-    absorbed_mol_per_h: jax.Array,
-    temperature_c: jax.Array,
-    params: HoldupParams,
-    dt: jax.Array,
-    substeps: int,
-    sulfate_fraction: float,
-    decay: HypochloriteDecayParams = _NO_DECAY,
-    demand: FreeChlorineDemandParams = _NO_DEMAND,
-    thiosulfate: ThiosulfateOxidationParams = _NO_THIOSULFATE_OXIDATION,
-):
-    """Advance the sump over dt with its inlets, absorbed gas load, temperature and oxidant sinks held constant."""
-    inputs = {
-        CONTEXT_TEMPERATURE: temperature_c + 273.15,
-        load_signal("absorbed"): absorbed_mol_per_h,
-        **decay.signals(),
-        **demand.signals(),
-        **thiosulfate.signals(),
-    }
-    unit, policy = scrubber_sump(sulfate_fraction)
-    return advance_unit(unit, sump, inlets, inputs, params, dt, substeps, policy)
 
 
 def scrubber_dynamic_params(config: H2SScrubberConfig) -> H2SDynamicParams:
@@ -785,7 +700,13 @@ def make_h2s_scrubber_benchmark(
         k1, k3, k4, k5, k6, k7, k8, k9 = jax.random.split(rng_key, 8)
 
         gas_state = gas_reset(k1)
-        sump_state = initial_sump(config, config.sump_initial_free_chlorine_mol_per_m3 * scenario.load_shift_multiplier)
+        sump_state = initial_sump(
+            config.sump_geometry.volume_m3(config.sump_nominal_level_m),
+            config.sulfate_fraction,
+            config.sump_initial_free_chlorine_mol_per_m3 * scenario.load_shift_multiplier,
+            config.sump_initial_chloride_mol_per_m3,
+            config.sump_initial_excess_base_mol_per_m3,
+        )
         sump_temperature = jnp.array(config.sump_initial_temperature_c)
         init_ph, init_orp = liquor_readings(sump_concentrations(sump_state, config.sulfate_fraction), sump_temperature, dynamic.liquid)
         caustic_state = dosing_reset(
@@ -992,38 +913,31 @@ def make_h2s_scrubber_benchmark(
 
         # ── 5. Sump: the dosed recirculation returns with the absorbed sulfide ─
         makeup_alkalinity = held_sample(makeup_quality, state.step_count).alkalinity_mol_per_m3 * dynamic.liquid.makeup_alkalinity_scale
-        makeup_stream = Stream(
-            makeup_valve_delivery.flow * (60.0 / 1000.0),
-            jnp.zeros(len(LIQUID_SCHEMA.names)).at[_SODIUM].set(makeup_alkalinity).at[_CARBONATE].set(makeup_alkalinity),
+        makeup_stream, evaporation_stream = makeup_and_evaporation_streams(
+            makeup_valve_delivery.flow,
+            makeup_alkalinity,
             liquid_temperature_k,
             pressure_pa,
-            LIQUID_SCHEMA,
-            Phase.LIQUID,
+            gas_flow,
+            dynamic.liquid.gas_humidity_gain_g_per_m3,
         )
-        evaporation_stream = Stream(
-            -gas_flow * dynamic.liquid.gas_humidity_gain_g_per_m3 / _WATER_G_PER_M3,
-            jnp.zeros(len(LIQUID_SCHEMA.names)),
-            liquid_temperature_k,
-            pressure_pa,
-            LIQUID_SCHEMA,
-            Phase.LIQUID,
+        absorbed = absorbed_gas_load(
+            contactor_result,
+            gas_flow,
+            inlet_co2_ppm,
+            contactor_hydroxide,
+            dissolved_co2,
+            contactor_liquor[LIQUID_SCHEMA.index("total_carbonate")],
+            gas_temperature,
+            dynamic.contactor,
+            state.sump.volume_m3,
+            dt,
+            dynamic.liquid.sulfide_retained_fraction,
         )
-        # Each load is held over dt while the column drives the sump toward equilibrium with the gas at
-        # equilibration_flow / V per hour; averaging over that relaxation keeps stripping within the sump's inventory.
-        sulfide_load = contactor_result.sulfide_load * relaxation_average(contactor_result.equilibration_flow / state.sump.volume_m3 * dt)
-        co2_inputs = (gas_flow, inlet_co2_ppm, contactor_hydroxide)
-        unbacked_co2 = co2_absorption_mol_per_h(*co2_inputs, jnp.zeros(()), gas_temperature, dynamic.contactor)
-        backed_co2 = co2_absorption_mol_per_h(*co2_inputs, dissolved_co2, gas_temperature, dynamic.contactor)
-        # Back-pressure is linear in the liquor's carbonate, so its equilibration flow is the uptake it cancels per unit of
-        # carbonate. Taken as a slope per unit CO2(aq), not a difference of uptakes, which cancels to noise near no carbonate.
-        cancelled_per_co2 = unbacked_co2 - co2_absorption_mol_per_h(*co2_inputs, jnp.ones(()), gas_temperature, dynamic.contactor)
-        co2_equilibration_flow = cancelled_per_co2 * dissolved_co2 / jnp.maximum(contactor_liquor[_CARBONATE], 1e-12)
-        absorbed_co2 = backed_co2 * relaxation_average(co2_equilibration_flow / state.sump.volume_m3 * dt)
-        absorbed = absorbed_load(sulfide_load * 60.0 / 1000.0 / _H2S_G_PER_MOL, absorbed_co2, dynamic.liquid.sulfide_retained_fraction)
         sump = advance_sump(
             state.sump,
             {"makeup": makeup_stream, "caustic": caustic_stream, "bleach": bleach_stream, "evaporation": evaporation_stream},
-            absorbed,
+            absorbed.load,
             state.sump_temperature_c,
             dynamic.sump,
             dt,
@@ -1037,12 +951,19 @@ def make_h2s_scrubber_benchmark(
             dynamic.liquid.thiosulfate_oxidation,
         )
         new_sump = sump.state
-        # The gas leaves at the liquor's temperature, so the sump relaxes toward the gas at its sensible heat capacity flow.
-        gas_heat_flow = gas_flow * _PRESSURE_PA * _AIR_KG_PER_MOL / (GAS_CONSTANT_J_PER_MOL_K * (gas_temperature + 273.15)) * _AIR_CP_J_PER_KG_K
-        heat_decay = jnp.exp(-gas_heat_flow / (state.sump.volume_m3 * _WATER_HEAT_CAPACITY_J_PER_M3_K) * dt)
-        new_sump_temperature = gas_temperature + (state.sump_temperature_c - gas_temperature) * heat_decay
-        inflow_m3 = (makeup_stream.flow + caustic_stream.flow + bleach_stream.flow + evaporation_stream.flow) * dt
-        sump_overflow = jnp.maximum(state.sump.volume_m3 + inflow_m3 - new_sump.volume_m3, 0.0)
+        new_sump_temperature, sump_overflow = heat_balance(
+            gas_flow,
+            gas_temperature,
+            state.sump_temperature_c,
+            state.sump.volume_m3,
+            state.sump.volume_m3,
+            new_sump.volume_m3,
+            makeup_stream.flow,
+            caustic_stream.flow,
+            bleach_stream.flow,
+            evaporation_stream.flow,
+            dt,
+        )
 
         # ── 6. Observation ────────────────────────────────────────
         obs = _build_obs(
@@ -1125,7 +1046,7 @@ def make_h2s_scrubber_benchmark(
             "orp_pv": sensed_orp,
             "true_level": true_level,
             "contactor_ph": contactor_ph,
-            "absorbed_co2_mol_per_h": absorbed_co2,
+            "absorbed_co2_mol_per_h": absorbed.co2_mol_per_h,
             "contactor_oxidant": contactor_oxidant,
             "contactor_alkalinity": contactor_alkalinity,
             "sensed_makeup_flow": sensed_makeup_flow,
