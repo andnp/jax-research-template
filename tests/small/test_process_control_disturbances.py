@@ -12,7 +12,7 @@ from process_control.benchmarks.ph_neutralization import (
     PhNeutralizationBenchmarkConfig,
     make_ph_neutralization_benchmark,
 )
-from process_control.disturbances.schedule import add_event, apply_active, create_empty
+from process_control.disturbances.events import add_event, apply_active, create_empty
 from process_control.disturbances.types import (
     DISTURBANCE_DEMAND_SLUG,
     DISTURBANCE_NONE,

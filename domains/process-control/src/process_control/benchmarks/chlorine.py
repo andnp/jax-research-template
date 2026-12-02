@@ -12,7 +12,7 @@ from process_control.actuators.dosing_system import (
 )
 from process_control.actuators.dosing_system import reset as dosing_reset
 from process_control.actuators.dosing_system import step as dosing_step
-from process_control.disturbances.schedule import (
+from process_control.disturbances.events import (
     DisturbanceEvent,
     DisturbanceSchedule,
     add_event,

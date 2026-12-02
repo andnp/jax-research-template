@@ -40,7 +40,7 @@ from process_control.chemistry.speciation import (
     strong_ion_charge_for_ph,
 )
 from process_control.chemistry.stocks import NAOH_MOLAR_MASS_G_PER_MOL
-from process_control.disturbances.schedule import (
+from process_control.disturbances.events import (
     DisturbanceSchedule,
     add_event,
     apply_active,

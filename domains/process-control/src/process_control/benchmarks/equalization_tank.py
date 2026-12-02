@@ -11,7 +11,7 @@ from process_control.actuators.ramp_limited import step as actuator_step
 from process_control.controllers.pi_controller import PIControllerParams, PIControllerState
 from process_control.controllers.pi_controller import reset as pi_reset
 from process_control.controllers.pi_controller import step as pi_step
-from process_control.disturbances.schedule import (
+from process_control.disturbances.events import (
     DisturbanceSchedule,
     add_event,
     apply_active,
