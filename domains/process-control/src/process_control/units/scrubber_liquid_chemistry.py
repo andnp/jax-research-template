@@ -87,6 +87,12 @@ def speciate(concentrations: jax.Array, temperature_k: ArrayLike, controls: Solv
     )
 
 
+def liquor_readings(concentrations: jax.Array, temperature_c: jax.Array, calibration: ElectrodeCalibration):
+    temperature_k = temperature_c + 273.15
+    result = speciate(concentrations, temperature_k)
+    return result.ph, orp_mv(concentrations, result.ph, result.forms_mol_per_m3, temperature_k, calibration)
+
+
 def form(speciation_forms: jax.Array, name: str):
     """One speciated form's concentration (mol/m3) by species name."""
     return speciation_forms[..., LIQUID_BASIS.speciation.form_names.index(name)]
