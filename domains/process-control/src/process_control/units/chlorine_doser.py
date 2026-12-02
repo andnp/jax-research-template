@@ -7,15 +7,15 @@ from process_control.transport import Transport
 
 
 @jax_dataclass
-class MixerState:
+class ChlorineDoserState:
     pass
 
 
-def reset(rng_key: jax.Array) -> MixerState:
-    return MixerState()
+def reset(rng_key: jax.Array) -> ChlorineDoserState:
+    return ChlorineDoserState()
 
 
-def step(state: MixerState, incoming_transport: Transport, dose: jax.Array, dt: jax.Array, rng_key: jax.Array) -> tuple[MixerState, Transport]:
+def step(state: ChlorineDoserState, incoming_transport: Transport, dose: jax.Array, dt: jax.Array, rng_key: jax.Array) -> tuple[ChlorineDoserState, Transport]:
     new_composition = replace(
         incoming_transport.composition,
         chlorine_residual=incoming_transport.composition.chlorine_residual + dose,

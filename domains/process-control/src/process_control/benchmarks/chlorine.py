@@ -27,11 +27,11 @@ from process_control.sensors.flow_sensor import FlowSensorParams, FlowSensorStat
 from process_control.sensors.flow_sensor import reset as flow_sensor_reset
 from process_control.sensors.flow_sensor import step as flow_sensor_step
 from process_control.signal_bus import SignalBus
+from process_control.units.chlorine_doser import ChlorineDoserState
+from process_control.units.chlorine_doser import step as doser_step
 from process_control.units.contact_basin import ContactBasinParams, ContactBasinState
 from process_control.units.contact_basin import reset as basin_reset
 from process_control.units.contact_basin import step as basin_step
-from process_control.units.mixer import MixerState
-from process_control.units.mixer import step as mixer_step
 
 
 @jax_dataclass
@@ -230,8 +230,8 @@ def make_chlorine_benchmark(
             k2,
         )
 
-        # 3. Mixer injects dose into stream
-        _, mixed_transport = mixer_step(MixerState(), transport, realized_dose, dt, k3)
+        # 3. Dose injector adds chlorine to the transport composition
+        _, mixed_transport = doser_step(ChlorineDoserState(), transport, realized_dose, dt, k3)
 
         # 4. Contact basin advances
         new_basin_state, outlet_residual = basin_step(
