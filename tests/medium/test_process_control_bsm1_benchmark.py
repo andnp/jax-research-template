@@ -13,9 +13,10 @@ from process_control.benchmarks.bsm1 import (
     HANDLE_LIMITS,
     BSM1Config,
     BSM1Handles,
+    BSM1Scorer,
     BSM1State,
     BSM1StateExtension,
-    BSM1Scorer,
+    DutyCycleControl,
     Fixed,
     Observation,
     OperatingPoint,
@@ -174,6 +175,38 @@ class TestReset:
         assert reward == -3.5
         assert info["custom_metric"] == info["effluent_flow"]
         assert "effluent_quality" in info
+
+    def test_duty_cycle_holds_do_integrals_and_ramps_blower_down(self) -> None:
+        """
+        An off interval freezes aerobic PI integrals while the existing actuator ramps toward zero.
+        """
+        oxygen = dataclasses.replace(BSM1_OXYGEN_CONTROL, setpoint=2.0)
+        config = BSM1Config(
+            handles=BSM1Handles(
+                kla_1=Fixed(0.0),
+                kla_2=Fixed(0.0),
+                kla_3=oxygen,
+                kla_4=oxygen,
+                kla_5=oxygen,
+                q_a=Fixed(0.0),
+                q_r=Fixed(18446.0 / 24.0),
+                q_w=Fixed(0.0),
+            ),
+            observations=IDEAL,
+            influent=CONSTANT_INFLUENT,
+            duty_cycle=DutyCycleControl(("kla_3", "kla_4", "kla_5"), "aerated_fraction", 24.0 / 60.0, 0.3, 1.0),
+            intervals_per_step=1,
+            substeps=1,
+        )
+        reset, step = make_bsm1_benchmark(config)
+        state, _ = reset(jax.random.key(0))
+        state = dataclasses.replace(state, time=jnp.asarray(10.0 / 60.0))
+
+        end, _, _, _, _ = step(state, jnp.array([0.3]), jax.random.key(1))
+
+        for handle in ("kla_3", "kla_4", "kla_5"):
+            assert end.controllers[handle].integral == state.controllers[handle].integral
+            assert end.handles[handle] < state.handles[handle]
 
     def test_bsm1_assembles_with_a_toy_biology(self) -> None:
         """The BSM1 plant maps toy feed data and observes NOx summed from nitrate plus nitrite."""
