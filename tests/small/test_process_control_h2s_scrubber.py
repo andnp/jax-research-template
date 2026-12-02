@@ -27,7 +27,7 @@ from process_control.controllers.loop_mode import LoopModeCodes
 from process_control.scenarios.gas_source import GasSourceTrajectory
 from process_control.sensors.redundant import SensorSelection
 from process_control.units.hydraulics import PrismaticGeometry, RectangularWeir
-from process_control.units.scrubber_liquid import LIQUID_SCHEMA
+from process_control.units.scrubber_liquid_chemistry import LIQUID_SCHEMA
 
 _H2SResetFn = Callable[[jax.Array], tuple[H2SScrubberState, jax.Array]]
 _H2SStepFn = Callable[

@@ -77,6 +77,7 @@ from process_control.sensors.response_time import reset as sensor_reset
 from process_control.sensors.response_time import step as sensor_step
 from process_control.streams import Stream
 from process_control.streams import mix as mix_streams
+from process_control.units.free_chlorine_demand import FreeChlorineDemand, FreeChlorineDemandParams
 from process_control.units.gas_liquid_contactor import (
     ContactorParams,
     GasInlet,
@@ -85,22 +86,18 @@ from process_control.units.gas_liquid_contactor import (
 )
 from process_control.units.holdup import HoldupParams, HoldupTolerance, VariableHoldup, holdup_policy, load_signal
 from process_control.units.hydraulics import LevelGeometry, PrismaticGeometry, RectangularWeir
-from process_control.units.scrubber_liquid import (
+from process_control.units.hypochlorite_decay import HypochloriteDecay, HypochloriteDecayParams
+from process_control.units.scrubber_liquid_chemistry import (
     LIQUID_BASIS,
     LIQUID_SCHEMA,
-    FreeChlorineDemand,
-    FreeChlorineDemandParams,
-    HypochloriteDecay,
-    HypochloriteDecayParams,
-    ThiosulfateOxidation,
-    ThiosulfateOxidationParams,
     caustic_stock,
     form,
     hypochlorite_stock,
     orp_mv,
-    oxidation,
     speciate,
 )
+from process_control.units.sulfide_oxidation import oxidation
+from process_control.units.thiosulfate_oxidation import ThiosulfateOxidation, ThiosulfateOxidationParams
 
 # ── Configuration ─────────────────────────────────────────────────────
 

@@ -20,13 +20,10 @@ from process_control.benchmarks.h2s_scrubber import (
 from process_control.fields import Phase
 from process_control.inventory import HoldupState
 from process_control.streams import Stream
-from process_control.units.scrubber_liquid import (
-    LIQUID_SCHEMA,
-    FreeChlorineDemandParams,
-    HypochloriteDecayParams,
-    ThiosulfateOxidationParams,
-    speciate,
-)
+from process_control.units.free_chlorine_demand import FreeChlorineDemandParams
+from process_control.units.hypochlorite_decay import HypochloriteDecayParams
+from process_control.units.scrubber_liquid_chemistry import LIQUID_SCHEMA, speciate
+from process_control.units.thiosulfate_oxidation import ThiosulfateOxidationParams
 
 CONFIG = H2SScrubberConfig(
     caustic_sensor_noise=0.0,

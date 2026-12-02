@@ -20,7 +20,7 @@ from process_control.integration_records import AdvanceStatus
 from process_control.inventory import HoldupState
 from process_control.streams import Stream
 from process_control.units.hydraulics import GRAVITY_M_PER_S2, RectangularWeir
-from process_control.units.scrubber_liquid import LIQUID_SCHEMA
+from process_control.units.scrubber_liquid_chemistry import LIQUID_SCHEMA
 
 CONFIG = H2SScrubberConfig(
     caustic_sensor_noise=0.0,
