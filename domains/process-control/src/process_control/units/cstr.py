@@ -28,7 +28,7 @@ def step(
     state: CSTRState,
     inlet_flow: jax.Array,
     inlet_concentration: jax.Array,
-    addition_rate: jax.Array,
+    addition_rate: jax.Array | float,
     params: CSTRParams,
     dt: jax.Array,
 ) -> CSTRState:

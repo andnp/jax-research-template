@@ -449,6 +449,20 @@ class TestRejectWaterBenchmark:
         )
         assert drained_info["overflow"] == 0.0
 
+    def test_nitrifying_zone_uses_the_exact_cstr_balance(self) -> None:
+        """The shared CSTR integrates mixed flow and Monod sink over a constant step."""
+        config = RejectWaterConfig()
+        reset_fn, step_fn = make_reject_water_benchmark(config)
+        state, _ = reset_fn(jax.random.PRNGKey(7))
+        _, _, _, _, info = step_fn(state, jnp.array([0.6]), jax.random.PRNGKey(8))
+        flow = info["q_main"] + info["q_reject"]
+        mixed = (info["q_main"] * config.influent_nh4 + info["q_reject"] * config.reject_nh4) / flow
+        sink = config.nitrification_rate * state.main_nh4 / (state.main_nh4 + config.k_nh)
+        steady = mixed - sink * config.plant_volume / flow
+        expected = steady + (state.main_nh4 - steady) * jnp.exp(-flow * config.dt / config.plant_volume)
+
+        assert jnp.allclose(info["main_nh4"], jnp.maximum(expected, 0.0))
+
     def test_overflow_is_priced_as_lost_production_steps(self) -> None:
         """Overflow is charged as the production steps it discards, with NH₄ kept under the limit.
 

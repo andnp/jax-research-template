@@ -32,6 +32,8 @@ from process_control.scenarios.diurnal_source import step as source_step
 from process_control.sensors.response_time import SensorClass, SensorParams, SensorState
 from process_control.sensors.response_time import reset as analyzer_reset
 from process_control.sensors.response_time import step as analyzer_step
+from process_control.units.cstr import CSTRParams, CSTRState
+from process_control.units.cstr import step as cstr_step
 from process_control.units.tank import TankParams, TankState, step_with_result
 
 
@@ -172,11 +174,17 @@ def make_reject_water_benchmark(config: RejectWaterConfig):
         overflow = tank_result.overflow_flow * config.dt
 
         # 4. Main plant NH₄: CSTR balance with Monod nitrification
-        dilution = (
-            q_main * (config.influent_nh4 - state.main_nh4) + q_reject * (config.reject_nh4 - state.main_nh4)
-        ) / config.plant_volume
-        nitrification_sink = config.nitrification_rate * monod(state.main_nh4, config.k_nh)
-        new_main_nh4 = state.main_nh4 + (dilution - nitrification_sink) * config.dt
+        main_inlet_flow = q_main + q_reject
+        main_inlet_nh4 = (q_main * config.influent_nh4 + q_reject * config.reject_nh4) / main_inlet_flow
+        nitrification_sink = -config.nitrification_rate * monod(state.main_nh4, config.k_nh) * config.plant_volume
+        new_main_nh4 = cstr_step(
+            CSTRState(state.main_nh4),
+            main_inlet_flow,
+            main_inlet_nh4,
+            nitrification_sink,
+            CSTRParams(config.plant_volume),
+            jnp.array(config.dt),
+        ).concentration
         new_main_nh4 = jnp.maximum(new_main_nh4, 0.0)
 
         # 5. Sensors
