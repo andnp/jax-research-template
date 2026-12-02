@@ -1,10 +1,8 @@
-import dataclasses
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import jax
 import jax.numpy as jnp
-from jax.typing import ArrayLike
 
 from process_control.components import ComponentSchema
 from process_control.fields import Phase, StreamField
@@ -76,34 +74,3 @@ def mix(*streams: Stream, temperature_k: jax.Array, pressure_pa: jax.Array) -> S
         schema=schema,
         phase=phase,
     )
-
-
-def split(
-    stream: Stream,
-    remainder: str,
-    *,
-    flows: Mapping[str, ArrayLike] | None = None,
-    fractions: Mapping[str, ArrayLike] | None = None,
-) -> dict[str, Stream]:
-    """Divide a stream into outlets of its composition, temperature and pressure.
-
-    Absolute flows are drawn first, then fractions of the inlet flow, each limited to the flow
-    still available; `remainder` takes the rest, so the outlet flows always sum to the inlet flow.
-    """
-    requests = [
-        *(flows or {}).items(),
-        *((name, jnp.asarray(fraction) * stream.flow) for name, fraction in (fractions or {}).items()),
-    ]
-    names = [name for name, _ in requests] + [remainder]
-    if len(set(names)) != len(names):
-        raise ValueError(f"split outlet names must be unique: {names}")
-
-    available = stream.flow
-    outlet_flows: dict[str, jax.Array] = {}
-    for name, requested in requests:
-        drawn = jnp.clip(requested, 0.0, available)
-        outlet_flows[name] = drawn
-        available = available - drawn
-    outlet_flows[remainder] = available
-
-    return {name: dataclasses.replace(stream, flow=flow) for name, flow in outlet_flows.items()}

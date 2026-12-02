@@ -3,7 +3,7 @@ import jax.numpy as jnp
 import pytest
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.fields import Phase, PortSpec
-from process_control.streams import Stream, mix, split
+from process_control.streams import Stream, mix
 from process_control.units.asm1 import ASM1_SCHEMA
 
 TRACER = ComponentBasis("g/m3", Quantity.PROXY, "tracer")
@@ -106,42 +106,3 @@ class TestGasMix:
         """A gas port refuses proxy or other non-species coordinates, which mole fractions cannot describe."""
         with pytest.raises(ValueError, match="molecular species in mol/mol"):
             PortSpec(SCHEMA, Phase.GAS)
-
-
-class TestSplit:
-    def test_absolute_take_off_leaves_the_remainder(self) -> None:
-        """An absolute draw gets exactly its flow and the remainder outlet the rest."""
-        outlets = split(_stream(10.0, 1.0, 2.0), "rest", flows={"waste": 3.0})
-
-        assert jnp.allclose(outlets["waste"].flow, 3.0)
-        assert jnp.allclose(outlets["rest"].flow, 7.0)
-
-    def test_take_off_is_limited_to_the_inlet_flow(self) -> None:
-        """Asking for more than arrives drains the inlet without a negative remainder."""
-        outlets = split(_stream(2.0, 1.0, 2.0), "rest", flows={"waste": 5.0})
-
-        assert jnp.allclose(outlets["waste"].flow, 2.0)
-        assert jnp.allclose(outlets["rest"].flow, 0.0)
-
-    def test_fractions_divide_the_inlet_flow(self) -> None:
-        """Fractional draws are shares of the inlet flow, drawn after absolute ones."""
-        outlets = split(_stream(10.0, 1.0, 2.0), "rest", flows={"pump": 4.0}, fractions={"bleed": 0.25})
-
-        assert jnp.allclose(outlets["pump"].flow, 4.0)
-        assert jnp.allclose(outlets["bleed"].flow, 2.5)
-        assert jnp.allclose(outlets["rest"].flow, 3.5)
-
-    def test_conserves_flow_and_composition(self) -> None:
-        """Every outlet keeps the inlet composition and the outlet flows sum to the inlet flow."""
-        inlet = _stream(10.0, 1.0, 2.0)
-
-        outlets = split(inlet, "rest", flows={"a": 4.0, "b": 9.0}, fractions={"c": 0.5})
-
-        assert jnp.allclose(sum(outlet.flow for outlet in outlets.values()), inlet.flow)
-        for outlet in outlets.values():
-            assert jnp.allclose(outlet.components, inlet.components)
-
-    def test_rejects_duplicate_outlets(self) -> None:
-        """Two draws into one outlet name would silently overwrite each other."""
-        with pytest.raises(ValueError, match="unique"):
-            split(_stream(1.0, 1.0, 1.0), "rest", flows={"rest": 0.5})
