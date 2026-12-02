@@ -74,6 +74,18 @@ def test_controller_recovers_immediately_after_saturation(params: PIControllerPa
     assert float(output) == pytest.approx(2.0)
 
 
+def test_hold_preserves_integral_while_returning_the_current_pi_output(params: PIControllerParams) -> None:
+    """A held controller keeps its accumulated error while still reporting the PI command."""
+    state = PIControllerState(integral=jnp.array(2.0))
+
+    held, output = pi_step(state, jnp.array(1.0), jnp.array(2.0), params, jnp.array(1.0), hold=jnp.array(True))
+    advanced, _ = pi_step(state, jnp.array(1.0), jnp.array(2.0), params, jnp.array(1.0))
+
+    assert held.integral == state.integral
+    assert held.integral != advanced.integral
+    assert float(output) == pytest.approx(10.0)
+
+
 def test_tracking_makes_manual_to_auto_transfer_bumpless(params: PIControllerParams) -> None:
     state = track_output(
         PIControllerState.create(),
