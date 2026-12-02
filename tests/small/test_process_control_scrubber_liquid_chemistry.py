@@ -1,5 +1,12 @@
 import jax.numpy as jnp
-from process_control.units.scrubber_liquid_chemistry import LIQUID_BASIS, LIQUID_SCHEMA, caustic_stock, speciate
+from process_control.chemistry.redox import ElectrodeCalibration
+from process_control.units.scrubber_liquid_chemistry import (
+    LIQUID_BASIS,
+    LIQUID_SCHEMA,
+    caustic_stock,
+    liquor_readings,
+    speciate,
+)
 
 
 def test_liquor_schema_keeps_the_transport_basis_order() -> None:
@@ -25,3 +32,12 @@ def test_caustic_stock_and_charge_balance_keep_the_known_ph() -> None:
 
     assert bool(result.converged)
     assert jnp.allclose(result.ph, 11.0, atol=0.01)
+
+
+def test_liquor_readings_return_ph_and_calibrated_orp() -> None:
+    """The joint reading reports alkaline pH and a finite calibrated redox potential."""
+    concentrations = caustic_stock(40.0 / 1_515_000.0, 1.515, 298.15).components(LIQUID_SCHEMA)
+    ph, orp = liquor_readings(concentrations, jnp.asarray(25.0), ElectrodeCalibration(-400.0, 1.0))
+
+    assert jnp.allclose(ph, 11.0, atol=0.01)
+    assert bool(jnp.isfinite(orp))
