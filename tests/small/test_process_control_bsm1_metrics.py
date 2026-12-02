@@ -11,7 +11,8 @@ from process_control.benchmarks.bsm1_metrics import (
     time_above_limit,
 )
 from process_control.economics.bsm1_energy import aeration_energy, pumping_energy
-from process_control.units.asm1 import ASM1Params, ASM1State
+from process_control.units.asm1 import ASM1State
+from process_control.units.asm1_parameters import ASM1Params
 
 
 class TestEffluentQualityIndex:

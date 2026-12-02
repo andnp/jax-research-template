@@ -26,7 +26,8 @@ from process_control.kinetics import ZERO_CELSIUS
 from process_control.plants.activated_sludge import BSM1_LAYOUT, BSM1_OPEN_LOOP_REACTORS, activated_sludge_flowsheet, settled_state
 from process_control.scenarios.tabular_influent import bsm1_influent_profiles
 from process_control.streams import Stream
-from process_control.units.asm1 import ASM1_SCHEMA, BSM1_PRESSURE_PA
+from process_control.units.asm1 import ASM1_SCHEMA
+from process_control.units.bsm1_oxygen import BSM1_PRESSURE_PA
 
 STEPS_PER_DAY = 96
 # The reference evaluates days 7-14 of a dry-weather run that itself starts from 14 dry days.

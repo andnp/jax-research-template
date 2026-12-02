@@ -13,7 +13,10 @@ from process_control.integration_records import AdvanceResult, AdvanceStatus
 from process_control.kinetics import KineticSource
 from process_control.plants.activated_sludge import BSM1_LAYOUT
 from process_control.streams import Stream
-from process_control.units.asm1 import ASM1_SCHEMA, ASM1Kinetics, ASM1Params, bsm1_oxygen_saturation
+from process_control.units.asm1 import ASM1_SCHEMA
+from process_control.units.asm1_parameters import ASM1Params
+from process_control.units.asm1_rates import ASM1Kinetics
+from process_control.units.bsm1_oxygen import bsm1_oxygen_saturation
 from process_control.units.contract import unit_outlets
 from process_control.units.exchange import (
     OXYGEN_BASIS,

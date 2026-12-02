@@ -15,8 +15,9 @@ from process_control.conservation.composition import totals
 from process_control.flowsheet import Flowsheet, Port
 from process_control.plants.activated_sludge import ActivatedSludgeLayout
 from process_control.streams import Stream
-from process_control.units.asm1 import ASM1_SCHEMA, ASM1Params, ASM1State
+from process_control.units.asm1 import ASM1_SCHEMA, ASM1State
 from process_control.units.asm1_composition import asm1_composition
+from process_control.units.asm1_parameters import ASM1Params
 from process_control.units.layered_settler import SettlerParams
 
 

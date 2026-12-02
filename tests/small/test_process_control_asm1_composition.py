@@ -2,8 +2,9 @@ import jax
 import jax.numpy as jnp
 import pytest
 from process_control.conservation.composition import totals
-from process_control.units.asm1 import ASM1Params, ASM1State
+from process_control.units.asm1 import ASM1State
 from process_control.units.asm1_composition import asm1_composition
+from process_control.units.asm1_parameters import ASM1Params
 
 
 class TestASM1Composition:

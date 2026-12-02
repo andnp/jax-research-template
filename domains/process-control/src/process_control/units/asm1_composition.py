@@ -2,7 +2,7 @@
 
 import jax.numpy as jnp
 
-from process_control.units.asm1 import ASM1Params
+from process_control.units.asm1_parameters import ASM1Params
 
 
 def asm1_composition(params: ASM1Params):

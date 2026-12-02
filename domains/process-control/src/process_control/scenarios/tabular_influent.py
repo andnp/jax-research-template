@@ -22,7 +22,8 @@ from process_control.fields import Phase
 from process_control.kinetics import ZERO_CELSIUS
 from process_control.scenarios.drift import ou_ar1_step
 from process_control.streams import Stream
-from process_control.units.asm1 import ASM1_SCHEMA, BSM1_PRESSURE_PA
+from process_control.units.asm1 import ASM1_SCHEMA
+from process_control.units.bsm1_oxygen import BSM1_PRESSURE_PA
 
 
 class Sampler(Protocol):

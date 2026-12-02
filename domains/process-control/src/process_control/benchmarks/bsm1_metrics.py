@@ -18,7 +18,8 @@ import jax
 import jax.numpy as jnp
 
 from process_control.benchmarks.bsm1_measurements import stream_qualities
-from process_control.units.asm1 import ASM1Params, ASM1State
+from process_control.units.asm1 import ASM1State
+from process_control.units.asm1_parameters import ASM1Params
 
 
 @dataclass(frozen=True)

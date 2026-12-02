@@ -50,7 +50,9 @@ from process_control.integration import advance_ode
 from process_control.integration_records import AdvanceResult
 from process_control.rate_laws.monod import monod
 from process_control.rate_laws.noncompetitive_inhibition import noncompetitive_inhibition
-from process_control.units.asm1 import ASM1_ACCESS, ASM1_SCHEMA, ASM1Params, asm1_reaction_rates
+from process_control.units.asm1 import ASM1_ACCESS, ASM1_SCHEMA
+from process_control.units.asm1_parameters import ASM1Params
+from process_control.units.asm1_rates import asm1_reaction_rates
 
 N_COMPONENTS_ASM2D = 17
 

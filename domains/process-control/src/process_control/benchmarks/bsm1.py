@@ -72,7 +72,8 @@ from process_control.sensors.response_time import (
     SensorParams,
     SensorState,
 )
-from process_control.units.asm1 import ASM1_SCHEMA, ASM1Params
+from process_control.units.asm1 import ASM1_SCHEMA
+from process_control.units.asm1_parameters import ASM1Params
 
 _DAY = 24.0
 Q0_STAB = 18446.0 / _DAY

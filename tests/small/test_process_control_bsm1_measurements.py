@@ -6,7 +6,9 @@ from process_control.kinetics import ZERO_CELSIUS
 from process_control.plants.activated_sludge import BSM1_LAYOUT, BSM1_OPEN_LOOP_LAYER_TSS, activated_sludge_flowsheet, bsm1_open_loop_state
 from process_control.scenarios.tabular_influent import bsm1_influent_profiles
 from process_control.streams import Stream
-from process_control.units.asm1 import ASM1_SCHEMA, BSM1_PRESSURE_PA, ASM1Params
+from process_control.units.asm1 import ASM1_SCHEMA
+from process_control.units.asm1_parameters import ASM1Params
+from process_control.units.bsm1_oxygen import BSM1_PRESSURE_PA
 from process_control.units.layered_settler import BSM1_SETTLER
 
 THRESHOLD = 1500.0

@@ -1,6 +1,8 @@
 import jax
 import jax.numpy as jnp
-from process_control.units.asm1 import ASM1_ACCESS, ASM1_SCHEMA, ASM1Kinetics, ASM1Params, apply_theta_correction, asm1_reaction_rates
+from process_control.units.asm1 import ASM1_ACCESS, ASM1_SCHEMA
+from process_control.units.asm1_parameters import ASM1Params, apply_theta_correction
+from process_control.units.asm1_rates import ASM1Kinetics, asm1_reaction_rates
 
 PARAMS = ASM1Params()
 REFERENCE_K = 288.15
