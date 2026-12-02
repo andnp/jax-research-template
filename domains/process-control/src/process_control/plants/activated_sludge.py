@@ -32,6 +32,14 @@ from process_control.units.reactive_cstr import ReactiveCSTR, ReactiveCSTRParams
 
 
 @dataclass(frozen=True)
+class AdditionalFeedInlet:
+    """A named feed entering a selected reactor in the activated-sludge train."""
+
+    name: str
+    reactor: str
+
+
+@dataclass(frozen=True)
 class ActivatedSludgeLayout[P]:
     """Reactor volumes in flow order (m³), the biology every reactor shares, and the secondary settler.
 
@@ -49,10 +57,15 @@ class ActivatedSludgeLayout[P]:
     settler: SettlerParams = BSM1_SETTLER
     particulates: ParticulateOutlets = ParticulateOutlets.FEED_FRACTIONS
     additional_exchanges: tuple[tuple[DissolvedGasExchange, DissolvedGasExchangeParams, Mapping[str, str]], ...] = ()
+    additional_inlets: tuple[AdditionalFeedInlet, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.volumes or any(volume <= 0 for volume in self.volumes):
             raise ValueError(f"an activated-sludge plant needs at least one reactor of positive volume, got {self.volumes}")
+        names = tuple(feed.name for feed in self.additional_inlets)
+        unknown = tuple(feed.reactor for feed in self.additional_inlets if feed.reactor not in self.reactors)
+        if len(set(names)) != len(names) or "influent" in names or unknown:
+            raise ValueError(f"invalid additional inlet declarations: {self.additional_inlets}")
 
     @property
     def reactors(self) -> tuple[str, ...]:
@@ -83,7 +96,7 @@ BSM1_LAYOUT = ActivatedSludgeLayout(
 
 
 def activated_sludge_flowsheet[P](layout: ActivatedSludgeLayout[P]) -> Flowsheet:
-    """The plant with external inlet `influent` and external outlets `effluent` and `waste`."""
+    """The plant with external influent, optional named reactor feeds, effluent, and waste."""
     biology = layout.biology
     schema = biology.schema
     sources = (
@@ -96,26 +109,51 @@ def activated_sludge_flowsheet[P](layout: ActivatedSludgeLayout[P]) -> Flowsheet
     )
     port = PortSpec(schema, Phase.LIQUID)
     reactor = ReactiveCSTR(schema, sources, projection=layout.projection, context=layout.context)
-    nodes: dict[str, Node] = {"inlet": Node(Mixer(port, ("influent", "internal_recycle", "return_sludge"), layout.context), None)}
+    first_reactor = layout.reactors[0]
+    first_feeds = tuple(feed.name for feed in layout.additional_inlets if feed.reactor == first_reactor)
+    nodes: dict[str, Node] = {
+        "inlet": Node(Mixer(port, ("influent", "internal_recycle", "return_sludge", *first_feeds), layout.context), None)
+    }
     for name, signal, volume in zip(layout.reactors, layout.kla_signals, layout.volumes, strict=True):
         nodes[name] = Node(reactor, ReactiveCSTRParams(volume=volume), {"kla": signal})
     nodes["recycle_split"] = Node(Splitter(port, ("internal_recycle",), "settler_feed"), None, {"internal_recycle": "q_a"})
     nodes["settler"] = Node(LayeredSettler(schema, layout.particulates, context=layout.context), layout.settler)
     nodes["sludge_split"] = Node(Splitter(port, ("return_sludge",), "waste"), None, {"return_sludge": "q_r"})
 
-    train = [Port("inlet", "out"), *(Port(name, "out") for name in layout.reactors)]
-    connections = [
-        *((outlet, Port(name, "in")) for outlet, name in zip(train, layout.reactors, strict=False)),
-        (train[-1], Port("recycle_split", "in")),
-        (Port("recycle_split", "internal_recycle"), Port("inlet", "internal_recycle")),
-        (Port("recycle_split", "settler_feed"), Port("settler", "feed")),
-        (Port("settler", "underflow"), Port("sludge_split", "in")),
-        (Port("sludge_split", "return_sludge"), Port("inlet", "return_sludge")),
-    ]
+    external_inlets = {"influent": Port("inlet", "influent")}
+    feeds_by_reactor = {
+        name: tuple(feed for feed in layout.additional_inlets if feed.reactor == name) for name in layout.reactors
+    }
+    for feed in feeds_by_reactor[first_reactor]:
+        external_inlets[feed.name] = Port("inlet", feed.name)
+
+    connections = []
+    upstream = Port("inlet", "out")
+    for index, reactor_name in enumerate(layout.reactors):
+        feeds = feeds_by_reactor[reactor_name]
+        if index and feeds:
+            mixer_name = f"{reactor_name}_feed_mixer"
+            mixer_inlets = ("upstream", *(feed.name for feed in feeds))
+            nodes[mixer_name] = Node(Mixer(port, mixer_inlets, layout.context), None)
+            connections.append((upstream, Port(mixer_name, "upstream")))
+            for feed in feeds:
+                external_inlets[feed.name] = Port(mixer_name, feed.name)
+            upstream = Port(mixer_name, "out")
+        connections.append((upstream, Port(reactor_name, "in")))
+        upstream = Port(reactor_name, "out")
+    connections.extend(
+        (
+            (upstream, Port("recycle_split", "in")),
+            (Port("recycle_split", "internal_recycle"), Port("inlet", "internal_recycle")),
+            (Port("recycle_split", "settler_feed"), Port("settler", "feed")),
+            (Port("settler", "underflow"), Port("sludge_split", "in")),
+            (Port("sludge_split", "return_sludge"), Port("inlet", "return_sludge")),
+        )
+    )
     return build_flowsheet(
         nodes,
         connections,
-        inlets={"influent": Port("inlet", "influent")},
+        inlets=external_inlets,
         outlets={"effluent": Port("settler", "effluent"), "waste": Port("sludge_split", "waste")},
     )
 

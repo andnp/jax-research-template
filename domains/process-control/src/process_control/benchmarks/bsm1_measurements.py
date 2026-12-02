@@ -46,8 +46,10 @@ def take_snapshot[P](
     signals: Mapping[str, jax.Array],
     handles: Mapping[str, jax.Array],
     setpoints: Mapping[str, jax.Array],
+    additional_inlets: Mapping[str, Stream] | None = None,
 ) -> PlantSnapshot:
-    report = flowsheet.report(plant, {"influent": influent}, signals)
+    inlets = {"influent": influent, **(additional_inlets or {})}
+    report = flowsheet.report(plant, inlets, signals)
     return PlantSnapshot(
         reactors=jnp.stack([plant[name] for name in layout.reactors]),
         settler=plant["settler"],
