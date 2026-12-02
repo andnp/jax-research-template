@@ -46,8 +46,6 @@ from process_control.integration_records import AdvanceStatus, first_failure, un
 from process_control.kinetics import ZERO_CELSIUS
 from process_control.plants.activated_sludge import (
     BSM1_LAYOUT,
-    BSM1_OPEN_LOOP_LAYER_TSS,
-    BSM1_OPEN_LOOP_REACTORS,
     ActivatedSludgeLayout,
     activated_sludge_flowsheet,
     settled_state,
@@ -124,6 +122,19 @@ type HandleControl = Fixed | Agent | PIControl
 # The BSM1 default controllers of Sec. 5: DO in reactor 5 by kLa5, nitrate in reactor 2 by Qa.
 BSM1_OXYGEN_CONTROL = PIControl("s_o_5", 2.0, BSM1_OXYGEN_CONTROLLER, BSM1_OXYGEN_SENSOR)
 BSM1_NITRATE_CONTROL = PIControl("s_no_2", 1.0, BSM1_NITRATE_CONTROLLER, BSM1_NITRATE_SENSOR)
+
+BSM1_OPEN_LOOP_REACTORS = (
+    (30.0, 2.8082, 1149.1183, 82.1349, 2551.7631, 148.3886, 448.8459, 0.0042984, 5.3699, 7.9179, 1.2166, 5.2849, 4.9277),
+    (30.0, 1.4588, 1149.1182, 76.3862, 2553.3824, 148.3083, 449.5167, 6.3132e-05, 3.6619, 8.3445, 0.88207, 5.0291, 5.0802),
+    (30.0, 1.1495, 1149.1182, 64.8549, 2557.1288, 148.9404, 450.4123, 1.7184, 6.5408, 5.548, 0.82889, 4.3924, 4.6748),
+    (30.0, 0.99532, 1149.1182, 55.694, 2559.18, 149.5262, 451.3087, 2.4289, 9.299, 2.9674, 0.76679, 3.879, 4.2935),
+    (30.0, 0.88949, 1149.1182, 49.3056, 2559.341, 149.7963, 452.2051, 0.49094, 10.4152, 1.7334, 0.68828, 3.5272, 4.1256),
+)
+BSM1_OPEN_LOOP_LAYER_TSS = (6393.9599, 356.0738, 356.0738, 356.0738, 356.0738, 356.0738, 68.9779, 29.5402, 18.1132, 12.4969)
+
+
+def bsm1_open_loop_state() -> dict[str, jax.Array]:
+    return settled_state(BSM1_LAYOUT, jnp.array(BSM1_OPEN_LOOP_REACTORS), jnp.array(BSM1_OPEN_LOOP_LAYER_TSS))
 
 
 @dataclass(frozen=True)

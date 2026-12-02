@@ -5,6 +5,7 @@ import jax
 import jax.numpy as jnp
 import pytest
 from process_control.benchmarks.bsm1 import (
+    BSM1_OPEN_LOOP_REACTORS,
     HANDLE_LIMITS,
     BSM1Config,
     BSM1Handles,
@@ -15,7 +16,6 @@ from process_control.benchmarks.bsm1 import (
     SeasonalTemperature,
     make_bsm1_benchmark,
 )
-from process_control.plants.activated_sludge import BSM1_OPEN_LOOP_REACTORS
 from process_control.scenarios.tabular_influent import NO_RANDOMIZATION
 
 CONSTANT_INFLUENT = dataclasses.replace(NO_RANDOMIZATION, profile_weights=(1.0, 0.0, 0.0, 0.0))

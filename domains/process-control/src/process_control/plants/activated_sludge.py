@@ -126,20 +126,3 @@ def settled_state[P](layout: ActivatedSludgeLayout[P], reactors: jax.Array, laye
     fractions = jnp.where(schema.particulate_mask, feed / schema.tss(feed), 0.0)
     settler = jnp.where(schema.particulate_mask, layer_tss[:, None] * fractions, feed)
     return {**dict(zip(layout.reactors, reactors, strict=True)), "settler": settler}
-
-
-# Alex et al. (2008) open-loop steady state (Appendix 4): reactors 1-5, then the settler layer TSS
-# bottom first, at kLa 0/0/240/240/84 d⁻¹, Qa 55338, Qr 18446 and Qw 385 m³/d.
-BSM1_OPEN_LOOP_REACTORS = (
-    (30.0, 2.8082, 1149.1183, 82.1349, 2551.7631, 148.3886, 448.8459, 0.0042984, 5.3699, 7.9179, 1.2166, 5.2849, 4.9277),
-    (30.0, 1.4588, 1149.1182, 76.3862, 2553.3824, 148.3083, 449.5167, 6.3132e-05, 3.6619, 8.3445, 0.88207, 5.0291, 5.0802),
-    (30.0, 1.1495, 1149.1182, 64.8549, 2557.1288, 148.9404, 450.4123, 1.7184, 6.5408, 5.548, 0.82889, 4.3924, 4.6748),
-    (30.0, 0.99532, 1149.1182, 55.694, 2559.18, 149.5262, 451.3087, 2.4289, 9.299, 2.9674, 0.76679, 3.879, 4.2935),
-    (30.0, 0.88949, 1149.1182, 49.3056, 2559.341, 149.7963, 452.2051, 0.49094, 10.4152, 1.7334, 0.68828, 3.5272, 4.1256),
-)
-BSM1_OPEN_LOOP_LAYER_TSS = (6393.9599, 356.0738, 356.0738, 356.0738, 356.0738, 356.0738, 68.9779, 29.5402, 18.1132, 12.4969)
-
-
-def bsm1_open_loop_state() -> dict[str, jax.Array]:
-    """The BSM1 plant at its open-loop steady state."""
-    return settled_state(BSM1_LAYOUT, jnp.array(BSM1_OPEN_LOOP_REACTORS), jnp.array(BSM1_OPEN_LOOP_LAYER_TSS))

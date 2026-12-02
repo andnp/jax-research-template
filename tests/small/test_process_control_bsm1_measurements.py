@@ -1,10 +1,11 @@
 import jax.numpy as jnp
 import pytest
+from process_control.benchmarks.bsm1 import BSM1_OPEN_LOOP_LAYER_TSS, bsm1_open_loop_state
 from process_control.benchmarks.bsm1_measurements import PlantSnapshot, measurement, stream_qualities, take_snapshot
 from process_control.feeds.bsm1_profiles import bsm1_influent_profiles
 from process_control.fields import Phase
 from process_control.kinetics import ZERO_CELSIUS
-from process_control.plants.activated_sludge import BSM1_LAYOUT, BSM1_OPEN_LOOP_LAYER_TSS, activated_sludge_flowsheet, bsm1_open_loop_state
+from process_control.plants.activated_sludge import BSM1_LAYOUT, activated_sludge_flowsheet
 from process_control.streams import Stream
 from process_control.units.asm1 import ASM1_SCHEMA
 from process_control.units.asm1_parameters import ASM1Params
