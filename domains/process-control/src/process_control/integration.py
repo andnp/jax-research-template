@@ -3,8 +3,8 @@
 Every continuous model advances through `advance`. A trial runs four guarded stage evaluations of the
 whole system with modes frozen; the driver alone decides acceptance, halves rejected durations, locates
 mode-changing events, commits stage quadratures only with the accepted segment, and applies the
-projection once per nominal substep. All loops have static bounds, so the advance stages under `jit`,
-batches under `vmap` lane by lane, and differentiates through its scan lowering.
+projection once per nominal substep. Work is bounded so the advance stages under `jit` and batches under
+`vmap`; its pending-driven retry loop does not support reverse-mode differentiation.
 """
 
 from collections.abc import Callable, Mapping
@@ -223,11 +223,18 @@ def _nominal_substep[S](system: GuardedSystem[S], sub_dt: jax.Array, budget: Adv
     """
 
     def segments(segment: _Segment[S]) -> _Segment[S]:
-        def attempt(_: int, current: _Segment[S]) -> _Segment[S]:
-            pending = ~current.done & (current.status == AdvanceStatus.SUCCESS)
-            return jax.lax.cond(pending, _attempt(system, budget), _keep, current)
+        def pending(carry: tuple[jax.Array, _Segment[S]]) -> jax.Array:
+            index, current = carry
+            return (index < budget.attempts) & ~current.done & (current.status == AdvanceStatus.SUCCESS)
 
-        return jax.lax.fori_loop(0, budget.attempts, attempt, segment)
+        def attempt(carry: tuple[jax.Array, _Segment[S]]) -> tuple[jax.Array, _Segment[S]]:
+            index, current = carry
+            pending = ~current.done & (current.status == AdvanceStatus.SUCCESS)
+            attempted = _attempt(system, budget)(current)
+            return index + 1, _tree_where(pending, attempted, current)
+
+        _, result = jax.lax.while_loop(pending, attempt, (jnp.zeros((), jnp.int32), segment))
+        return result
 
     def run(_: int, progress: _Progress[S]) -> _Progress[S]:
         active = progress.status == AdvanceStatus.SUCCESS
@@ -238,7 +245,7 @@ def _nominal_substep[S](system: GuardedSystem[S], sub_dt: jax.Array, budget: Adv
             remaining=sub_dt,
             h_try=sub_dt,
             accepted=jnp.zeros_like(sub_dt),
-            done=jnp.zeros((), bool),
+            done=~active,
             status=progress.status,
             reason=progress.reason,
             event_index=progress.event_index,
@@ -249,12 +256,13 @@ def _nominal_substep[S](system: GuardedSystem[S], sub_dt: jax.Array, budget: Adv
             transitions=progress.transitions,
         )
         if system.registry.events:
-            end = jax.lax.cond(active, segments, _keep, start)
+            end = segments(start)
         else:
             first = rk4_trial(system, progress.state, progress.context, sub_dt)
             first_ok = ~first.check.hard & ~first.check.continuation
             tried = _commit_or_reject(replace(start, segments=start.segments + 1), first, sub_dt, first_ok)
-            end = jax.lax.cond(active & ~first_ok, segments, _keep, tried)
+            tried = replace(tried, done=tried.done | ~active)
+            end = segments(tried)
 
         unfinished = (end.status == AdvanceStatus.SUCCESS) & ~end.done
         status = jnp.where(unfinished, AdvanceStatus.RETRY_EXHAUSTED, end.status)
