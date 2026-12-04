@@ -8,6 +8,7 @@ import pytest
 from process_control.benchmarks.bsm1 import (
     BSM1_OPEN_LOOP_LAYER_TSS,
     BSM1State,
+    RecordedTemperature,
     SeasonalTemperature,
     make_bsm1_benchmark_with_layout,
 )
@@ -25,8 +26,10 @@ from process_control.benchmarks.bsm1_avn import (
 from process_control.benchmarks.bsm1_avn_initial_state import BSM1AvNInitialState, avn_layout, seeded_reactors
 from process_control.controllers.pi_controller import PIControllerState
 from process_control.controllers.ratio import RatioParams
+from process_control.feeds.air_temperature import AIR_TEMPERATURE_SITES, air_temperature_record
 from process_control.plants.activated_sludge import settled_state
 from process_control.scenarios.tabular_influent import NO_RANDOMIZATION
+from process_control.scenarios.temperature import wastewater_temperature
 from process_control.strategies.avn_regmi_2014 import make_strategy as make_avn_strategy
 from process_control.strategies.nh4_do_cascade import make_strategy as make_cascade_strategy
 from process_control.units.asmg1.parameters import ASMG1Params
@@ -151,6 +154,59 @@ def test_preset_threads_custom_ph_biology_and_temperature_parameters() -> None:
     assert isinstance(assembled.state_extension, AvNComplianceExtension)
     assert assembled.state_extension.layout.biology.kinetics_params.ph == 6.8
     assert assembled.temperature == temperature
+
+
+@pytest.mark.parametrize("site", AIR_TEMPERATURE_SITES)
+def test_recorded_weather_temperature_runs_for_each_site(site: str) -> None:
+    """AvN completes a short seeded rollout using each recorded site's wastewater temperature.
+
+    A stored initial state avoids the long AvN pre-run for this integration check.
+    """
+    temperature = RecordedTemperature(site, start_day=200)
+    config = BSM1AvNBenchmarkConfig(
+        initial_state=_seed(),
+        influent=NO_RANDOMIZATION,
+        temperature=temperature,
+    )
+    reset, step = make_bsm1_avn_benchmark(config)
+    state, _ = reset(jax.random.key(101))
+    compiled_step = jax.jit(step)
+    temperatures = []
+
+    for hour in range(3):
+        state, _, _, failed, info = compiled_step(state, jnp.asarray([2.0, 0.65, 0.0]), jax.random.key(hour + 102))
+        assert not failed
+        temperatures.append(info["temperature"])
+
+    values = jnp.stack(temperatures)
+    wastewater = wastewater_temperature(air_temperature_record(site))
+    start = 200 * 24
+    expected = jnp.asarray([(wastewater[start + hour] + wastewater[start + hour + 1]) / 2.0 for hour in range(3)])
+    assert jnp.all(jnp.isfinite(values))
+    assert jnp.all((values >= temperature.wastewater.floor) & (values <= 35.0))
+    assert jnp.allclose(values, expected, atol=0.05, rtol=0.0)
+
+
+def test_recorded_weather_start_day_is_random_or_fixed() -> None:
+    """Recorded weather starts on random whole days or the configured fixed day.
+
+    Reset keys select dates only when the configuration leaves start_day unset.
+    """
+    random_config = BSM1AvNBenchmarkConfig(initial_state=_seed(), temperature=RecordedTemperature("edmonton"))
+    random_reset, _ = make_bsm1_avn_benchmark(random_config)
+    first, _ = random_reset(jax.random.key(111))
+    second, _ = random_reset(jax.random.key(112))
+    random_days = jnp.asarray([first.temperature_phase, second.temperature_phase]) / 24.0
+
+    fixed_config = BSM1AvNBenchmarkConfig(
+        initial_state=_seed(), temperature=RecordedTemperature("edmonton", start_day=123)
+    )
+    fixed_reset, _ = make_bsm1_avn_benchmark(fixed_config)
+    fixed_days = jnp.asarray([fixed_reset(jax.random.key(seed))[0].temperature_phase for seed in (113, 114)]) / 24.0
+
+    assert jnp.allclose(random_days, jnp.floor(random_days))
+    assert random_days[0] != random_days[1]
+    assert jnp.array_equal(fixed_days, jnp.asarray([123.0, 123.0]))
 
 
 def test_storm_trace_keeps_n2o_and_nitrogen_emissions_bounded() -> None:
