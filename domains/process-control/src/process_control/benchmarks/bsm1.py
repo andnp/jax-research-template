@@ -42,6 +42,7 @@ from process_control.benchmarks.bsm1_metrics import (
 from process_control.controllers import pi_controller
 from process_control.controllers.pi_controller import BSM1_NITRATE_CONTROLLER, BSM1_OXYGEN_CONTROLLER, PIControllerParams, PIControllerState
 from process_control.economics.bsm1_energy import aeration_energy, mixing_energy, pumping_energy
+from process_control.feeds.air_temperature import AIR_TEMPERATURE_SITES, air_temperature_record
 from process_control.feeds.bsm1_profiles import bsm1_influent, bsm1_influent_profiles
 from process_control.integration_records import AdvanceStatus, first_failure, unless_failed
 from process_control.kinetics import ZERO_CELSIUS
@@ -58,7 +59,7 @@ from process_control.scenarios.tabular_influent import (
     InfluentRandomization,
     TabularInfluentState,
 )
-from process_control.scenarios.temperature import seasonal_temperature
+from process_control.scenarios.temperature import WastewaterTemperatureParams, seasonal_temperature, wastewater_temperature
 from process_control.sensors import response_time
 from process_control.sensors.response_time import (
     BSM1_CLASS_A,
@@ -237,7 +238,24 @@ class SeasonalTemperature:
     phase: float | None = None
 
 
-type TemperatureModel = InfluentTemperature | SeasonalTemperature
+@dataclass(frozen=True)
+class RecordedTemperature:
+    """Two-timescale wastewater estimate from a site's air temperatures using rough January/July target fits."""
+
+    site: str
+    start_day: int | None = None
+    wastewater: WastewaterTemperatureParams = field(default_factory=WastewaterTemperatureParams)
+
+    def __post_init__(self) -> None:
+        if self.site not in AIR_TEMPERATURE_SITES:
+            raise ValueError(f"unknown air-temperature site {self.site!r}; choose from {AIR_TEMPERATURE_SITES}")
+        if self.start_day is not None:
+            days = air_temperature_record(self.site).size // 24
+            if not 0 <= self.start_day < days:
+                raise ValueError(f"start_day must be in [0, {days})")
+
+
+type TemperatureModel = InfluentTemperature | SeasonalTemperature | RecordedTemperature
 
 
 @dataclass(frozen=True)
@@ -474,11 +492,31 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
     dt = jnp.array(config.control_interval)
     step_days = config.control_interval * config.intervals_per_step / _DAY
 
-    def temperature_at(time: jax.Array, phase: jax.Array, profile_temperature: jax.Array) -> jax.Array:
-        model = config.temperature
-        if isinstance(model, InfluentTemperature):
+    model = config.temperature
+    if isinstance(model, RecordedTemperature):
+        air = air_temperature_record(model.site)
+        series = jnp.asarray(
+            wastewater_temperature(air, model.wastewater)
+        )
+
+        def temperature_at(time: jax.Array, phase: jax.Array, profile_temperature: jax.Array) -> jax.Array:
+            del profile_temperature
+            position = jnp.mod(phase + time, series.shape[0])
+            lower_index = jnp.floor(position).astype(jnp.int32)
+            fraction = position - lower_index
+            upper_index = (lower_index + 1) % series.shape[0]
+            # Wrapping keeps longer RL episodes inside the finite weather record.
+            return series[lower_index] * (1.0 - fraction) + series[upper_index] * fraction
+    elif isinstance(model, InfluentTemperature):
+
+        def temperature_at(time: jax.Array, phase: jax.Array, profile_temperature: jax.Array) -> jax.Array:
+            del time, phase
             return profile_temperature
-        return seasonal_temperature(time, phase, model.mean, model.amplitude, model.period)
+    else:
+
+        def temperature_at(time: jax.Array, phase: jax.Array, profile_temperature: jax.Array) -> jax.Array:
+            del profile_temperature
+            return seasonal_temperature(time, phase, model.mean, model.amplitude, model.period)
 
     def signals_of(handles: Mapping[str, jax.Array], temperature: jax.Array) -> dict[str, jax.Array]:
         return {
@@ -505,10 +543,15 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
         return take_snapshot(flowsheet, layout, state.plant, stream, signals, state.handles, setpoints, additional_inlets, state.time)
 
     def initial_phase(rng_key: jax.Array) -> jax.Array:
-        model = config.temperature
-        if not isinstance(model, SeasonalTemperature):
-            return jnp.zeros(())
-        return jax.random.uniform(rng_key) if model.phase is None else jnp.asarray(model.phase)
+        if isinstance(model, SeasonalTemperature):
+            return jax.random.uniform(rng_key) if model.phase is None else jnp.asarray(model.phase)
+        if isinstance(model, RecordedTemperature):
+            if model.start_day is None:
+                day = jax.random.randint(rng_key, (), 0, series.shape[0] // 24)
+            else:
+                day = jnp.asarray(model.start_day)
+            return jnp.asarray(day * 24.0)
+        return jnp.zeros(())
 
     def solids_inventory(plant: Mapping[str, jax.Array]) -> jax.Array:
         reactors = jnp.stack([plant[name] for name in layout.reactors])
