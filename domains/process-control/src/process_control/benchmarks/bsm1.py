@@ -274,7 +274,7 @@ FLOW_SENSOR = SensorParams(BSM1_CLASS_A, low=0.0, high=100000.0 / _DAY, noise_st
 SOLIDS_SENSOR = SensorParams(BSM1_CLASS_A, low=0.0, high=10000.0, noise_std=250.0)
 EFFLUENT_SOLIDS_SENSOR = SensorParams(BSM1_CLASS_A, low=0.0, high=200.0, noise_std=5.0)
 BLANKET_SENSOR = SensorParams(BSM1_CLASS_A, low=0.0, high=5.0, noise_std=0.125)
-TEMPERATURE_SENSOR = SensorParams(BSM1_CLASS_A, low=5.0, high=25.0, noise_std=0.5)
+TEMPERATURE_SENSOR = SensorParams(BSM1_CLASS_A, low=5.0, high=35.0, noise_std=0.5)
 
 # Concentrations are scaled by their sensor's range, flows by the handle limits or Q0,stab, so each
 # reads roughly within [0, 1] at dry weather.
