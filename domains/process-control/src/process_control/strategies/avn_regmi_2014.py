@@ -25,18 +25,26 @@ def make_strategy(
     dt_hours: float = 1.0,
     carbon: RatioParams | None = None,
     nitrate_threshold_mg_l: float = 1.0,
+    avn_setpoint_mg_l: float | jax.Array = AVN_SETPOINT,
+    do_setpoint_mg_l: float | jax.Array = DO_SETPOINT_MG_L,
 ) -> Strategy:
     """Build Regmi AvN control with optional benchmark-designed nitrate-ratio carbon dosing."""
     def policy(observation: Mapping[str, jax.Array], state: PIControllerState) -> tuple[dict[str, jax.Array], PIControllerState]:
         avn_measurement = observation["s_nh4_5"] - observation["s_no2_5"] - observation["s_no3_5"]
-        next_state, output = step_with_diagnostics(state, -avn_measurement, jnp.asarray(AVN_SETPOINT), GAP_FILL_CONTROLLER, jnp.asarray(dt_hours))
+        next_state, output = step_with_diagnostics(
+            state,
+            -avn_measurement,
+            jnp.asarray(-avn_setpoint_mg_l),
+            GAP_FILL_CONTROLLER,
+            jnp.asarray(dt_hours),
+        )
         carbon_flow = (
             jnp.zeros(())
             if carbon is None
             else ratio.output(jnp.maximum(observation["s_no3_2"] - nitrate_threshold_mg_l, 0.0), carbon)
         )
         return {
-            "do_setpoint": jnp.asarray(DO_SETPOINT_MG_L),
+            "do_setpoint": jnp.asarray(do_setpoint_mg_l),
             "aerated_fraction": output.saturated,
             "carbon_flow": carbon_flow,
         }, next_state
