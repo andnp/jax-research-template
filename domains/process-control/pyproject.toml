@@ -15,4 +15,4 @@ build-backend = "setuptools.build_meta"
 where = ["src"]
 
 [tool.setuptools.package-data]
-process_control = ["data/bsm1/*.csv"]
+process_control = ["data/bsm1/*.csv", "data/air_temperature/*.csv"]
