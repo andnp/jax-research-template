@@ -16,16 +16,20 @@ GAP_FILL_CONTROLLER = PIControllerParams(kp=0.2, ki=0.02, ff=1.5, output_min=DO_
 type Strategy = Callable[[Mapping[str, jax.Array], PIControllerState], tuple[dict[str, jax.Array], PIControllerState]]
 
 
-def make_strategy(dt_hours: float = 1.0) -> Strategy:
+def make_strategy(
+    dt_hours: float = 1.0,
+    nh4_target_mg_l: float | jax.Array = NH4_TARGET_MG_L,
+    carbon_flow: float | jax.Array = 0.0,
+) -> Strategy:
     controller = CascadeParams(GAP_FILL_CONTROLLER)
 
     def policy(observation: Mapping[str, jax.Array], state: PIControllerState) -> tuple[dict[str, jax.Array], PIControllerState]:
         nh4 = observation["s_nh4_5"]
-        next_state, do_setpoint = cascade_step(state, -nh4, jnp.asarray(-NH4_TARGET_MG_L), controller, jnp.asarray(dt_hours))
+        next_state, do_setpoint = cascade_step(state, -nh4, jnp.asarray(-nh4_target_mg_l), controller, jnp.asarray(dt_hours))
         return {
             "do_setpoint": do_setpoint,
             "aerated_fraction": jnp.asarray(1.0),
-            "carbon_flow": jnp.asarray(0.0),
+            "carbon_flow": jnp.asarray(carbon_flow),
         }, next_state
 
     return policy
