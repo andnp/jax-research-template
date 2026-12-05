@@ -181,8 +181,8 @@ class BSM1AvNBenchmarkConfig:
     influent: InfluentRandomization = dataclasses.replace(DEFAULT_RANDOMIZATION, profile_weights=(0.0, 1.0, 0.0, 0.0))
     temperature: TemperatureModel = InfluentTemperature()
     biology_params: ASMG1Params = dataclasses.field(default_factory=ASMG1Params)
-    integrator: Integrator = "rk4"
-    substeps: int = 64
+    integrator: Integrator = "etdrk4"
+    substeps: int = 6
 
 
 AVN_DUTY_CYCLE = DutyCycleControl(("kla_3", "kla_4", "kla_5"), "aerated_fraction", 24.0 / 60.0, 0.3, 1.0)

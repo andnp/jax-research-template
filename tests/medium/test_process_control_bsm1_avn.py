@@ -70,7 +70,8 @@ def test_bsm1_avn_assembles_three_actions_and_complete_observations() -> None:
     assert jnp.isfinite(reward)
     assert all(bool(jnp.all(jnp.isfinite(leaf))) for leaf in jax.tree.leaves(end))
     assert set(("do_setpoint", "aerated_fraction", "carbon_flow_m3_h", "energy_eur", "n2o_eur")) <= set(info)
-    assert make_bsm1_avn_config(config).substeps == 64
+    assert make_bsm1_avn_config(config).integrator == "etdrk4"
+    assert make_bsm1_avn_config(config).substeps == 6
     assert make_bsm1_avn_config(dataclasses.replace(config, substeps=12)).substeps == 12
 
 
