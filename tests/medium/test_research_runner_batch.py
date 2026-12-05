@@ -9,7 +9,7 @@ import pytest
 from experiment_definition.experiment import Experiment
 from experiment_definition.metric import MetricSpec
 from research_runner.batch import _run_batch
-from research_runner.config import traced
+from research_runner.config import _build_config, traced
 
 
 @dataclass(frozen=True)
@@ -18,6 +18,16 @@ class _Toy:
     count: int = traced(2)
     flag: bool = traced(False)
     steps: int = 3
+
+
+@dataclass(frozen=True)
+class _ArrayChoice:
+    series: np.ndarray | None = traced(None)
+
+
+@dataclass(frozen=True)
+class _PytreeChoice:
+    pair: tuple[np.ndarray, np.ndarray] | None = traced(None)
 
 
 def _train(config: _Toy, key: jax.Array) -> tuple[object, dict[str, jax.Array]]:
@@ -137,3 +147,50 @@ def test_undeclared_runner_timings_are_dropped() -> None:
 def test_an_unknown_runner_metric_is_not_emitted() -> None:
     with pytest.raises(ValueError, match="'runner/steps_per_second' is declared but not emitted"):
         _run_batch(_train, _metrics("runner/steps_per_second"), [_Toy()], [0])
+
+
+def test_float64_array_choices_require_x64_and_preserve_dtype() -> None:
+    """Float64 choice data is rejected when JAX would truncate it and retained when x64 is enabled."""
+    original_x64 = jax.config.x64_enabled
+    choices = {"series": {"first": np.array([1.25, 2.5], dtype=np.float64)}}
+    config = _build_config(_ArrayChoice(), choices, {"series": "first"})
+
+    def train(config: _ArrayChoice, key: jax.Array) -> tuple[None, dict[str, jax.Array]]:
+        del key
+        if config.series is None:
+            raise ValueError("series choice was not applied")
+        return None, {"series": jnp.sum(config.series)}
+
+    try:
+        jax.config.update("jax_enable_x64", False)
+        with pytest.raises(ValueError, match="traced field 'series'.*jax_enable_x64 is disabled"):
+            _run_batch(train, _metrics("series"), [config], [0])
+        assert jax.config.x64_enabled is False
+
+        jax.config.update("jax_enable_x64", True)
+        output = _run_batch(train, _metrics("series"), [config], [0])["series"]
+        assert output.dtype == np.float64
+        np.testing.assert_array_equal(output, [3.75])
+    finally:
+        jax.config.update("jax_enable_x64", original_x64)
+
+
+def test_array_pytree_choices_stack_per_run() -> None:
+    """Named tuple choices become per-run traced values without flattening their structure."""
+    choices = {
+        "pair": {
+            "first": (np.array([1.0, 2.0], dtype=np.float32), np.array([3.0], dtype=np.float32)),
+            "second": (np.array([4.0, 5.0], dtype=np.float32), np.array([6.0], dtype=np.float32)),
+        }
+    }
+    configs = [_build_config(_PytreeChoice(), choices, {"pair": name}) for name in ("first", "second")]
+
+    def train(config: _PytreeChoice, key: jax.Array) -> tuple[None, dict[str, jax.Array]]:
+        del key
+        if config.pair is None:
+            raise ValueError("pair choice was not applied")
+        return None, {"total": jnp.sum(config.pair[0]) + jnp.sum(config.pair[1])}
+
+    output = _run_batch(train, _metrics("total"), configs, [0, 1])["total"]
+
+    np.testing.assert_array_equal(output, [6.0, 15.0])
