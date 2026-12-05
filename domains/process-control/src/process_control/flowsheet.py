@@ -1,4 +1,4 @@
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import NamedTuple, cast
 
@@ -300,6 +300,7 @@ class Flowsheet:
         budget: AdvanceBudget = DEFAULT_BUDGET,
         integrator: Integrator = "rk4",
         linearization: Linearization | None = None,
+        observe_projection: Callable[[Mapping[str, object], Mapping[str, object]], Mapping[str, jax.Array]] | None = None,
     ) -> AdvanceResult[Mapping[str, object]]:
         """Advance the whole plant over dt with the guarded integrator, holding external inlets and input signals constant.
 
@@ -313,7 +314,14 @@ class Flowsheet:
         if clash:
             raise ValueError(f"signals {clash} collide with persistent modes")
         return advance_system(
-            self._guarded_system(inlets, inputs), state, context, dt, substeps, budget, integrator, linearization
+            self._guarded_system(inlets, inputs, observe_projection),
+            state,
+            context,
+            dt,
+            substeps,
+            budget,
+            integrator,
+            linearization,
         )
 
     def linearize(
@@ -392,7 +400,12 @@ class Flowsheet:
     def _inputs_of(self, name: str, inputs: Signals) -> dict[str, jax.Array]:
         return {port: inputs[signal] for port, signal in self.routes[name].items()}
 
-    def _guarded_system(self, inlets: Mapping[str, Stream], inputs: Signals) -> GuardedSystem[Mapping[str, object]]:
+    def _guarded_system(
+        self,
+        inlets: Mapping[str, Stream],
+        inputs: Signals,
+        observe_projection: Callable[[Mapping[str, object], Mapping[str, object]], Mapping[str, jax.Array]] | None = None,
+    ) -> GuardedSystem[Mapping[str, object]]:
         """The plant as the integrator sees it: node checks in fixed order, witnesses for failing nodes, gated stages, ledgers and events."""
         registry = compile_registry({name: node.policy for name, node in self.nodes.items()})
         pre_mask = (False, *(check in node.policy.continuation for node in self.nodes.values() for check in node.policy.check_names))
@@ -434,7 +447,7 @@ class Flowsheet:
             )
             return registry.surfaces(point)
 
-        return GuardedSystem(stage, check, self.project, registry, surfaces if registry.events else None)
+        return GuardedSystem(stage, check, self.project, registry, surfaces if registry.events else None, observe_projection)
 
     def _state_flags(
         self, state: Mapping[str, object], signals: Signals, context: IntegrationContext

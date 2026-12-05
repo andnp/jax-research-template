@@ -12,7 +12,7 @@ from process_control.chemistry.fast_closure import FastReactionClosure
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.fields import Phase, PrescribedContext
 from process_control.flowsheet import Flowsheet, Node, Port, RhsEvaluation, build_flowsheet
-from process_control.integration import advance_ode
+from process_control.integration import PROJECTION, advance_ode
 from process_control.integration_records import AdvanceResult, AdvanceStatus, IntegrationContext
 from process_control.inventory import HoldupState
 from process_control.kinetics import KineticSource
@@ -267,6 +267,26 @@ def _nonfast_ledger(feed: Stream) -> LedgerSpec[Mapping[str, object], RhsEvaluat
 
 
 class TestBareDerivative:
+    def test_projection_observer_accumulates_added_quantity(self):
+        """Projection diagnostics integrate the change introduced by the state projection.
+
+        A constant negative rate reaches a zero floor, adding a known amount to the state.
+        """
+
+        def drain(value: jax.Array) -> jax.Array:
+            return -jnp.ones_like(value)
+
+        def floor(value: jax.Array) -> jax.Array:
+            return jnp.maximum(value, 0.0)
+
+        def observe(raw: jax.Array, projected: jax.Array) -> Mapping[str, jax.Array]:
+            return {"added": projected - raw}
+
+        result = advance_ode(drain, floor, jnp.asarray(0.25), 1.0, 1, observe_projection=observe)
+
+        assert int(result.status) == AdvanceStatus.SUCCESS
+        assert float(result.quadratures[PROJECTION]["added"]) == pytest.approx(0.75, abs=1e-12)
+
     def test_exhausted_retries_return_only_accepted_progress(self):
         """A rate undefined from x = 1 on cannot be crossed: halving stalls short of it and the advance reports how far it got."""
 

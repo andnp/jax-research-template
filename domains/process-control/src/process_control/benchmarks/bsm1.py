@@ -44,7 +44,7 @@ from process_control.controllers.pi_controller import BSM1_NITRATE_CONTROLLER, B
 from process_control.economics.bsm1_energy import aeration_energy, mixing_energy, pumping_energy
 from process_control.feeds.air_temperature import AIR_TEMPERATURE_SITES, air_temperature_record
 from process_control.feeds.bsm1_profiles import bsm1_influent, bsm1_influent_profiles
-from process_control.integration import Integrator, Linearization
+from process_control.integration import PROJECTION, Integrator, Linearization
 from process_control.integration_records import AdvanceStatus, first_failure, unless_failed
 from process_control.kinetics import ZERO_CELSIUS
 from process_control.plants.activated_sludge import (
@@ -386,6 +386,7 @@ class BSM1Config:
     extension_observations: tuple[str, ...] = ()
     integrator: Integrator = "rk4"
     jacobian_refresh_intervals: int = 1
+    record_projection_clipping: bool = False
 
     def __post_init__(self) -> None:
         if len(BSM1_LAYOUT.volumes) != len(KLA_HANDLES):
@@ -494,6 +495,8 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
     scales = jnp.array([observation.scale for observation in config.observations])
     action_low, action_high = jnp.array(space.low), jnp.array(space.high)
     volumes = jnp.array(layout.volumes)
+    schema = layout.biology.schema
+    composition = layout.biology.composition_matrix(layout.biology.kinetics_params)
     dt = jnp.array(config.control_interval)
     step_days = config.control_interval * config.intervals_per_step / _DAY
 
@@ -562,6 +565,16 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
         reactors = jnp.stack([plant[name] for name in layout.reactors])
         schema = layout.biology.schema
         return (reactor_solids(reactors, volumes, schema) + settler_solids(plant["settler"], layout.settler, schema)) / 1000.0
+
+    def observe_projection(raw: Mapping[str, object], projected: Mapping[str, object]) -> Mapping[str, jax.Array]:
+        clipped_n = sum(
+            (
+                stream_qualities(jnp.asarray(projected[name]) - jnp.asarray(raw[name]), composition, schema)["n_tot"] * volume
+                for name, volume in zip(layout.reactors, layout.volumes, strict=True)
+            ),
+            jnp.zeros((), jnp.float64),
+        )
+        return {"nitrogen_g": clipped_n}
 
     def setpoints_from(actions: Mapping[str, jax.Array]) -> dict[str, jax.Array]:
         return {
@@ -683,6 +696,7 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
             modes,
             integrator=config.integrator,
             linearization=linearization,
+            observe_projection=observe_projection if config.record_projection_clipping else None,
         )
         observation_sensors: dict[str, SensorState] = {}
         readings = []
@@ -717,6 +731,8 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
             "split_deficit": plant_now.split_deficit,
             "integration_status": plant.status,
         }
+        if config.record_projection_clipping:
+            record["projection_clipped_reactor_n_g"] = plant.quadratures[PROJECTION]["nitrogen_g"]
         advanced = BSM1State(
             plant=_arrays(plant.state),
             influent=tabular_influent.advance(state.influent, influent_params, dt, rng_key),
@@ -845,6 +861,10 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
             reward = reward_of(info)
         else:
             reward, score_info = config.scorer.score(record, state, end, info)
+            if config.record_projection_clipping:
+                score_info["projection_clipped_reactor_n_kg"] = (
+                    jnp.sum(record["projection_clipped_reactor_n_g"]) / 1000.0
+                )
             info = {**info, **score_info}
         readings = record["readings"][-1]
         if extension_observation_indices:

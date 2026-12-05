@@ -128,6 +128,22 @@ def test_ros2_jacobian_refresh_reuses_across_intervals() -> None:
         assert jnp.abs(reward - reference_reward) < jnp.maximum(jnp.abs(reference_reward), 1.0)
 
 
+def test_projection_clipping_metric_is_opt_in() -> None:
+    """The AvN info mapping exposes the projection diagnostic only when recording is enabled.
+
+    This keeps the normal benchmark output unchanged while making the experiment trace observable.
+    """
+    config = BSM1AvNBenchmarkConfig(initial_state=_seed(), influent=NO_RANDOMIZATION)
+    assembled = dataclasses.replace(make_bsm1_avn_config(config), record_projection_clipping=True)
+    reset, step = make_bsm1_benchmark_with_layout(assembled, avn_layout_with_carbon(config.biology_params))
+    state, _ = reset(jax.random.key(141))
+    _, _, _, failed, info = jax.jit(step)(state, jnp.asarray([2.0, 1.0, 0.0]), jax.random.key(142))
+
+    assert not failed
+    assert jnp.isfinite(info["projection_clipped_reactor_n_kg"])
+    assert info["projection_clipped_reactor_n_kg"] >= 0.0
+
+
 def test_reward_scale_keeps_a_nonviolating_hour_near_unit_cost() -> None:
     """
     The measured recurring-cost scale produces an order-one reward before compliance levies apply.
