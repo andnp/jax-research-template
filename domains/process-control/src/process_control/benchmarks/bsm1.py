@@ -42,7 +42,6 @@ from process_control.benchmarks.bsm1_metrics import (
 from process_control.controllers import pi_controller
 from process_control.controllers.pi_controller import BSM1_NITRATE_CONTROLLER, BSM1_OXYGEN_CONTROLLER, PIControllerParams, PIControllerState
 from process_control.economics.bsm1_energy import aeration_energy, mixing_energy, pumping_energy
-from process_control.feeds.air_temperature import AIR_TEMPERATURE_SITES, air_temperature_record
 from process_control.feeds.bsm1_profiles import bsm1_influent, bsm1_influent_profiles
 from process_control.integration import PROJECTION, Integrator, Linearization
 from process_control.integration_records import AdvanceStatus, first_failure, unless_failed
@@ -60,7 +59,7 @@ from process_control.scenarios.tabular_influent import (
     InfluentRandomization,
     TabularInfluentState,
 )
-from process_control.scenarios.temperature import WastewaterTemperatureParams, seasonal_temperature, wastewater_temperature
+from process_control.scenarios.temperature import seasonal_temperature
 from process_control.sensors import response_time
 from process_control.sensors.response_time import (
     BSM1_CLASS_A,
@@ -241,18 +240,17 @@ class SeasonalTemperature:
 
 @dataclass(frozen=True)
 class RecordedTemperature:
-    """Two-timescale wastewater estimate from a site's air temperatures using rough January/July target fits."""
+    """A periodic hourly wastewater-temperature record and its episode start day."""
 
-    site: str
-    start_day: int | None = None
-    wastewater: WastewaterTemperatureParams = field(default_factory=WastewaterTemperatureParams)
+    series: jax.Array
+    start_day: int | jax.Array | None = None
 
     def __post_init__(self) -> None:
-        if self.site not in AIR_TEMPERATURE_SITES:
-            raise ValueError(f"unknown air-temperature site {self.site!r}; choose from {AIR_TEMPERATURE_SITES}")
-        if self.start_day is not None:
-            days = air_temperature_record(self.site).size // 24
-            if not 0 <= self.start_day < days:
+        if self.series.ndim != 1 or self.series.shape[0] == 0 or self.series.shape[0] % 24:
+            raise ValueError("a recorded temperature series needs whole days of hourly values")
+        if self.start_day is not None and not isinstance(self.start_day, jax.core.Tracer):
+            days = self.series.shape[0] // 24
+            if not 0 <= int(self.start_day) < days:
                 raise ValueError(f"start_day must be in [0, {days})")
 
 
@@ -502,10 +500,7 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
 
     model = config.temperature
     if isinstance(model, RecordedTemperature):
-        air = air_temperature_record(model.site)
-        series = jnp.asarray(
-            wastewater_temperature(air, model.wastewater)
-        )
+        series = jnp.asarray(model.series)
 
         def temperature_at(time: jax.Array, phase: jax.Array, profile_temperature: jax.Array) -> jax.Array:
             del profile_temperature

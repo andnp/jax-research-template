@@ -1,14 +1,18 @@
+import jax.numpy as jnp
 import pytest
 from process_control.benchmarks.bsm1 import RecordedTemperature
+from process_control.feeds.air_temperature import air_temperature_record
+from process_control.scenarios.temperature import wastewater_temperature
 
 
-def test_recorded_temperature_rejects_unknown_site() -> None:
-    """Recorded temperature accepts only sites with bundled weather files.
+def _series() -> jnp.ndarray:
+    return jnp.asarray(wastewater_temperature(air_temperature_record("edmonton")))
 
-    A misspelled site must fail during configuration, before benchmark assembly.
-    """
-    with pytest.raises(ValueError, match="unknown air-temperature site"):
-        RecordedTemperature("reykjavik")
+
+def test_recorded_temperature_requires_whole_hourly_days() -> None:
+    """A recorded series has complete 24-hour days for day-based episode offsets."""
+    with pytest.raises(ValueError, match="whole days of hourly values"):
+        RecordedTemperature(jnp.zeros((25,)))
 
 
 @pytest.mark.parametrize("start_day", (-1, 3_653))
@@ -18,4 +22,4 @@ def test_recorded_temperature_rejects_start_day_outside_record(start_day: int) -
     Invalid day indices must not silently wrap to another weather date.
     """
     with pytest.raises(ValueError, match="start_day must be in"):
-        RecordedTemperature("edmonton", start_day=start_day)
+        RecordedTemperature(_series(), start_day=start_day)

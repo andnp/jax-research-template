@@ -234,7 +234,8 @@ def test_recorded_weather_temperature_runs_for_each_site(site: str) -> None:
 
     A stored initial state avoids the long AvN pre-run for this integration check.
     """
-    temperature = RecordedTemperature(site, start_day=200)
+    series = jnp.asarray(wastewater_temperature(air_temperature_record(site)))
+    temperature = RecordedTemperature(series, start_day=200)
     config = BSM1AvNBenchmarkConfig(
         initial_state=_seed(),
         influent=NO_RANDOMIZATION,
@@ -251,11 +252,10 @@ def test_recorded_weather_temperature_runs_for_each_site(site: str) -> None:
         temperatures.append(info["temperature"])
 
     values = jnp.stack(temperatures)
-    wastewater = wastewater_temperature(air_temperature_record(site))
     start = 200 * 24
-    expected = jnp.asarray([(wastewater[start + hour] + wastewater[start + hour + 1]) / 2.0 for hour in range(3)])
+    expected = jnp.asarray([(series[start + hour] + series[start + hour + 1]) / 2.0 for hour in range(3)])
     assert jnp.all(jnp.isfinite(values))
-    assert jnp.all((values >= temperature.wastewater.floor) & (values <= 35.0))
+    assert jnp.all((values >= 5.0) & (values <= 35.0))
     assert jnp.allclose(values, expected, atol=0.05, rtol=0.0)
 
 
@@ -264,14 +264,15 @@ def test_recorded_weather_start_day_is_random_or_fixed() -> None:
 
     Reset keys select dates only when the configuration leaves start_day unset.
     """
-    random_config = BSM1AvNBenchmarkConfig(initial_state=_seed(), temperature=RecordedTemperature("edmonton"))
+    series = jnp.asarray(wastewater_temperature(air_temperature_record("edmonton")))
+    random_config = BSM1AvNBenchmarkConfig(initial_state=_seed(), temperature=RecordedTemperature(series))
     random_reset, _ = make_bsm1_avn_benchmark(random_config)
     first, _ = random_reset(jax.random.key(111))
     second, _ = random_reset(jax.random.key(112))
     random_days = jnp.asarray([first.temperature_phase, second.temperature_phase]) / 24.0
 
     fixed_config = BSM1AvNBenchmarkConfig(
-        initial_state=_seed(), temperature=RecordedTemperature("edmonton", start_day=123)
+        initial_state=_seed(), temperature=RecordedTemperature(series, start_day=123)
     )
     fixed_reset, _ = make_bsm1_avn_benchmark(fixed_config)
     fixed_days = jnp.asarray([fixed_reset(jax.random.key(seed))[0].temperature_phase for seed in (113, 114)]) / 24.0
