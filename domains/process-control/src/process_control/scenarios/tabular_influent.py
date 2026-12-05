@@ -74,7 +74,7 @@ class InfluentRandomization:
     deviation and correlation time.
     """
 
-    profile_weights: tuple[float, ...] | None = None
+    profile_weights: jax.Array | tuple[float, ...] | None = None
     start_fraction: Sampler = Uniform(0.0, 1.0)
     flow_scale: Sampler = Uniform(0.9, 1.1)
     load_scale: Sampler = Uniform(0.9, 1.1)
@@ -126,7 +126,11 @@ def reset(params: TabularInfluentParams, rng_key: jax.Array) -> TabularInfluentS
     """Draw an episode: its profile, start time, scale factors and initial flow noise."""
     randomization = params.randomization
     profile_key, start_key, flow_key, load_key, noise_key = jax.random.split(rng_key, 5)
-    weights = jnp.array(randomization.profile_weights or (1.0,) * len(params.profiles))
+    weights = (
+        jnp.ones((len(params.profiles),))
+        if randomization.profile_weights is None
+        else jnp.asarray(randomization.profile_weights)
+    )
     profile = jax.random.choice(profile_key, len(params.profiles), p=weights / weights.sum())
     periods = jnp.array([candidate.period for candidate in params.profiles.values()])
     return TabularInfluentState(
