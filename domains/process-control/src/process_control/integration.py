@@ -12,6 +12,8 @@ from dataclasses import dataclass, replace
 
 import jax
 import jax.numpy as jnp
+import jax.scipy.linalg as jsp_linalg
+from jax.flatten_util import ravel_pytree
 
 from process_control._jax_dataclass import jax_dataclass
 from process_control.event_location import Bracket, LocatorStatus, Trial, locate_crossing, run_zero_time_chain, select_earliest
@@ -53,6 +55,14 @@ class TrialResult[S]:
     increments: Mapping[str, Mapping[str, jax.Array]]
     check: StateCheck
     origin_failed: jax.Array
+
+
+@jax_dataclass
+class Linearization:
+    """LU factors of W = I − γhJ for one step size."""
+
+    lu: jax.Array
+    pivots: jax.Array
 
 
 @dataclass(frozen=True)
@@ -103,6 +113,45 @@ def rk4_trial[S](system: GuardedSystem[S], state: S, context: IntegrationContext
     increments = segment_integral(e1.rates, e2.rates, e3.rates, e4.rates, h)
     checks = _first_failure((e1.check, e2.check, e3.check, e4.check, system.check(raw, context)))
     return TrialResult(raw, increments, checks, e1.check.hard)
+
+
+def linearize[S](system: GuardedSystem[S], state: S, context: IntegrationContext, h: jax.Array | float) -> Linearization:
+    """Factor the ROS2 W matrix; the W-method retains second order with an approximate Jacobian."""
+    flat_state, unravel = ravel_pytree(state)
+    h = jnp.asarray(h, dtype=flat_state.dtype)
+
+    def flat_derivative(flat: jax.Array) -> jax.Array:
+        derivative = system.stage(unravel(flat), context).derivative
+        return ravel_pytree(derivative)[0]
+
+    jacobian = jax.jacfwd(flat_derivative)(flat_state)
+    gamma = jnp.asarray(1.0 + 1.0 / jnp.sqrt(2.0), dtype=flat_state.dtype)
+    w_matrix = jnp.eye(flat_state.size, dtype=flat_state.dtype) - gamma * h * jacobian
+    lu, pivots = jsp_linalg.lu_factor(w_matrix)
+    return Linearization(lu, pivots)
+
+
+def ros2_trial[S](
+    system: GuardedSystem[S],
+    state: S,
+    context: IntegrationContext,
+    h: jax.Array | float,
+    linearization: Linearization,
+) -> TrialResult[S]:
+    """Take a ROS2 trial using a linearization built for this h; see Verwer et al. (1999)."""
+    flat_state, unravel = ravel_pytree(state)
+    h = jnp.asarray(h, dtype=flat_state.dtype)
+    first = system.stage(state, context)
+    first_derivative = ravel_pytree(first.derivative)[0]
+    k1 = jsp_linalg.lu_solve((linearization.lu, linearization.pivots), first_derivative)
+    second_state = unravel(flat_state + h * k1)
+    second = system.stage(second_state, context)
+    second_derivative = ravel_pytree(second.derivative)[0]
+    k2 = jsp_linalg.lu_solve((linearization.lu, linearization.pivots), second_derivative - 2.0 * k1)
+    raw = unravel(flat_state + h * (1.5 * k1 + 0.5 * k2))
+    increments = jax.tree.map(lambda a, b: 0.5 * h * (a + b), first.rates, second.rates)
+    checks = _first_failure((first.check, second.check, system.check(raw, context)))
+    return TrialResult(raw, increments, checks, first.check.hard)
 
 
 def advance[S](
