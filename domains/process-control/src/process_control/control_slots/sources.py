@@ -1,7 +1,10 @@
 """Scalar sources used by control drives and loop setpoints."""
 
-from collections.abc import Callable, Mapping
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from typing import Protocol
 
 import jax
 import jax.numpy as jnp
@@ -11,10 +14,16 @@ import jax.numpy as jnp
 class Fixed:
     value: float | jax.Array
 
+    def open_sources(self) -> tuple[Open, ...]:
+        return ()
+
 
 @dataclass(frozen=True)
 class Schedule:
     function: Callable[[jax.Array, object], float | jax.Array]
+
+    def open_sources(self) -> tuple[Open, ...]:
+        return ()
 
 
 @dataclass(frozen=True)
@@ -32,15 +41,29 @@ class Open:
         if self.period is not None and self.period <= 0:
             raise ValueError("open source period must be positive")
 
+    def open_sources(self) -> tuple[Open, ...]:
+        return (self,)
+
+
+class SourceDeclaration(Protocol):
+    def open_sources(self) -> tuple[Open, ...]: ...
+
 
 @dataclass(frozen=True)
 class Offset:
     base: Fixed | Schedule | Open
     delta: Open
 
+    def open_sources(self) -> tuple[Open, ...]:
+        return (*self.base.open_sources(), self.delta)
+
 
 type Source = Fixed | Schedule | Open
 type Setpoint = Source | Offset
+
+
+def collect_open_sources(sources: Sequence[SourceDeclaration]) -> tuple[Open, ...]:
+    return tuple(open_source for source in sources for open_source in source.open_sources())
 
 
 def evaluate_source(
