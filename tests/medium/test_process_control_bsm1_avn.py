@@ -282,6 +282,34 @@ def test_recorded_weather_start_day_is_random_or_fixed() -> None:
     assert jnp.array_equal(fixed_days, jnp.asarray([123.0, 123.0]))
 
 
+def test_vmapped_recorded_series_matches_scalar_temperature_steps() -> None:
+    """Each lane reads its own converted site record and start day, matching scalar benchmark steps."""
+    sites = ("edmonton", "phoenix")
+    series = jnp.stack([jnp.asarray(wastewater_temperature(air_temperature_record(site))) for site in sites])
+    start_days = jnp.asarray([200, 2_000])
+    keys = jax.random.split(jax.random.key(311), len(sites))
+    seed = _seed()
+    base_config = BSM1AvNBenchmarkConfig(initial_state=seed, influent=NO_RANDOMIZATION, substeps=1)
+    layout = avn_layout_with_carbon(base_config.biology_params)
+
+    def one(series: jax.Array, start_day: jax.Array, key: jax.Array) -> tuple[jax.Array, jax.Array]:
+        avn_config = dataclasses.replace(
+            base_config, temperature=RecordedTemperature(series, start_day=start_day)
+        )
+        config = dataclasses.replace(make_bsm1_avn_config(avn_config, initial_state=seed), intervals_per_step=1)
+        reset, step = make_bsm1_benchmark_with_layout(config, layout)
+        state, _ = reset(key)
+        _, _, _, failed, info = step(state, jnp.asarray([2.0, 0.65, 0.0]), jax.random.fold_in(key, 1))
+        return info["temperature"], failed
+
+    batched = jax.jit(jax.vmap(one))(series, start_days, keys)
+    scalar = [jax.jit(one)(values, day, key) for values, day, key in zip(series, start_days, keys, strict=True)]
+
+    assert jnp.allclose(batched[0], jnp.stack([result[0] for result in scalar]), rtol=1e-12, atol=1e-12)
+    assert jnp.array_equal(batched[1], jnp.stack([result[1] for result in scalar]))
+    assert batched[0][0] != batched[0][1]
+
+
 def test_storm_trace_keeps_n2o_and_nitrogen_emissions_bounded() -> None:
     """
     The 64-substep AvN preset remains physical over a storm day at both action extremes.
