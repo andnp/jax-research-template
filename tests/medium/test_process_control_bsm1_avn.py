@@ -27,6 +27,7 @@ from process_control.benchmarks.bsm1_avn_initial_state import BSM1AvNInitialStat
 from process_control.controllers.pi_controller import PIControllerState
 from process_control.controllers.ratio import RatioParams
 from process_control.feeds.air_temperature import AIR_TEMPERATURE_SITES, air_temperature_record
+from process_control.integration import Integrator
 from process_control.plants.activated_sludge import settled_state
 from process_control.scenarios.tabular_influent import NO_RANDOMIZATION
 from process_control.scenarios.temperature import wastewater_temperature
@@ -70,6 +71,33 @@ def test_bsm1_avn_assembles_three_actions_and_complete_observations() -> None:
     assert all(bool(jnp.all(jnp.isfinite(leaf))) for leaf in jax.tree.leaves(end))
     assert set(("do_setpoint", "aerated_fraction", "carbon_flow_m3_h", "energy_eur", "n2o_eur")) <= set(info)
     assert make_bsm1_avn_config(config).substeps == 64
+    assert make_bsm1_avn_config(dataclasses.replace(config, substeps=12)).substeps == 12
+
+
+def test_ros2_avn_rollouts_are_finite_and_close_to_rk4() -> None:
+    """ROS2 at one and four substeps stays finite and tracks the 64-substep RK4 reference."""
+    config = BSM1AvNBenchmarkConfig(initial_state=_seed(), influent=NO_RANDOMIZATION)
+    layout = avn_layout_with_carbon(config.biology_params)
+    action = jnp.asarray([2.0, 1.0, 0.0])
+
+    def rollout(integrator: Integrator, substeps: int) -> tuple[jax.Array, jax.Array]:
+        assembled = dataclasses.replace(make_bsm1_avn_config(config), integrator=integrator, substeps=substeps)
+        reset, step = make_bsm1_benchmark_with_layout(assembled, layout)
+        state, observation = reset(jax.random.key(121))
+        compiled_step = jax.jit(step)
+        total_reward = jnp.zeros(())
+        for hour in range(3):
+            state, observation, reward, failed, _ = compiled_step(state, action, jax.random.key(122 + hour))
+            assert not failed
+            total_reward = total_reward + reward
+        assert all(bool(jnp.all(jnp.isfinite(leaf))) for leaf in jax.tree.leaves(state))
+        return observation, total_reward
+
+    reference_observation, reference_reward = rollout("rk4", 64)
+    for substeps in (1, 4):
+        observation, reward = rollout("ros2", substeps)
+        assert jnp.max(jnp.abs(observation - reference_observation)) < 2.0
+        assert jnp.abs(reward - reference_reward) < jnp.maximum(jnp.abs(reference_reward), 1.0)
 
 
 def test_reward_scale_keeps_a_nonviolating_hour_near_unit_cost() -> None:

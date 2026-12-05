@@ -9,6 +9,7 @@ projection once per nominal substep. Work is bounded so the advance stages under
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
+from typing import Literal
 
 import jax
 import jax.numpy as jnp
@@ -93,6 +94,7 @@ class AdvanceBudget:
 
 
 DEFAULT_BUDGET = AdvanceBudget()
+Integrator = Literal["rk4", "ros2"]
 
 
 def state_check(result: CheckResult, continuation: tuple[bool, ...]) -> StateCheck:
@@ -113,6 +115,21 @@ def rk4_trial[S](system: GuardedSystem[S], state: S, context: IntegrationContext
     increments = segment_integral(e1.rates, e2.rates, e3.rates, e4.rates, h)
     checks = _first_failure((e1.check, e2.check, e3.check, e4.check, system.check(raw, context)))
     return TrialResult(raw, increments, checks, e1.check.hard)
+
+
+def _trial[S](
+    system: GuardedSystem[S],
+    state: S,
+    context: IntegrationContext,
+    h: jax.Array,
+    integrator: Integrator,
+    linearization: Linearization | None = None,
+) -> TrialResult[S]:
+    if integrator == "rk4":
+        return rk4_trial(system, state, context, h)
+    if linearization is None:
+        linearization = linearize(system, state, context, h)
+    return ros2_trial(system, state, context, h, linearization)
 
 
 def linearize[S](system: GuardedSystem[S], state: S, context: IntegrationContext, h: jax.Array | float) -> Linearization:
@@ -161,6 +178,7 @@ def advance[S](
     dt: jax.Array | float,
     substeps: int,
     budget: AdvanceBudget = DEFAULT_BUDGET,
+    integrator: Integrator = "rk4",
 ) -> AdvanceResult[S]:
     """Advance over `dt` in `substeps` nominal substeps, each `dt / substeps` unless a guard or an event splits it.
 
@@ -170,13 +188,16 @@ def advance[S](
     """
     dt = jnp.asarray(dt)
     sub_dt = dt / substeps
+    if integrator not in ("rk4", "ros2"):
+        raise ValueError(f"unknown integrator {integrator!r}")
+    nominal_linearization = linearize(system, state, context, sub_dt) if integrator == "ros2" else None
     zero = jnp.zeros((), jnp.int32)
 
     initial = system.check(state, context)
     start = _Progress(
         state=state,
         context=context,
-        quadratures=_zero_quadratures(system, state, context, sub_dt),
+        quadratures=_zero_quadratures(system, state, context, sub_dt, integrator, nominal_linearization),
         status=jnp.where(initial.hard | initial.continuation, AdvanceStatus.INVALID_INITIAL_STATE, AdvanceStatus.SUCCESS).astype(jnp.int32),
         reason=initial.reason.astype(jnp.int32),
         event_index=jnp.full((), -1, jnp.int32),
@@ -187,7 +208,9 @@ def advance[S](
         transitions=zero,
     )
 
-    end = jax.lax.fori_loop(0, substeps, _nominal_substep(system, sub_dt, budget), start)
+    end = jax.lax.fori_loop(
+        0, substeps, _nominal_substep(system, sub_dt, budget, integrator, nominal_linearization), start
+    )
     succeeded = end.status == AdvanceStatus.SUCCESS
     return AdvanceResult(
         state=end.state,
@@ -207,6 +230,7 @@ def advance_ode[S](
     substeps: int,
     observe_projection: Callable[[S, S], Mapping[str, jax.Array]] | None = None,
     budget: AdvanceBudget = DEFAULT_BUDGET,
+    integrator: Integrator = "rk4",
 ) -> AdvanceResult[S]:
     """Advance a bare derivative through the same guarded driver; its only domain is a finite state.
 
@@ -222,7 +246,7 @@ def advance_ode[S](
         return StageResult(derivative(current), {}, StateCheck(unchecked, unchecked, jnp.asarray(NO_REASON, jnp.int32)))
 
     system = GuardedSystem(stage, check, project, observe_projection=observe_projection)
-    return advance(system, state, IntegrationContext({}), dt, substeps, budget)
+    return advance(system, state, IntegrationContext({}), dt, substeps, budget, integrator)
 
 
 @jax_dataclass
@@ -263,7 +287,13 @@ def _keep[T](value: T) -> T:
     return value
 
 
-def _nominal_substep[S](system: GuardedSystem[S], sub_dt: jax.Array, budget: AdvanceBudget) -> Callable[[int, _Progress[S]], _Progress[S]]:
+def _nominal_substep[S](
+    system: GuardedSystem[S],
+    sub_dt: jax.Array,
+    budget: AdvanceBudget,
+    integrator: Integrator,
+    nominal_linearization: Linearization | None,
+) -> Callable[[int, _Progress[S]], _Progress[S]]:
     """One nominal substep: bounded segment attempts from the accepted state, then the projection once.
 
     Without events the first trial, over exactly `sub_dt`, runs outside any conditional and the bounded
@@ -279,7 +309,7 @@ def _nominal_substep[S](system: GuardedSystem[S], sub_dt: jax.Array, budget: Adv
         def attempt(carry: tuple[jax.Array, _Segment[S]]) -> tuple[jax.Array, _Segment[S]]:
             index, current = carry
             pending = ~current.done & (current.status == AdvanceStatus.SUCCESS)
-            attempted = _attempt(system, budget)(current)
+            attempted = _attempt(system, budget, integrator)(current)
             return index + 1, _tree_where(pending, attempted, current)
 
         _, result = jax.lax.while_loop(pending, attempt, (jnp.zeros((), jnp.int32), segment))
@@ -307,7 +337,7 @@ def _nominal_substep[S](system: GuardedSystem[S], sub_dt: jax.Array, budget: Adv
         if system.registry.events:
             end = segments(start)
         else:
-            first = rk4_trial(system, progress.state, progress.context, sub_dt)
+            first = _trial(system, progress.state, progress.context, sub_dt, integrator, nominal_linearization)
             first_ok = ~first.check.hard & ~first.check.continuation
             tried = _commit_or_reject(replace(start, segments=start.segments + 1), first, sub_dt, first_ok)
             tried = replace(tried, done=tried.done | ~active)
@@ -345,13 +375,13 @@ def _nominal_substep[S](system: GuardedSystem[S], sub_dt: jax.Array, budget: Adv
     return run
 
 
-def _attempt[S](system: GuardedSystem[S], budget: AdvanceBudget) -> Callable[[_Segment[S]], _Segment[S]]:
+def _attempt[S](system: GuardedSystem[S], budget: AdvanceBudget, integrator: Integrator) -> Callable[[_Segment[S]], _Segment[S]]:
     """One trial from the accepted state: commit it, split it at the earliest event, or reject and halve it."""
     registry = system.registry
 
     def trial_from(segment: _Segment[S]) -> _Segment[S]:
         h = jnp.minimum(segment.h_try, segment.remaining)
-        trial = rk4_trial(system, segment.state, segment.context, h)
+        trial = _trial(system, segment.state, segment.context, h, integrator)
         acceptable = ~trial.check.hard & ~trial.check.continuation
         if not registry.events:
             return _commit_or_reject(segment, trial, h, acceptable)
@@ -367,7 +397,7 @@ def _attempt[S](system: GuardedSystem[S], budget: AdvanceBudget) -> Callable[[_S
             return _apply_events(registry, budget, current, zero_time, jnp.argmax(zero_time))
 
         def split(current: _Segment[S]) -> _Segment[S]:
-            return _locate_and_split(system, budget, current, h, surfaces, crossing)
+            return _locate_and_split(system, budget, current, h, surfaces, crossing, integrator)
 
         branch = jnp.where(jnp.any(zero_time), 1, jnp.where(jnp.any(crossing), 2, 0))
         return jax.lax.switch(branch, (ordinary, at_once, split), segment)
@@ -425,7 +455,13 @@ def _fire_past_events[S](system: GuardedSystem[S], budget: AdvanceBudget, segmen
 
 
 def _locate_and_split[S](
-    system: GuardedSystem[S], budget: AdvanceBudget, segment: _Segment[S], h: jax.Array, surfaces: jax.Array, crossing: jax.Array
+    system: GuardedSystem[S],
+    budget: AdvanceBudget,
+    segment: _Segment[S],
+    h: jax.Array,
+    surfaces: jax.Array,
+    crossing: jax.Array,
+    integrator: Integrator,
 ) -> _Segment[S]:
     """Bracket each crossing over complete trials from the accepted origin, then accept the segment ending at the earliest.
 
@@ -433,21 +469,21 @@ def _locate_and_split[S](
     the near side, so a crossed continuation boundary is never accepted.
     """
     registry = system.registry
-    brackets = [_bracket(system, budget, segment, h, surfaces, crossing, index) for index in range(len(registry.events))]
+    brackets = [_bracket(system, budget, segment, h, surfaces, crossing, index, integrator) for index in range(len(registry.events))]
     located = jnp.stack([(bracket.status == LocatorStatus.LOCATED) & crossing[index] for index, bracket in enumerate(brackets)])
     tie = min(event.spec.tolerance.time_h for event in registry.events)
     selection = select_earliest(located, jnp.stack([bracket.lower_h for bracket in brackets]), tie)
     upper_h = jnp.stack([bracket.upper_h for bracket in brackets])[selection.index]
     lower_h = jnp.stack([bracket.lower_h for bracket in brackets])[selection.index]
 
-    upper = rk4_trial(system, segment.state, segment.context, upper_h)
+    upper = _trial(system, segment.state, segment.context, upper_h, integrator)
     upper_ok = ~upper.check.hard & ~upper.check.continuation
 
     def far_side(_: None) -> TrialResult[S]:
         return upper
 
     def near_side(_: None) -> TrialResult[S]:
-        return rk4_trial(system, segment.state, segment.context, lower_h)
+        return _trial(system, segment.state, segment.context, lower_h, integrator)
 
     chosen = jax.lax.cond(upper_ok, far_side, near_side, None)
     chosen_ok = ~chosen.check.hard & ~chosen.check.continuation
@@ -471,13 +507,20 @@ def _locate_and_split[S](
 
 
 def _bracket[S](
-    system: GuardedSystem[S], budget: AdvanceBudget, segment: _Segment[S], h: jax.Array, surfaces: jax.Array, crossing: jax.Array, index: int
+    system: GuardedSystem[S],
+    budget: AdvanceBudget,
+    segment: _Segment[S],
+    h: jax.Array,
+    surfaces: jax.Array,
+    crossing: jax.Array,
+    index: int,
+    integrator: Integrator,
 ) -> Bracket:
     """Locate event `index` when it is a crossing candidate; every bisection sample is a full trial from the accepted origin."""
     event = system.registry.events[index]
 
     def trial(duration: jax.Array) -> Trial:
-        candidate = rk4_trial(system, segment.state, segment.context, duration)
+        candidate = _trial(system, segment.state, segment.context, duration, integrator)
         return Trial(_surfaces(system, candidate.state, segment.context, duration)[index], ~candidate.check.hard)
 
     def locate(_: None) -> Bracket:
@@ -574,9 +617,16 @@ def _surfaces[S](system: GuardedSystem[S], state: S, context: IntegrationContext
     return system.surfaces(state, context).astype(like.dtype)
 
 
-def _zero_quadratures[S](system: GuardedSystem[S], state: S, context: IntegrationContext, h: jax.Array) -> dict[str, Mapping[str, jax.Array]]:
+def _zero_quadratures[S](
+    system: GuardedSystem[S],
+    state: S,
+    context: IntegrationContext,
+    h: jax.Array,
+    integrator: Integrator,
+    linearization: Linearization | None,
+) -> dict[str, Mapping[str, jax.Array]]:
     def increments() -> Mapping[str, Mapping[str, jax.Array]]:
-        return rk4_trial(system, state, context, h).increments
+        return _trial(system, state, context, h, integrator, linearization).increments
 
     quadratures = dict(_zeros(jax.eval_shape(increments)))
     if system.observe_projection is not None:

@@ -38,6 +38,7 @@ from process_control.compliance.rolling_average import mean as rolling_mean
 from process_control.compliance.rolling_average import reset as reset_rolling
 from process_control.feeds.bsm1_external_carbon import stream as external_carbon_stream
 from process_control.feeds.bsm1_profiles import bsm1_influent_profiles
+from process_control.integration import Integrator
 from process_control.permits.de_abwv_annex1 import ABWV_CLASS_4
 from process_control.plants.activated_sludge import ActivatedSludgeLayout, AdditionalFeedInlet
 from process_control.scenarios.tabular_influent import DEFAULT_RANDOMIZATION, InfluentRandomization
@@ -180,6 +181,8 @@ class BSM1AvNBenchmarkConfig:
     influent: InfluentRandomization = dataclasses.replace(DEFAULT_RANDOMIZATION, profile_weights=(0.0, 1.0, 0.0, 0.0))
     temperature: TemperatureModel = InfluentTemperature()
     biology_params: ASMG1Params = dataclasses.field(default_factory=ASMG1Params)
+    integrator: Integrator = "rk4"
+    substeps: int = 64
 
 
 AVN_DUTY_CYCLE = DutyCycleControl(("kla_3", "kla_4", "kla_5"), "aerated_fraction", 24.0 / 60.0, 0.3, 1.0)
@@ -258,7 +261,8 @@ def make_bsm1_avn_config(
         initial_settler_components=tuple(tuple(float(value) for value in row) for row in initial_state.settler_components),
         control_interval=1.0 / 60.0,
         intervals_per_step=60,
-        substeps=64,
+        substeps=config.substeps,
+        integrator=config.integrator,
         state_extension=AvNComplianceExtension(layout, 1.0 / 60.0, config.composite_window_hours),
         scorer=AvNCostScorer(
             volumes=layout.volumes,

@@ -44,6 +44,7 @@ from process_control.controllers.pi_controller import BSM1_NITRATE_CONTROLLER, B
 from process_control.economics.bsm1_energy import aeration_energy, mixing_energy, pumping_energy
 from process_control.feeds.air_temperature import AIR_TEMPERATURE_SITES, air_temperature_record
 from process_control.feeds.bsm1_profiles import bsm1_influent, bsm1_influent_profiles
+from process_control.integration import Integrator
 from process_control.integration_records import AdvanceStatus, first_failure, unless_failed
 from process_control.kinetics import ZERO_CELSIUS
 from process_control.plants.activated_sludge import (
@@ -383,6 +384,7 @@ class BSM1Config:
     additional_action_bounds: tuple[tuple[str, float, float], ...] = ()
     additional_inlets: Callable[[Mapping[str, jax.Array]], Mapping[str, Stream]] | None = None
     extension_observations: tuple[str, ...] = ()
+    integrator: Integrator = "rk4"
 
     def __post_init__(self) -> None:
         if len(BSM1_LAYOUT.volumes) != len(KLA_HANDLES):
@@ -671,6 +673,7 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
             dt,
             config.substeps,
             modes,
+            integrator=config.integrator,
         )
         observation_sensors: dict[str, SensorState] = {}
         readings = []
