@@ -45,7 +45,6 @@ _PR_SET_PDEATHSIG = 1
 _DEFAULT_RESERVE_FRACTION = 0.15
 _TICK_SECONDS = 1.0
 _TERMINATE_GRACE_SECONDS = 10.0
-_COMPILATION_CACHE_DIR = Path("~/.cache/research-jax")
 
 
 @dataclass(frozen=True)
@@ -218,8 +217,6 @@ class _Supervisor:
             **os.environ,
             "NPROC": str(threads),
             "JAX_PLATFORMS": "cpu",
-            "JAX_COMPILATION_CACHE_DIR": str(_COMPILATION_CACHE_DIR.expanduser()),
-            "JAX_PERSISTENT_CACHE_MIN_COMPILE_TIME_SECS": "1.0",
             SUPERVISOR_PID_ENV: str(os.getpid()),
         }
         # The worker sets its own parent-death signal at startup, which avoids a preexec_fn in a
