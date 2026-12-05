@@ -5,6 +5,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from jax.flatten_util import ravel_pytree
 from process_control.benchmarks.bsm1 import (
     BSM1_OPEN_LOOP_LAYER_TSS,
     BSM1State,
@@ -126,6 +127,36 @@ def test_ros2_jacobian_refresh_reuses_across_intervals() -> None:
         observation, reward = rollout("ros2", 4, refresh)
         assert jnp.max(jnp.abs(observation - reference_observation)) < 2.0
         assert jnp.abs(reward - reference_reward) < jnp.maximum(jnp.abs(reference_reward), 1.0)
+
+
+def test_etdrk4_one_interval_tracks_fine_rk4() -> None:
+    """Six-substep ETDRK4 tracks RK4-1024 for one AvN interval.
+
+    This checks the flowsheet-provided species colors on the plant state.
+    """
+    base = BSM1AvNBenchmarkConfig(initial_state=_seed(), influent=NO_RANDOMIZATION, substeps=6)
+    layout = avn_layout_with_carbon(base.biology_params)
+    etdrk4_config = dataclasses.replace(
+        make_bsm1_avn_config(base), intervals_per_step=1, substeps=6, integrator="etdrk4"
+    )
+    reference_config = dataclasses.replace(etdrk4_config, substeps=1024, integrator="rk4")
+    reset_etdrk4, step_etdrk4 = make_bsm1_benchmark_with_layout(etdrk4_config, layout)
+    reset_reference, step_reference = make_bsm1_benchmark_with_layout(reference_config, layout)
+    state, _ = reset_etdrk4(jax.random.key(151))
+    reference_state, _ = reset_reference(jax.random.key(151))
+    action = jnp.asarray([2.0, 1.0, 0.0])
+    key = jax.random.key(152)
+    end, _, _, failed, info = jax.jit(step_etdrk4)(state, action, key)
+    reference_end, _, _, reference_failed, reference_info = jax.jit(step_reference)(reference_state, action, key)
+    state_difference = jnp.max(
+        jnp.abs(ravel_pytree(end.plant)[0] - ravel_pytree(reference_end.plant)[0])
+    )
+    n2o_difference = jnp.abs(info["n2o_n_kg"] - reference_info["n2o_n_kg"])
+
+    assert not failed
+    assert not reference_failed
+    assert state_difference <= 1e-2
+    assert n2o_difference <= jnp.maximum(1e-4, jnp.abs(reference_info["n2o_n_kg"]) * 1e-3)
 
 
 def test_projection_clipping_metric_is_opt_in() -> None:
