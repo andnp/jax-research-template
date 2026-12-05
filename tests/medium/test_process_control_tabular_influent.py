@@ -118,6 +118,22 @@ class TestEpisodeRandomization:
         assert jnp.allclose(stream.components, jnp.array([20.0, 400.0]))
         assert jnp.allclose(stream.flow, 1.0)
 
+    def test_vmapped_weather_weights_match_scalar_episodes(self) -> None:
+        """Per-lane one-hot weather weights choose the same profile as independent scalar resets."""
+        weights = jnp.array([[1.0, 0.0], [0.0, 1.0]])
+        keys = jax.random.split(jax.random.key(9), 2)
+
+        def draw(profile_weights: jax.Array, key: jax.Array) -> tuple[jax.Array, jax.Array]:
+            params = _params(dataclasses.replace(NO_RANDOMIZATION, profile_weights=profile_weights))
+            state = reset(params, key)
+            return state.profile, influent(state, params)[0].flow
+
+        profiles, flows = jax.jit(jax.vmap(draw))(weights, keys)
+        scalar = jnp.stack([jnp.stack(draw(weight, key)) for weight, key in zip(weights, keys, strict=True)])
+
+        assert jnp.array_equal(profiles, jnp.array([0, 1]))
+        assert jnp.array_equal(jnp.stack([profiles, flows], axis=1), scalar)
+
     def test_no_randomization_replays_the_first_profile_from_its_start(self) -> None:
         """With every factor fixed at one, a single-profile episode is the raw record."""
         params = TabularInfluentParams(schema=SCHEMA, profiles={"ramp": RAMP}, pressure_pa=101325.0, randomization=NO_RANDOMIZATION)
