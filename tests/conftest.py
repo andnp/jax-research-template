@@ -1,0 +1,5 @@
+"""Keep ordinary tests from writing to the user's persistent JAX cache."""
+
+import os
+
+os.environ["RESEARCH_JAX_CACHE_DIR"] = ""
