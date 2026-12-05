@@ -24,7 +24,6 @@ import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
 from process_control.actuators import lagged
-from process_control.actuators.duty_cycle import is_on as duty_cycle_is_on
 from process_control.actuators.lagged import BSM1_KLA_ACTUATOR, LaggedActuatorState
 from process_control.benchmarks.bsm1_measurements import (
     Measure,
@@ -41,6 +40,12 @@ from process_control.benchmarks.bsm1_metrics import (
 )
 from process_control.controllers import pi_controller
 from process_control.controllers.pi_controller import BSM1_NITRATE_CONTROLLER, BSM1_OXYGEN_CONTROLLER, PIControllerParams, PIControllerState
+from process_control.controllers.loop_mode import LoopModeCodes
+from process_control.control_slots.action_space import ActionSpace as SlotActionSpace
+from process_control.control_slots.evaluation import ControlSlotsState, latch_open_actions, step_controls
+from process_control.control_slots.loop import Loop, PIControllerAdapter
+from process_control.control_slots.modulator import DutyCycle, Modulator
+from process_control.control_slots.sources import Fixed as SlotFixed, Open as SlotOpen, Source as SlotSource
 from process_control.economics.bsm1_energy import aeration_energy, mixing_energy, pumping_energy
 from process_control.feeds.bsm1_profiles import bsm1_influent, bsm1_influent_profiles
 from process_control.integration import PROJECTION, Integrator
@@ -217,6 +222,55 @@ def _extra_action_bounds(config: "BSM1Config") -> tuple[tuple[str, float, float]
     duty_cycle = config.duty_cycle
     duty_action = () if duty_cycle is None else ((duty_cycle.action, duty_cycle.minimum_fraction, duty_cycle.maximum_fraction),)
     return (*duty_action, *config.additional_action_bounds)
+
+
+def _slot_controls(
+    config: "BSM1Config",
+) -> tuple[dict[str, SlotSource | Loop], tuple[Modulator, ...], SlotActionSpace, dict[str, tuple[float, float]]]:
+    drives: dict[str, SlotSource | Loop] = {}
+    for name, control in config.handles.items():
+        if isinstance(control, Fixed):
+            drives[name] = SlotFixed(control.value)
+        elif isinstance(control, Agent):
+            low, high = HANDLE_LIMITS[name]
+            drives[name] = SlotOpen(control.action or name, low, high)
+        else:
+            if isinstance(control.setpoint, AgentSetpoint):
+                setpoint = SlotOpen(control.setpoint.action or f"{name}_setpoint", control.setpoint.low, control.setpoint.high)
+            else:
+                setpoint = SlotFixed(control.setpoint)
+            drives[name] = Loop(
+                PIControllerAdapter(control.controller),
+                f"controller:{name}",
+                setpoint,
+                LoopModeCodes(remote=1, local=0),
+            )
+
+    modulators = ()
+    if config.duty_cycle is not None:
+        duty_cycle = config.duty_cycle
+        modulators = (
+            Modulator(
+                duty_cycle.handles,
+                DutyCycle(duty_cycle.cycle),
+                SlotOpen(duty_cycle.action, duty_cycle.minimum_fraction, duty_cycle.maximum_fraction),
+            ),
+        )
+
+    extra_sources = tuple(SlotOpen(name, low, high) for name, low, high in config.additional_action_bounds)
+    declarations = (*drives.values(), *modulators, *extra_sources)
+    space = SlotActionSpace.collect(declarations, config.intervals_per_step)
+    handle_bounds = {name: HANDLE_LIMITS[name] for name in drives}
+    return drives, modulators, space, handle_bounds
+
+
+def _pi_controller_states(states: Mapping[str, object]) -> dict[str, PIControllerState]:
+    result: dict[str, PIControllerState] = {}
+    for name, state in states.items():
+        if not isinstance(state, PIControllerState):
+            raise TypeError(f"expected a PI controller state for {name!r}")
+        result[name] = state
+    return result
 
 
 @dataclass(frozen=True)
@@ -461,8 +515,7 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
     flowsheet = activated_sludge_flowsheet(layout)
     modes = flowsheet.initial_context({})
     influent_params = bsm1_influent(layout.biology, config.influent)
-    extra_actions = _extra_action_bounds(config)
-    space = action_space(config.handles, extra_actions)
+    drives, modulators, space, handle_bounds = _slot_controls(config)
     controls = config.handles.items()
     supervised = {name: control for name, control in controls if isinstance(control, PIControl)}
     catalog = measurements(layout, config.blanket_threshold, HANDLES, tuple(supervised))
@@ -488,7 +541,7 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
     }
     sensed = {str(index): observation.sensor for index, observation in enumerate(config.observations) if observation.sensor is not None}
     scales = jnp.array([observation.scale for observation in config.observations])
-    action_low, action_high = jnp.array(space.low), jnp.array(space.high)
+    action_low, action_high = space.low, space.high
     volumes = jnp.array(layout.volumes)
     schema = layout.biology.schema
     composition = layout.biology.composition_matrix(layout.biology.kinetics_params)
@@ -634,42 +687,35 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
 
     def interval(
         state: BSM1State,
-        actions: Mapping[str, jax.Array],
+        actions: ControlSlotsState,
         rng_key: jax.Array,
     ) -> tuple[BSM1State, dict[str, jax.Array]]:
-        setpoints = setpoints_from(actions)
-        additional_inlets = inlet_streams(actions)
+        setpoints = setpoints_from(actions.held_open_values)
+        additional_inlets = inlet_streams(actions.held_open_values)
         plant_now = snapshot(state, setpoints, additional_inlets)
         temperature = plant_now.temperature
 
-        commands: dict[str, jax.Array] = {}
         controller_sensors: dict[str, SensorState] = {}
-        controllers: dict[str, PIControllerState] = {}
-        active = jnp.asarray(True)
-        if config.duty_cycle is not None:
-            fraction = actions[config.duty_cycle.action]
-            active = duty_cycle_is_on(state.time, fraction, jnp.asarray(config.duty_cycle.cycle))
-        for name, control in controls:
-            if isinstance(control, Fixed):
-                commands[name] = jnp.asarray(control.value)
-            elif isinstance(control, Agent):
-                commands[name] = actions[control.action or name]
-            else:
+        measurements_by_name: dict[str, jax.Array] = {}
+        for name, control in supervised.items():
+            if isinstance(control, PIControl):
                 controller_sensors[name], reading = response_time.step(
                     state.controller_sensors[name], controller_measures[name](plant_now), control.sensor, dt
                 )
-                held = False
-                if config.duty_cycle is not None and name in config.duty_cycle.handles:
-                    held = ~active
-                controllers[name], commands[name] = pi_controller.step(
-                    state.controllers[name], reading, setpoints[name], control.controller, dt, hold=held
-                )
+                measurements_by_name[f"controller:{name}"] = reading
 
-        if config.duty_cycle is not None:
-            commands = {
-                name: jnp.where(active, command, 0.0) if name in config.duty_cycle.handles else command
-                for name, command in commands.items()
-            }
+        control_output = step_controls(
+            drives,
+            modulators,
+            handle_bounds,
+            actions._replace(loop_states=state.controllers),
+            state.time,
+            None,
+            measurements_by_name,
+            dt,
+        )
+        commands = control_output.commands
+        controllers = _pi_controller_states(control_output.state.loop_states)
 
         actuators: dict[str, LaggedActuatorState] = {}
         handles: dict[str, jax.Array] = {}
@@ -717,7 +763,7 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
             **{f"additional_inlet_{name}_flow": stream.flow for name, stream in additional_inlets.items()},
             "temperature": temperature,
             "temperature_k": temperature + ZERO_CELSIUS,
-            **{f"action_{name}": value for name, value in actions.items()},
+            **{f"action_{name}": value for name, value in actions.held_open_values.items()},
             "split_deficit": plant_now.split_deficit,
             "integration_status": plant.status,
         }
@@ -814,8 +860,15 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
         actions = {name: clipped[index] for index, name in enumerate(space.names)}
 
         interval_keys = jax.random.split(rng_key, config.intervals_per_step)
+        control_state = ControlSlotsState(
+            held_open_values={name: jnp.zeros_like(low) for name, low in zip(space.names, space.low, strict=True)},
+            steps_until_decision={name: jnp.zeros((), dtype=jnp.int32) for name in space.names},
+            loop_states=state.controllers,
+        )
+        latched_actions = latch_open_actions(space, control_state, actions)
+
         def scan_interval(current: BSM1State, key: jax.Array) -> tuple[BSM1State, dict[str, jax.Array]]:
-            return interval(current, actions, key)
+            return interval(current, latched_actions, key)
 
         end, record = jax.lax.scan(scan_interval, state, interval_keys)
         info = summarize(record, state, end)
