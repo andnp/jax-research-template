@@ -9,7 +9,7 @@ projection once per nominal substep. Work is bounded so the advance stages under
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
-from typing import Literal
+from typing import Literal, NamedTuple
 
 import jax
 import jax.numpy as jnp
@@ -55,6 +55,15 @@ class TrialResult[S]:
     increments: Mapping[str, Mapping[str, jax.Array]]
     check: StateCheck
     origin_failed: jax.Array
+
+
+class ETDCoefficients(NamedTuple):
+    exponential: jax.Array
+    half_exponential: jax.Array
+    q: jax.Array
+    f1: jax.Array
+    f2: jax.Array
+    f3: jax.Array
 
 
 @dataclass(frozen=True)
@@ -110,10 +119,38 @@ def rk4_trial[S](system: GuardedSystem[S], state: S, context: IntegrationContext
 
 
 def etdrk4_trial[S](
-    system: GuardedSystem[S], state: S, context: IntegrationContext, h: jax.Array, diagonal: jax.Array
+    system: GuardedSystem[S],
+    state: S,
+    context: IntegrationContext,
+    h: jax.Array,
+    diagonal: jax.Array,
+    coefficients: ETDCoefficients | None = None,
 ) -> TrialResult[S]:
     """Take one Cox–Matthews ETDRK4 trial using a frozen colored diagonal of the full RHS Jacobian."""
     flat_state, unravel = ravel_pytree(state)
+    etd = _etd_coefficients(h, diagonal) if coefficients is None else coefficients
+
+    def evaluate(values: jax.Array) -> tuple[StageResult[S], jax.Array]:
+        result = system.stage(unravel(values), context)
+        derivative = ravel_pytree(result.derivative)[0]
+        return result, derivative - diagonal * values
+
+    first, n1 = evaluate(flat_state)
+    a = etd.half_exponential * flat_state + etd.q * n1
+    second, n2 = evaluate(a)
+    b = etd.half_exponential * flat_state + etd.q * n2
+    third, n3 = evaluate(b)
+    c = etd.half_exponential * a + etd.q * (2 * n3 - n1)
+    fourth, n4 = evaluate(c)
+    raw = unravel(
+        etd.exponential * flat_state + etd.f1 * n1 + 2 * etd.f2 * (n2 + n3) + etd.f3 * n4
+    )
+    increments = segment_integral(first.rates, second.rates, third.rates, fourth.rates, h)
+    checks = _first_failure((first.check, second.check, third.check, fourth.check, system.check(raw, context)))
+    return TrialResult(raw, increments, checks, first.check.hard)
+
+
+def _etd_coefficients(h: jax.Array, diagonal: jax.Array) -> ETDCoefficients:
     z = h * diagonal
     exponential = jnp.exp(z)
     half_exponential = jnp.exp(z / 2)
@@ -122,25 +159,7 @@ def etdrk4_trial[S](
     f1 = h * (phi1 - 3 * phi2 + 4 * phi3)
     f2 = h * (phi2 - 2 * phi3)
     f3 = h * (4 * phi3 - phi2)
-
-    def evaluate(values: jax.Array) -> tuple[StageResult[S], jax.Array]:
-        result = system.stage(unravel(values), context)
-        derivative = ravel_pytree(result.derivative)[0]
-        return result, derivative - diagonal * values
-
-    first, n1 = evaluate(flat_state)
-    a = half_exponential * flat_state + q * n1
-    second, n2 = evaluate(a)
-    b = half_exponential * flat_state + q * n2
-    third, n3 = evaluate(b)
-    c = half_exponential * a + q * (2 * n3 - n1)
-    fourth, n4 = evaluate(c)
-    raw = unravel(
-        exponential * flat_state + f1 * n1 + 2 * f2 * (n2 + n3) + f3 * n4
-    )
-    increments = segment_integral(first.rates, second.rates, third.rates, fourth.rates, h)
-    checks = _first_failure((first.check, second.check, third.check, fourth.check, system.check(raw, context)))
-    return TrialResult(raw, increments, checks, first.check.hard)
+    return ETDCoefficients(exponential, half_exponential, q, f1, f2, f3)
 
 
 def _phi_functions(z: jax.Array) -> tuple[jax.Array, jax.Array, jax.Array]:
@@ -184,12 +203,27 @@ def _trial[S](
     h: jax.Array,
     integrator: Integrator,
     diagonal: jax.Array | None = None,
+    coefficients: ETDCoefficients | None = None,
+    coefficient_step: jax.Array | None = None,
 ) -> TrialResult[S]:
     if integrator == "rk4":
         return rk4_trial(system, state, context, h)
     if diagonal is None:
         raise ValueError("ETDRK4 requires a diagonal refreshed for this advance")
-    return etdrk4_trial(system, state, context, h, diagonal)
+    if coefficients is not None and coefficient_step is not None:
+        def reuse(_: None) -> ETDCoefficients:
+            return coefficients
+
+        def recompute(_: None) -> ETDCoefficients:
+            return _etd_coefficients(h, diagonal)
+
+        coefficients = jax.lax.cond(
+            h == coefficient_step,
+            reuse,
+            recompute,
+            None,
+        )
+    return etdrk4_trial(system, state, context, h, diagonal, coefficients)
 
 
 def advance[S](
@@ -212,13 +246,16 @@ def advance[S](
     if integrator not in ("rk4", "etdrk4"):
         raise ValueError(f"unknown integrator {integrator!r}")
     nominal_diagonal = _colored_diagonal(system, state, context) if integrator == "etdrk4" else None
+    nominal_coefficients = _etd_coefficients(sub_dt, nominal_diagonal) if nominal_diagonal is not None else None
     zero = jnp.zeros((), jnp.int32)
 
     initial = system.check(state, context)
     start = _Progress(
         state=state,
         context=context,
-        quadratures=_zero_quadratures(system, state, context, sub_dt, integrator, nominal_diagonal),
+        quadratures=_zero_quadratures(
+            system, state, context, sub_dt, integrator, nominal_diagonal, nominal_coefficients
+        ),
         status=jnp.where(initial.hard | initial.continuation, AdvanceStatus.INVALID_INITIAL_STATE, AdvanceStatus.SUCCESS).astype(jnp.int32),
         reason=initial.reason.astype(jnp.int32),
         event_index=jnp.full((), -1, jnp.int32),
@@ -230,7 +267,10 @@ def advance[S](
     )
 
     end = jax.lax.fori_loop(
-        0, substeps, _nominal_substep(system, sub_dt, budget, integrator, nominal_diagonal), start
+        0,
+        substeps,
+        _nominal_substep(system, sub_dt, budget, integrator, nominal_diagonal, nominal_coefficients),
+        start,
     )
     succeeded = end.status == AdvanceStatus.SUCCESS
     return AdvanceResult(
@@ -314,6 +354,7 @@ def _nominal_substep[S](
     budget: AdvanceBudget,
     integrator: Integrator,
     nominal_diagonal: jax.Array | None,
+    nominal_coefficients: ETDCoefficients | None,
 ) -> Callable[[int, _Progress[S]], _Progress[S]]:
     """One nominal substep: bounded segment attempts from the accepted state, then the projection once.
 
@@ -330,7 +371,9 @@ def _nominal_substep[S](
         def attempt(carry: tuple[jax.Array, _Segment[S]]) -> tuple[jax.Array, _Segment[S]]:
             index, current = carry
             pending = ~current.done & (current.status == AdvanceStatus.SUCCESS)
-            attempted = _attempt(system, budget, integrator, nominal_diagonal)(current)
+            attempted = _attempt(
+                system, budget, integrator, nominal_diagonal, nominal_coefficients, sub_dt
+            )(current)
             return index + 1, _tree_where(pending, attempted, current)
 
         _, result = jax.lax.while_loop(pending, attempt, (jnp.zeros((), jnp.int32), segment))
@@ -358,7 +401,16 @@ def _nominal_substep[S](
         if system.registry.events:
             end = segments(start)
         else:
-            first = _trial(system, progress.state, progress.context, sub_dt, integrator, nominal_diagonal)
+            first = _trial(
+                system,
+                progress.state,
+                progress.context,
+                sub_dt,
+                integrator,
+                nominal_diagonal,
+                nominal_coefficients,
+                sub_dt,
+            )
             first_ok = ~first.check.hard & ~first.check.continuation
             tried = _commit_or_reject(replace(start, segments=start.segments + 1), first, sub_dt, first_ok)
             tried = replace(tried, done=tried.done | ~active)
@@ -401,13 +453,24 @@ def _attempt[S](
     budget: AdvanceBudget,
     integrator: Integrator,
     diagonal: jax.Array | None,
+    nominal_coefficients: ETDCoefficients | None,
+    nominal_step: jax.Array,
 ) -> Callable[[_Segment[S]], _Segment[S]]:
     """One trial from the accepted state: commit it, split it at the earliest event, or reject and halve it."""
     registry = system.registry
 
     def trial_from(segment: _Segment[S]) -> _Segment[S]:
         h = jnp.minimum(segment.h_try, segment.remaining)
-        trial = _trial(system, segment.state, segment.context, h, integrator, diagonal)
+        trial = _trial(
+            system,
+            segment.state,
+            segment.context,
+            h,
+            integrator,
+            diagonal,
+            nominal_coefficients,
+            nominal_step,
+        )
         acceptable = ~trial.check.hard & ~trial.check.continuation
         if not registry.events:
             return _commit_or_reject(segment, trial, h, acceptable)
@@ -655,9 +718,10 @@ def _zero_quadratures[S](
     h: jax.Array,
     integrator: Integrator,
     diagonal: jax.Array | None,
+    coefficients: ETDCoefficients | None,
 ) -> dict[str, Mapping[str, jax.Array]]:
     def increments() -> Mapping[str, Mapping[str, jax.Array]]:
-        return _trial(system, state, context, h, integrator, diagonal).increments
+        return _trial(system, state, context, h, integrator, diagonal, coefficients, h).increments
 
     quadratures = dict(_zeros(jax.eval_shape(increments)))
     if system.observe_projection is not None:
