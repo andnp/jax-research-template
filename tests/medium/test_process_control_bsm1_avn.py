@@ -100,6 +100,34 @@ def test_ros2_avn_rollouts_are_finite_and_close_to_rk4() -> None:
         assert jnp.abs(reward - reference_reward) < jnp.maximum(jnp.abs(reference_reward), 1.0)
 
 
+def test_ros2_jacobian_refresh_reuses_across_intervals() -> None:
+    """Refresh intervals one and 60 stay finite and close to the RK4-64 reference."""
+    base = BSM1AvNBenchmarkConfig(initial_state=_seed(), influent=NO_RANDOMIZATION)
+    layout = avn_layout_with_carbon(base.biology_params)
+    action = jnp.asarray([2.0, 1.0, 0.0])
+
+    def rollout(integrator: Integrator, substeps: int, refresh: int) -> tuple[jax.Array, jax.Array]:
+        assembled = dataclasses.replace(
+            make_bsm1_avn_config(base),
+            intervals_per_step=60,
+            substeps=substeps,
+            integrator=integrator,
+            jacobian_refresh_intervals=refresh,
+        )
+        reset, step = make_bsm1_benchmark_with_layout(assembled, layout)
+        state, _ = reset(jax.random.key(131))
+        end, observation, reward, failed, _ = jax.jit(step)(state, action, jax.random.key(132))
+        assert not failed
+        assert all(bool(jnp.all(jnp.isfinite(leaf))) for leaf in jax.tree.leaves(end))
+        return observation, reward
+
+    reference_observation, reference_reward = rollout("rk4", 64, 1)
+    for refresh in (1, 60):
+        observation, reward = rollout("ros2", 4, refresh)
+        assert jnp.max(jnp.abs(observation - reference_observation)) < 2.0
+        assert jnp.abs(reward - reference_reward) < jnp.maximum(jnp.abs(reference_reward), 1.0)
+
+
 def test_reward_scale_keeps_a_nonviolating_hour_near_unit_cost() -> None:
     """
     The measured recurring-cost scale produces an order-one reward before compliance levies apply.

@@ -183,6 +183,7 @@ class BSM1AvNBenchmarkConfig:
     biology_params: ASMG1Params = dataclasses.field(default_factory=ASMG1Params)
     integrator: Integrator = "rk4"
     substeps: int = 64
+    jacobian_refresh_intervals: int = 1
 
 
 AVN_DUTY_CYCLE = DutyCycleControl(("kla_3", "kla_4", "kla_5"), "aerated_fraction", 24.0 / 60.0, 0.3, 1.0)
@@ -263,6 +264,7 @@ def make_bsm1_avn_config(
         intervals_per_step=60,
         substeps=config.substeps,
         integrator=config.integrator,
+        jacobian_refresh_intervals=config.jacobian_refresh_intervals,
         state_extension=AvNComplianceExtension(layout, 1.0 / 60.0, config.composite_window_hours),
         scorer=AvNCostScorer(
             volumes=layout.volumes,

@@ -179,6 +179,7 @@ def advance[S](
     substeps: int,
     budget: AdvanceBudget = DEFAULT_BUDGET,
     integrator: Integrator = "rk4",
+    linearization: Linearization | None = None,
 ) -> AdvanceResult[S]:
     """Advance over `dt` in `substeps` nominal substeps, each `dt / substeps` unless a guard or an event splits it.
 
@@ -190,7 +191,10 @@ def advance[S](
     sub_dt = dt / substeps
     if integrator not in ("rk4", "ros2"):
         raise ValueError(f"unknown integrator {integrator!r}")
-    nominal_linearization = linearize(system, state, context, sub_dt) if integrator == "ros2" else None
+    if integrator == "ros2":
+        nominal_linearization = linearize(system, state, context, sub_dt) if linearization is None else linearization
+    else:
+        nominal_linearization = None
     zero = jnp.zeros((), jnp.int32)
 
     initial = system.check(state, context)
@@ -231,6 +235,7 @@ def advance_ode[S](
     observe_projection: Callable[[S, S], Mapping[str, jax.Array]] | None = None,
     budget: AdvanceBudget = DEFAULT_BUDGET,
     integrator: Integrator = "rk4",
+    linearization: Linearization | None = None,
 ) -> AdvanceResult[S]:
     """Advance a bare derivative through the same guarded driver; its only domain is a finite state.
 
@@ -246,7 +251,7 @@ def advance_ode[S](
         return StageResult(derivative(current), {}, StateCheck(unchecked, unchecked, jnp.asarray(NO_REASON, jnp.int32)))
 
     system = GuardedSystem(stage, check, project, observe_projection=observe_projection)
-    return advance(system, state, IntegrationContext({}), dt, substeps, budget, integrator)
+    return advance(system, state, IntegrationContext({}), dt, substeps, budget, integrator, linearization)
 
 
 @jax_dataclass
