@@ -5,10 +5,13 @@ from dataclasses import replace
 from functools import cache
 from math import inf, pi
 
+import json
+from pathlib import Path
+
 import jax
 import jax.numpy as jnp
 import pytest
-from process_control.actuators.dosing_system import DIRECT, FEEDFORWARD
+from process_control.actuators.dosing_system import DIRECT, FEEDFORWARD, SUPERVISORY
 from process_control.benchmarks.h2s_scrubber import (
     ARC0879C_OBJECTIVE,
     DEPLOYMENT_OBJECTIVE,
@@ -998,6 +1001,38 @@ class TestControlModes:
 
         state, obs, reward, _, info = step_fn(state, jnp.zeros(3), rng)
         assert jnp.all(jnp.isfinite(obs))
+
+
+def test_dosing_drives_match_the_legacy_output_trace() -> None:
+    """Preserve observations, rewards, and public records for each legacy dosing drive."""
+    expected = json.loads(
+        (Path(__file__).parents[1] / "fixtures/control_slot_legacy/h2s_scrubber.json").read_text()
+    )
+    actions = {
+        DIRECT: (jnp.array([30.0, 40.0, 20.0]), jnp.array([35.0, 45.0, 25.0]), jnp.array([20.0, 30.0, 15.0])),
+        SUPERVISORY: (jnp.array([9.65, 680.0, 17.0]), jnp.array([9.8, 700.0, 20.0]), jnp.array([9.9, 730.0, 22.0])),
+        FEEDFORWARD: (jnp.array([0.5, 0.5, 0.5]), jnp.array([1.0, 1.0, 1.0]), jnp.array([0.25, 0.25, 0.25])),
+    }
+
+    for mode in (DIRECT, SUPERVISORY, FEEDFORWARD):
+        config = H2SScrubberConfig(caustic_control_mode=mode, bleach_control_mode=mode, makeup_control_mode=mode)
+        reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
+        state, _ = reset_fn(jax.random.PRNGKey(73))
+        key = jax.random.PRNGKey(74)
+        actual = []
+        for index in range(6):
+            key, step_key = jax.random.split(key)
+            state, observation, reward, done, info = step_fn(state, actions[mode][index % 3], step_key)
+            actual.append(
+                {
+                    "observation": observation.tolist(),
+                    "reward": float(reward),
+                    "done": bool(done),
+                    "info": {name: value.item() for name, value in info.items()},
+                }
+            )
+
+        assert actual == expected[str(mode)]
 
     def test_feedforward_mode_benchmark(self, rng: jax.Array) -> None:
         """Benchmark should work with FEEDFORWARD control mode."""
