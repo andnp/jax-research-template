@@ -127,10 +127,16 @@ waiting forever.
 
 ### 4.4 Compile cache
 
-Workers get JAX's persistent compilation cache: `JAX_COMPILATION_CACHE_DIR` set to the absolute path of
-`~/.cache/research-jax` (expanded by the supervisor), and `JAX_PERSISTENT_CACHE_MIN_COMPILE_TIME_SECS=1.0`.
-Relaunches and groups with identical programs then skip recompiling. It does not help a new batch shape. No size
-limit or toggle in v1; add them if the cache grows or causes trouble.
+The runner configures JAX's persistent compilation cache before loading an experiment spec or compiling a batch.
+`RESEARCH_JAX_CACHE_DIR` selects its directory; when unset, the runner uses `$XDG_CACHE_HOME/research-runner/jax`,
+or `~/.cache/research-runner/jax` when XDG is unset. Setting `RESEARCH_JAX_CACHE_DIR` to the empty string disables
+the cache, including for tests. Plain runs and supervisor workers use the same policy and directory.
+
+The runner stores every compile (`jax_persistent_cache_min_compile_time_secs=0` and
+`jax_persistent_cache_min_entry_size_bytes=-1`) and caps the cache at 20 GiB with JAX's bounded LRU cache. The
+`filelock` dependency serializes reads, writes and eviction across worker processes. Reusing a cache skips compiling
+the same executable across processes when its shapes and static program structure match; runtime traced values may
+change, but a different vmap batch size requires a distinct executable.
 
 ### 4.5 Changes to planning and the database
 
