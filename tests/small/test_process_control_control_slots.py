@@ -1,10 +1,13 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import jax
 import jax.numpy as jnp
 import pytest
 from process_control.control_slots.action_space import ActionSpace
+from process_control.control_slots.loop import Loop, PIControllerAdapter
 from process_control.control_slots.sources import Fixed, Offset, Open, Schedule, evaluate_setpoint, evaluate_source
+from process_control.controllers.loop_mode import LoopModeCodes
+from process_control.controllers.pi_controller import PIControllerParams, PIControllerState, step_with_diagnostics
 
 
 @dataclass(frozen=True)
@@ -93,6 +96,72 @@ def test_empty_action_space_keeps_benchmark_default_step_period() -> None:
 
     assert space.names == ()
     assert space.env_step_period == 5
+
+
+def test_pi_loop_matches_shared_diagnostics_with_zero_residual() -> None:
+    """The slot adapter preserves the existing PI state and output when residual is zero."""
+    params = PIControllerParams(2.0, 0.5, 1.0, 0.0, 10.0, max_integral=20.0)
+    adapter = PIControllerAdapter(params)
+    state = PIControllerState(integral=jnp.asarray(0.5))
+    loop = Loop(
+        adapter,
+        "measurement",
+        Fixed(4.0),
+        LoopModeCodes(remote=1, local=0),
+        residual=Open("residual", -1.0, 1.0),
+    )
+
+    actual_state, record = adapter.step_with_diagnostics(
+        state, jnp.asarray(2.0), jnp.asarray(4.0), jnp.asarray(0.0), 0.0, 10.0, jnp.asarray(0.25)
+    )
+    expected_state, expected = step_with_diagnostics(state, jnp.asarray(2.0), jnp.asarray(4.0), params, jnp.asarray(0.25))
+
+    assert loop.mode == 0
+    assert jnp.array_equal(actual_state.integral, expected_state.integral)
+    assert jnp.array_equal(record.raw, expected.raw)
+    assert jnp.array_equal(record.applied, expected.saturated)
+    assert jnp.array_equal(record.saturated, expected.is_saturated)
+
+
+def test_pi_loop_residual_shifts_output_before_handle_clipping() -> None:
+    """A residual changes the applied command while diagnostics retain the raw PI output."""
+    params = PIControllerParams(0.0, 0.0, 2.0, 0.0, 10.0, max_integral=0.0)
+    adapter = PIControllerAdapter(params)
+
+    _, record = adapter.step_with_diagnostics(
+        PIControllerState.create(), jnp.asarray(0.0), jnp.asarray(0.0), jnp.asarray(1.5), 0.0, 10.0, jnp.asarray(1.0)
+    )
+
+    assert jnp.array_equal(record.raw, jnp.asarray(2.0))
+    assert jnp.array_equal(record.applied, jnp.asarray(3.5))
+    assert not bool(record.saturated)
+
+
+def test_pi_loop_backcalculates_against_residual_limited_command() -> None:
+    """Integral tracking includes residual saturation and does not fight the applied command."""
+    params = PIControllerParams(0.0, 1.0, 4.0, 0.0, 10.0, tracking_time=1.0)
+    adapter = PIControllerAdapter(params)
+    state = PIControllerState.create()
+    measurement = jnp.asarray(0.0)
+    setpoint = jnp.asarray(0.0)
+    dt = jnp.asarray(1.0)
+
+    tracked, saturated = adapter.step_with_diagnostics(
+        state, measurement, setpoint, jnp.asarray(8.0), 0.0, 10.0, dt
+    )
+    _, recovered = adapter.step_with_diagnostics(
+        tracked, measurement, setpoint, jnp.asarray(0.0), 0.0, 10.0, dt
+    )
+    expected, expected_saturated = step_with_diagnostics(
+        state, measurement, setpoint, replace(params, ff=params.ff + 8.0), dt
+    )
+    _, expected_recovered = step_with_diagnostics(expected, measurement, setpoint, params, dt)
+
+    assert bool(saturated.saturated)
+    assert jnp.array_equal(saturated.applied, jnp.asarray(10.0))
+    assert jnp.array_equal(tracked.integral, expected.integral)
+    assert jnp.array_equal(saturated.applied, expected_saturated.saturated)
+    assert jnp.array_equal(recovered.applied, expected_recovered.saturated)
 
 
 def _context_shift(context: object) -> jnp.ndarray:
