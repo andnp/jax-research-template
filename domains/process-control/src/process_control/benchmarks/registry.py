@@ -8,8 +8,6 @@ from dataclasses import dataclass
 
 import jax
 
-from process_control.actuators.dosing_system import DIRECT
-
 type ActionBound = float | tuple[float, ...]
 type ConfigBound = str | tuple[str, ...]
 
@@ -45,8 +43,6 @@ BENCHMARK_REGISTRY: tuple[BenchmarkEntry, ...] = (
         scalar_action=True,
         action_low_config="pump_min_dose",
         action_high_config="pump_max_dose",
-        action_control_mode_config="control_mode",
-        action_control_mode=DIRECT,
     ),
     BenchmarkEntry(
         "ph_neutralization",

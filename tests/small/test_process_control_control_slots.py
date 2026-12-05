@@ -5,11 +5,13 @@ import jax.numpy as jnp
 import pytest
 from process_control.control_slots.action_space import ActionSpace
 from process_control.control_slots.evaluation import ControlSlotsState, initial_state, latch_open_actions, step_controls
-from process_control.control_slots.loop import Loop, PIControllerAdapter
+from process_control.control_slots.loop import Loop, PIControllerAdapter, PIDControllerAdapter
 from process_control.control_slots.modulator import DutyCycle, Modulator, apply_modulator
 from process_control.control_slots.sources import Fixed, Offset, Open, Schedule, evaluate_setpoint, evaluate_source
 from process_control.controllers.loop_mode import LoopModeCodes
 from process_control.controllers.pi_controller import PIControllerParams, PIControllerState, step_with_diagnostics
+from process_control.controllers.pid_controller import PIDControllerParams, PIDControllerState
+from process_control.controllers.pid_controller import step_with_diagnostics as pid_step_with_diagnostics
 
 
 @dataclass(frozen=True)
@@ -171,6 +173,27 @@ def test_pi_loop_backcalculates_against_residual_limited_command() -> None:
     assert jnp.array_equal(tracked.integral, expected.integral)
     assert jnp.array_equal(saturated.applied, expected_saturated.saturated)
     assert jnp.array_equal(recovered.applied, expected_recovered.saturated)
+
+
+def test_pid_loop_adapter_preserves_pid_residual_semantics() -> None:
+    """
+    Apply the residual through the same PID saturation and state update as the controller.
+    """
+    params = PIDControllerParams(2.0, 0.5, 0.25, 1.0, 0.0, 10.0, max_integral=20.0)
+    adapter = PIDControllerAdapter(params)
+    state = PIDControllerState.create()
+    measurement = jnp.asarray(2.0)
+    setpoint = jnp.asarray(4.0)
+    residual = jnp.asarray(1.5)
+    dt = jnp.asarray(0.25)
+
+    actual_state, actual = adapter.step_with_diagnostics(state, measurement, setpoint, residual, 0.0, 10.0, dt)
+    expected_state, expected = pid_step_with_diagnostics(state, measurement, setpoint, replace(params, ff=params.ff + residual), dt)
+
+    assert jnp.array_equal(actual_state.pi.integral, expected_state.pi.integral)
+    assert jnp.array_equal(actual_state.derivative.previous_measurement, expected_state.derivative.previous_measurement)
+    assert jnp.array_equal(actual.raw, expected.raw - residual)
+    assert jnp.array_equal(actual.applied, expected.saturated)
 
 
 def test_duty_cycle_modulator_gates_each_declared_handle() -> None:

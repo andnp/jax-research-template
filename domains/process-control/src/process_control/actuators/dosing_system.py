@@ -130,6 +130,57 @@ def reset(
     return replace(state, pi_integral=integral)
 
 
+def sense(
+    state: DosingSystemState,
+    true_pv: jax.Array,
+    params: DosingSystemParams,
+    dt: jax.Array,
+    measured_pv: jax.Array | None = None,
+) -> tuple[SensorState, jax.Array]:
+    """Advance the dosing sensor, or accept a measurement supplied by the flowsheet."""
+    if measured_pv is not None:
+        return replace(state.sensor, reading=measured_pv, pending=measured_pv), measured_pv
+    sensor_params = SensorParams(
+        SensorClass(t90=params.sensor_t90, order=1),
+        low=-jnp.inf,
+        high=jnp.inf,
+        noise_std=params.sensor_noise_std,
+        drift_std_per_sqrt_h=params.sensor_drift_std_per_sqrt_h,
+    )
+    return sensor_step(state.sensor, true_pv, sensor_params, dt)
+
+
+def actuate(
+    state: DosingSystemState,
+    command: jax.Array,
+    params: DosingSystemParams,
+    dt: jax.Array,
+) -> tuple[DosingSystemState, jax.Array]:
+    """Apply startup delay and ramp limits to an already selected pump command."""
+    command = jnp.clip(command, params.output_min, params.output_max)
+    was_off = state.actuator_output <= params.output_min
+    wants_on = command > params.output_min
+    timer_expired = state.startup_remaining <= 0.0
+    new_startup = jnp.where(
+        was_off & wants_on & timer_expired,
+        jnp.array(params.startup_delay),
+        jnp.maximum(state.startup_remaining - dt, 0.0),
+    )
+    effective_command = jnp.where(new_startup > 0.0, params.output_min, command)
+    _, new_output = ramp_limited_step(
+        RampLimitedActuatorState(current_output=state.actuator_output),
+        effective_command,
+        RampLimitedActuatorParams(
+            max_output=params.output_max,
+            min_output=params.output_min,
+            max_ramp_up=params.max_ramp_up,
+            max_ramp_down=params.max_ramp_down,
+        ),
+        dt,
+    )
+    return replace(state, actuator_output=new_output, startup_remaining=new_startup), new_output
+
+
 def step(
     state: DosingSystemState,
     action: jax.Array,
@@ -159,18 +210,7 @@ def step(
     """
     del rng_key
     # ── 1. Sensor: noise + response time + drift ────────────────
-    if measured_pv is None:
-        sensor_params = SensorParams(
-            SensorClass(t90=params.sensor_t90, order=1),
-            low=-jnp.inf,
-            high=jnp.inf,
-            noise_std=params.sensor_noise_std,
-            drift_std_per_sqrt_h=params.sensor_drift_std_per_sqrt_h,
-        )
-        sensor_state, sensed_pv = sensor_step(state.sensor, true_pv, sensor_params, dt)
-    else:
-        sensed_pv = measured_pv
-        sensor_state = replace(state.sensor, reading=sensed_pv, pending=sensed_pv)
+    sensor_state, sensed_pv = sense(state, true_pv, params, dt, measured_pv)
 
     # ── 2. PI controller (always runs) ────────────────────────────
     # In SUPERVISORY mode: action is the setpoint
@@ -232,37 +272,14 @@ def step(
     tracked = track_output(PIControllerState(integral=new_integral), sensed_pv, pi_setpoint, command, pi_params)
     new_integral = jnp.where(manual, tracked.integral, new_integral)
 
-    # ── 4. Startup delay (VFD init when going off → on) ─────────
-    was_off = state.actuator_output <= params.output_min
-    wants_on = command > params.output_min
-    timer_expired = state.startup_remaining <= 0.0
-    new_startup = jnp.where(
-        was_off & wants_on & timer_expired,
-        jnp.array(params.startup_delay),
-        jnp.maximum(state.startup_remaining - dt, 0.0),
-    )
-    in_startup = new_startup > 0.0
-    effective_command = jnp.where(in_startup, params.output_min, command)
+    # ── 4. Startup delay and asymmetric pump ramp ────────────────
+    sensed_state = replace(state, sensor=sensor_state)
+    actuated_state, new_output = actuate(sensed_state, command, params, dt)
 
-    # ── 5. Asymmetric ramp-rate limiting ──────────────────────────
-    _, new_output = ramp_limited_step(
-        RampLimitedActuatorState(current_output=state.actuator_output),
-        effective_command,
-        RampLimitedActuatorParams(
-            max_output=params.output_max,
-            min_output=params.output_min,
-            max_ramp_up=params.max_ramp_up,
-            max_ramp_down=params.max_ramp_down,
-        ),
-        dt,
-    )
-
-    new_state = DosingSystemState(
-        sensor=sensor_state,
+    new_state = replace(
+        actuated_state,
         pi_integral=new_integral,
         pi_previous_measurement=sensed_pv,
         pi_initialized=jnp.array(True),
-        actuator_output=new_output,
-        startup_remaining=new_startup,
     )
     return new_state, sensed_pv, new_output, pi_output

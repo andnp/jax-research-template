@@ -3,12 +3,18 @@ from pathlib import Path
 
 import jax
 import jax.numpy as jnp
-from process_control.actuators.dosing_system import DIRECT, FEEDFORWARD, SUPERVISORY
 from process_control.actuators.ramp_limited import RampLimitedActuatorParams
 from process_control.actuators.ramp_limited import reset as actuator_reset
 from process_control.actuators.ramp_limited import step as actuator_step
-from process_control.benchmarks.chlorine import ChlorineBenchmarkConfig, make_chlorine_benchmark
+from process_control.benchmarks.chlorine import (
+    ChlorineBenchmarkConfig,
+    direct_dosing,
+    feedforward_dosing,
+    make_chlorine_benchmark,
+    supervisory_dosing,
+)
 from process_control.chemistry.demand_model import BREAKPOINT_CL2_TO_NH3_N_MASS_RATIO
+from process_control.control_slots.sources import Open
 from process_control.controllers.pi_controller import PIControllerParams, PIControllerState
 from process_control.controllers.pi_controller import step as pi_step
 from process_control.transport import Transport
@@ -108,8 +114,19 @@ def test_dosing_drives_match_the_legacy_output_trace() -> None:
     )
     actions = (1.25, 2.0, 3.5, 5.75, 7.25, 4.0)
 
-    for mode in (DIRECT, SUPERVISORY, FEEDFORWARD):
-        reset_fn, step_fn = make_chlorine_benchmark(ChlorineBenchmarkConfig(control_mode=mode))
+    defaults = ChlorineBenchmarkConfig()
+    cases = (
+        (0, ChlorineBenchmarkConfig(dosing=direct_dosing(defaults))),
+        (
+            1,
+            ChlorineBenchmarkConfig(
+                dosing=supervisory_dosing(defaults, Open("residual_setpoint", 0.0, 8.0))
+            ),
+        ),
+        (2, ChlorineBenchmarkConfig(dosing=feedforward_dosing(defaults, Open("dose_residual", 0.0, 8.0)))),
+    )
+    for mode, config in cases:
+        reset_fn, step_fn = make_chlorine_benchmark(config)
         state, _ = reset_fn(jax.random.PRNGKey(41))
         key = jax.random.PRNGKey(42)
         actual = []

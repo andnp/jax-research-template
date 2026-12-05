@@ -1,12 +1,12 @@
 from types import SimpleNamespace
 
 import pytest
-from process_control.actuators.dosing_system import DIRECT, SUPERVISORY
 from process_control.benchmarks.bsm1 import BSM1Config, bsm1_recycle_control
 from process_control.benchmarks.bsm1_avn import BSM1AvNBenchmarkConfig
-from process_control.benchmarks.chlorine import ChlorineBenchmarkConfig
+from process_control.benchmarks.chlorine import ChlorineBenchmarkConfig, supervisory_dosing
 from process_control.benchmarks.h2s_scrubber import H2SScrubberConfig
 from process_control.benchmarks.registry import get_action_bounds, get_action_dim, get_benchmark_entry
+from process_control.control_slots.sources import Open
 
 
 def test_get_benchmark_entry_returns_known_metadata() -> None:
@@ -70,12 +70,13 @@ def test_bsm1_avn_registers_its_three_physical_actions() -> None:
     assert get_action_bounds(entry, BSM1AvNBenchmarkConfig()) == ((0.3, 0.3, 0.0), (3.0, 1.0, 5.0 / 24.0))
 
 
-def test_get_action_bounds_omits_non_direct_chlorine_bounds() -> None:
-    """Omit chlorine bounds when its configured control mode is not direct."""
+def test_get_action_bounds_keeps_chlorine_pump_bounds_for_each_drive() -> None:
+    """Keep the existing chlorine registry bounds while drives move into control slots."""
     entry = get_benchmark_entry("chlorine")
-    config = ChlorineBenchmarkConfig(control_mode=SUPERVISORY)
+    base = ChlorineBenchmarkConfig()
+    config = ChlorineBenchmarkConfig(dosing=supervisory_dosing(base, Open("residual_setpoint", 0.0, 8.0)))
 
-    assert get_action_bounds(entry, config) == (None, None)
+    assert get_action_bounds(entry, config) == (0.0, 8.0)
 
 
 @pytest.mark.parametrize(
@@ -85,7 +86,7 @@ def test_get_action_bounds_omits_non_direct_chlorine_bounds() -> None:
 def test_get_action_bounds_rejects_invalid_numeric_values(field: str, value: object) -> None:
     """Reject boolean and non-numeric configured action bounds with TypeError."""
     entry = get_benchmark_entry("chlorine")
-    config_values: dict[str, object] = {"control_mode": DIRECT, "pump_min_dose": 0.0, "pump_max_dose": 8.0}
+    config_values: dict[str, object] = {"pump_min_dose": 0.0, "pump_max_dose": 8.0}
     config_values[field] = value
     config = SimpleNamespace(**config_values)
 

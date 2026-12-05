@@ -3,10 +3,11 @@ from dataclasses import dataclass, replace
 import jax
 import jax.numpy as jnp
 import pytest
-from process_control.actuators.dosing_system import SUPERVISORY
 from process_control.benchmarks.bsm1 import bsm1_recycle_control
+from process_control.benchmarks.chlorine import ChlorineBenchmarkConfig, supervisory_dosing
 from process_control.benchmarks.h2s_scrubber import H2SScrubberConfig, scrubber_dynamic_params
 from process_control.chemistry.redox import ElectrodeCalibration
+from process_control.control_slots.sources import Open
 from process_control.scenarios.parameter_drift import SlowDrift, slow_drift
 from rl_components.action_normalization import make_action_normalization_wrapper
 from rl_components.env_protocol import EnvProtocol
@@ -172,11 +173,16 @@ def test_ph_neutralization_exposes_one_native_bound_per_pump_stage() -> None:
     assert jnp.array_equal(spec.action_high, jnp.array([2.1, 0.9], dtype=jnp.float32))
 
 
-def test_chlorine_non_direct_mode_omits_native_action_bounds() -> None:
-    spec = make_process_control_env("chlorine", control_mode=SUPERVISORY).spec()
+def test_chlorine_supervisory_drive_uses_its_configured_action_bounds() -> None:
+    config = ChlorineBenchmarkConfig()
+    spec = make_process_control_env(
+        "chlorine", dosing=supervisory_dosing(config, Open("residual_setpoint", 0.0, 8.0))
+    ).spec()
 
-    assert spec.action_low is None
-    assert spec.action_high is None
+    assert spec.action_low is not None
+    assert spec.action_high is not None
+    assert jnp.array_equal(spec.action_low, jnp.array([0.0]))
+    assert jnp.array_equal(spec.action_high, jnp.array([8.0]))
 
 
 def test_process_control_env_conforms_to_env_protocol() -> None:
