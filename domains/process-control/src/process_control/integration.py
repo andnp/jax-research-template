@@ -81,6 +81,8 @@ class GuardedSystem[S]:
     registry: EventRegistry = EventRegistry(())
     surfaces: Callable[[S, IntegrationContext], jax.Array] | None = None
     observe_projection: Callable[[S, S], Mapping[str, jax.Array]] | None = None
+    colors: tuple[int, ...] | None = None
+    diagonal: jax.Array | None = None
 
 
 @dataclass(frozen=True)
@@ -94,7 +96,7 @@ class AdvanceBudget:
 
 
 DEFAULT_BUDGET = AdvanceBudget()
-Integrator = Literal["rk4", "ros2"]
+Integrator = Literal["rk4", "ros2", "etdrk4"]
 
 
 def state_check(result: CheckResult, continuation: tuple[bool, ...]) -> StateCheck:
@@ -117,6 +119,74 @@ def rk4_trial[S](system: GuardedSystem[S], state: S, context: IntegrationContext
     return TrialResult(raw, increments, checks, e1.check.hard)
 
 
+def etdrk4_trial[S](
+    system: GuardedSystem[S], state: S, context: IntegrationContext, h: jax.Array, diagonal: jax.Array
+) -> TrialResult[S]:
+    """Take one Cox–Matthews ETDRK4 trial using a frozen colored diagonal of the full RHS Jacobian."""
+    flat_state, unravel = ravel_pytree(state)
+    z = h * diagonal
+    exponential = jnp.exp(z)
+    half_exponential = jnp.exp(z / 2)
+    phi1, phi2, phi3 = _phi_functions(z)
+    q = 0.5 * h * _phi_functions(z / 2)[0]
+    f1 = h * (phi1 - 3 * phi2 + 4 * phi3)
+    f2 = h * (phi2 - 2 * phi3)
+    f3 = h * (4 * phi3 - phi2)
+
+    def evaluate(values: jax.Array) -> tuple[StageResult[S], jax.Array]:
+        result = system.stage(unravel(values), context)
+        derivative = ravel_pytree(result.derivative)[0]
+        return result, derivative - diagonal * values
+
+    first, n1 = evaluate(flat_state)
+    a = half_exponential * flat_state + q * n1
+    second, n2 = evaluate(a)
+    b = half_exponential * flat_state + q * n2
+    third, n3 = evaluate(b)
+    c = half_exponential * a + q * (2 * n3 - n1)
+    fourth, n4 = evaluate(c)
+    raw = unravel(
+        exponential * flat_state + f1 * n1 + 2 * f2 * (n2 + n3) + f3 * n4
+    )
+    increments = segment_integral(first.rates, second.rates, third.rates, fourth.rates, h)
+    checks = _first_failure((first.check, second.check, third.check, fourth.check, system.check(raw, context)))
+    return TrialResult(raw, increments, checks, first.check.hard)
+
+
+def _phi_functions(z: jax.Array) -> tuple[jax.Array, jax.Array, jax.Array]:
+    small = jnp.abs(z) < 1e-3
+    safe_z = jnp.where(small, jnp.ones_like(z), z)
+    phi1 = jnp.expm1(z) / safe_z
+    phi2 = (phi1 - 1) / safe_z
+    phi3 = (phi2 - 0.5) / safe_z
+    phi1 = jnp.where(small, 1 + z / 2 + z**2 / 6 + z**3 / 24 + z**4 / 120, phi1)
+    phi2 = jnp.where(small, 0.5 + z / 6 + z**2 / 24 + z**3 / 120 + z**4 / 720, phi2)
+    phi3 = jnp.where(small, 1 / 6 + z / 24 + z**2 / 120 + z**3 / 720 + z**4 / 5040, phi3)
+    return phi1, phi2, phi3
+
+
+def _colored_diagonal[S](system: GuardedSystem[S], state: S, context: IntegrationContext) -> jax.Array:
+    flat_state, unravel = ravel_pytree(state)
+    colors = tuple(range(flat_state.size)) if system.colors is None else system.colors
+    if len(colors) != flat_state.size:
+        raise ValueError(f"color map has {len(colors)} entries for state size {flat_state.size}")
+    color_ids = tuple(sorted(set(colors)))
+    directions = jnp.asarray(
+        [[float(color == color_id) for color in colors] for color_id in color_ids], dtype=flat_state.dtype
+    )
+    color_indices = jnp.asarray([color_ids.index(color) for color in colors], dtype=jnp.int32)
+    coordinates = jnp.arange(flat_state.size)
+
+    def flat_derivative(values: jax.Array) -> jax.Array:
+        return ravel_pytree(system.stage(unravel(values), context).derivative)[0]
+
+    def jvp(direction: jax.Array) -> jax.Array:
+        return jax.jvp(flat_derivative, (flat_state,), (direction,))[1]
+
+    products = jax.vmap(jvp)(directions)
+    return products[color_indices, coordinates]
+
+
 def _trial[S](
     system: GuardedSystem[S],
     state: S,
@@ -127,6 +197,10 @@ def _trial[S](
 ) -> TrialResult[S]:
     if integrator == "rk4":
         return rk4_trial(system, state, context, h)
+    if integrator == "etdrk4":
+        if system.diagonal is None:
+            raise ValueError("ETDRK4 requires a diagonal refreshed for this advance")
+        return etdrk4_trial(system, state, context, h, system.diagonal)
     if linearization is None:
         linearization = linearize(system, state, context, h)
     return ros2_trial(system, state, context, h, linearization)
@@ -166,7 +240,10 @@ def ros2_trial[S](
     second_derivative = ravel_pytree(second.derivative)[0]
     k2 = jsp_linalg.lu_solve((linearization.lu, linearization.pivots), second_derivative - 2.0 * k1)
     raw = unravel(flat_state + h * (1.5 * k1 + 0.5 * k2))
-    increments = jax.tree.map(lambda a, b: 0.5 * h * (a + b), first.rates, second.rates)
+    def trapezoid(a: jax.Array, b: jax.Array) -> jax.Array:
+        return 0.5 * h * (a + b)
+
+    increments = jax.tree.map(trapezoid, first.rates, second.rates)
     checks = _first_failure((first.check, second.check, system.check(raw, context)))
     return TrialResult(raw, increments, checks, first.check.hard)
 
@@ -189,8 +266,10 @@ def advance[S](
     """
     dt = jnp.asarray(dt)
     sub_dt = dt / substeps
-    if integrator not in ("rk4", "ros2"):
+    if integrator not in ("rk4", "ros2", "etdrk4"):
         raise ValueError(f"unknown integrator {integrator!r}")
+    if integrator == "etdrk4":
+        system = replace(system, diagonal=_colored_diagonal(system, state, context))
     if integrator == "ros2":
         nominal_linearization = linearize(system, state, context, sub_dt) if linearization is None else linearization
     else:

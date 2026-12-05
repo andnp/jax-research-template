@@ -1,5 +1,6 @@
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from math import prod
 from typing import NamedTuple, cast
 
 import jax
@@ -194,6 +195,21 @@ def _total(flows: Iterable[jax.Array]) -> jax.Array:
     return sum(flows, jnp.zeros(()))
 
 
+def _state_color_map[S](state: S) -> tuple[int, ...]:
+    leaves = jax.tree.leaves(state)
+    widths = tuple(leaf.shape[-1] for leaf in leaves if leaf.shape)
+    next_color = max(widths, default=0)
+    colors = []
+    for leaf in leaves:
+        if leaf.shape:
+            width = leaf.shape[-1]
+            colors.extend(index % width for index in range(prod(leaf.shape)))
+        else:
+            colors.append(next_color)
+            next_color += 1
+    return tuple(colors)
+
+
 @dataclass(frozen=True)
 class Node[S, P]:
     """A unit placed in a flowsheet, with its parameters and the plant signals routed to its input ports.
@@ -314,7 +330,12 @@ class Flowsheet:
         if clash:
             raise ValueError(f"signals {clash} collide with persistent modes")
         return advance_system(
-            self._guarded_system(inlets, inputs, observe_projection),
+            self._guarded_system(
+                inlets,
+                inputs,
+                observe_projection,
+                _state_color_map(state) if integrator == "etdrk4" else None,
+            ),
             state,
             context,
             dt,
@@ -405,6 +426,7 @@ class Flowsheet:
         inlets: Mapping[str, Stream],
         inputs: Signals,
         observe_projection: Callable[[Mapping[str, object], Mapping[str, object]], Mapping[str, jax.Array]] | None = None,
+        colors: tuple[int, ...] | None = None,
     ) -> GuardedSystem[Mapping[str, object]]:
         """The plant as the integrator sees it: node checks in fixed order, witnesses for failing nodes, gated stages, ledgers and events."""
         registry = compile_registry({name: node.policy for name, node in self.nodes.items()})
@@ -447,7 +469,15 @@ class Flowsheet:
             )
             return registry.surfaces(point)
 
-        return GuardedSystem(stage, check, self.project, registry, surfaces if registry.events else None, observe_projection)
+        return GuardedSystem(
+            stage,
+            check,
+            self.project,
+            registry,
+            surfaces if registry.events else None,
+            observe_projection,
+            colors,
+        )
 
     def _state_flags(
         self, state: Mapping[str, object], signals: Signals, context: IntegrationContext
