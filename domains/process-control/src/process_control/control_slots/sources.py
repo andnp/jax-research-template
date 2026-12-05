@@ -1,0 +1,67 @@
+"""Scalar sources used by control drives and loop setpoints."""
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+
+import jax
+import jax.numpy as jnp
+
+
+@dataclass(frozen=True)
+class Fixed:
+    value: float | jax.Array
+
+
+@dataclass(frozen=True)
+class Schedule:
+    function: Callable[[jax.Array, object], float | jax.Array]
+
+
+@dataclass(frozen=True)
+class Open:
+    name: str
+    low: float
+    high: float
+    period: int | None = None
+
+    def __post_init__(self) -> None:
+        if not self.name:
+            raise ValueError("open source name must not be empty")
+        if self.low > self.high:
+            raise ValueError("open source low must not exceed high")
+        if self.period is not None and self.period <= 0:
+            raise ValueError("open source period must be positive")
+
+
+@dataclass(frozen=True)
+class Offset:
+    base: Fixed | Schedule | Open
+    delta: Open
+
+
+type Source = Fixed | Schedule | Open
+type Setpoint = Source | Offset
+
+
+def evaluate_source(
+    source: Source,
+    open_values: Mapping[str, jax.Array],
+    time: jax.Array,
+    context: object,
+) -> jax.Array:
+    if isinstance(source, Fixed):
+        return jnp.asarray(source.value)
+    if isinstance(source, Schedule):
+        return jnp.asarray(source.function(time, context))
+    return jnp.asarray(open_values[source.name])
+
+
+def evaluate_setpoint(
+    source: Setpoint,
+    open_values: Mapping[str, jax.Array],
+    time: jax.Array,
+    context: object,
+) -> jax.Array:
+    if isinstance(source, Offset):
+        return evaluate_source(source.base, open_values, time, context) + open_values[source.delta.name]
+    return evaluate_source(source, open_values, time, context)
