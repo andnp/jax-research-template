@@ -21,7 +21,7 @@ from process_control.fields import (
     StreamField,
     validate_groups,
 )
-from process_control.integration import DEFAULT_BUDGET, NONFINITE_STATE, PROJECTION, AdvanceBudget, GuardedSystem, Integrator, StageResult, StateCheck, state_check
+from process_control.integration import DEFAULT_BUDGET, NONFINITE_STATE, PROJECTION, AdvanceBudget, GuardedSystem, Integrator, StageResult, StateCheck, full_jvp_diagonal, state_check
 from process_control.integration import advance as advance_system
 from process_control.integration_policy import IntegrationPolicy, legacy_policy
 from process_control.integration_records import AdvanceResult, IntegrationContext, check_result, nonfinite_check
@@ -459,10 +459,10 @@ class Flowsheet:
             stage,
             check,
             self.project,
+            full_jvp_diagonal(stage, colors),
             registry,
             surfaces if registry.events else None,
             observe_projection,
-            colors,
         )
 
     def _state_flags(

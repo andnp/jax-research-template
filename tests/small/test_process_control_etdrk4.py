@@ -3,7 +3,7 @@ from collections.abc import Callable, Iterator
 import jax
 import jax.numpy as jnp
 import pytest
-from process_control.integration import GuardedSystem, StageResult, StateCheck, advance
+from process_control.integration import GuardedSystem, StageResult, StateCheck, advance, full_jvp_diagonal
 from process_control.integration_records import IntegrationContext
 
 
@@ -20,7 +20,7 @@ def _system(rate: Callable[[jax.Array], jax.Array]) -> GuardedSystem[jax.Array]:
         del context
         return StageResult(rate(state), {}, valid)
 
-    return GuardedSystem(stage, lambda state, context: valid, lambda state: state, colors=(0, 1))
+    return GuardedSystem(stage, lambda state, context: valid, lambda state: state, full_jvp_diagonal(stage, (0, 1)))
 
 
 def test_etdrk4_is_exact_for_a_linear_diagonal_system() -> None:
@@ -53,7 +53,7 @@ def test_etdrk4_commits_the_rk4_weighted_ledger_quadrature() -> None:
         del context
         return StageResult(jnp.ones_like(state), {"inventory": {"amount": state[0]}}, valid)
 
-    system = GuardedSystem(stage, lambda state, context: valid, lambda state: state, colors=(0,))
+    system = GuardedSystem(stage, lambda state, context: valid, lambda state: state, full_jvp_diagonal(stage, (0,)))
     result = advance(system, jnp.asarray((0.0,)), IntegrationContext({}), 0.4, 1, integrator="etdrk4")
 
     assert jnp.allclose(result.quadratures["inventory"]["amount"], 0.5 * 0.4**2, rtol=1e-13, atol=1e-13)

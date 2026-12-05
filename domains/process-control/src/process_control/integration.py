@@ -78,10 +78,10 @@ class GuardedSystem[S]:
     stage: Callable[[S, IntegrationContext], StageResult[S]]
     check: Callable[[S, IntegrationContext], StateCheck]
     project: Callable[[S], S]
+    diagonal: Callable[[S, IntegrationContext], jax.Array]
     registry: EventRegistry = EventRegistry(())
     surfaces: Callable[[S, IntegrationContext], jax.Array] | None = None
     observe_projection: Callable[[S, S], Mapping[str, jax.Array]] | None = None
-    colors: tuple[int, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -174,26 +174,43 @@ def _phi_functions(z: jax.Array) -> tuple[jax.Array, jax.Array, jax.Array]:
     return phi1, phi2, phi3
 
 
-def _colored_diagonal[S](system: GuardedSystem[S], state: S, context: IntegrationContext) -> jax.Array:
-    flat_state, unravel = ravel_pytree(state)
-    colors = tuple(range(flat_state.size)) if system.colors is None else system.colors
-    if len(colors) != flat_state.size:
-        raise ValueError(f"color map has {len(colors)} entries for state size {flat_state.size}")
-    color_ids = tuple(sorted(set(colors)))
+def colored_jvp_diagonal(
+    flat_derivative: Callable[[jax.Array], jax.Array],
+    flat_state: jax.Array,
+    colors: tuple[int, ...] | None = None,
+) -> jax.Array:
+    """Estimate a Jacobian diagonal with simultaneous JVP directions grouped by color."""
+    state_colors = tuple(range(flat_state.size)) if colors is None else colors
+    if len(state_colors) != flat_state.size:
+        raise ValueError(f"color map has {len(state_colors)} entries for state size {flat_state.size}")
+    color_ids = tuple(sorted(set(state_colors)))
     directions = jnp.asarray(
-        [[float(color == color_id) for color in colors] for color_id in color_ids], dtype=flat_state.dtype
+        [[float(color == color_id) for color in state_colors] for color_id in color_ids], dtype=flat_state.dtype
     )
-    color_indices = jnp.asarray([color_ids.index(color) for color in colors], dtype=jnp.int32)
+    color_indices = jnp.asarray([color_ids.index(color) for color in state_colors], dtype=jnp.int32)
     coordinates = jnp.arange(flat_state.size)
-
-    def flat_derivative(values: jax.Array) -> jax.Array:
-        return ravel_pytree(system.stage(unravel(values), context).derivative)[0]
 
     def jvp(direction: jax.Array) -> jax.Array:
         return jax.jvp(flat_derivative, (flat_state,), (direction,))[1]
 
     products = jax.vmap(jvp)(directions)
     return products[color_indices, coordinates]
+
+
+def full_jvp_diagonal[S](
+    stage: Callable[[S, IntegrationContext], StageResult[S]], colors: tuple[int, ...] | None = None
+) -> Callable[[S, IntegrationContext], jax.Array]:
+    """Build the colored full-stage Jacobian diagonal callback used by ETDRK4."""
+
+    def diagonal(state: S, context: IntegrationContext) -> jax.Array:
+        flat_state, unravel = ravel_pytree(state)
+
+        def flat_derivative(values: jax.Array) -> jax.Array:
+            return ravel_pytree(stage(unravel(values), context).derivative)[0]
+
+        return colored_jvp_diagonal(flat_derivative, flat_state, colors)
+
+    return diagonal
 
 
 def _trial[S](
@@ -245,7 +262,7 @@ def advance[S](
     sub_dt = dt / substeps
     if integrator not in ("rk4", "etdrk4"):
         raise ValueError(f"unknown integrator {integrator!r}")
-    nominal_diagonal = _colored_diagonal(system, state, context) if integrator == "etdrk4" else None
+    nominal_diagonal = system.diagonal(state, context) if integrator == "etdrk4" else None
     nominal_coefficients = _etd_coefficients(sub_dt, nominal_diagonal) if nominal_diagonal is not None else None
     zero = jnp.zeros((), jnp.int32)
 
@@ -306,7 +323,7 @@ def advance_ode[S](
         unchecked = jnp.zeros((), bool)
         return StageResult(derivative(current), {}, StateCheck(unchecked, unchecked, jnp.asarray(NO_REASON, jnp.int32)))
 
-    system = GuardedSystem(stage, check, project, observe_projection=observe_projection)
+    system = GuardedSystem(stage, check, project, full_jvp_diagonal(stage), observe_projection=observe_projection)
     return advance(system, state, IntegrationContext({}), dt, substeps, budget, integrator)
 
 

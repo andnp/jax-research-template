@@ -1,6 +1,6 @@
 import jax
 import jax.numpy as jnp
-from process_control.integration import GuardedSystem, StageResult, advance, state_check
+from process_control.integration import GuardedSystem, StageResult, advance, full_jvp_diagonal, state_check
 from process_control.integration_records import AdvanceStatus, IntegrationContext, check_result
 
 
@@ -13,7 +13,7 @@ def _rotating_system() -> GuardedSystem[jax.Array]:
         derivative = jnp.array((-rate * y, rate * x, 0.0))
         return StageResult(derivative, {}, check(state, context))
 
-    return GuardedSystem(stage=stage, check=check, project=lambda state: state)
+    return GuardedSystem(stage=stage, check=check, project=lambda state: state, diagonal=full_jvp_diagonal(stage))
 
 
 def test_vmapped_advance_matches_unbatched_lanes_with_mixed_retries() -> None:
