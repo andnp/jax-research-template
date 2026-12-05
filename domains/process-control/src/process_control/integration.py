@@ -1,4 +1,4 @@
-"""The one guarded explicit integrator: an RK4 trial kernel inside a bounded, transactional advance.
+"""Guarded RK4 and ETDRK4 trials inside a bounded, transactional advance.
 
 Every continuous model advances through `advance`. A trial runs four guarded stage evaluations of the
 whole system with modes frozen; the driver alone decides acceptance, halves rejected durations, locates
@@ -13,7 +13,6 @@ from typing import Literal
 
 import jax
 import jax.numpy as jnp
-import jax.scipy.linalg as jsp_linalg
 from jax.flatten_util import ravel_pytree
 
 from process_control._jax_dataclass import jax_dataclass
@@ -47,7 +46,7 @@ class StageResult[S]:
 
 @jax_dataclass
 class TrialResult[S]:
-    """A complete RK4 trial: the raw endpoint, its integrated ledger increments and every stage and endpoint check.
+    """A complete trial: the raw endpoint, its integrated ledger increments and every stage and endpoint check.
 
     `origin_failed` marks a failure of the first stage, which no shorter duration can cure.
     """
@@ -56,14 +55,6 @@ class TrialResult[S]:
     increments: Mapping[str, Mapping[str, jax.Array]]
     check: StateCheck
     origin_failed: jax.Array
-
-
-@jax_dataclass
-class Linearization:
-    """LU factors of W = I − γhJ for one step size."""
-
-    lu: jax.Array
-    pivots: jax.Array
 
 
 @dataclass(frozen=True)
@@ -82,7 +73,6 @@ class GuardedSystem[S]:
     surfaces: Callable[[S, IntegrationContext], jax.Array] | None = None
     observe_projection: Callable[[S, S], Mapping[str, jax.Array]] | None = None
     colors: tuple[int, ...] | None = None
-    diagonal: jax.Array | None = None
 
 
 @dataclass(frozen=True)
@@ -96,7 +86,7 @@ class AdvanceBudget:
 
 
 DEFAULT_BUDGET = AdvanceBudget()
-Integrator = Literal["rk4", "ros2", "etdrk4"]
+Integrator = Literal["rk4", "etdrk4"]
 
 
 def state_check(result: CheckResult, continuation: tuple[bool, ...]) -> StateCheck:
@@ -193,59 +183,13 @@ def _trial[S](
     context: IntegrationContext,
     h: jax.Array,
     integrator: Integrator,
-    linearization: Linearization | None = None,
+    diagonal: jax.Array | None = None,
 ) -> TrialResult[S]:
     if integrator == "rk4":
         return rk4_trial(system, state, context, h)
-    if integrator == "etdrk4":
-        if system.diagonal is None:
-            raise ValueError("ETDRK4 requires a diagonal refreshed for this advance")
-        return etdrk4_trial(system, state, context, h, system.diagonal)
-    if linearization is None:
-        linearization = linearize(system, state, context, h)
-    return ros2_trial(system, state, context, h, linearization)
-
-
-def linearize[S](system: GuardedSystem[S], state: S, context: IntegrationContext, h: jax.Array | float) -> Linearization:
-    """Factor the ROS2 W matrix; the W-method retains second order with an approximate Jacobian."""
-    flat_state, unravel = ravel_pytree(state)
-    h = jnp.asarray(h, dtype=flat_state.dtype)
-
-    def flat_derivative(flat: jax.Array) -> jax.Array:
-        derivative = system.stage(unravel(flat), context).derivative
-        return ravel_pytree(derivative)[0]
-
-    jacobian = jax.jacfwd(flat_derivative)(flat_state)
-    gamma = jnp.asarray(1.0 + 1.0 / jnp.sqrt(2.0), dtype=flat_state.dtype)
-    w_matrix = jnp.eye(flat_state.size, dtype=flat_state.dtype) - gamma * h * jacobian
-    lu, pivots = jsp_linalg.lu_factor(w_matrix)
-    return Linearization(lu, pivots)
-
-
-def ros2_trial[S](
-    system: GuardedSystem[S],
-    state: S,
-    context: IntegrationContext,
-    h: jax.Array | float,
-    linearization: Linearization,
-) -> TrialResult[S]:
-    """Take a ROS2 trial using a linearization built for this h; see Verwer et al. (1999)."""
-    flat_state, unravel = ravel_pytree(state)
-    h = jnp.asarray(h, dtype=flat_state.dtype)
-    first = system.stage(state, context)
-    first_derivative = ravel_pytree(first.derivative)[0]
-    k1 = jsp_linalg.lu_solve((linearization.lu, linearization.pivots), first_derivative)
-    second_state = unravel(flat_state + h * k1)
-    second = system.stage(second_state, context)
-    second_derivative = ravel_pytree(second.derivative)[0]
-    k2 = jsp_linalg.lu_solve((linearization.lu, linearization.pivots), second_derivative - 2.0 * k1)
-    raw = unravel(flat_state + h * (1.5 * k1 + 0.5 * k2))
-    def trapezoid(a: jax.Array, b: jax.Array) -> jax.Array:
-        return 0.5 * h * (a + b)
-
-    increments = jax.tree.map(trapezoid, first.rates, second.rates)
-    checks = _first_failure((first.check, second.check, system.check(raw, context)))
-    return TrialResult(raw, increments, checks, first.check.hard)
+    if diagonal is None:
+        raise ValueError("ETDRK4 requires a diagonal refreshed for this advance")
+    return etdrk4_trial(system, state, context, h, diagonal)
 
 
 def advance[S](
@@ -256,7 +200,6 @@ def advance[S](
     substeps: int,
     budget: AdvanceBudget = DEFAULT_BUDGET,
     integrator: Integrator = "rk4",
-    linearization: Linearization | None = None,
 ) -> AdvanceResult[S]:
     """Advance over `dt` in `substeps` nominal substeps, each `dt / substeps` unless a guard or an event splits it.
 
@@ -266,21 +209,16 @@ def advance[S](
     """
     dt = jnp.asarray(dt)
     sub_dt = dt / substeps
-    if integrator not in ("rk4", "ros2", "etdrk4"):
+    if integrator not in ("rk4", "etdrk4"):
         raise ValueError(f"unknown integrator {integrator!r}")
-    if integrator == "etdrk4":
-        system = replace(system, diagonal=_colored_diagonal(system, state, context))
-    if integrator == "ros2":
-        nominal_linearization = linearize(system, state, context, sub_dt) if linearization is None else linearization
-    else:
-        nominal_linearization = None
+    nominal_diagonal = _colored_diagonal(system, state, context) if integrator == "etdrk4" else None
     zero = jnp.zeros((), jnp.int32)
 
     initial = system.check(state, context)
     start = _Progress(
         state=state,
         context=context,
-        quadratures=_zero_quadratures(system, state, context, sub_dt, integrator, nominal_linearization),
+        quadratures=_zero_quadratures(system, state, context, sub_dt, integrator, nominal_diagonal),
         status=jnp.where(initial.hard | initial.continuation, AdvanceStatus.INVALID_INITIAL_STATE, AdvanceStatus.SUCCESS).astype(jnp.int32),
         reason=initial.reason.astype(jnp.int32),
         event_index=jnp.full((), -1, jnp.int32),
@@ -292,7 +230,7 @@ def advance[S](
     )
 
     end = jax.lax.fori_loop(
-        0, substeps, _nominal_substep(system, sub_dt, budget, integrator, nominal_linearization), start
+        0, substeps, _nominal_substep(system, sub_dt, budget, integrator, nominal_diagonal), start
     )
     succeeded = end.status == AdvanceStatus.SUCCESS
     return AdvanceResult(
@@ -314,7 +252,6 @@ def advance_ode[S](
     observe_projection: Callable[[S, S], Mapping[str, jax.Array]] | None = None,
     budget: AdvanceBudget = DEFAULT_BUDGET,
     integrator: Integrator = "rk4",
-    linearization: Linearization | None = None,
 ) -> AdvanceResult[S]:
     """Advance a bare derivative through the same guarded driver; its only domain is a finite state.
 
@@ -330,7 +267,7 @@ def advance_ode[S](
         return StageResult(derivative(current), {}, StateCheck(unchecked, unchecked, jnp.asarray(NO_REASON, jnp.int32)))
 
     system = GuardedSystem(stage, check, project, observe_projection=observe_projection)
-    return advance(system, state, IntegrationContext({}), dt, substeps, budget, integrator, linearization)
+    return advance(system, state, IntegrationContext({}), dt, substeps, budget, integrator)
 
 
 @jax_dataclass
@@ -376,7 +313,7 @@ def _nominal_substep[S](
     sub_dt: jax.Array,
     budget: AdvanceBudget,
     integrator: Integrator,
-    nominal_linearization: Linearization | None,
+    nominal_diagonal: jax.Array | None,
 ) -> Callable[[int, _Progress[S]], _Progress[S]]:
     """One nominal substep: bounded segment attempts from the accepted state, then the projection once.
 
@@ -393,7 +330,7 @@ def _nominal_substep[S](
         def attempt(carry: tuple[jax.Array, _Segment[S]]) -> tuple[jax.Array, _Segment[S]]:
             index, current = carry
             pending = ~current.done & (current.status == AdvanceStatus.SUCCESS)
-            attempted = _attempt(system, budget, integrator)(current)
+            attempted = _attempt(system, budget, integrator, nominal_diagonal)(current)
             return index + 1, _tree_where(pending, attempted, current)
 
         _, result = jax.lax.while_loop(pending, attempt, (jnp.zeros((), jnp.int32), segment))
@@ -421,7 +358,7 @@ def _nominal_substep[S](
         if system.registry.events:
             end = segments(start)
         else:
-            first = _trial(system, progress.state, progress.context, sub_dt, integrator, nominal_linearization)
+            first = _trial(system, progress.state, progress.context, sub_dt, integrator, nominal_diagonal)
             first_ok = ~first.check.hard & ~first.check.continuation
             tried = _commit_or_reject(replace(start, segments=start.segments + 1), first, sub_dt, first_ok)
             tried = replace(tried, done=tried.done | ~active)
@@ -459,13 +396,18 @@ def _nominal_substep[S](
     return run
 
 
-def _attempt[S](system: GuardedSystem[S], budget: AdvanceBudget, integrator: Integrator) -> Callable[[_Segment[S]], _Segment[S]]:
+def _attempt[S](
+    system: GuardedSystem[S],
+    budget: AdvanceBudget,
+    integrator: Integrator,
+    diagonal: jax.Array | None,
+) -> Callable[[_Segment[S]], _Segment[S]]:
     """One trial from the accepted state: commit it, split it at the earliest event, or reject and halve it."""
     registry = system.registry
 
     def trial_from(segment: _Segment[S]) -> _Segment[S]:
         h = jnp.minimum(segment.h_try, segment.remaining)
-        trial = _trial(system, segment.state, segment.context, h, integrator)
+        trial = _trial(system, segment.state, segment.context, h, integrator, diagonal)
         acceptable = ~trial.check.hard & ~trial.check.continuation
         if not registry.events:
             return _commit_or_reject(segment, trial, h, acceptable)
@@ -481,7 +423,7 @@ def _attempt[S](system: GuardedSystem[S], budget: AdvanceBudget, integrator: Int
             return _apply_events(registry, budget, current, zero_time, jnp.argmax(zero_time))
 
         def split(current: _Segment[S]) -> _Segment[S]:
-            return _locate_and_split(system, budget, current, h, surfaces, crossing, integrator)
+            return _locate_and_split(system, budget, current, h, surfaces, crossing, integrator, diagonal)
 
         branch = jnp.where(jnp.any(zero_time), 1, jnp.where(jnp.any(crossing), 2, 0))
         return jax.lax.switch(branch, (ordinary, at_once, split), segment)
@@ -546,6 +488,7 @@ def _locate_and_split[S](
     surfaces: jax.Array,
     crossing: jax.Array,
     integrator: Integrator,
+    diagonal: jax.Array | None,
 ) -> _Segment[S]:
     """Bracket each crossing over complete trials from the accepted origin, then accept the segment ending at the earliest.
 
@@ -553,21 +496,24 @@ def _locate_and_split[S](
     the near side, so a crossed continuation boundary is never accepted.
     """
     registry = system.registry
-    brackets = [_bracket(system, budget, segment, h, surfaces, crossing, index, integrator) for index in range(len(registry.events))]
+    brackets = [
+        _bracket(system, budget, segment, h, surfaces, crossing, index, integrator, diagonal)
+        for index in range(len(registry.events))
+    ]
     located = jnp.stack([(bracket.status == LocatorStatus.LOCATED) & crossing[index] for index, bracket in enumerate(brackets)])
     tie = min(event.spec.tolerance.time_h for event in registry.events)
     selection = select_earliest(located, jnp.stack([bracket.lower_h for bracket in brackets]), tie)
     upper_h = jnp.stack([bracket.upper_h for bracket in brackets])[selection.index]
     lower_h = jnp.stack([bracket.lower_h for bracket in brackets])[selection.index]
 
-    upper = _trial(system, segment.state, segment.context, upper_h, integrator)
+    upper = _trial(system, segment.state, segment.context, upper_h, integrator, diagonal)
     upper_ok = ~upper.check.hard & ~upper.check.continuation
 
     def far_side(_: None) -> TrialResult[S]:
         return upper
 
     def near_side(_: None) -> TrialResult[S]:
-        return _trial(system, segment.state, segment.context, lower_h, integrator)
+        return _trial(system, segment.state, segment.context, lower_h, integrator, diagonal)
 
     chosen = jax.lax.cond(upper_ok, far_side, near_side, None)
     chosen_ok = ~chosen.check.hard & ~chosen.check.continuation
@@ -599,12 +545,13 @@ def _bracket[S](
     crossing: jax.Array,
     index: int,
     integrator: Integrator,
+    diagonal: jax.Array | None,
 ) -> Bracket:
     """Locate event `index` when it is a crossing candidate; every bisection sample is a full trial from the accepted origin."""
     event = system.registry.events[index]
 
     def trial(duration: jax.Array) -> Trial:
-        candidate = _trial(system, segment.state, segment.context, duration, integrator)
+        candidate = _trial(system, segment.state, segment.context, duration, integrator, diagonal)
         return Trial(_surfaces(system, candidate.state, segment.context, duration)[index], ~candidate.check.hard)
 
     def locate(_: None) -> Bracket:
@@ -707,10 +654,10 @@ def _zero_quadratures[S](
     context: IntegrationContext,
     h: jax.Array,
     integrator: Integrator,
-    linearization: Linearization | None,
+    diagonal: jax.Array | None,
 ) -> dict[str, Mapping[str, jax.Array]]:
     def increments() -> Mapping[str, Mapping[str, jax.Array]]:
-        return _trial(system, state, context, h, integrator, linearization).increments
+        return _trial(system, state, context, h, integrator, diagonal).increments
 
     quadratures = dict(_zeros(jax.eval_shape(increments)))
     if system.observe_projection is not None:

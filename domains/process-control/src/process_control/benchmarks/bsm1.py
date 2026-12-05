@@ -43,7 +43,7 @@ from process_control.controllers import pi_controller
 from process_control.controllers.pi_controller import BSM1_NITRATE_CONTROLLER, BSM1_OXYGEN_CONTROLLER, PIControllerParams, PIControllerState
 from process_control.economics.bsm1_energy import aeration_energy, mixing_energy, pumping_energy
 from process_control.feeds.bsm1_profiles import bsm1_influent, bsm1_influent_profiles
-from process_control.integration import PROJECTION, Integrator, Linearization
+from process_control.integration import PROJECTION, Integrator
 from process_control.integration_records import AdvanceStatus, first_failure, unless_failed
 from process_control.kinetics import ZERO_CELSIUS
 from process_control.plants.activated_sludge import (
@@ -383,7 +383,6 @@ class BSM1Config:
     additional_inlets: Callable[[Mapping[str, jax.Array]], Mapping[str, Stream]] | None = None
     extension_observations: tuple[str, ...] = ()
     integrator: Integrator = "rk4"
-    jacobian_refresh_intervals: int = 1
     record_projection_clipping: bool = False
 
     def __post_init__(self) -> None:
@@ -391,8 +390,6 @@ class BSM1Config:
             raise ValueError(f"BSM1 aerates {len(KLA_HANDLES)} reactors, the layout has {len(BSM1_LAYOUT.volumes)}")
         if self.control_interval <= 0 or self.intervals_per_step < 1 or self.substeps < 1:
             raise ValueError("the control interval must be positive, with at least one interval per step and one substep")
-        if self.jacobian_refresh_intervals < 1 or self.intervals_per_step % self.jacobian_refresh_intervals:
-            raise ValueError("the Jacobian refresh interval must divide the agent-step interval count")
         if self.duty_cycle is not None:
             cycle = self.duty_cycle
             if cycle.cycle <= 0 or not 0 <= cycle.minimum_fraction <= cycle.maximum_fraction <= 1:
@@ -639,7 +636,6 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
         state: BSM1State,
         actions: Mapping[str, jax.Array],
         rng_key: jax.Array,
-        linearization: Linearization | None = None,
     ) -> tuple[BSM1State, dict[str, jax.Array]]:
         setpoints = setpoints_from(actions)
         additional_inlets = inlet_streams(actions)
@@ -690,7 +686,6 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
             config.substeps,
             modes,
             integrator=config.integrator,
-            linearization=linearization,
             observe_projection=observe_projection if config.record_projection_clipping else None,
         )
         observation_sensors: dict[str, SensorState] = {}
@@ -819,38 +814,10 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
         actions = {name: clipped[index] for index, name in enumerate(space.names)}
 
         interval_keys = jax.random.split(rng_key, config.intervals_per_step)
-        refresh = config.jacobian_refresh_intervals
-        if config.integrator == "ros2" and refresh > 1:
-            group_shape = (config.intervals_per_step // refresh, refresh, *interval_keys.shape[1:])
-            grouped_keys = interval_keys.reshape(group_shape)
+        def scan_interval(current: BSM1State, key: jax.Array) -> tuple[BSM1State, dict[str, jax.Array]]:
+            return interval(current, actions, key)
 
-            def scan_group(current: BSM1State, keys: jax.Array) -> tuple[BSM1State, dict[str, jax.Array]]:
-                additional_inlets = inlet_streams(actions)
-                first_snapshot = snapshot(current, setpoints_from(actions), additional_inlets)
-                first_inputs = signals_of(current.handles, first_snapshot.temperature)
-                # ROS2 keeps order two with this frozen, approximate Jacobian across the group.
-                linearization = flowsheet.linearize(
-                    current.plant,
-                    {"influent": first_snapshot.influent, **additional_inlets},
-                    first_inputs,
-                    modes,
-                    dt / config.substeps,
-                )
-
-                def scan_interval(current: BSM1State, key: jax.Array) -> tuple[BSM1State, dict[str, jax.Array]]:
-                    return interval(current, actions, key, linearization)
-
-                return jax.lax.scan(scan_interval, current, keys)
-
-            end, grouped_record = jax.lax.scan(scan_group, state, grouped_keys)
-            record = jax.tree.map(
-                lambda values: values.reshape((config.intervals_per_step, *values.shape[2:])), grouped_record
-            )
-        else:
-            def scan_interval(current: BSM1State, key: jax.Array) -> tuple[BSM1State, dict[str, jax.Array]]:
-                return interval(current, actions, key)
-
-            end, record = jax.lax.scan(scan_interval, state, interval_keys)
+        end, record = jax.lax.scan(scan_interval, state, interval_keys)
         info = summarize(record, state, end)
         if config.scorer is None:
             reward = reward_of(info)

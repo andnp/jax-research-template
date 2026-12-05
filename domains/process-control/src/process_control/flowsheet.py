@@ -21,9 +21,8 @@ from process_control.fields import (
     StreamField,
     validate_groups,
 )
-from process_control.integration import DEFAULT_BUDGET, NONFINITE_STATE, PROJECTION, AdvanceBudget, GuardedSystem, Integrator, Linearization, StageResult, StateCheck, state_check
+from process_control.integration import DEFAULT_BUDGET, NONFINITE_STATE, PROJECTION, AdvanceBudget, GuardedSystem, Integrator, StageResult, StateCheck, state_check
 from process_control.integration import advance as advance_system
-from process_control.integration import linearize as linearize_system
 from process_control.integration_policy import IntegrationPolicy, legacy_policy
 from process_control.integration_records import AdvanceResult, IntegrationContext, check_result, nonfinite_check
 from process_control.ledger import LedgerSpec
@@ -315,7 +314,6 @@ class Flowsheet:
         context: IntegrationContext,
         budget: AdvanceBudget = DEFAULT_BUDGET,
         integrator: Integrator = "rk4",
-        linearization: Linearization | None = None,
         observe_projection: Callable[[Mapping[str, object], Mapping[str, object]], Mapping[str, jax.Array]] | None = None,
     ) -> AdvanceResult[Mapping[str, object]]:
         """Advance the whole plant over dt with the guarded integrator, holding external inlets and input signals constant.
@@ -342,19 +340,7 @@ class Flowsheet:
             substeps,
             budget,
             integrator,
-            linearization,
         )
-
-    def linearize(
-        self,
-        state: Mapping[str, object],
-        inlets: Mapping[str, Stream],
-        inputs: Signals,
-        context: IntegrationContext,
-        h: jax.Array | float,
-    ) -> Linearization:
-        """Build ROS2 factors for this plant state and step size."""
-        return linearize_system(self._guarded_system(inlets, inputs), state, context, h)
 
     def report(self, state: Mapping[str, object], inlets: Mapping[str, Stream], inputs: Signals) -> FlowsheetReport:
         streams, diagnostics = self._resolve(state, inlets, inputs)
@@ -530,7 +516,6 @@ def advance_unit[S, P](
     policy: IntegrationPolicy[S, P] | None = None,
     budget: AdvanceBudget = DEFAULT_BUDGET,
     integrator: Integrator = "rk4",
-    linearization: Linearization | None = None,
 ) -> AdvanceResult[S]:
     """Advance one unit on its own with the guarded integrator, holding its inlets and inputs constant over dt.
 
@@ -542,7 +527,7 @@ def advance_unit[S, P](
         {UNIT: node}, [], {port: Port(UNIT, port) for port in unit.inlet_ports}, {port: Port(UNIT, port) for port in unit.outlet_ports}
     )
     result = plant.advance(
-        {UNIT: state}, inlets, inputs, dt, substeps, plant.initial_context({}), budget, integrator, linearization
+        {UNIT: state}, inlets, inputs, dt, substeps, plant.initial_context({}), budget, integrator
     )
     # The plant state erases node types; its only node holds this unit's S.
     unit_state = cast(S, result.state[UNIT])
