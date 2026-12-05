@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import os
 import time
 from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING
@@ -13,7 +14,10 @@ import numpy as np
 from experiment_definition.metric import MetricSpec
 from research_instrument.thinning import thin_metric
 
+from .compilation_cache import configure_persistent_cache
 from .config import _merge_traced, _split_traced, _walk
+
+configure_persistent_cache(os.environ)
 
 if TYPE_CHECKING:
     from _typeshed import DataclassInstance
