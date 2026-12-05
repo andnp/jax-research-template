@@ -40,16 +40,19 @@ import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
 from process_control.actuators.calibrated_flow import CalibratedFlowActuator
-from process_control.actuators.dosing_system import (
-    SUPERVISORY,
-    DosingSystemParams,
-    DosingSystemState,
-)
+from process_control.actuators.dosing_system import DosingSystemParams, DosingSystemState
+from process_control.actuators.dosing_system import actuate as dosing_actuate
 from process_control.actuators.dosing_system import reset as dosing_reset
-from process_control.actuators.dosing_system import step as dosing_step
+from process_control.actuators.dosing_system import sense as dosing_sense
 from process_control.chemistry.redox import ElectrodeCalibration
+from process_control.control_slots.action_space import ActionSpace
+from process_control.control_slots.evaluation import ControlSlotsState, Drive, initial_state, latch_open_actions, step_controls
+from process_control.control_slots.loop import Loop, PIControllerAdapter
+from process_control.control_slots.sources import Fixed, Open, collect_open_sources
 from process_control.controllers.hysteresis import hysteresis_state
 from process_control.controllers.loop_mode import LoopModeCodes
+from process_control.controllers.pi_controller import PIControllerParams, PIControllerState, track_output
+from process_control.controllers.pi_controller import step_with_diagnostics as pi_step
 from process_control.fields import Phase
 from process_control.integration_records import AdvanceStatus, unless_failed
 from process_control.inventory import HoldupState
@@ -63,7 +66,7 @@ from process_control.scenarios.gas_source import (
 )
 from process_control.scenarios.gas_source import reset as gas_reset
 from process_control.scenarios.gas_source import step as gas_step
-from process_control.scheduling import held_sample, periodic_event, sample_and_hold
+from process_control.scheduling import held_sample
 from process_control.sensors.analyzer_range import AnalyzerRange
 from process_control.sensors.redundant import SensorSelection, select_redundant_measurement
 from process_control.sensors.response_time import SensorClass, SensorParams, SensorState
@@ -200,7 +203,7 @@ class H2SScrubberConfig:
     makeup_flow_sp_default: float = 20.0
 
     # ── Caustic dosing loop (pH control) ──────────────────────────
-    caustic_control_mode: int = SUPERVISORY
+    caustic_dosing: Drive | None = None
     caustic_pump_flow_l_per_h_per_rpm: tuple[float, float] = (1.008, 0.576)
     caustic_pump_device: str = "A"
     caustic_sensor_noise: float = 0.05
@@ -219,7 +222,7 @@ class H2SScrubberConfig:
     caustic_max_ramp: float = inf  # rpm per hour
 
     # ── Bleach dosing loop (ORP control) ──────────────────────────
-    bleach_control_mode: int = SUPERVISORY
+    bleach_dosing: Drive | None = None
     bleach_pump_flow_l_per_h_per_rpm: tuple[float, float] = (1.632, 1.632)
     bleach_pump_device: str = "A"
     bleach_sensor_noise: float = 5.0  # mV
@@ -240,7 +243,7 @@ class H2SScrubberConfig:
     bleach_max_ramp: float = inf  # rpm per hour
 
     # ── Makeup flow loop (level control) ──────────────────────────
-    makeup_control_mode: int = SUPERVISORY
+    makeup_dosing: Drive | None = None
     makeup_sensor_noise: float = 0.02  # L/min
     makeup_sensor_t90: float = 0.5379746863177401  # old a=0.7 every 1/12 h: T90 = -ln10*(1/12)h/ln(0.7)
     makeup_sensor_drift_std_per_sqrt_h: float = 0.0017320508075688772  # old sigma=0.0005/step at dt=1/12 h: sigma/sqrt(dt)
@@ -333,6 +336,186 @@ class H2SScrubberConfig:
     bleach_unit_cost: float = 1.355  # $/h per rpm (1.632 L/h per rpm × $0.83/L)
     makeup_unit_cost: float = 0.084  # $/h per L/min (plant OPEX tag coefficient)
 
+    def __post_init__(self) -> None:
+        if self.caustic_dosing is None:
+            object.__setattr__(self, "caustic_dosing", supervisory_caustic_dosing(self))
+        if self.bleach_dosing is None:
+            object.__setattr__(self, "bleach_dosing", supervisory_bleach_dosing(self))
+        if self.makeup_dosing is None:
+            object.__setattr__(self, "makeup_dosing", supervisory_makeup_dosing(self))
+
+
+def direct_dosing(name: str, low: float, high: float, period: int = 1) -> Open:
+    """Build a direct open source for a dosing handle."""
+    return Open(f"{name}_dose", low, high, period)
+
+
+def _supervisory_dosing(
+    config: H2SScrubberConfig,
+    measurement: str,
+    name: str,
+    setpoint_low: float,
+    setpoint_high: float,
+    kp: float,
+    ki: float,
+    ff: float,
+    output_low: float,
+    output_high: float,
+    setpoint_weight: float,
+) -> Loop:
+    controller = PIControllerAdapter(
+        PIControllerParams(
+            kp=kp,
+            ki=ki,
+            ff=ff,
+            output_min=output_low,
+            output_max=output_high,
+            setpoint_weight=setpoint_weight,
+        )
+    )
+    return Loop(
+        controller,
+        measurement,
+        Open(f"{name}_setpoint", setpoint_low, setpoint_high, round(config.supervisory_period_hours / config.dt)),
+        config.loop_modes,
+    )
+
+
+def _feedforward_dosing(
+    config: H2SScrubberConfig,
+    measurement: str,
+    setpoint: float,
+    kp: float,
+    ki: float,
+    ff: float,
+    output_low: float,
+    output_high: float,
+    setpoint_weight: float,
+    residual: Open,
+) -> Loop:
+    controller = PIControllerAdapter(
+        PIControllerParams(
+            kp=kp,
+            ki=ki,
+            ff=ff,
+            output_min=output_low,
+            output_max=output_high,
+            setpoint_weight=setpoint_weight,
+        )
+    )
+    period = round(config.supervisory_period_hours / config.dt)
+    return Loop(controller, measurement, Fixed(setpoint), config.loop_modes, replace(residual, period=period))
+
+
+def supervisory_caustic_dosing(config: H2SScrubberConfig) -> Loop:
+    return _supervisory_dosing(
+        config,
+        "ph",
+        "caustic",
+        config.ph_sp_min,
+        config.ph_sp_max,
+        config.caustic_kp,
+        config.caustic_ki,
+        config.caustic_ff,
+        config.caustic_pump_min,
+        config.caustic_pump_max,
+        config.caustic_setpoint_weight,
+    )
+
+
+def supervisory_bleach_dosing(config: H2SScrubberConfig) -> Loop:
+    return _supervisory_dosing(
+        config,
+        "orp",
+        "bleach",
+        config.orp_sp_min,
+        config.orp_sp_max,
+        config.bleach_kp,
+        config.bleach_ki,
+        config.bleach_ff,
+        config.bleach_pump_min,
+        config.bleach_pump_max,
+        config.bleach_setpoint_weight,
+    )
+
+
+def supervisory_makeup_dosing(config: H2SScrubberConfig) -> Loop:
+    return _supervisory_dosing(
+        config,
+        "makeup_flow",
+        "makeup",
+        config.makeup_flow_sp_min,
+        config.makeup_flow_sp_max,
+        config.makeup_kp,
+        config.makeup_ki,
+        config.makeup_ff,
+        config.makeup_valve_min_position_pct,
+        config.makeup_valve_max_position_pct,
+        1.0,
+    )
+
+
+def direct_caustic_dosing(config: H2SScrubberConfig) -> Open:
+    return direct_dosing("caustic", config.caustic_pump_min, config.caustic_pump_max, round(config.supervisory_period_hours / config.dt))
+
+
+def direct_bleach_dosing(config: H2SScrubberConfig) -> Open:
+    return direct_dosing("bleach", config.bleach_pump_min, config.bleach_pump_max, round(config.supervisory_period_hours / config.dt))
+
+
+def direct_makeup_dosing(config: H2SScrubberConfig) -> Open:
+    return direct_dosing(
+        "makeup",
+        config.makeup_valve_min_position_pct,
+        config.makeup_valve_max_position_pct,
+        round(config.supervisory_period_hours / config.dt),
+    )
+
+
+def feedforward_caustic_dosing(config: H2SScrubberConfig, residual: Open) -> Loop:
+    return _feedforward_dosing(
+        config,
+        "ph",
+        config.ph_sp_default,
+        config.caustic_kp,
+        config.caustic_ki,
+        config.caustic_ff,
+        config.caustic_pump_min,
+        config.caustic_pump_max,
+        config.caustic_setpoint_weight,
+        residual,
+    )
+
+
+def feedforward_bleach_dosing(config: H2SScrubberConfig, residual: Open) -> Loop:
+    return _feedforward_dosing(
+        config,
+        "orp",
+        config.orp_sp_default,
+        config.bleach_kp,
+        config.bleach_ki,
+        config.bleach_ff,
+        config.bleach_pump_min,
+        config.bleach_pump_max,
+        config.bleach_setpoint_weight,
+        residual,
+    )
+
+
+def feedforward_makeup_dosing(config: H2SScrubberConfig, residual: Open) -> Loop:
+    return _feedforward_dosing(
+        config,
+        "makeup_flow",
+        config.makeup_flow_sp_default,
+        config.makeup_kp,
+        config.makeup_ki,
+        config.makeup_ff,
+        config.makeup_valve_min_position_pct,
+        config.makeup_valve_max_position_pct,
+        1.0,
+        residual,
+    )
+
 
 # ── Plant State ───────────────────────────────────────────────────────
 
@@ -340,7 +523,7 @@ class H2SScrubberConfig:
 @jax_dataclass
 class H2SScrubberState:
     step_count: jax.Array
-    supervisory_action: jax.Array
+    controls: ControlSlotsState
     ph_analyzer_a: SensorState
     ph_analyzer_b: SensorState
     orp_analyzer_a: SensorState
@@ -484,7 +667,6 @@ def scrubber_dynamic_params(config: H2SScrubberConfig) -> H2SDynamicParams:
     )
 
     caustic_params = DosingSystemParams(
-        control_mode=config.caustic_control_mode,
         base_setpoint=config.ph_sp_default,
         sensor_noise_std=0.0,
         sensor_t90=0.0,
@@ -500,7 +682,6 @@ def scrubber_dynamic_params(config: H2SScrubberConfig) -> H2SDynamicParams:
     )
 
     bleach_params = DosingSystemParams(
-        control_mode=config.bleach_control_mode,
         base_setpoint=config.orp_sp_default,
         sensor_noise_std=0.0,
         sensor_t90=0.0,
@@ -516,7 +697,6 @@ def scrubber_dynamic_params(config: H2SScrubberConfig) -> H2SDynamicParams:
     )
 
     makeup_params = DosingSystemParams(
-        control_mode=config.makeup_control_mode,
         base_setpoint=config.makeup_flow_sp_default,
         sensor_noise_std=config.makeup_sensor_noise,
         sensor_t90=config.makeup_sensor_t90,
@@ -681,6 +861,44 @@ def make_h2s_scrubber_benchmark(
         drift_std_per_sqrt_h=config.bleach_sensor_drift_std_per_sqrt_h,
         noise_period=config.dt,
     )
+    if config.caustic_dosing is None or config.bleach_dosing is None or config.makeup_dosing is None:
+        raise ValueError("every H2S dosing handle must declare a drive")
+    drives = {
+        "caustic": config.caustic_dosing,
+        "bleach": config.bleach_dosing,
+        "makeup": config.makeup_dosing,
+    }
+    action_space = replace(
+        ActionSpace.collect(tuple(drives.values()), default_period=1),
+        env_step_period=1,
+    )
+    if len(action_space.names) != 3:
+        raise ValueError("each H2S dosing handle must declare exactly one open action")
+    def runtime_drives(dynamic: H2SDynamicParams, running: ScrubberOperation) -> dict[str, Drive]:
+        params = {
+            "caustic": replace(dynamic.caustic, setpoint_weight=running.caustic_setpoint_weight),
+            "bleach": dynamic.bleach,
+            "makeup": dynamic.makeup,
+        }
+        result: dict[str, Drive] = {}
+        for name, drive in drives.items():
+            if not isinstance(drive, Loop):
+                result[name] = drive
+                continue
+            dosing = params[name]
+            controller = drive.controller
+            if not isinstance(controller, PIControllerAdapter):
+                raise TypeError("H2S loop drives require the shared PI controller adapter")
+            controller_params = PIControllerParams(
+                kp=dosing.kp,
+                ki=dosing.ki,
+                ff=dosing.ff,
+                output_min=dosing.output_min,
+                output_max=dosing.output_max,
+                setpoint_weight=dosing.setpoint_weight,
+            )
+            result[name] = replace(drive, controller=PIControllerAdapter(controller_params))
+        return result
 
     def reset(
         rng_key: jax.Array,
@@ -730,9 +948,7 @@ def make_h2s_scrubber_benchmark(
 
         plant = H2SScrubberState(
             step_count=jnp.array(0, dtype=jnp.int32),
-            supervisory_action=jnp.array(
-                [config.ph_sp_default, config.orp_sp_default, config.makeup_flow_sp_default]
-            ),
+            controls=initial_state(drives, action_space, k9),
             ph_analyzer_a=sensor_reset(init_ph, ph_sensor_params, k6),
             ph_analyzer_b=sensor_reset(init_ph, ph_sensor_params, k7),
             orp_analyzer_a=sensor_reset(init_orp, orp_sensor_params, k8),
@@ -756,12 +972,18 @@ def make_h2s_scrubber_benchmark(
         rng_key: jax.Array,
         dynamic: H2SDynamicParams = default_dynamic,
     ) -> tuple[H2SScrubberState, jax.Array, jax.Array, jax.Array, dict[str, jax.Array]]:
-        k_gas, k_caustic, k_bleach, k_makeup = jax.random.split(rng_key, 8)[:4]
+        k_gas = jax.random.split(rng_key, 8)[0]
 
         running = held_sample(plant_operation, state.step_count)
-        supervisor_due = periodic_event(state.step_count, supervisory_period_steps)
-        held_action = sample_and_hold(state.supervisory_action, action, supervisor_due)
+        latched_controls = latch_open_actions(action_space, state.controls, action_space.decode(action))
+        held_action = jnp.stack(tuple(latched_controls.held_open_values[name] for name in action_space.names))
         ph_sp, orp_sp, makeup_flow_sp = config.loop_modes.setpoint(running.modes, held_action, running.local_setpoints)
+        selected_setpoints = jnp.stack((ph_sp, orp_sp, makeup_flow_sp))
+        selected_open_values = {
+            collect_open_sources((drive,))[0].name: selected_setpoints[index]
+            for index, drive in enumerate(drives.values())
+        }
+        control_state = latched_controls._replace(held_open_values=selected_open_values)
         caustic_manual, bleach_manual, makeup_manual = config.loop_modes.is_manual(running.modes)
         caustic_manual_output, bleach_manual_output, makeup_manual_output = running.manual_outputs
         caustic_on, bleach_on = jnp.any(running.caustic_pumps), jnp.any(running.bleach_pumps)
@@ -805,38 +1027,116 @@ def make_h2s_scrubber_benchmark(
         )
         true_makeup_flow = makeup_valve_model.deliver(true_makeup_position, 0).flow
 
-        new_caustic, sensed_ph, caustic_pump, caustic_pi = dosing_step(
-            state.caustic_loop,
-            ph_sp,
-            true_ph,
-            replace(dynamic.caustic, setpoint_weight=running.caustic_setpoint_weight),
+        caustic_sensor, sensed_ph = dosing_sense(state.caustic_loop, true_ph, dynamic.caustic, dt, sensed_ph)
+        bleach_sensor, sensed_orp = dosing_sense(state.bleach_loop, true_orp, dynamic.bleach, dt, sensed_orp)
+        makeup_sensor, sensed_makeup_flow = dosing_sense(state.makeup_loop, true_makeup_flow, dynamic.makeup, dt)
+        active_drives = runtime_drives(dynamic, running)
+        active_bounds = {
+            "caustic": (dynamic.caustic.output_min, dynamic.caustic.output_max),
+            "bleach": (dynamic.bleach.output_min, dynamic.bleach.output_max),
+            "makeup": (dynamic.makeup.output_min, dynamic.makeup.output_max),
+        }
+        control_output = step_controls(
+            active_drives,
+            (),
+            active_bounds,
+            control_state,
+            state.step_count * dt,
+            None,
+            {"ph": sensed_ph, "orp": sensed_orp, "makeup_flow": sensed_makeup_flow},
             dt,
-            k_caustic,
-            measured_pv=sensed_ph,
-            manual=caustic_manual,
-            manual_output=caustic_manual_output,
         )
-        new_bleach, sensed_orp, bleach_pump, bleach_pi = dosing_step(
-            state.bleach_loop,
-            orp_sp,
-            true_orp,
-            dynamic.bleach,
-            dt,
-            k_bleach,
-            measured_pv=sensed_orp,
-            manual=bleach_manual,
-            manual_output=bleach_manual_output,
+        raw_commands = control_output.commands
+        caustic_command = jnp.where(caustic_manual, caustic_manual_output, raw_commands["caustic"])
+        bleach_command = jnp.where(bleach_manual, bleach_manual_output, raw_commands["bleach"])
+        makeup_command = jnp.where(makeup_manual, makeup_manual_output, raw_commands["makeup"])
+
+        caustic_pi_params = PIControllerParams(
+            kp=dynamic.caustic.kp,
+            ki=dynamic.caustic.ki,
+            ff=dynamic.caustic.ff,
+            output_min=dynamic.caustic.output_min,
+            output_max=dynamic.caustic.output_max,
+            setpoint_weight=running.caustic_setpoint_weight,
         )
-        new_makeup, sensed_makeup_flow, makeup_valve_position, makeup_pi = dosing_step(
-            state.makeup_loop,
-            makeup_flow_sp,
-            true_makeup_flow,
-            dynamic.makeup,
-            dt,
-            k_makeup,
-            manual=makeup_manual,
-            manual_output=makeup_manual_output,
+        bleach_pi_params = PIControllerParams(
+            kp=dynamic.bleach.kp,
+            ki=dynamic.bleach.ki,
+            ff=dynamic.bleach.ff,
+            output_min=dynamic.bleach.output_min,
+            output_max=dynamic.bleach.output_max,
+            setpoint_weight=dynamic.bleach.setpoint_weight,
         )
+        makeup_pi_params = PIControllerParams(
+            kp=dynamic.makeup.kp,
+            ki=dynamic.makeup.ki,
+            ff=dynamic.makeup.ff,
+            output_min=dynamic.makeup.output_min,
+            output_max=dynamic.makeup.output_max,
+            setpoint_weight=dynamic.makeup.setpoint_weight,
+        )
+
+        def controller_record(
+            name: str,
+            drive: Drive,
+            dosing_state: DosingSystemState,
+            params: DosingSystemParams,
+            controller_params: PIControllerParams,
+            measurement: jax.Array,
+            direct_setpoint: jax.Array,
+            manual: jax.Array,
+            command: jax.Array,
+        ) -> tuple[jax.Array, jax.Array, PIControllerState | None]:
+            if isinstance(drive, Loop):
+                controller_state = control_output.state.loop_states[name]
+                if not isinstance(controller_state, PIControllerState):
+                    raise TypeError("H2S dosing loops require PIControllerState")
+                setpoint = control_output.loops[name].setpoint
+                pi_output = jnp.clip(control_output.loops[name].raw_output, params.output_min, params.output_max)
+                tracked = track_output(controller_state, measurement, setpoint, command, controller_params)
+                next_controller = PIControllerState(integral=jnp.where(manual, tracked.integral, controller_state.integral))
+                return pi_output, next_controller.integral, next_controller
+            controller_state, pi_result = pi_step(
+                PIControllerState(integral=dosing_state.pi_integral),
+                measurement,
+                direct_setpoint,
+                controller_params,
+                dt,
+            )
+            tracked = track_output(controller_state, measurement, direct_setpoint, command, controller_params)
+            next_controller = PIControllerState(integral=jnp.where(manual, tracked.integral, controller_state.integral))
+            return pi_result.saturated, next_controller.integral, None
+
+        caustic_pi, caustic_integral, caustic_controller_state = controller_record(
+            "caustic", drives["caustic"], state.caustic_loop, dynamic.caustic, caustic_pi_params,
+            sensed_ph, jnp.asarray(config.ph_sp_default), caustic_manual, caustic_command,
+        )
+        bleach_pi, bleach_integral, bleach_controller_state = controller_record(
+            "bleach", drives["bleach"], state.bleach_loop, dynamic.bleach, bleach_pi_params,
+            sensed_orp, jnp.asarray(config.orp_sp_default), bleach_manual, bleach_command,
+        )
+        makeup_pi, makeup_integral, makeup_controller_state = controller_record(
+            "makeup", drives["makeup"], state.makeup_loop, dynamic.makeup, makeup_pi_params,
+            sensed_makeup_flow, jnp.asarray(config.makeup_flow_sp_default), makeup_manual, makeup_command,
+        )
+        next_loop_states = dict(control_output.state.loop_states)
+        for name, controller_state in (
+            ("caustic", caustic_controller_state),
+            ("bleach", bleach_controller_state),
+            ("makeup", makeup_controller_state),
+        ):
+            if controller_state is not None:
+                next_loop_states[name] = controller_state
+        next_controls = control_output.state._replace(
+            held_open_values=latched_controls.held_open_values,
+            loop_states=next_loop_states,
+        )
+        caustic_state = replace(state.caustic_loop, sensor=caustic_sensor, pi_integral=caustic_integral)
+        bleach_state = replace(state.bleach_loop, sensor=bleach_sensor, pi_integral=bleach_integral)
+        makeup_state = replace(state.makeup_loop, sensor=makeup_sensor, pi_integral=makeup_integral)
+        new_caustic, caustic_pump = dosing_actuate(caustic_state, caustic_command, dynamic.caustic, dt)
+        new_bleach, bleach_pump = dosing_actuate(bleach_state, bleach_command, dynamic.bleach, dt)
+        new_makeup, makeup_valve_position = dosing_actuate(makeup_state, makeup_command, dynamic.makeup, dt)
         makeup_valve_position = jnp.where(
             makeup_valve_closed,
             dynamic.makeup.output_min,
@@ -959,7 +1259,7 @@ def make_h2s_scrubber_benchmark(
         obs = _build_obs(
             H2SScrubberState(
                 step_count=state.step_count + 1,
-                supervisory_action=held_action,
+                controls=next_controls,
                 ph_analyzer_a=new_ph_a,
                 ph_analyzer_b=new_ph_b,
                 orp_analyzer_a=new_orp_a,
@@ -996,7 +1296,7 @@ def make_h2s_scrubber_benchmark(
         # ── 8. New state ──────────────────────────────────────────
         advanced = H2SScrubberState(
             step_count=state.step_count + 1,
-            supervisory_action=held_action,
+            controls=next_controls,
             ph_analyzer_a=new_ph_a,
             ph_analyzer_b=new_ph_b,
             orp_analyzer_a=new_orp_a,

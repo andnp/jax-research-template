@@ -1,17 +1,15 @@
 """Tests for the H₂S scrubber benchmark."""
 
+import json
 from collections.abc import Callable
 from dataclasses import replace
 from functools import cache
 from math import inf, pi
-
-import json
 from pathlib import Path
 
 import jax
 import jax.numpy as jnp
 import pytest
-from process_control.actuators.dosing_system import DIRECT, FEEDFORWARD, SUPERVISORY
 from process_control.benchmarks.h2s_scrubber import (
     ARC0879C_OBJECTIVE,
     DEPLOYMENT_OBJECTIVE,
@@ -22,9 +20,16 @@ from process_control.benchmarks.h2s_scrubber import (
     H2SScrubberState,
     MakeupWater,
     constant_operation,
+    direct_bleach_dosing,
+    direct_caustic_dosing,
+    direct_makeup_dosing,
+    feedforward_bleach_dosing,
+    feedforward_caustic_dosing,
+    feedforward_makeup_dosing,
     make_h2s_scrubber_benchmark,
     scrubber_dynamic_params,
 )
+from process_control.control_slots.sources import Open
 from process_control.controllers.loop_mode import LoopModeCodes
 from process_control.scenarios.gas_source import GasSourceTrajectory
 from process_control.sensors.redundant import SensorSelection
@@ -197,11 +202,10 @@ class TestActions:
     def test_dosing_speed_uses_calibrated_pump_flow(self, rng: jax.Array) -> None:
         """The plant pump speed limits and flow calibration define delivered chemical flow."""
         config = H2SScrubberConfig(
-            caustic_control_mode=DIRECT,
-            bleach_control_mode=DIRECT,
             caustic_max_ramp=2_000.0,
             bleach_max_ramp=2_000.0,
         )
+        config = replace(config, caustic_dosing=direct_caustic_dosing(config), bleach_dosing=direct_bleach_dosing(config))
         reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
         state, _ = reset_fn(rng)
 
@@ -225,11 +229,8 @@ class TestActions:
 
     def test_selected_standby_caustic_pump_uses_its_own_curve(self, rng: jax.Array) -> None:
         """Select pump B explicitly and deliver its lower documented caustic rate."""
-        config = H2SScrubberConfig(
-            caustic_control_mode=DIRECT,
-            caustic_pump_device="B",
-            caustic_max_ramp=2_000.0,
-        )
+        config = H2SScrubberConfig(caustic_pump_device="B", caustic_max_ramp=2_000.0)
+        config = replace(config, caustic_dosing=direct_caustic_dosing(config))
         reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
         state, _ = reset_fn(rng)
 
@@ -245,7 +246,8 @@ class TestActions:
 
     def test_replayed_pump_selection_sets_each_steps_chemical_flow(self, rng: jax.Array) -> None:
         """The same command doses at pump A's rate, then pump B's, then nothing once both pumps stop."""
-        config = H2SScrubberConfig(caustic_control_mode=DIRECT)
+        config = H2SScrubberConfig()
+        config = replace(config, caustic_dosing=direct_caustic_dosing(config))
         operation = replace(constant_operation(config), caustic_pumps=jnp.array([[True, False], [False, True], [False, False]]))
         reset_fn, step_fn = make_h2s_scrubber_benchmark(config, operation=operation)
         state, _ = reset_fn(rng)
@@ -272,7 +274,8 @@ class TestActions:
 
     def test_a_command_below_the_stop_speed_stops_the_pump(self, rng: jax.Array) -> None:
         """A command below the stop speed doses nothing; at the stop speed the pump runs."""
-        config = H2SScrubberConfig(bleach_control_mode=DIRECT, bleach_max_ramp=inf, bleach_pump_stop_rpm=1.0)
+        config = H2SScrubberConfig(bleach_max_ramp=inf, bleach_pump_stop_rpm=1.0)
+        config = replace(config, bleach_dosing=direct_bleach_dosing(config))
         reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
         state, _ = reset_fn(rng)
 
@@ -325,10 +328,18 @@ class TestActions:
         state, _, _, _, _ = step_fn(state, first_action, rng)
         for index in range(5):
             state, _, _, _, _ = step_fn(state, next_action, jax.random.fold_in(rng, index))
-        assert jnp.allclose(state.supervisory_action, first_action)
+        held = state.controls.held_open_values
+        assert jnp.allclose(
+            jnp.array([held["caustic_setpoint"], held["bleach_setpoint"], held["makeup_setpoint"]]),
+            first_action,
+        )
 
         state, _, _, _, _ = step_fn(state, next_action, jax.random.fold_in(rng, 5))
-        assert jnp.allclose(state.supervisory_action, next_action)
+        held = state.controls.held_open_values
+        assert jnp.allclose(
+            jnp.array([held["caustic_setpoint"], held["bleach_setpoint"], held["makeup_setpoint"]]),
+            next_action,
+        )
 
     def test_benchmark_consumes_physical_setpoints(self, config: H2SScrubberConfig, rng: jax.Array) -> None:
         """Accept physical setpoints because normalization belongs to the bridge."""
@@ -988,41 +999,48 @@ class TestEfficiencyHeadroom:
         assert float(jnp.mean(last_day)) >= floor
 
 
-class TestControlModes:
-    def test_direct_mode_benchmark(self, rng: jax.Array) -> None:
-        """Benchmark should work with DIRECT control mode."""
-        config = H2SScrubberConfig(
-            caustic_control_mode=DIRECT,
-            bleach_control_mode=DIRECT,
-            makeup_control_mode=DIRECT,
-        )
-        reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
-        state, obs = reset_fn(rng)
-
-        state, obs, reward, _, info = step_fn(state, jnp.zeros(3), rng)
-        assert jnp.all(jnp.isfinite(obs))
-
-
 def test_dosing_drives_match_the_legacy_output_trace() -> None:
-    """Preserve observations, rewards, and public records for each legacy dosing drive."""
+    """Preserve observations, rewards, and public records for all dosing drives."""
     expected = json.loads(
         (Path(__file__).parents[1] / "fixtures/control_slot_legacy/h2s_scrubber.json").read_text()
     )
-    actions = {
-        DIRECT: (jnp.array([30.0, 40.0, 20.0]), jnp.array([35.0, 45.0, 25.0]), jnp.array([20.0, 30.0, 15.0])),
-        SUPERVISORY: (jnp.array([9.65, 680.0, 17.0]), jnp.array([9.8, 700.0, 20.0]), jnp.array([9.9, 730.0, 22.0])),
-        FEEDFORWARD: (jnp.array([0.5, 0.5, 0.5]), jnp.array([1.0, 1.0, 1.0]), jnp.array([0.25, 0.25, 0.25])),
-    }
+    defaults = H2SScrubberConfig()
+    cases = (
+        (
+            "0",
+            replace(
+                defaults,
+                caustic_dosing=direct_caustic_dosing(defaults),
+                bleach_dosing=direct_bleach_dosing(defaults),
+                makeup_dosing=direct_makeup_dosing(defaults),
+            ),
+            (jnp.array([30.0, 40.0, 20.0]), jnp.array([35.0, 45.0, 25.0]), jnp.array([20.0, 30.0, 15.0])),
+        ),
+        (
+            "1",
+            defaults,
+            (jnp.array([9.65, 680.0, 17.0]), jnp.array([9.8, 700.0, 20.0]), jnp.array([9.9, 730.0, 22.0])),
+        ),
+        (
+            "2",
+            replace(
+                defaults,
+                caustic_dosing=feedforward_caustic_dosing(defaults, Open("caustic_residual", -1.0, 1.0)),
+                bleach_dosing=feedforward_bleach_dosing(defaults, Open("bleach_residual", -1.0, 1.0)),
+                makeup_dosing=feedforward_makeup_dosing(defaults, Open("makeup_residual", -1.0, 1.0)),
+            ),
+            (jnp.array([0.5, 0.5, 0.5]), jnp.array([1.0, 1.0, 1.0]), jnp.array([0.25, 0.25, 0.25])),
+        ),
+    )
 
-    for mode in (DIRECT, SUPERVISORY, FEEDFORWARD):
-        config = H2SScrubberConfig(caustic_control_mode=mode, bleach_control_mode=mode, makeup_control_mode=mode)
+    for mode, config, actions in cases:
         reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
         state, _ = reset_fn(jax.random.PRNGKey(73))
         key = jax.random.PRNGKey(74)
         actual = []
         for index in range(6):
             key, step_key = jax.random.split(key)
-            state, observation, reward, done, info = step_fn(state, actions[mode][index % 3], step_key)
+            state, observation, reward, done, info = step_fn(state, actions[index % 3], step_key)
             actual.append(
                 {
                     "observation": observation.tolist(),
@@ -1032,20 +1050,7 @@ def test_dosing_drives_match_the_legacy_output_trace() -> None:
                 }
             )
 
-        assert actual == expected[str(mode)]
-
-    def test_feedforward_mode_benchmark(self, rng: jax.Array) -> None:
-        """Benchmark should work with FEEDFORWARD control mode."""
-        config = H2SScrubberConfig(
-            caustic_control_mode=FEEDFORWARD,
-            bleach_control_mode=FEEDFORWARD,
-            makeup_control_mode=FEEDFORWARD,
-        )
-        reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
-        state, obs = reset_fn(rng)
-
-        state, obs, reward, _, info = step_fn(state, jnp.zeros(3), rng)
-        assert jnp.all(jnp.isfinite(obs))
+        assert actual == expected[mode]
 
 
 class TestJIT:
