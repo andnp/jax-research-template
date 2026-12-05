@@ -1,10 +1,12 @@
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from math import prod
+from numbers import Number
 from typing import NamedTuple, cast
 
 import jax
 import jax.numpy as jnp
+from jax.flatten_util import ravel_pytree
 
 from process_control._jax_dataclass import jax_dataclass
 from process_control.event_registry import compile_registry
@@ -21,7 +23,18 @@ from process_control.fields import (
     StreamField,
     validate_groups,
 )
-from process_control.integration import DEFAULT_BUDGET, NONFINITE_STATE, PROJECTION, AdvanceBudget, GuardedSystem, Integrator, StageResult, StateCheck, full_jvp_diagonal, state_check
+from process_control.integration import (
+    DEFAULT_BUDGET,
+    NONFINITE_STATE,
+    PROJECTION,
+    AdvanceBudget,
+    GuardedSystem,
+    Integrator,
+    StageResult,
+    StateCheck,
+    colored_jvp_diagonal,
+    state_check,
+)
 from process_control.integration import advance as advance_system
 from process_control.integration_policy import IntegrationPolicy, legacy_policy
 from process_control.integration_records import AdvanceResult, IntegrationContext, check_result, nonfinite_check
@@ -209,6 +222,27 @@ def _state_color_map[S](state: S) -> tuple[int, ...]:
     return tuple(colors)
 
 
+def _stack_arrays(*values: jax.Array) -> jax.Array:
+    return jnp.stack(values)
+
+
+def _unit_local_diagonal[S, P](
+    unit: ContinuousUnit[S, P],
+    state: S,
+    inlets: Mapping[str, Stream],
+    inputs: Signals,
+    params: P,
+) -> jax.Array:
+    flat_state, unravel = ravel_pytree(state)
+    colors = _state_color_map(state)
+
+    def flat_derivative(values: jax.Array) -> jax.Array:
+        derivative = unit.derivatives(unravel(values), inlets, inputs, params)
+        return ravel_pytree(derivative)[0]
+
+    return colored_jvp_diagonal(flat_derivative, flat_state, colors)
+
+
 @dataclass(frozen=True)
 class Node[S, P]:
     """A unit placed in a flowsheet, with its parameters and the plant signals routed to its input ports.
@@ -332,7 +366,6 @@ class Flowsheet:
                 inlets,
                 inputs,
                 observe_projection,
-                _state_color_map(state) if integrator == "etdrk4" else None,
             ),
             state,
             context,
@@ -412,13 +445,15 @@ class Flowsheet:
         inlets: Mapping[str, Stream],
         inputs: Signals,
         observe_projection: Callable[[Mapping[str, object], Mapping[str, object]], Mapping[str, jax.Array]] | None = None,
-        colors: tuple[int, ...] | None = None,
     ) -> GuardedSystem[Mapping[str, object]]:
         """The plant as the integrator sees it: node checks in fixed order, witnesses for failing nodes, gated stages, ledgers and events."""
         registry = compile_registry({name: node.policy for name, node in self.nodes.items()})
         pre_mask = (False, *(check in node.policy.continuation for node in self.nodes.values() for check in node.policy.check_names))
         stage_mask = pre_mask + (False,) * (len(self.check_names) - len(pre_mask))
         stage_reads = {name: tuple(read for event in node.policy.events for read in event.stage_reads) for name, node in self.nodes.items()}
+        unit_groups: dict[int, list[str]] = {}
+        for name in self.stateful_nodes:
+            unit_groups.setdefault(id(self.nodes[name].unit), []).append(name)
 
         def signals(context: IntegrationContext) -> dict[str, jax.Array]:
             return {**inputs, **context.modes}
@@ -436,6 +471,43 @@ class Flowsheet:
             evaluation = self.evaluate_rhs(safe, inlets, current)
             rates = {ledger.name: ledger.evaluate(safe, evaluation, current, context) for ledger in self.ledgers}
             return StageResult(evaluation.derivative, rates, state_check(check_result((*flags, *self._evaluation_flags(evaluation))), stage_mask))
+
+        def diagonal(state: Mapping[str, object], context: IntegrationContext) -> jax.Array:
+            """Color each unit's derivative with its routed inlets frozen, omitting coupling between units."""
+            current = signals(context)
+            safe = self._sanitize(state, self._state_flags(state, current, context)[1])
+            streams, _ = self._resolve(safe, inlets, current, gated=True)
+            local_diagonals: dict[str, object] = {}
+            for names in unit_groups.values():
+                unit = self.nodes[names[0]].unit
+                local_states = [safe[name] for name in names]
+                local_inlets = [self._inlets_of(name, streams, inlets) for name in names]
+                local_inputs = [self._inputs_of(name, current) for name in names]
+                params = [self.nodes[name].params for name in names]
+
+                can_batch = all(
+                    isinstance(leaf, (jax.Array, jax.core.Tracer, Number))
+                    for tree in params
+                    for leaf in jax.tree.leaves(tree)
+                )
+                if len(names) > 1 and can_batch:
+                    stacked = tuple(
+                        jax.tree.map(_stack_arrays, *items)
+                        for items in (local_states, local_inlets, local_inputs, params)
+                    )
+                    batched_diagonals = jax.vmap(_unit_local_diagonal, in_axes=(None, 0, 0, 0, 0))(
+                        unit, *stacked
+                    )
+                    local_diagonals.update((name, batched_diagonals[index]) for index, name in enumerate(names))
+                else:
+                    local_diagonals.update(
+                        (
+                            name,
+                            _unit_local_diagonal(unit, local_states[index], local_inlets[index], local_inputs[index], params[index]),
+                        )
+                        for index, name in enumerate(names)
+                    )
+            return ravel_pytree({name: local_diagonals[name] for name in state})[0]
 
         def surfaces(state: Mapping[str, object], context: IntegrationContext) -> jax.Array:
             current = signals(context)
@@ -459,7 +531,7 @@ class Flowsheet:
             stage,
             check,
             self.project,
-            full_jvp_diagonal(stage, colors),
+            diagonal,
             registry,
             surfaces if registry.events else None,
             observe_projection,

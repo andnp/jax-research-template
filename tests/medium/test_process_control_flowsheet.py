@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import jax
 import jax.numpy as jnp
 import pytest
+from jax.flatten_util import ravel_pytree
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.fields import EvaluationGroup, GroupResult, LocalField, Phase, PortSpec, PrescribedContext, StreamField
 from process_control.flowsheet import Flowsheet, Mixer, Node, Port, Splitter, advance_unit, build_flowsheet
@@ -143,11 +144,12 @@ def _inputs(recycle: float = RECYCLE_FLOW) -> dict[str, jax.Array]:
 
 
 def _recycle_plant() -> Flowsheet:
+    tank = DecayTank()
     return build_flowsheet(
         nodes={
             "mix": Node(Mixer(LIQUID, ("feed", "recycle"), CONTEXT), None),
-            "t1": Node(DecayTank(), TANK_PARAMS),
-            "t2": Node(DecayTank(), TANK_PARAMS),
+            "t1": Node(tank, TANK_PARAMS),
+            "t2": Node(tank, TANK_PARAMS),
             "split": Node(Splitter(LIQUID, draws=("recycle",), remainder="effluent"), None, inputs={"recycle": "q_recycle"}),
         },
         connections=[
@@ -176,6 +178,28 @@ def _empty_state() -> dict[str, jax.Array]:
 def _array(value: object) -> jax.Array:
     assert isinstance(value, jax.Array)
     return value
+
+
+def _stack_arrays(*values: jax.Array) -> jax.Array:
+    return jnp.stack(values)
+
+
+def _allclose(first: jax.Array, second: jax.Array) -> jax.Array:
+    return jnp.allclose(first, second, rtol=1e-12, atol=1e-12)
+
+
+def _local_jacobian_diagonal(
+    unit: DecayTank,
+    state: jax.Array,
+    inlets: Mapping[str, Stream],
+    inputs: Mapping[str, jax.Array],
+    params: DecayParams,
+) -> jax.Array:
+    def derivative(local_state: jax.Array) -> jax.Array:
+        return unit.derivatives(local_state, inlets, inputs, params)
+
+    jacobian = jax.jacfwd(derivative)(state)
+    return jnp.diag(jacobian)
 
 
 def _settle(plant: Flowsheet, inputs: dict[str, jax.Array]) -> tuple[Mapping[str, object], jax.Array]:
@@ -219,6 +243,46 @@ class TestRhsEvaluation:
 
 
 class TestJointIntegration:
+    def test_etd_diagonal_matches_each_unit_jacobian_with_frozen_inlets(self) -> None:
+        """Shared two-tank units use their exact local Jacobian diagonals with routed streams frozen."""
+        with jax.enable_x64(True):
+            plant = _recycle_plant()
+            state = _steady_state()
+            inlets = _feed()
+            inputs = _inputs()
+            context = plant.initial_context({})
+            system = plant._guarded_system(inlets, inputs)
+            actual = system.diagonal(state, context)
+            streams = plant.report(state, inlets, inputs).streams
+            expected: dict[str, jax.Array] = {}
+            for name in plant.stateful_nodes:
+                node = plant.nodes[name]
+                assert isinstance(node.unit, DecayTank)
+                local_inlets = plant._inlets_of(name, streams, inlets)
+                local_inputs = plant._inputs_of(name, inputs)
+                expected[name] = _local_jacobian_diagonal(node.unit, state[name], local_inlets, local_inputs, node.params)
+            expected_flat = ravel_pytree(expected)[0]
+
+            assert jnp.array_equal(actual, expected_flat)
+
+    def test_vmapped_etd_flowsheet_matches_unbatched_advances(self) -> None:
+        """The grouped unit-local diagonal has x64 parity when advances are batched."""
+        with jax.enable_x64(True):
+            plant = _recycle_plant()
+            context = plant.initial_context({})
+            states = ({"t1": jnp.array([1.0]), "t2": jnp.array([2.0])}, {"t1": jnp.array([3.0]), "t2": jnp.array([4.0])})
+
+            def one(state: Mapping[str, object]):
+                return plant.advance(state, _feed(), _inputs(), 1 / 60, 1, context, integrator="etdrk4")
+
+            expected = jax.tree.map(_stack_arrays, *(one(state) for state in states))
+            batched_states = jax.tree.map(_stack_arrays, *states)
+            actual = jax.jit(jax.vmap(one))(batched_states)
+
+            parity = jax.tree.map(_allclose, actual, expected)
+
+            assert all(bool(value) for value in jax.tree.leaves(parity))
+
     def test_recycle_steady_state_has_zero_derivatives(self) -> None:
         """The analytic recycle steady state is a fixed point of the joint ODE.
 
