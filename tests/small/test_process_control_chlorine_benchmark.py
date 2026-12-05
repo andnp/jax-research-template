@@ -1,5 +1,9 @@
+import json
+from pathlib import Path
+
 import jax
 import jax.numpy as jnp
+from process_control.actuators.dosing_system import DIRECT, FEEDFORWARD, SUPERVISORY
 from process_control.actuators.ramp_limited import RampLimitedActuatorParams
 from process_control.actuators.ramp_limited import reset as actuator_reset
 from process_control.actuators.ramp_limited import step as actuator_step
@@ -95,6 +99,32 @@ class TestChlorineBenchmarkDeterministic:
             assert jnp.allclose(a, b)
         for a, b in zip(rew_a, rew_b, strict=True):
             assert jnp.allclose(a, b)
+
+
+def test_dosing_drives_match_the_legacy_output_trace() -> None:
+    """Preserve observations, rewards, and public records for each legacy dosing drive."""
+    expected = json.loads(
+        (Path(__file__).parents[1] / "fixtures/control_slot_legacy/chlorine.json").read_text()
+    )
+    actions = (1.25, 2.0, 3.5, 5.75, 7.25, 4.0)
+
+    for mode in (DIRECT, SUPERVISORY, FEEDFORWARD):
+        reset_fn, step_fn = make_chlorine_benchmark(ChlorineBenchmarkConfig(control_mode=mode))
+        state, _ = reset_fn(jax.random.PRNGKey(41))
+        key = jax.random.PRNGKey(42)
+        actual = []
+        for action in actions:
+            key, step_key = jax.random.split(key)
+            state, observation, reward, _, info = step_fn(state, jnp.asarray(action), step_key)
+            actual.append(
+                {
+                    "observation": observation.tolist(),
+                    "reward": float(reward),
+                    "info": {name: float(value) for name, value in info.items()},
+                }
+            )
+
+        assert actual == expected[str(mode)]
 
 
 def _outlet_trajectory(config: ChlorineBenchmarkConfig, dose: float, n_steps: int = 60) -> list[float]:
