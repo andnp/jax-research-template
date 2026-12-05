@@ -68,9 +68,8 @@ def step(
     hold: bool | jax.Array = False,
 ) -> tuple[PIControllerState, jax.Array]:
     """Advance the PI controller using conditional-integration anti-windup."""
-    new_state, result = step_with_diagnostics(state, measurement, setpoint, params, dt)
-    integral = jnp.where(hold, state.integral, new_state.integral)
-    return PIControllerState(integral=integral), result.saturated
+    new_state, result = step_with_diagnostics(state, measurement, setpoint, params, dt, hold)
+    return new_state, result.saturated
 
 
 def step_with_diagnostics(
@@ -79,6 +78,7 @@ def step_with_diagnostics(
     setpoint: jax.Array,
     params: PIControllerParams,
     dt: jax.Array,
+    hold: bool | jax.Array = False,
 ) -> tuple[PIControllerState, PIControllerOutput]:
     """Advance the PI controller and report raw and saturated outputs.
 
@@ -89,27 +89,30 @@ def step_with_diagnostics(
     error = setpoint - measurement
     proportional = params.kp * proportional_error(measurement, setpoint, params) + params.ff
     if params.tracking_time is not None:
-        return _back_calculation_step(state, error, proportional, params, params.tracking_time, dt)
-    max_integral = integral_limit(params)
-    candidate_integral = jnp.clip(state.integral + error * dt, -max_integral, max_integral)
-    candidate_output = proportional + params.ki * candidate_integral
+        new_state, result = _back_calculation_step(state, error, proportional, params, params.tracking_time, dt)
+    else:
+        max_integral = integral_limit(params)
+        candidate_integral = jnp.clip(state.integral + error * dt, -max_integral, max_integral)
+        candidate_output = proportional + params.ki * candidate_integral
 
-    integral_output_change = params.ki * error * dt
-    drives_further_high = (candidate_output > params.output_max) & (integral_output_change > 0.0)
-    drives_further_low = (candidate_output < params.output_min) & (integral_output_change < 0.0)
-    new_integral = jnp.where(
-        drives_further_high | drives_further_low,
-        state.integral,
-        candidate_integral,
-    )
-    raw_output = proportional + params.ki * new_integral
-    saturated_output = jnp.clip(raw_output, params.output_min, params.output_max)
-    result = PIControllerOutput(
-        raw=raw_output,
-        saturated=saturated_output,
-        is_saturated=raw_output != saturated_output,
-    )
-    return PIControllerState(integral=new_integral), result
+        integral_output_change = params.ki * error * dt
+        drives_further_high = (candidate_output > params.output_max) & (integral_output_change > 0.0)
+        drives_further_low = (candidate_output < params.output_min) & (integral_output_change < 0.0)
+        new_integral = jnp.where(
+            drives_further_high | drives_further_low,
+            state.integral,
+            candidate_integral,
+        )
+        raw_output = proportional + params.ki * new_integral
+        saturated_output = jnp.clip(raw_output, params.output_min, params.output_max)
+        result = PIControllerOutput(
+            raw=raw_output,
+            saturated=saturated_output,
+            is_saturated=raw_output != saturated_output,
+        )
+        new_state = PIControllerState(integral=new_integral)
+    held_state = PIControllerState(integral=jnp.where(hold, state.integral, new_state.integral))
+    return held_state, result
 
 
 def _back_calculation_step(
