@@ -45,7 +45,10 @@ def _run_batch[C: DataclassInstance](
         if other != static:
             raise ValueError(f"configs in one batch must differ only in traced fields; {_first_difference(static, other)} differs")
         values.append(traced)
-    stacked = {path: jnp.asarray([v[path] for v in values], _DTYPES[type(field.default)]) for path, field in _walk(static)}
+    stacked = {
+        path: _stack_values([value[path] for value in values], field.default, path)
+        for path, field in _walk(static)
+    }
     keys = jnp.stack([jax.random.PRNGKey(seed) for seed in seeds])
     for metric in metrics:
         if metric.name in _RUNNER_METRICS and (metric.every != 1 or metric.ema is not None):
@@ -61,6 +64,30 @@ def _run_batch[C: DataclassInstance](
     outputs = {name: np.asarray(value) for name, value in jax.device_get(compiled(stacked, keys)).items()}
     timings = {"runner/compile_seconds": compiled_at - start, "runner/execute_seconds": time.perf_counter() - compiled_at}
     return outputs | {metric.name: np.asarray(timings[metric.name]) for metric in metrics if metric.name in timings}
+
+
+def _stack_values(values: Sequence[object], default: object, path: str) -> object:
+    if all(value is None for value in values):
+        return None
+    structures = [jax.tree.structure(value) for value in values]
+    if any(structure != structures[0] for structure in structures[1:]):
+        raise ValueError("traced choices in one batch must have identical pytree structures")
+
+    if isinstance(default, bool | int | float):
+        return jnp.asarray(values, dtype=_DTYPES[type(default)])
+
+    if not jax.config.x64_enabled and any(
+        leaf.dtype == np.dtype(np.float64)
+        for value in values
+        for leaf in jax.tree.leaves(value)
+        if isinstance(leaf, np.ndarray)
+    ):
+        raise ValueError(f"traced field {path!r} contains float64 arrays but jax_enable_x64 is disabled")
+    return jax.tree.map(_stack_tree_leaves, *values)
+
+
+def _stack_tree_leaves(*leaves: object) -> jax.Array:
+    return jnp.stack([jnp.asarray(leaf) for leaf in leaves])
 
 
 def _record(metric: MetricSpec, emitted: Mapping[str, jax.Array]) -> jax.Array:
