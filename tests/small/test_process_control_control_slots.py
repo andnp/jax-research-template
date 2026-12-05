@@ -5,6 +5,7 @@ import jax.numpy as jnp
 import pytest
 from process_control.control_slots.action_space import ActionSpace
 from process_control.control_slots.loop import Loop, PIControllerAdapter
+from process_control.control_slots.modulator import DutyCycle, Modulator, apply_modulator
 from process_control.control_slots.sources import Fixed, Offset, Open, Schedule, evaluate_setpoint, evaluate_source
 from process_control.controllers.loop_mode import LoopModeCodes
 from process_control.controllers.pi_controller import PIControllerParams, PIControllerState, step_with_diagnostics
@@ -162,6 +163,23 @@ def test_pi_loop_backcalculates_against_residual_limited_command() -> None:
     assert jnp.array_equal(tracked.integral, expected.integral)
     assert jnp.array_equal(saturated.applied, expected_saturated.saturated)
     assert jnp.array_equal(recovered.applied, expected_recovered.saturated)
+
+
+def test_duty_cycle_modulator_gates_each_declared_handle() -> None:
+    """The open fraction gates every modulated handle and leaves others intact."""
+    modulator = Modulator(("kla_3", "kla_4"), DutyCycle(period=4.0), Open("fraction", 0.0, 1.0))
+    commands = {
+        "kla_3": jnp.asarray([5.0, 5.0, 5.0, 5.0]),
+        "kla_4": jnp.asarray([3.0, 3.0, 3.0, 3.0]),
+        "q_a": jnp.asarray([2.0, 2.0, 2.0, 2.0]),
+    }
+
+    active = modulator.active({"fraction": jnp.asarray(0.5)}, jnp.arange(4.0), None)
+    actual = apply_modulator(modulator, commands, active)
+
+    assert jnp.array_equal(actual["kla_3"], jnp.asarray([5.0, 5.0, 0.0, 0.0]))
+    assert jnp.array_equal(actual["kla_4"], jnp.asarray([3.0, 3.0, 0.0, 0.0]))
+    assert jnp.array_equal(actual["q_a"], commands["q_a"])
 
 
 def _context_shift(context: object) -> jnp.ndarray:
