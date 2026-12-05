@@ -55,16 +55,12 @@ class PendingGroup:
 
 
 def pending_groups(batches: Sequence[RunBatch]) -> list[PendingGroup]:
-    """Pending runs per group key, most pending first."""
-    counts: dict[str, int] = {}
-    for batch in batches:
-        counts[batch.group_key] = counts.get(batch.group_key, 0) + len(batch.run_ids)
-    ordered = sorted(counts.items(), key=_most_pending_first)
-    return [PendingGroup(key, runs) for key, runs in ordered]
+    """One schedulable item per pending batch, largest first."""
+    return sorted((PendingGroup(batch.group_key, len(batch.run_ids)) for batch in batches), key=_most_pending_first)
 
 
-def _most_pending_first(item: tuple[str, int]) -> int:
-    return -item[1]
+def _most_pending_first(group: PendingGroup) -> int:
+    return -group.pending_runs
 
 
 @dataclass(frozen=True)
@@ -115,8 +111,11 @@ def die_with_supervisor() -> None:
 def supervise(experiment_spec: ExperimentSpec, settings: SupervisorSettings) -> int:
     """Run every pending group of the spec in its own worker process; the exit code is nonzero if any failed."""
     experiment_id = _prepare(experiment_spec, settings)
+    max_runs = settings.max_runs if settings.max_runs is not None else experiment_spec.max_runs_per_batch
     with DatabaseManager(experiment_spec.db_path) as database:
-        batches = database.list_unsatisfied_run_batches(experiment_id, only=settings.only_clauses)
+        batches = database.list_unsatisfied_run_batches(
+            experiment_id, max_runs_per_batch=max_runs, only=settings.only_clauses
+        )
     return _Supervisor(experiment_spec, settings, experiment_id).run(pending_groups(batches))
 
 
@@ -194,7 +193,7 @@ class _Supervisor:
     def _start(self, group: PendingGroup, threads: int) -> _Worker | None:
         settings = self._settings
         with DatabaseManager(self._db_path) as database:
-            planned = database.plan_experiment_execution_batches(
+            planned = database.plan_next_execution_batch(
                 self._experiment_id,
                 self._executions_root,
                 max_runs_per_batch=self._max_runs_per_batch,
@@ -202,10 +201,10 @@ class _Supervisor:
                 group=group.key,
                 owner=self._owner,
             )
-        execution_ids = [item.execution_id for item in planned]
-        if not execution_ids:
+        if planned is None:
             _log(f"worker skip group={group.key}: nothing left to plan")
             return None
+        execution_ids = [planned.execution_id]
 
         command = [
             sys.executable, "-m", "research_cli.main", "experiment", "execute-batch",

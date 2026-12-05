@@ -203,6 +203,23 @@ class TestCompletion:
         assert output.count("worker start") == 3
         assert output.rindex("worker start") < output.index("worker exit"), output
 
+    def test_max_runs_chunks_from_one_group_run_in_parallel(
+        self, launch: Callable[..., _Supervisor], tmp_path: Path
+    ) -> None:
+        """A large static group fills workers with independent max-runs chunks."""
+        supervisor = launch(sleep=1.0, max_runs=1)
+        _wait_until(lambda: len(supervisor.worker_pids()) >= _BUDGET, "four chunk workers")
+
+        assert supervisor.wait() == 0, supervisor.output()
+
+        executions = _executions(tmp_path)
+        assert len(executions) == 6
+        assert all(execution.status == "COMPLETED" and len(execution.run_ids) == 1 for execution in executions)
+        assert 1 < _peak_concurrent_nproc(executions) <= _BUDGET
+        groups = re.findall(r"worker start group=(\S+)", supervisor.output())
+        assert len(groups) == 6
+        assert len(set(groups)) == 3
+
 
 class TestShutdown:
     def test_sigterm_stops_every_worker_and_fails_their_executions(self, launch: Callable[..., _Supervisor], tmp_path: Path) -> None:
@@ -273,15 +290,15 @@ class TestWorkerDeath:
         assert relaunch.wait() == 0, relaunch.output()
         assert len(_completed_runs(tmp_path)) == 6
 
-    def test_a_killed_worker_also_fails_the_batches_it_never_started(
+    def test_a_killed_worker_fails_only_its_chunk(
         self, launch: Callable[..., _Supervisor], tmp_path: Path
     ) -> None:
-        """Batches planned for a dead worker but never started must not stay PENDING, or a relaunch cannot replan them."""
+        """A worker owns one max-runs chunk, so its failure does not fail sibling chunks."""
         supervisor = launch(sleep=0.1, max_runs=1, TOY_KILL_LR="0.2", TOY_KILL_MARKER=str(tmp_path / "killed"))
 
         assert supervisor.wait() != 0
         statuses = sorted(e.status for e in _executions(tmp_path))
-        assert statuses == ["COMPLETED"] * 4 + ["FAILED"] * 2, supervisor.output()
+        assert statuses == ["COMPLETED"] * 5 + ["FAILED"], supervisor.output()
 
         relaunch = launch(sleep=0.1, max_runs=1)
 
