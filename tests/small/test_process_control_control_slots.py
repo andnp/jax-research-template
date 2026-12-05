@@ -4,6 +4,7 @@ import jax
 import jax.numpy as jnp
 import pytest
 from process_control.control_slots.action_space import ActionSpace
+from process_control.control_slots.evaluation import ControlSlotsState, initial_state, latch_open_actions, step_controls
 from process_control.control_slots.loop import Loop, PIControllerAdapter
 from process_control.control_slots.modulator import DutyCycle, Modulator, apply_modulator
 from process_control.control_slots.sources import Fixed, Offset, Open, Schedule, evaluate_setpoint, evaluate_source
@@ -14,6 +15,13 @@ from process_control.controllers.pi_controller import PIControllerParams, PICont
 @dataclass(frozen=True)
 class _Context:
     shift: float
+
+
+def _pi_state(state: ControlSlotsState, name: str = "kla") -> PIControllerState:
+    loop_state = state.loop_states[name]
+    if not isinstance(loop_state, PIControllerState):
+        raise AssertionError("expected a PI loop state")
+    return loop_state
 
 
 def test_sources_resolve_fixed_scheduled_and_open_values() -> None:
@@ -180,6 +188,152 @@ def test_duty_cycle_modulator_gates_each_declared_handle() -> None:
     assert jnp.array_equal(actual["kla_3"], jnp.asarray([5.0, 5.0, 0.0, 0.0]))
     assert jnp.array_equal(actual["kla_4"], jnp.asarray([3.0, 3.0, 0.0, 0.0]))
     assert jnp.array_equal(actual["q_a"], commands["q_a"])
+
+
+def test_duty_cycle_holds_modulated_pi_integral_while_off() -> None:
+    """A loop on an off handle preserves its integral using the shared PI hold semantics."""
+    params = PIControllerParams(0.0, 1.0, 0.0, 0.0, 10.0, max_integral=100.0)
+    drive = Loop(
+        PIControllerAdapter(params),
+        "oxygen",
+        Fixed(2.0),
+        LoopModeCodes(remote=1, local=0),
+    )
+    drives = {"kla": drive}
+    modulator = Modulator(("kla",), DutyCycle(period=4.0), Fixed(0.0))
+    modulators = (modulator,)
+    space = ActionSpace.collect((drive, modulator), default_period=1)
+    state = initial_state(drives, space, jax.random.PRNGKey(4))
+    dt = jnp.asarray(1.0)
+
+    result = step_controls(
+        drives,
+        modulators,
+        {"kla": (0.0, 10.0)},
+        state,
+        jnp.asarray(0.0),
+        None,
+        {"oxygen": jnp.asarray(0.0)},
+        dt,
+    )
+    expected_state, expected = step_with_diagnostics(_pi_state(state), jnp.asarray(0.0), jnp.asarray(2.0), params, dt, hold=True)
+
+    assert jnp.array_equal(_pi_state(result.state).integral, expected_state.integral)
+    assert jnp.array_equal(_pi_state(result.state).integral, _pi_state(state).integral)
+    assert jnp.array_equal(result.loops["kla"].raw_output, expected.raw)
+    assert jnp.array_equal(result.commands["kla"], jnp.asarray(0.0))
+
+
+def test_open_sources_hold_values_until_their_own_decision_period() -> None:
+    """Open values latch per environment step while loops advance each control interval."""
+    drive = Loop(
+        PIControllerAdapter(PIControllerParams(0.0, 1.0, 0.0, -100.0, 100.0, max_integral=100.0)),
+        "oxygen",
+        Open("setpoint", 0.0, 10.0, period=4),
+        LoopModeCodes(remote=1, local=0),
+        residual=Open("residual", -2.0, 2.0, period=2),
+    )
+    drives = {"kla": drive}
+    space = ActionSpace.collect((drive,), default_period=12)
+    state = initial_state(drives, space, jax.random.PRNGKey(0))
+    env_actions = (
+        {"setpoint": jnp.asarray(2.0), "residual": jnp.asarray(1.0)},
+        {"setpoint": jnp.asarray(9.0), "residual": jnp.asarray(0.5)},
+        {"setpoint": jnp.asarray(9.0), "residual": jnp.asarray(0.0)},
+    )
+    env_results = []
+    for env_step, actions in enumerate(env_actions):
+        state = latch_open_actions(space, state, actions)
+        result = step_controls(
+            drives,
+            (),
+            {"kla": (-100.0, 100.0)},
+            state,
+            jnp.asarray(env_step * space.env_step_period),
+            None,
+            {"oxygen": jnp.asarray(0.0)},
+            jnp.asarray(1.0),
+        )
+        state = result.state
+        for control_offset in range(1, space.env_step_period):
+            result = step_controls(
+                drives,
+                (),
+                {"kla": (-100.0, 100.0)},
+                state,
+                jnp.asarray(env_step * space.env_step_period + control_offset),
+                None,
+                {"oxygen": jnp.asarray(0.0)},
+                jnp.asarray(1.0),
+            )
+            state = result.state
+        env_results.append(result)
+
+    first, second, third = env_results
+
+    assert space.env_step_period == 2
+    assert jnp.array_equal(first.state.held_open_values["setpoint"], jnp.asarray(2.0))
+    assert jnp.array_equal(first.state.steps_until_decision["setpoint"], jnp.asarray(1))
+    assert jnp.array_equal(second.state.held_open_values["setpoint"], jnp.asarray(2.0))
+    assert jnp.array_equal(second.state.steps_until_decision["setpoint"], jnp.asarray(0))
+    assert jnp.array_equal(second.state.held_open_values["residual"], jnp.asarray(0.5))
+    assert jnp.array_equal(first.commands["kla"], jnp.asarray(5.0))
+    assert jnp.array_equal(_pi_state(first.state).integral, jnp.asarray(4.0))
+    assert jnp.array_equal(second.commands["kla"], jnp.asarray(8.5))
+    assert jnp.array_equal(_pi_state(second.state).integral, jnp.asarray(8.0))
+    assert jnp.array_equal(third.state.held_open_values["setpoint"], jnp.asarray(9.0))
+    assert jnp.array_equal(_pi_state(third.state).integral, jnp.asarray(26.0))
+    assert bool(second.loops["kla"].saturated == jnp.asarray(False))
+    assert jnp.array_equal(third.loops["kla"].mode, jnp.asarray(1, dtype=jnp.int32))
+
+
+def test_jitted_vmap_control_evaluation_matches_each_lane() -> None:
+    """Batched control evaluation preserves per-lane commands, records, and held values."""
+    with jax.enable_x64(True):
+        drive = Loop(
+            PIControllerAdapter(PIControllerParams(1.5, 0.25, 0.5, 0.0, 5.0, max_integral=10.0)),
+            "oxygen",
+            Offset(Fixed(2.0), Open("offset", -1.0, 1.0, period=2)),
+            LoopModeCodes(remote=1, local=0),
+            residual=Open("residual", -1.0, 1.0),
+        )
+        drives = {"kla": drive, "carbon": Open("carbon", 0.0, 4.0)}
+        modulators = (Modulator(("carbon",), DutyCycle(4.0), Open("fraction", 0.0, 1.0)),)
+        space = ActionSpace.collect((*drives.values(), *modulators), default_period=4)
+        state = initial_state(drives, space, jax.random.PRNGKey(3))
+        actions = {
+            "offset": jnp.asarray([0.1, -0.2, 0.3], dtype=jnp.float64),
+            "residual": jnp.asarray([0.0, 0.2, -0.1], dtype=jnp.float64),
+            "carbon": jnp.asarray([1.0, 2.0, 3.0], dtype=jnp.float64),
+            "fraction": jnp.asarray([0.5, 0.75, 1.0], dtype=jnp.float64),
+        }
+        oxygen = jnp.asarray([0.5, 1.0, 1.5], dtype=jnp.float64)
+
+        def evaluate_lane(lane_actions: dict[str, jax.Array], lane_oxygen: jax.Array):
+            latched = latch_open_actions(space, state, lane_actions)
+            return step_controls(
+                drives,
+                modulators,
+                {"kla": (0.0, 5.0), "carbon": (0.0, 4.0)},
+                latched,
+                jnp.asarray(1.0, dtype=jnp.float64),
+                None,
+                {"oxygen": lane_oxygen},
+                jnp.asarray(0.25, dtype=jnp.float64),
+            )
+
+        batched = jax.jit(jax.vmap(evaluate_lane))(actions, oxygen)
+        individual = [evaluate_lane({name: values[index] for name, values in actions.items()}, oxygen[index]) for index in range(3)]
+
+        for index, result in enumerate(individual):
+            assert jnp.allclose(batched.commands["kla"][index], result.commands["kla"], rtol=1e-12, atol=1e-12)
+            assert jnp.allclose(batched.commands["carbon"][index], result.commands["carbon"], rtol=1e-12, atol=1e-12)
+            assert jnp.allclose(
+                batched.loops["kla"].applied_command[index], result.loops["kla"].applied_command, rtol=1e-12, atol=1e-12
+            )
+            assert jnp.allclose(
+                batched.state.held_open_values["offset"][index], result.state.held_open_values["offset"], rtol=1e-12, atol=1e-12
+            )
 
 
 def _context_shift(context: object) -> jnp.ndarray:
