@@ -1,0 +1,654 @@
+{
+  "reset_seed": 17,
+  "step_seed_start": 23,
+  "steps": [
+    {
+      "action": 0.0,
+      "observation": [
+        0.568646252155304,
+        0.0,
+        0.5644213557243347,
+        -0.06864623725414276
+      ],
+      "reward": -1.0,
+      "done": false,
+      "info": {
+        "true_level": 2.8527634143829346,
+        "measured_level": 2.843231201171875,
+        "requested_outlet": 0.0,
+        "realized_outlet": 0.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0,
+        "tank_constraint_status": 0,
+        "flow_rate_penalty": 0.0,
+        "flow_deviation_penalty": 1.0,
+        "level_band_penalty": 0.0,
+        "overflow_penalty": 0.0,
+        "unmet_outlet_penalty": 0.0,
+        "constraint_penalty": 0.0,
+        "inlet_flow": 84.66320037841797
+      }
+    },
+    {
+      "action": 18.75,
+      "observation": [
+        0.6140311360359192,
+        0.125,
+        0.5690368413925171,
+        -0.114031121134758
+      ],
+      "reward": -1.125,
+      "done": false,
+      "info": {
+        "true_level": 3.130286455154419,
+        "measured_level": 3.070155620574951,
+        "requested_outlet": 18.75,
+        "realized_outlet": 18.75,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0,
+        "tank_constraint_status": 0,
+        "flow_rate_penalty": 0.5625,
+        "flow_deviation_penalty": 0.5625,
+        "level_band_penalty": 0.0,
+        "overflow_penalty": 0.0,
+        "unmet_outlet_penalty": 0.0,
+        "constraint_penalty": 0.0,
+        "inlet_flow": 85.35552978515625
+      }
+    },
+    {
+      "action": 120.0,
+      "observation": [
+        0.6582689881324768,
+        0.2916666567325592,
+        0.5729039311408997,
+        -0.1582689732313156
+      ],
+      "reward": -1.1736111640930176,
+      "done": false,
+      "info": {
+        "true_level": 3.3060598373413086,
+        "measured_level": 3.2913448810577393,
+        "requested_outlet": 43.75,
+        "realized_outlet": 43.75,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0,
+        "tank_constraint_status": 0,
+        "flow_rate_penalty": 1.0,
+        "flow_deviation_penalty": 0.1736111044883728,
+        "level_band_penalty": 0.0,
+        "overflow_penalty": 0.0,
+        "unmet_outlet_penalty": 0.0,
+        "constraint_penalty": 0.0,
+        "inlet_flow": 85.93559265136719
+      }
+    },
+    {
+      "action": 37.5,
+      "observation": [
+        0.696990430355072,
+        0.25,
+        0.5756213665008545,
+        -0.19699044525623322
+      ],
+      "reward": -0.3125,
+      "done": false,
+      "info": {
+        "true_level": 3.509573221206665,
+        "measured_level": 3.484952211380005,
+        "requested_outlet": 37.5,
+        "realized_outlet": 37.5,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0,
+        "tank_constraint_status": 0,
+        "flow_rate_penalty": 0.0625,
+        "flow_deviation_penalty": 0.25,
+        "level_band_penalty": 0.0,
+        "overflow_penalty": 0.0,
+        "unmet_outlet_penalty": 0.0,
+        "constraint_penalty": 0.0,
+        "inlet_flow": 86.34320068359375
+      }
+    },
+    {
+      "action": 56.25,
+      "observation": [
+        0.7201998233795166,
+        0.375,
+        0.5756683349609375,
+        -0.2201998233795166
+      ],
+      "reward": -0.625,
+      "done": false,
+      "info": {
+        "true_level": 3.634990930557251,
+        "measured_level": 3.600999116897583,
+        "requested_outlet": 56.25,
+        "realized_outlet": 56.25,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0,
+        "tank_constraint_status": 0,
+        "flow_rate_penalty": 0.5625,
+        "flow_deviation_penalty": 0.0625,
+        "level_band_penalty": 0.0,
+        "overflow_penalty": 0.0,
+        "unmet_outlet_penalty": 0.0,
+        "constraint_penalty": 0.0,
+        "inlet_flow": 86.35025024414062
+      }
+    },
+    {
+      "action": 97.5,
+      "observation": [
+        0.7337530255317688,
+        0.5416666865348816,
+        0.5761803984642029,
+        -0.2337530106306076
+      ],
+      "reward": -1.0069444179534912,
+      "done": false,
+      "info": {
+        "true_level": 3.656562089920044,
+        "measured_level": 3.668765068054199,
+        "requested_outlet": 81.25,
+        "realized_outlet": 81.25,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0,
+        "tank_constraint_status": 0,
+        "flow_rate_penalty": 1.0,
+        "flow_deviation_penalty": 0.006944444961845875,
+        "level_band_penalty": 0.0,
+        "overflow_penalty": 0.0,
+        "unmet_outlet_penalty": 0.0,
+        "constraint_penalty": 0.0,
+        "inlet_flow": 86.42705535888672
+      }
+    },
+    {
+      "action": 75.0,
+      "observation": [
+        0.748842716217041,
+        0.5,
+        0.5766533613204956,
+        -0.24884271621704102
+      ],
+      "reward": -0.0625,
+      "done": false,
+      "info": {
+        "true_level": 3.70447039604187,
+        "measured_level": 3.744213581085205,
+        "requested_outlet": 75.0,
+        "realized_outlet": 75.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0,
+        "tank_constraint_status": 0,
+        "flow_rate_penalty": 0.0625,
+        "flow_deviation_penalty": 0.0,
+        "level_band_penalty": 0.0,
+        "overflow_penalty": 0.0,
+        "unmet_outlet_penalty": 0.0,
+        "constraint_penalty": 0.0,
+        "inlet_flow": 86.49800109863281
+      }
+    },
+    {
+      "action": 30.0,
+      "observation": [
+        0.773378312587738,
+        0.3333333432674408,
+        0.576278567314148,
+        -0.27337831258773804
+      ],
+      "reward": -1.1111111640930176,
+      "done": false,
+      "info": {
+        "true_level": 3.856311082839966,
+        "measured_level": 3.866891622543335,
+        "requested_outlet": 50.0,
+        "realized_outlet": 50.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0,
+        "tank_constraint_status": 0,
+        "flow_rate_penalty": 1.0,
+        "flow_deviation_penalty": 0.111111119389534,
+        "level_band_penalty": 0.0,
+        "overflow_penalty": 0.0,
+        "unmet_outlet_penalty": 0.0,
+        "constraint_penalty": 0.0,
+        "inlet_flow": 86.44178771972656
+      }
+    },
+    {
+      "action": 150.0,
+      "observation": [
+        0.7748168110847473,
+        0.5,
+        0.5733013153076172,
+        -0.2748168110847473
+      ],
+      "reward": -1.0,
+      "done": false,
+      "info": {
+        "true_level": 3.9021241664886475,
+        "measured_level": 3.874083995819092,
+        "requested_outlet": 75.0,
+        "realized_outlet": 75.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0,
+        "tank_constraint_status": 0,
+        "flow_rate_penalty": 1.0,
+        "flow_deviation_penalty": 0.0,
+        "level_band_penalty": 0.0,
+        "overflow_penalty": 0.0,
+        "unmet_outlet_penalty": 0.0,
+        "constraint_penalty": 0.0,
+        "inlet_flow": 85.99520111083984
+      }
+    },
+    {
+      "action": 131.25,
+      "observation": [
+        0.7688522934913635,
+        0.6666666865348816,
+        0.5679924488067627,
+        -0.2688522934913635
+      ],
+      "reward": -1.1111111640930176,
+      "done": false,
+      "info": {
+        "true_level": 3.8404529094696045,
+        "measured_level": 3.844261407852173,
+        "requested_outlet": 100.0,
+        "realized_outlet": 100.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0,
+        "tank_constraint_status": 0,
+        "flow_rate_penalty": 1.0,
+        "flow_deviation_penalty": 0.111111119389534,
+        "level_band_penalty": 0.0,
+        "overflow_penalty": 0.0,
+        "unmet_outlet_penalty": 0.0,
+        "constraint_penalty": 0.0,
+        "inlet_flow": 85.19886779785156
+      }
+    },
+    {
+      "action": 52.5,
+      "observation": [
+        0.774677038192749,
+        0.5,
+        0.5613932609558105,
+        -0.274677038192749
+      ],
+      "reward": -1.0,
+      "done": false,
+      "info": {
+        "true_level": 3.8788235187530518,
+        "measured_level": 3.873385190963745,
+        "requested_outlet": 75.0,
+        "realized_outlet": 75.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0,
+        "tank_constraint_status": 0,
+        "flow_rate_penalty": 1.0,
+        "flow_deviation_penalty": 0.0,
+        "level_band_penalty": 0.0,
+        "overflow_penalty": 0.0,
+        "unmet_outlet_penalty": 0.0,
+        "constraint_penalty": 0.0,
+        "inlet_flow": 84.20899200439453
+      }
+    },
+    {
+      "action": 112.5,
+      "observation": [
+        0.7614653706550598,
+        0.6666666865348816,
+        0.557366132736206,
+        -0.2614653706550598
+      ],
+      "reward": -1.1111111640930176,
+      "done": false,
+      "info": {
+        "true_level": 3.8105108737945557,
+        "measured_level": 3.8073267936706543,
+        "requested_outlet": 100.0,
+        "realized_outlet": 100.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0,
+        "tank_constraint_status": 0,
+        "flow_rate_penalty": 1.0,
+        "flow_deviation_penalty": 0.111111119389534,
+        "level_band_penalty": 0.0,
+        "overflow_penalty": 0.0,
+        "unmet_outlet_penalty": 0.0,
+        "constraint_penalty": 0.0,
+        "inlet_flow": 83.60491943359375
+      }
+    },
+    {
+      "action": 93.75,
+      "observation": [
+        0.7504674196243286,
+        0.625,
+        0.5516223311424255,
+        -0.250467449426651
+      ],
+      "reward": -0.125,
+      "done": false,
+      "info": {
+        "true_level": 3.7646496295928955,
+        "measured_level": 3.7523372173309326,
+        "requested_outlet": 93.75,
+        "realized_outlet": 93.75,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0,
+        "tank_constraint_status": 0,
+        "flow_rate_penalty": 0.0625,
+        "flow_deviation_penalty": 0.0625,
+        "level_band_penalty": 0.0,
+        "overflow_penalty": 0.0,
+        "unmet_outlet_penalty": 0.0,
+        "constraint_penalty": 0.0,
+        "inlet_flow": 82.74334716796875
+      }
+    },
+    {
+      "action": 0.0,
+      "observation": [
+        0.7623637318611145,
+        0.4583333432674408,
+        0.5468705892562866,
+        -0.2623637318611145
+      ],
+      "reward": -1.0069444179534912,
+      "done": false,
+      "info": {
+        "true_level": 3.8199853897094727,
+        "measured_level": 3.8118185997009277,
+        "requested_outlet": 68.75,
+        "realized_outlet": 68.75,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0,
+        "tank_constraint_status": 0,
+        "flow_rate_penalty": 1.0,
+        "flow_deviation_penalty": 0.006944444961845875,
+        "level_band_penalty": 0.0,
+        "overflow_penalty": 0.0,
+        "unmet_outlet_penalty": 0.0,
+        "constraint_penalty": 0.0,
+        "inlet_flow": 82.03058624267578
+      }
+    },
+    {
+      "action": 18.75,
+      "observation": [
+        0.7937197089195251,
+        0.2916666567325592,
+        0.541865348815918,
+        -0.29371970891952515
+      ],
+      "reward": -1.1736111640930176,
+      "done": false,
+      "info": {
+        "true_level": 3.9763596057891846,
+        "measured_level": 3.9685986042022705,
+        "requested_outlet": 43.75,
+        "realized_outlet": 43.75,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0,
+        "tank_constraint_status": 0,
+        "flow_rate_penalty": 1.0,
+        "flow_deviation_penalty": 0.1736111044883728,
+        "level_band_penalty": 0.0,
+        "overflow_penalty": 0.0,
+        "unmet_outlet_penalty": 0.0,
+        "constraint_penalty": 0.0,
+        "inlet_flow": 81.27980041503906
+      }
+    },
+    {
+      "action": 120.0,
+      "observation": [
+        0.8000116348266602,
+        0.4583333432674408,
+        0.5360420942306519,
+        -0.30001163482666016
+      ],
+      "reward": -1.0069444179534912,
+      "done": false,
+      "info": {
+        "true_level": 4.024927616119385,
+        "measured_level": 4.000058174133301,
+        "requested_outlet": 68.75,
+        "realized_outlet": 68.75,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0,
+        "tank_constraint_status": 0,
+        "flow_rate_penalty": 1.0,
+        "flow_deviation_penalty": 0.006944444961845875,
+        "level_band_penalty": 0.0,
+        "overflow_penalty": 0.0,
+        "unmet_outlet_penalty": 0.0,
+        "constraint_penalty": 0.0,
+        "inlet_flow": 80.40631103515625
+      }
+    },
+    {
+      "action": 37.5,
+      "observation": [
+        0.829950213432312,
+        0.2916666567325592,
+        0.5294236540794373,
+        -0.3299502432346344
+      ],
+      "reward": -1.1736111640930176,
+      "done": false,
+      "info": {
+        "true_level": 4.173525333404541,
+        "measured_level": 4.14975118637085,
+        "requested_outlet": 43.75,
+        "realized_outlet": 43.75,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0,
+        "tank_constraint_status": 0,
+        "flow_rate_penalty": 1.0,
+        "flow_deviation_penalty": 0.1736111044883728,
+        "level_band_penalty": 0.0,
+        "overflow_penalty": 0.0,
+        "unmet_outlet_penalty": 0.0,
+        "constraint_penalty": 0.0,
+        "inlet_flow": 79.41354370117188
+      }
+    },
+    {
+      "action": 56.25,
+      "observation": [
+        0.8546473383903503,
+        0.375,
+        0.522301435470581,
+        -0.35464733839035034
+      ],
+      "reward": -0.31269440054893494,
+      "done": false,
+      "info": {
+        "true_level": 4.265588283538818,
+        "measured_level": 4.2732367515563965,
+        "requested_outlet": 56.25,
+        "realized_outlet": 56.25,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0,
+        "tank_constraint_status": 0,
+        "flow_rate_penalty": 0.25,
+        "flow_deviation_penalty": 0.0625,
+        "level_band_penalty": 0.0001943912066053599,
+        "overflow_penalty": 0.0,
+        "unmet_outlet_penalty": 0.0,
+        "constraint_penalty": 0.0,
+        "inlet_flow": 78.34521484375
+      }
+    },
+    {
+      "action": 97.5,
+      "observation": [
+        0.8464452624320984,
+        0.5416666865348816,
+        0.5148748159408569,
+        -0.3464452624320984
+      ],
+      "reward": -1.0069444179534912,
+      "done": false,
+      "info": {
+        "true_level": 4.248843193054199,
+        "measured_level": 4.232226371765137,
+        "requested_outlet": 81.25,
+        "realized_outlet": 81.25,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0,
+        "tank_constraint_status": 0,
+        "flow_rate_penalty": 1.0,
+        "flow_deviation_penalty": 0.006944444961845875,
+        "level_band_penalty": 0.0,
+        "overflow_penalty": 0.0,
+        "unmet_outlet_penalty": 0.0,
+        "constraint_penalty": 0.0,
+        "inlet_flow": 77.2312240600586
+      }
+    },
+    {
+      "action": 75.0,
+      "observation": [
+        0.8458545804023743,
+        0.5,
+        0.512772798538208,
+        -0.34585458040237427
+      ],
+      "reward": -0.06253727525472641,
+      "done": false,
+      "info": {
+        "true_level": 4.256826400756836,
+        "measured_level": 4.229272842407227,
+        "requested_outlet": 75.0,
+        "realized_outlet": 75.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0,
+        "tank_constraint_status": 0,
+        "flow_rate_penalty": 0.0625,
+        "flow_deviation_penalty": 0.0,
+        "level_band_penalty": 3.727784496732056e-05,
+        "overflow_penalty": 0.0,
+        "unmet_outlet_penalty": 0.0,
+        "constraint_penalty": 0.0,
+        "inlet_flow": 76.9159164428711
+      }
+    },
+    {
+      "action": 30.0,
+      "observation": [
+        0.8788779377937317,
+        0.3333333432674408,
+        0.50840824842453,
+        -0.3788779377937317
+      ],
+      "reward": -1.1219220161437988,
+      "done": false,
+      "info": {
+        "true_level": 4.36624813079834,
+        "measured_level": 4.394389629364014,
+        "requested_outlet": 50.0,
+        "realized_outlet": 50.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0,
+        "tank_constraint_status": 0,
+        "flow_rate_penalty": 1.0,
+        "flow_deviation_penalty": 0.111111119389534,
+        "level_band_penalty": 0.01081090234220028,
+        "overflow_penalty": 0.0,
+        "unmet_outlet_penalty": 0.0,
+        "constraint_penalty": 0.0,
+        "inlet_flow": 76.26123809814453
+      }
+    },
+    {
+      "action": 150.0,
+      "observation": [
+        0.8755062818527222,
+        0.5,
+        0.5052618384361267,
+        -0.37550631165504456
+      ],
+      "reward": -1.0114312171936035,
+      "done": false,
+      "info": {
+        "true_level": 4.369536876678467,
+        "measured_level": 4.3775315284729,
+        "requested_outlet": 75.0,
+        "realized_outlet": 75.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0,
+        "tank_constraint_status": 0,
+        "flow_rate_penalty": 1.0,
+        "flow_deviation_penalty": 0.0,
+        "level_band_penalty": 0.011431240476667881,
+        "overflow_penalty": 0.0,
+        "unmet_outlet_penalty": 0.0,
+        "constraint_penalty": 0.0,
+        "inlet_flow": 75.78927612304688
+      }
+    },
+    {
+      "action": 131.25,
+      "observation": [
+        0.855235755443573,
+        0.6666666865348816,
+        0.5034942626953125,
+        -0.355235755443573
+      ],
+      "reward": -1.1113576889038086,
+      "done": false,
+      "info": {
+        "true_level": 4.26755428314209,
+        "measured_level": 4.27617883682251,
+        "requested_outlet": 100.0,
+        "realized_outlet": 100.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0,
+        "tank_constraint_status": 0,
+        "flow_rate_penalty": 1.0,
+        "flow_deviation_penalty": 0.111111119389534,
+        "level_band_penalty": 0.00024651893181726336,
+        "overflow_penalty": 0.0,
+        "unmet_outlet_penalty": 0.0,
+        "constraint_penalty": 0.0,
+        "inlet_flow": 75.52413940429688
+      }
+    },
+    {
+      "action": 52.5,
+      "observation": [
+        0.8545553088188171,
+        0.5,
+        0.5039459466934204,
+        -0.35455530881881714
+      ],
+      "reward": -1.0003206729888916,
+      "done": false,
+      "info": {
+        "true_level": 4.270020484924316,
+        "measured_level": 4.2727766036987305,
+        "requested_outlet": 75.0,
+        "realized_outlet": 75.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0,
+        "tank_constraint_status": 0,
+        "flow_rate_penalty": 1.0,
+        "flow_deviation_penalty": 0.0,
+        "level_band_penalty": 0.000320650142384693,
+        "overflow_penalty": 0.0,
+        "unmet_outlet_penalty": 0.0,
+        "constraint_penalty": 0.0,
+        "inlet_flow": 75.59188842773438
+      }
+    }
+  ]
+}
