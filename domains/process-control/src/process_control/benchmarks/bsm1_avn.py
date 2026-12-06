@@ -13,6 +13,7 @@ from process_control.benchmarks.bsm1 import (
     BSM1_NITRATE_SENSOR,
     BSM1_OXYGEN_SENSOR,
     FLOW_SENSOR,
+    HANDLE_LIMITS,
     INFLUENT_AMMONIA_SENSOR,
     BSM1Config,
     InfluentTemperature,
@@ -33,7 +34,7 @@ from process_control.compliance.rolling_average import advance as advance_rollin
 from process_control.compliance.rolling_average import mean as rolling_mean
 from process_control.compliance.rolling_average import reset as reset_rolling
 from process_control.control_slots.modulator import DutyCycle, Modulator
-from process_control.control_slots.sources import Fixed, Open
+from process_control.control_slots.sources import Fixed, Open, Source
 from process_control.feeds.bsm1_external_carbon import stream as external_carbon_stream
 from process_control.feeds.bsm1_profiles import bsm1_influent_profiles
 from process_control.integration import Integrator
@@ -181,6 +182,7 @@ class BSM1AvNBenchmarkConfig:
     biology_params: ASMG1Params = dataclasses.field(default_factory=ASMG1Params)
     integrator: Integrator = "etdrk4"
     substeps: int = 6
+    wastage: Source = Fixed(385.0 / 24.0)
 
 
 AVN_DUTY_CYCLE = Modulator(
@@ -204,18 +206,24 @@ AVN_OBSERVATIONS = (
 )
 
 
-def _avn_drives():
+def _avn_observations(config: BSM1AvNBenchmarkConfig):
+    if isinstance(config.wastage, Fixed):
+        return AVN_OBSERVATIONS
+    return (*AVN_OBSERVATIONS, Observation("q_w", HANDLE_LIMITS["q_w"][1]))
+
+
+def _avn_drives(config: BSM1AvNBenchmarkConfig):
     drives, sensors, measurement_sources = bsm1_aerated_drives(Open("do_setpoint", 0.3, 3.0))
     drives.update(
         q_r=Fixed(18446.0 / 24.0),
-        q_w=Fixed(385.0 / 24.0),
+        q_w=config.wastage,
         carbon_flow=Open("carbon_flow", 0.0, 5.0 / 24.0),
     )
     return drives, sensors, measurement_sources
 
 
-def _avn_action_space():
-    drives, sensors, measurement_sources = _avn_drives()
+def _avn_action_space(config: BSM1AvNBenchmarkConfig):
+    drives, sensors, measurement_sources = _avn_drives(config)
     return bsm1_action_space(
         BSM1Config(drives=drives, drive_sensors=sensors, measurement_sources=measurement_sources, modulators=(AVN_DUTY_CYCLE,))
     )
@@ -248,12 +256,12 @@ def make_bsm1_avn_config(
             )
         }
 
-    drives, drive_sensors, measurement_sources = _avn_drives()
+    drives, drive_sensors, measurement_sources = _avn_drives(config)
     return BSM1Config(
         drives=drives,
         drive_sensors=drive_sensors,
         measurement_sources=measurement_sources,
-        observations=AVN_OBSERVATIONS,
+        observations=_avn_observations(config),
         influent=config.influent,
         temperature=config.temperature,
         initial_reactors=tuple(tuple(float(value) for value in row) for row in initial_state.reactors),
@@ -296,16 +304,15 @@ def avn_layout_with_carbon(biology_params: ASMG1Params | None = None) -> Activat
 
 
 def bsm1_avn_action_bounds(config: BSM1AvNBenchmarkConfig) -> tuple[tuple[float, ...], tuple[float, ...]]:
-    del config
-    space = _avn_action_space()
+    space = _avn_action_space(config)
     return tuple(action.low for action in space.actions), tuple(action.high for action in space.actions)
 
 
-def decode_observation(vector: jax.Array) -> dict[str, jax.Array]:
+def decode_observation(vector: jax.Array, config: BSM1AvNBenchmarkConfig) -> dict[str, jax.Array]:
     """Restore named physical values from the preset's scaled observation vector."""
-    return {item.quantity: vector[index] * item.scale for index, item in enumerate(AVN_OBSERVATIONS)}
+    return {item.quantity: vector[index] * item.scale for index, item in enumerate(_avn_observations(config))}
 
 
-def encode_action(actions: Mapping[str, jax.Array]) -> jax.Array:
+def encode_action(actions: Mapping[str, jax.Array], config: BSM1AvNBenchmarkConfig) -> jax.Array:
     """Encode named actions in the benchmark's declared action-space order."""
-    return jnp.stack([actions[name] for name in _avn_action_space().names])
+    return jnp.stack([actions[name] for name in _avn_action_space(config).names])

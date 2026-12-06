@@ -131,7 +131,7 @@ def get_action_space(entry: BenchmarkEntry, config: object) -> ActionSpace:
     if entry.name == "bsm1":
         return module_symbols["bsm1_action_space"](config)
     if entry.name == "bsm1_avn":
-        return module_symbols["_avn_action_space"]()
+        return module_symbols["_avn_action_space"](config)
     return module_symbols["get_action_space"](config)
 
 

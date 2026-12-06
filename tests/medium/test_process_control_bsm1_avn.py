@@ -180,9 +180,9 @@ def test_each_policy_decodes_and_encodes_two_real_environment_steps() -> None:
         plant_state, observation = reset(jax.random.key(10 + policy_index))
         controller_state = PIControllerState.create()
         for step_index in range(2):
-            actions, controller_state = policy(decode_observation(observation), controller_state)
+            actions, controller_state = policy(decode_observation(observation, config), controller_state)
             plant_state, observation, _, failed, _ = compiled_step(
-                plant_state, encode_action(actions), jax.random.key(20 + policy_index * 2 + step_index)
+                plant_state, encode_action(actions, config), jax.random.key(20 + policy_index * 2 + step_index)
             )
             assert not failed
             assert observation.shape == (len(AVN_OBSERVATIONS),)
