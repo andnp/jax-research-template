@@ -8,9 +8,11 @@ import pytest
 from jax.flatten_util import ravel_pytree
 from process_control.benchmarks.bsm1 import (
     BSM1_OPEN_LOOP_LAYER_TSS,
+    HANDLE_LIMITS,
     BSM1State,
     RecordedTemperature,
     SeasonalTemperature,
+    bsm1_action_space,
     make_bsm1_benchmark_with_layout,
 )
 from process_control.benchmarks.bsm1_avn import (
@@ -25,8 +27,10 @@ from process_control.benchmarks.bsm1_avn import (
     make_bsm1_avn_config,
 )
 from process_control.benchmarks.bsm1_avn_initial_state import BSM1AvNInitialState, avn_layout, seeded_reactors
+from process_control.control_slots.sources import Open
 from process_control.controllers.pi_controller import PIControllerState
 from process_control.controllers.ratio import RatioParams
+from process_control.controllers.sludge_age import dwa_a131_aerobic_sludge_age_days, dwa_a131_wastage_schedule
 from process_control.feeds.air_temperature import AIR_TEMPERATURE_SITES, air_temperature_record
 from process_control.plants.activated_sludge import settled_state
 from process_control.scenarios.tabular_influent import NO_RANDOMIZATION
@@ -203,6 +207,44 @@ def test_preset_threads_custom_ph_biology_and_temperature_parameters() -> None:
     assert isinstance(assembled.state_extension, AvNComplianceExtension)
     assert assembled.state_extension.layout.biology.kinetics_params.ph == 6.8
     assert assembled.temperature == temperature
+
+
+def test_scheduled_wastage_matches_its_recorded_temperature() -> None:
+    """A short AvN rollout applies DWA q_w from its recorded wastewater temperature."""
+    temperature = SeasonalTemperature(mean=15.0, amplitude=0.0)
+    wastage = dwa_a131_wastage_schedule(1.7, 385.0 / 24.0, 7.3155, 2.0 / 3.0, 0.0, HANDLE_LIMITS["q_w"][1])
+    preset = BSM1AvNBenchmarkConfig(
+        initial_state=_seed(), influent=NO_RANDOMIZATION, temperature=temperature, wastage=wastage
+    )
+    assembled = dataclasses.replace(make_bsm1_avn_config(preset), intervals_per_step=1)
+    reset, step = make_bsm1_benchmark_with_layout(assembled, avn_layout_with_carbon(preset.biology_params))
+    state, _ = reset(jax.random.key(501))
+    action = jnp.asarray([2.0, 0.65, 0.0])
+
+    state, _, _, failed_first, _ = step(state, action, jax.random.key(502))
+    _, _, _, failed_second, info = step(state, action, jax.random.key(503))
+    expected = dwa_a131_aerobic_sludge_age_days(info["temperature"], 1.7)
+    expected = (385.0 / 24.0) * 7.3155 / (expected / (2.0 / 3.0))
+
+    assert not failed_first
+    assert not failed_second
+    assert info["temperature"] == pytest.approx(15.0)
+    assert info["q_w"] == pytest.approx(expected)
+
+
+def test_open_wastage_appears_in_actions_and_observations() -> None:
+    """Open q_w exposes its configured bounds and realized flow to the policy."""
+    preset = BSM1AvNBenchmarkConfig(initial_state=_seed(), wastage=Open("q_w", 2.0, 10.0))
+    assembled = make_bsm1_avn_config(preset)
+    space = bsm1_action_space(assembled)
+    reset, _ = make_bsm1_avn_benchmark(preset)
+    _, observation = reset(jax.random.key(511))
+    decoded = decode_observation(observation, preset)
+    action = space.actions[space.names.index("q_w")]
+
+    assert (action.low, action.high) == (2.0, 10.0)
+    assert assembled.observations[-1].quantity == "q_w"
+    assert jnp.isclose(decoded["q_w"], 385.0 / 24.0)
 
 
 @pytest.mark.parametrize("site", AIR_TEMPERATURE_SITES)
