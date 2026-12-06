@@ -40,6 +40,9 @@ from process_control.chemistry.speciation import (
     strong_ion_charge_for_ph,
 )
 from process_control.chemistry.stocks import NAOH_MOLAR_MASS_G_PER_MOL
+from process_control.control_slots.action_space import ActionSpace
+from process_control.control_slots.evaluation import ControlSlotsState, Drive, initial_state, latch_open_actions, step_controls
+from process_control.control_slots.sources import Open
 from process_control.disturbances.events import (
     DisturbanceSchedule,
     add_event,
@@ -102,6 +105,8 @@ class PhNeutralizationBenchmarkConfig:
     # pH 6 to 7.5 in stage 2, over alkalinity 0.5-8, acid 1-12 and 120 L/min): 1.40 and 0.60 mol/min.
     pump_1_max: float = 2.1
     pump_2_max: float = 0.9
+    pump_1: Drive | None = None
+    pump_2: Drive | None = None
     # Digital diaphragm dosing pumps list 1:1000 turndown (Grundfos DDA 17-7,
     # https://www.lenntech.com/grundfos/DDAFAM/97974134/DDA-17-7-WITH-ACCESS.html), a vendor nominal range,
     # not a verified accuracy limit. Peak duty is about 10x nominal duty, so 10:1 (Neptune mechanical
@@ -131,6 +136,12 @@ class PhNeutralizationBenchmarkConfig:
     max_disturbance_events: int = 16
     disturbance_events: tuple[tuple[int, int, float, int], ...] = ()
 
+    def __post_init__(self) -> None:
+        if self.pump_1 is None:
+            object.__setattr__(self, "pump_1", Open("pump_1", 0.0, self.pump_1_max))
+        if self.pump_2 is None:
+            object.__setattr__(self, "pump_2", Open("pump_2", 0.0, self.pump_2_max))
+
 
 @jax_dataclass
 class PhPlantState:
@@ -146,8 +157,15 @@ class PhPlantState:
     ph_sensor_1: ph_sensor.SensorState
     ph_sensor_2: ph_sensor.SensorState
     flow_sensor: flow_sensor.FlowSensorState
+    controls: ControlSlotsState
     last_dose: jax.Array
     disturbance_schedule: DisturbanceSchedule
+
+
+def ph_neutralization_action_space(config: PhNeutralizationBenchmarkConfig) -> ActionSpace:
+    if config.pump_1 is None or config.pump_2 is None:
+        raise ValueError("both neutralization pump drives must be configured")
+    return ActionSpace.collect((config.pump_1, config.pump_2), default_period=1)
 
 
 def make_ph_neutralization_benchmark(
@@ -176,6 +194,13 @@ def make_ph_neutralization_benchmark(
     dt_hours = jnp.asarray(c.dt * HOURS_PER_MIN)
     max_dose = jnp.array([c.pump_1_max, c.pump_2_max])
     total_volume_l = (c.volume_1 + c.volume_2) * 1000.0
+    pump_1_drive = c.pump_1
+    pump_2_drive = c.pump_2
+    if pump_1_drive is None or pump_2_drive is None:
+        raise ValueError("both neutralization pump drives must be configured")
+    drives = {"pump_1": pump_1_drive, "pump_2": pump_2_drive}
+    action_space = ph_neutralization_action_space(c)
+    handle_bounds = {"pump_1": (0.0, c.pump_1_max), "pump_2": (0.0, c.pump_2_max)}
 
     def solve(concentration: jax.Array):
         return solve_ideal_charge_balance(system, concentration[..., 1:2], concentration[..., 0], constants, controls)
@@ -209,6 +234,7 @@ def make_ph_neutralization_benchmark(
             ph_sensor_1=ph_sensor.reset(ph_0[0], ph_sensor_params, k_s1),
             ph_sensor_2=ph_sensor.reset(ph_0[1], ph_sensor_params, k_s2),
             flow_sensor=flow_sensor.FlowSensorState(held_value=jnp.array(c.mean_flow)),
+            controls=initial_state(drives, action_space, k_alk),
             last_dose=jnp.zeros(2),
             disturbance_schedule=schedule,
         )
@@ -237,9 +263,10 @@ def make_ph_neutralization_benchmark(
         acid = jnp.clip(acid + acid_pulse, c.acid_min, c.acid_max)
         alk_drift, alk = channel_step(state.alk_drift, jnp.zeros(()), alk_channel, k_alk)
 
-        # 2. Pumps: command -> turndown -> line delay.
-        pump_state_1, output_1, delivered_1 = pump.step(state.pump_1, action[0], pump_1_params)
-        pump_state_2, output_2, delivered_2 = pump.step(state.pump_2, action[1], pump_2_params)
+        controls = latch_open_actions(action_space, state.controls, action_space.decode(action))
+        control_output = step_controls(drives, (), handle_bounds, controls, state.step_count * dt, None, {}, dt)
+        pump_state_1, output_1, delivered_1 = pump.step(state.pump_1, control_output.commands["pump_1"], pump_1_params)
+        pump_state_2, output_2, delivered_2 = pump.step(state.pump_2, control_output.commands["pump_2"], pump_2_params)
 
         # 3. Tanks in series on the invariants [S, Ct]; NaHCO3 influent, NaOH adds only to S.
         influent = jnp.stack([alk - acid, alk])
@@ -280,6 +307,7 @@ def make_ph_neutralization_benchmark(
             ph_sensor_1=ph_state_1,
             ph_sensor_2=ph_state_2,
             flow_sensor=flow_state,
+            controls=control_output.state,
             last_dose=dose,
             disturbance_schedule=state.disturbance_schedule,
         )
