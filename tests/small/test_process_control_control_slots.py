@@ -1,4 +1,4 @@
-from dataclasses import dataclass, replace
+from dataclasses import replace
 
 import jax
 import jax.numpy as jnp
@@ -14,11 +14,6 @@ from process_control.controllers.pid_controller import PIDControllerParams, PIDC
 from process_control.controllers.pid_controller import step_with_diagnostics as pid_step_with_diagnostics
 
 
-@dataclass(frozen=True)
-class _Context:
-    shift: float
-
-
 def _pi_state(state: ControlSlotsState, name: str = "kla") -> PIControllerState:
     loop_state = state.loop_states[name]
     if not isinstance(loop_state, PIControllerState):
@@ -28,8 +23,8 @@ def _pi_state(state: ControlSlotsState, name: str = "kla") -> PIControllerState:
 
 def test_sources_resolve_fixed_scheduled_and_open_values() -> None:
     """Fixed, scheduled, and open sources resolve from their declared inputs."""
-    schedule = Schedule(lambda time, context: time + _context_shift(context))
-    context = _Context(shift=2.0)
+    schedule = Schedule(lambda time, context: time + context["shift"])
+    context = {"shift": jnp.asarray(2.0)}
 
     values = {
         "direct": jnp.asarray(3.5),
@@ -376,9 +371,3 @@ def test_jitted_vmap_control_evaluation_matches_each_lane() -> None:
             assert jnp.allclose(
                 batched.state.held_open_values["offset"][index], result.state.held_open_values["offset"], rtol=1e-12, atol=1e-12
             )
-
-
-def _context_shift(context: object) -> jnp.ndarray:
-    if not isinstance(context, _Context):
-        raise TypeError("context must be _Context")
-    return jnp.asarray(context.shift)

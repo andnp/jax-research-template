@@ -76,7 +76,7 @@ def step_controls(
     handle_bounds: Mapping[str, tuple[float | jax.Array, float | jax.Array]],
     state: ControlSlotsState,
     time: jax.Array,
-    context: object,
+    context: Mapping[str, jax.Array] | None,
     measurements: Mapping[str, jax.Array],
     dt: jax.Array,
 ) -> ControlSlotsOutput:

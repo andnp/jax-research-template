@@ -1,5 +1,6 @@
 """Group transforms for declared handle commands."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -39,7 +40,9 @@ class Modulator:
     def open_sources(self) -> tuple[Open, ...]:
         return collect_open_sources((self.input,))
 
-    def active(self, open_values: dict[str, jax.Array], time: jax.Array, context: object) -> jax.Array:
+    def active(
+        self, open_values: dict[str, jax.Array], time: jax.Array, context: Mapping[str, jax.Array] | None
+    ) -> jax.Array:
         fraction = evaluate_source(self.input, open_values, time, context)
         return self.kind.apply(fraction, time)
 

@@ -42,7 +42,7 @@ from process_control.control_slots.action_space import ActionSpace
 from process_control.control_slots.evaluation import ControlSlotsState, latch_open_actions, step_controls
 from process_control.control_slots.loop import Loop, PIControllerAdapter
 from process_control.control_slots.modulator import Modulator
-from process_control.control_slots.sources import Fixed, Open, Setpoint, Source, evaluate_setpoint
+from process_control.control_slots.sources import Fixed, Open, Schedule, Setpoint, Source, evaluate_setpoint, evaluate_source
 from process_control.controllers import pi_controller
 from process_control.controllers.loop_mode import LoopModeCodes
 from process_control.controllers.pi_controller import BSM1_NITRATE_CONTROLLER, BSM1_OXYGEN_CONTROLLER, PIControllerState
@@ -507,13 +507,30 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
     def inlet_streams(actions: Mapping[str, jax.Array]) -> Mapping[str, Stream]:
         return {} if config.additional_inlets is None else config.additional_inlets(actions)
 
+    def source_context(state: BSM1State) -> tuple[Stream, dict[str, jax.Array]]:
+        profile_stream, profile_temperature = tabular_influent.influent(state.influent, influent_params)
+        temperature = temperature_at(state.time, state.temperature_phase, profile_temperature)
+        return profile_stream, {"temperature": temperature}
+
+    def reset_handle(
+        name: str,
+        drive: Source | Loop,
+        actions: Mapping[str, jax.Array],
+        state: BSM1State,
+        context: Mapping[str, jax.Array],
+    ) -> jax.Array:
+        if not isinstance(drive, Schedule):
+            return state.handles[name]
+        return jnp.clip(evaluate_source(drive, actions, state.time, context), *handle_bounds[name])
+
     def snapshot(
         state: BSM1State,
         setpoints: Mapping[str, jax.Array],
         additional_inlets: Mapping[str, Stream],
+        profile_stream: Stream,
+        context: Mapping[str, jax.Array],
     ) -> PlantSnapshot:
-        profile_stream, profile_temperature = tabular_influent.influent(state.influent, influent_params)
-        temperature = temperature_at(state.time, state.temperature_phase, profile_temperature)
+        temperature = context["temperature"]
         signals = signals_of(state.handles, temperature)
         stream = dataclasses.replace(profile_stream, temperature_k=signals["temperature_k"])
         return take_snapshot(flowsheet, layout, state.plant, stream, signals, state.handles, setpoints, additional_inlets, state.time)
@@ -544,8 +561,10 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
         )
         return {"nitrogen_g": clipped_n}
 
-    def setpoints_from(actions: Mapping[str, jax.Array], time: jax.Array) -> dict[str, jax.Array]:
-        return {name: evaluate_setpoint(drive.setpoint, actions, time, None) for name, drive in loop_drives.items()}
+    def setpoints_from(
+        actions: Mapping[str, jax.Array], time: jax.Array, context: Mapping[str, jax.Array]
+    ) -> dict[str, jax.Array]:
+        return {name: evaluate_setpoint(drive.setpoint, actions, time, context) for name, drive in loop_drives.items()}
 
     def reset(rng_key: jax.Array) -> tuple[BSM1State, jax.Array]:
         require_float64()
@@ -556,7 +575,6 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
             setpoint = drive.setpoint
             if isinstance(setpoint, Open):
                 initial_actions[setpoint.name] = jnp.asarray((setpoint.low + setpoint.high) / 2)
-        setpoints = setpoints_from(initial_actions, jnp.zeros(()))
         handles = {
             name: _initial_handle(name, drives[name], operating) for name in HANDLES
         }
@@ -570,14 +588,22 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
             temperature_phase=initial_phase(phase_key),
             time=jnp.zeros(()),
             handles=handles,
-            setpoints=setpoints,
+            setpoints={},
             actuators={name: lagged.reset(handles[name], BSM1_KLA_ACTUATOR) for name in KLA_HANDLES},
             controllers={},
             controller_sensors={},
             observation_sensors={},
             extension_state={},
         )
-        plant_now = snapshot(unsensed, setpoints, initial_inlets)
+        profile_stream, context = source_context(unsensed)
+        handles = {
+            name: reset_handle(name, drives[name], initial_actions, unsensed, context)
+            for name in HANDLES
+        }
+        actuators = {name: lagged.reset(handles[name], BSM1_KLA_ACTUATOR) for name in KLA_HANDLES}
+        setpoints = setpoints_from(initial_actions, unsensed.time, context)
+        unsensed = dataclasses.replace(unsensed, handles=handles, setpoints=setpoints, actuators=actuators)
+        plant_now = snapshot(unsensed, setpoints, initial_inlets, profile_stream, context)
         extension_state = {} if config.state_extension is None else config.state_extension.reset(plant_now)
 
         controller_sensors: dict[str, SensorState] = {}
@@ -617,10 +643,11 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
         actions: ControlSlotsState,
         rng_key: jax.Array,
     ) -> tuple[BSM1State, dict[str, jax.Array]]:
-        setpoints = setpoints_from(actions.held_open_values, state.time)
+        profile_stream, context = source_context(state)
+        setpoints = setpoints_from(actions.held_open_values, state.time, context)
         additional_inlets = inlet_streams(actions.held_open_values)
-        plant_now = snapshot(state, setpoints, additional_inlets)
-        temperature = plant_now.temperature
+        plant_now = snapshot(state, setpoints, additional_inlets, profile_stream, context)
+        temperature = context["temperature"]
 
         controller_sensors: dict[str, SensorState] = {}
         measurements_by_name: dict[str, jax.Array] = {}
@@ -637,7 +664,7 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
             handle_bounds,
             actions._replace(loop_states=slot_loop_states),
             state.time,
-            None,
+            context,
             measurements_by_name,
             dt,
         )

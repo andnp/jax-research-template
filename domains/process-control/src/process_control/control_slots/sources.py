@@ -20,7 +20,7 @@ class Fixed:
 
 @dataclass(frozen=True)
 class Schedule:
-    function: Callable[[jax.Array, object], float | jax.Array]
+    function: Callable[[jax.Array, Mapping[str, jax.Array]], float | jax.Array]
 
     def open_sources(self) -> tuple[Open, ...]:
         return ()
@@ -70,12 +70,12 @@ def evaluate_source(
     source: Source,
     open_values: Mapping[str, jax.Array],
     time: jax.Array,
-    context: object,
+    context: Mapping[str, jax.Array] | None,
 ) -> jax.Array:
     if isinstance(source, Fixed):
         return jnp.asarray(source.value)
     if isinstance(source, Schedule):
-        return jnp.asarray(source.function(time, context))
+        return jnp.asarray(source.function(time, {} if context is None else context))
     return jnp.asarray(open_values[source.name])
 
 
@@ -83,7 +83,7 @@ def evaluate_setpoint(
     source: Setpoint,
     open_values: Mapping[str, jax.Array],
     time: jax.Array,
-    context: object,
+    context: Mapping[str, jax.Array] | None,
 ) -> jax.Array:
     if isinstance(source, Offset):
         return evaluate_source(source.base, open_values, time, context) + open_values[source.delta.name]
