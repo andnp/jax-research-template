@@ -33,6 +33,9 @@ import jax
 import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
+from process_control.control_slots.action_space import ActionSpace
+from process_control.control_slots.evaluation import ControlSlotsState, Drive, initial_state, latch_open_actions, step_controls
+from process_control.control_slots.sources import Open
 from process_control.scenarios.diurnal_phase import diurnal_phase
 from process_control.scenarios.sinusoidal_channel import ChannelParams, channel_step
 from process_control.sensors.response_time import SensorClass, SensorParams, SensorState
@@ -54,6 +57,7 @@ class DewateringBenchState:
     filtrate_sensor: SensorState
     dryness_sensor: SensorState
     tank_inventory: DewateringTankState
+    controls: ControlSlotsState
 
 
 @dataclass(frozen=True)
@@ -63,6 +67,8 @@ class DewateringConfig:
 
     # Dewatering unit
     dewatering: DewateringParams = DewateringParams()
+    polymer_dose: Drive | None = None
+    belt_speed: Drive | None = None
 
     # Feed sludge TSS variation
     feed_tss_mean: float = 10000.0  # g/m³ (1% solids)
@@ -112,8 +118,27 @@ class DewateringConfig:
     # ~95% capture at 1% feed solids, reachable at peak polymer dose (assumed)
     filtrate_limit: float = 500.0  # g/m³
 
+    def __post_init__(self) -> None:
+        if self.polymer_dose is None:
+            object.__setattr__(self, "polymer_dose", Open("polymer_dose", 0.0, 1.0))
+        if self.belt_speed is None:
+            object.__setattr__(self, "belt_speed", Open("belt_speed", 0.0, 1.0))
+
+
+def dewatering_action_space(config: DewateringConfig) -> ActionSpace:
+    if config.polymer_dose is None or config.belt_speed is None:
+        raise ValueError("both dewatering drives must be configured")
+    return ActionSpace.collect((config.polymer_dose, config.belt_speed), default_period=1)
+
 
 def make_dewatering_benchmark(config: DewateringConfig):
+    polymer_drive = config.polymer_dose
+    belt_drive = config.belt_speed
+    if polymer_drive is None or belt_drive is None:
+        raise ValueError("both dewatering drives must be configured")
+    drives = {"polymer_dose": polymer_drive, "belt_speed": belt_drive}
+    action_space = dewatering_action_space(config)
+    handle_bounds = {"polymer_dose": (0.0, 1.0), "belt_speed": (0.0, 1.0)}
     tss_channel_params = ChannelParams(
         mean=config.feed_tss_mean,
         amplitude=config.feed_tss_amplitude,
@@ -192,6 +217,7 @@ def make_dewatering_benchmark(config: DewateringConfig):
                 volume=jnp.array(initial_volume),
                 solids=jnp.array(initial_volume * config.feed_tss_mean / 1e3),
             ),
+            controls=initial_state(drives, action_space, k1),
         )
         obs = _observe(
             jnp.array(0.0),
@@ -219,9 +245,10 @@ def make_dewatering_benchmark(config: DewateringConfig):
         tank_tss = mixed_tank.tss
         volume = mixed_tank.state.volume
 
-        # 2. Actions
-        polymer_dose = jnp.clip(action[0], 0.0, 1.0) * dose_max
-        belt_speed = jnp.clip(action[1], 0.0, 1.0)
+        controls = latch_open_actions(action_space, state.controls, action_space.decode(action))
+        control_output = step_controls(drives, (), handle_bounds, controls, state.step_count * dt, None, {}, dt)
+        polymer_dose = control_output.commands["polymer_dose"] * dose_max
+        belt_speed = control_output.commands["belt_speed"]
 
         # 3. The press can draw the whole tank down; the belt limits what it takes
         new_dw, dryness, filtrate_tss, q_filtrate, bypass_flow = dewatering_step(
@@ -287,6 +314,7 @@ def make_dewatering_benchmark(config: DewateringConfig):
             filtrate_sensor=new_filt_sensor,
             dryness_sensor=new_dryness_sensor,
             tank_inventory=tank_result.state,
+            controls=control_output.state,
         )
         info: dict[str, jax.Array] = {
             "dryness": dryness,
