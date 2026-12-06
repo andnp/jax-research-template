@@ -1,6 +1,6 @@
 # Process-control control slots
 
-Status: agreed 2026-12-05; no code yet.
+Status: agreed 2026-12-05; migration steps 1–5 implemented 2026-12-05; step 6 not started.
 
 ## Goal
 
