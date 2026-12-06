@@ -473,6 +473,13 @@ def direct_makeup_dosing(config: H2SScrubberConfig) -> Open:
     )
 
 
+def get_action_space(config: H2SScrubberConfig) -> ActionSpace:
+    if config.caustic_dosing is None or config.bleach_dosing is None or config.makeup_dosing is None:
+        raise ValueError("every H2S dosing handle must declare a drive")
+    drives = (config.caustic_dosing, config.bleach_dosing, config.makeup_dosing)
+    return replace(ActionSpace.collect(drives, default_period=1), env_step_period=1)
+
+
 def feedforward_caustic_dosing(config: H2SScrubberConfig, residual: Open) -> Loop:
     return _feedforward_dosing(
         config,
@@ -881,10 +888,7 @@ def make_h2s_scrubber_benchmark(
         "bleach": config.bleach_dosing,
         "makeup": config.makeup_dosing,
     }
-    action_space = replace(
-        ActionSpace.collect(tuple(drives.values()), default_period=1),
-        env_step_period=1,
-    )
+    action_space = get_action_space(config)
     if len(action_space.names) != 3:
         raise ValueError("each H2S dosing handle must declare exactly one open action")
     def runtime_drives(dynamic: H2SDynamicParams, running: ScrubberOperation) -> dict[str, Drive]:

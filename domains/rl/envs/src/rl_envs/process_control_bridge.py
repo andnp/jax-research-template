@@ -19,7 +19,7 @@ from typing import Any
 import chex
 import jax
 import jax.numpy as jnp
-from process_control.benchmarks.registry import BenchmarkEntry, get_action_bounds, get_action_dim, get_benchmark_entry, get_observation_dim
+from process_control.benchmarks.registry import BenchmarkEntry, get_action_space, get_benchmark_entry, get_observation_dim
 from process_control.scenarios.run_randomization import RunRandomization, randomize
 from rl_components.env_protocol import EnvReset, EnvSpec, EnvStep
 
@@ -71,7 +71,6 @@ class ProcessControlEnv[StateT]:
         obs_dim: int,
         action_dim: int,
         env_id: str = "process_control",
-        scalar_action: bool = False,
         action_low: jax.Array | float | tuple[float, ...] | None = None,
         action_high: jax.Array | float | tuple[float, ...] | None = None,
     ) -> None:
@@ -80,7 +79,6 @@ class ProcessControlEnv[StateT]:
         self._obs_dim = obs_dim
         self._action_dim = action_dim
         self._env_id = env_id
-        self._scalar_action = scalar_action
         self._action_low, self._action_high = _broadcast_action_bounds(action_low, action_high, action_dim)
 
     def spec(self, params: object | None = None) -> EnvSpec:
@@ -108,8 +106,6 @@ class ProcessControlEnv[StateT]:
         params: object | None = None,
     ) -> EnvStep[jax.Array, StateT]:
         del params
-        if self._scalar_action:
-            action = jnp.squeeze(action)
         next_state, observation, reward, done, info = self._step_fn(state, action, key)
         terminated = jnp.asarray(done, dtype=bool)
         return EnvStep(
@@ -139,8 +135,8 @@ def _build_benchmark(
     reset_fn, step_fn = make_fn(config)
     if randomization is not None:
         reset_fn, step_fn = randomize(reset_fn, step_fn, config, randomization)
-    action_low, action_high = get_action_bounds(entry, config)
-    return entry, reset_fn, step_fn, get_action_dim(entry, config), action_low, action_high
+    action_space = get_action_space(entry, config)
+    return entry, reset_fn, step_fn, len(action_space.actions), action_space.low, action_space.high
 
 
 def make_process_control_env(name: str, randomization: RunRandomization | None = None, /, **config_overrides: Any) -> ProcessControlEnv[object]:
@@ -167,7 +163,6 @@ def make_process_control_env(name: str, randomization: RunRandomization | None =
         obs_dim=get_observation_dim(reset_fn),
         action_dim=action_dim,
         env_id=env_id,
-        scalar_action=entry.scalar_action,
         action_low=action_low,
         action_high=action_high,
     )

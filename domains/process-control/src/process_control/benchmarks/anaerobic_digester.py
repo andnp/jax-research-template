@@ -114,7 +114,7 @@ class AnaerobicDigesterConfig:
             object.__setattr__(self, "temperature_setpoint", Open("temperature_fraction", 0.0, 1.0))
 
 
-def anaerobic_digester_action_space(config: AnaerobicDigesterConfig) -> ActionSpace:
+def get_action_space(config: AnaerobicDigesterConfig) -> ActionSpace:
     if config.feed is None or config.temperature_setpoint is None:
         raise ValueError("both digester drives must be configured")
     return ActionSpace.collect((config.feed, config.temperature_setpoint), default_period=1)
@@ -126,7 +126,7 @@ def make_anaerobic_digester_benchmark(config: AnaerobicDigesterConfig):
     if feed_drive is None or temperature_drive is None:
         raise ValueError("both digester drives must be configured")
     drives = {"feed_fraction": feed_drive, "temperature_fraction": temperature_drive}
-    action_space = anaerobic_digester_action_space(config)
+    action_space = get_action_space(config)
     handle_bounds = {"feed_fraction": (0.0, 1.0), "temperature_fraction": (0.0, 1.0)}
     cod_channel_params = ChannelParams(
         mean=config.feed_cod_mean,

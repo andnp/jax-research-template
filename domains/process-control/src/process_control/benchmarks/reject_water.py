@@ -106,7 +106,7 @@ class RejectWaterConfig:
             object.__setattr__(self, "reject_flow", Open("reject_fraction", 0.0, 1.0))
 
 
-def reject_water_action_space(config: RejectWaterConfig) -> ActionSpace:
+def get_action_space(config: RejectWaterConfig) -> ActionSpace:
     if config.reject_flow is None:
         raise ValueError("reject-water flow drive must be configured")
     return ActionSpace.collect((config.reject_flow,), default_period=1)
@@ -117,7 +117,7 @@ def make_reject_water_benchmark(config: RejectWaterConfig):
     if reject_drive is None:
         raise ValueError("reject-water flow drive must be configured")
     drives = {"reject_fraction": reject_drive}
-    action_space = reject_water_action_space(config)
+    action_space = get_action_space(config)
     handle_bounds = {"reject_fraction": (0.0, 1.0)}
     source_params = DiurnalSourceParams(
         mean_flow=config.mean_flow,

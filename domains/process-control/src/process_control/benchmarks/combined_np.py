@@ -210,7 +210,7 @@ class CombinedNPConfig:
             object.__setattr__(self, "carbon_dose", Open("carbon_dose", 0.0, 1.0))
 
 
-def combined_np_action_space(config: CombinedNPConfig) -> ActionSpace:
+def get_action_space(config: CombinedNPConfig) -> ActionSpace:
     aeration = config.aeration
     recycle = config.recycle
     iron_dose = config.iron_dose
@@ -233,7 +233,7 @@ def make_combined_np_benchmark(config: CombinedNPConfig):
         "iron_dose": iron_drive,
         "carbon_dose": carbon_drive,
     }
-    action_space = combined_np_action_space(config)
+    action_space = get_action_space(config)
     handle_bounds = {name: (0.0, 1.0) for name in action_space.names}
     source_params = DiurnalSourceParams(
         mean_flow=config.mean_flow,

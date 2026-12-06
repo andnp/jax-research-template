@@ -125,7 +125,7 @@ class DewateringConfig:
             object.__setattr__(self, "belt_speed", Open("belt_speed", 0.0, 1.0))
 
 
-def dewatering_action_space(config: DewateringConfig) -> ActionSpace:
+def get_action_space(config: DewateringConfig) -> ActionSpace:
     if config.polymer_dose is None or config.belt_speed is None:
         raise ValueError("both dewatering drives must be configured")
     return ActionSpace.collect((config.polymer_dose, config.belt_speed), default_period=1)
@@ -137,7 +137,7 @@ def make_dewatering_benchmark(config: DewateringConfig):
     if polymer_drive is None or belt_drive is None:
         raise ValueError("both dewatering drives must be configured")
     drives = {"polymer_dose": polymer_drive, "belt_speed": belt_drive}
-    action_space = dewatering_action_space(config)
+    action_space = get_action_space(config)
     handle_bounds = {"polymer_dose": (0.0, 1.0), "belt_speed": (0.0, 1.0)}
     tss_channel_params = ChannelParams(
         mean=config.feed_tss_mean,

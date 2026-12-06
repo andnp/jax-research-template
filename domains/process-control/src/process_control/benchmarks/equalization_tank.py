@@ -157,7 +157,7 @@ def pi_outlet_drive(
     )
 
 
-def equalization_action_space(config: EqualizationTankBenchmarkConfig) -> ActionSpace:
+def get_action_space(config: EqualizationTankBenchmarkConfig) -> ActionSpace:
     if config.outlet is None:
         raise ValueError("equalization outlet drive must be configured")
     return ActionSpace.collect((config.outlet,), default_period=1)
@@ -188,7 +188,7 @@ def make_equalization_tank_benchmark(
     if outlet is None:
         raise ValueError("equalization outlet drive must be configured")
     drives = {"outlet": outlet}
-    action_space = equalization_action_space(config)
+    action_space = get_action_space(config)
     handle_bounds = {"outlet": (config.pump_min_flow, config.pump_max_flow)}
     level_sensor_params = SensorParams(
         sensor_class=SensorClass(t90=config.level_t90, order=1),

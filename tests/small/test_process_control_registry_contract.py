@@ -6,8 +6,7 @@ import pytest
 from process_control.benchmarks.registry import (
     BENCHMARK_REGISTRY,
     BenchmarkEntry,
-    get_action_bounds,
-    get_action_dim,
+    get_action_space,
     get_observation_dim,
 )
 
@@ -19,15 +18,8 @@ def _make_benchmark(entry: BenchmarkEntry):
 
 
 def _mid_range_action(entry: BenchmarkEntry, config: object):
-    low, high = get_action_bounds(entry, config)
-    if low is None or high is None:
-        values = jnp.full((entry.action_dim,), 0.5)
-    elif isinstance(low, tuple) and isinstance(high, tuple):
-        values = jnp.asarray([(left + right) / 2 for left, right in zip(low, high, strict=True)])
-    else:
-        assert isinstance(low, float) and isinstance(high, float)
-        values = jnp.asarray([(low + high) / 2])
-    return values[0] if entry.scalar_action else values
+    space = get_action_space(entry, config)
+    return (space.low + space.high) / 2
 
 
 @pytest.mark.parametrize("entry", BENCHMARK_REGISTRY, ids=lambda entry: entry.name)
@@ -53,16 +45,12 @@ def test_registry_entries_declare_action_bounds(entry: BenchmarkEntry) -> None:
     """Every registered benchmark exposes finite action bounds, one pair per action."""
     module = importlib.import_module(entry.module)
     config = getattr(module, entry.config_cls)()
-    low, high = get_action_bounds(entry, config)
+    action_space = get_action_space(entry, config)
 
-    assert get_action_dim(entry, config) == entry.action_dim
-    assert low is not None
-    assert high is not None
-    if isinstance(low, tuple) and isinstance(high, tuple):
-        assert all(left < right for left, right in zip(low, high, strict=True))
-    else:
-        assert isinstance(low, float) and isinstance(high, float)
-        assert low < high
+    assert len(action_space.actions) > 0
+    assert action_space.low.shape == (len(action_space.actions),)
+    assert action_space.high.shape == (len(action_space.actions),)
+    assert jnp.all(action_space.low < action_space.high)
 
 
 @pytest.mark.parametrize("entry", BENCHMARK_REGISTRY, ids=lambda entry: entry.name)

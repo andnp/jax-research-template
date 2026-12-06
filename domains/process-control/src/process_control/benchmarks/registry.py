@@ -8,8 +8,7 @@ from dataclasses import dataclass
 
 import jax
 
-type ActionBound = float | tuple[float, ...]
-type ConfigBound = str | tuple[str, ...]
+from process_control.control_slots.action_space import ActionSpace
 
 
 @dataclass(frozen=True)
@@ -18,15 +17,7 @@ class BenchmarkEntry:
     module: str
     config_cls: str
     make_fn: str
-    action_dim: int
     description: str
-    scalar_action: bool = False
-    action_low: ActionBound | None = None
-    action_high: ActionBound | None = None
-    action_low_config: ConfigBound | None = None
-    action_high_config: ConfigBound | None = None
-    action_space_fn: str | None = None
-    """Function of the entry's module mapping a config to its (low, high) action bounds; their length is the action dimension."""
     requires_x64: bool = False
 
 
@@ -36,41 +27,28 @@ BENCHMARK_REGISTRY: tuple[BenchmarkEntry, ...] = (
         "process_control.benchmarks.chlorine",
         "ChlorineBenchmarkConfig",
         "make_chlorine_benchmark",
-        1,
         "Chlorine residual control",
-        scalar_action=True,
-        action_low_config="pump_min_dose",
-        action_high_config="pump_max_dose",
     ),
     BenchmarkEntry(
         "ph_neutralization",
         "process_control.benchmarks.ph_neutralization",
         "PhNeutralizationBenchmarkConfig",
         "make_ph_neutralization_benchmark",
-        2,
         "Two-stage pH neutralisation (NaOH dose per stage)",
-        action_low=(0.0, 0.0),
-        action_high_config=("pump_1_max", "pump_2_max"),
     ),
     BenchmarkEntry(
         "equalization_tank",
         "process_control.benchmarks.equalization_tank",
         "EqualizationTankBenchmarkConfig",
         "make_equalization_tank_benchmark",
-        1,
         "Flow equalization",
-        scalar_action=True,
-        action_low_config="pump_min_flow",
-        action_high_config="pump_max_flow",
     ),
     BenchmarkEntry(
         "bsm1",
         "process_control.benchmarks.bsm1",
         "BSM1Config",
         "make_bsm1_benchmark",
-        3,
         "BSM1 activated sludge plant (ASM1, layered settler)",
-        action_space_fn="bsm1_action_bounds",
         requires_x64=True,
     ),
     BenchmarkEntry(
@@ -78,9 +56,7 @@ BENCHMARK_REGISTRY: tuple[BenchmarkEntry, ...] = (
         "process_control.benchmarks.bsm1_avn",
         "BSM1AvNBenchmarkConfig",
         "make_bsm1_avn_benchmark",
-        3,
         "BSM1 activated-sludge AvN control with ASMG1 biology",
-        action_space_fn="bsm1_avn_action_bounds",
         requires_x64=True,
     ),
     BenchmarkEntry(
@@ -88,70 +64,49 @@ BENCHMARK_REGISTRY: tuple[BenchmarkEntry, ...] = (
         "process_control.benchmarks.h2s_scrubber",
         "H2SScrubberConfig",
         "make_h2s_scrubber_benchmark",
-        3,
         "H₂S scrubber control",
-        action_low_config=("ph_sp_min", "orp_sp_min", "makeup_flow_sp_min"),
-        action_high_config=("ph_sp_max", "orp_sp_max", "makeup_flow_sp_max"),
     ),
     BenchmarkEntry(
         "dewatering",
         "process_control.benchmarks.dewatering",
         "DewateringConfig",
         "make_dewatering_benchmark",
-        2,
         "Sludge dewatering",
-        action_low=(0.0, 0.0),
-        action_high=(1.0, 1.0),
     ),
     BenchmarkEntry(
         "membrane_fouling",
         "process_control.benchmarks.membrane_fouling",
         "MembraneFoulingConfig",
         "make_membrane_fouling_benchmark",
-        3,
         "Membrane fouling control",
-        action_low=(0.0, 0.0, 0.0),
-        action_high=(1.0, 1.0, 1.0),
     ),
     BenchmarkEntry(
         "anaerobic_digester",
         "process_control.benchmarks.anaerobic_digester",
         "AnaerobicDigesterConfig",
         "make_anaerobic_digester_benchmark",
-        2,
         "Anaerobic digester",
-        action_low=(0.0, 0.0),
-        action_high=(1.0, 1.0),
     ),
     BenchmarkEntry(
         "reject_water",
         "process_control.benchmarks.reject_water",
         "RejectWaterConfig",
         "make_reject_water_benchmark",
-        1,
         "Reject water management",
-        action_low=(0.0,),
-        action_high=(1.0,),
     ),
     BenchmarkEntry(
         "drinking_water_train",
         "process_control.benchmarks.drinking_water_train",
         "DrinkingWaterTrainConfig",
         "make_drinking_water_train_benchmark",
-        3,
         "Drinking water treatment train",
-        action_low=(0.0, 0.0, 0.0),
-        action_high=(1.0, 1.0, 1.0),
     ),
     BenchmarkEntry(
         "combined_np",
         "process_control.benchmarks.combined_np",
         "CombinedNPConfig",
         "make_combined_np_benchmark",
-        4,
         "Combined N+P control",
-        action_low=(0.0, 0.0, 0.0, 0.0),
-        action_high=(1.0, 1.0, 1.0, 1.0),
     ),
 )
 
@@ -170,49 +125,23 @@ def get_observation_dim(reset_fn: Callable[[jax.Array], tuple[object, jax.Array]
     return shape.shape[0]
 
 
+def get_action_space(entry: BenchmarkEntry, config: object) -> ActionSpace:
+    module = importlib.import_module(entry.module)
+    module_symbols = vars(module)
+    if entry.name == "bsm1":
+        return module_symbols["bsm1_action_space"](config)
+    if entry.name == "bsm1_avn":
+        return module_symbols["_avn_action_space"]()
+    return module_symbols["get_action_space"](config)
+
+
 def get_action_dim(entry: BenchmarkEntry, config: object) -> int:
-    if entry.action_space_fn is None:
-        return entry.action_dim
-    low, _ = _configured_space(entry, config)
-    return len(low)
+    return len(get_action_space(entry, config).actions)
 
 
 def get_action_bounds(
     entry: BenchmarkEntry,
     config: object,
-) -> tuple[ActionBound | None, ActionBound | None]:
-    if entry.action_space_fn is not None:
-        return _configured_space(entry, config)
-    low = entry.action_low
-    if entry.action_low_config is not None:
-        low = _configured_bound(config, entry.action_low_config)
-    high = entry.action_high
-    if entry.action_high_config is not None:
-        high = _configured_bound(config, entry.action_high_config)
-    return low, high
-
-
-def _configured_space(entry: BenchmarkEntry, config: object) -> tuple[tuple[float, ...], tuple[float, ...]]:
-    assert entry.action_space_fn is not None
-    low, high = vars(importlib.import_module(entry.module))[entry.action_space_fn](config)
-    return tuple(float(value) for value in low), tuple(float(value) for value in high)
-
-
-def _configured_bound(config: object, fields: ConfigBound) -> ActionBound:
-    if isinstance(fields, str):
-        return _config_float(config, fields)
-    return tuple(_config_float(config, field) for field in fields)
-
-
-def _config_value(config: object, field: str) -> object:
-    value = config
-    for part in field.split("."):
-        value = object.__getattribute__(value, part)
-    return value
-
-
-def _config_float(config: object, field: str) -> float:
-    value = _config_value(config, field)
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise TypeError(f"configured action bound {field!r} must be numeric, got {value!r}")
-    return float(value)
+) -> tuple[jax.Array, jax.Array]:
+    space = get_action_space(entry, config)
+    return space.low, space.high

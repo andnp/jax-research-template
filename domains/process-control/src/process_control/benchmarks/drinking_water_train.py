@@ -155,7 +155,7 @@ class DrinkingWaterTrainConfig:
             object.__setattr__(self, "chlorine", Open("chlorine", 0.0, 1.0))
 
 
-def drinking_water_action_space(config: DrinkingWaterTrainConfig) -> ActionSpace:
+def get_action_space(config: DrinkingWaterTrainConfig) -> ActionSpace:
     if config.coagulation is None or config.backwash is None or config.chlorine is None:
         raise ValueError("all drinking-water drives must be configured")
     return ActionSpace.collect((config.coagulation, config.backwash, config.chlorine), default_period=1)
@@ -168,7 +168,7 @@ def make_drinking_water_train_benchmark(config: DrinkingWaterTrainConfig):
     if coag_drive is None or backwash_drive is None or chlorine_drive is None:
         raise ValueError("all drinking-water drives must be configured")
     drives = {"coagulation": coag_drive, "backwash": backwash_drive, "chlorine": chlorine_drive}
-    action_space = drinking_water_action_space(config)
+    action_space = get_action_space(config)
     handle_bounds = {name: (0.0, 1.0) for name in action_space.names}
     source_params = DiurnalSourceParams(
         mean_flow=config.mean_flow,

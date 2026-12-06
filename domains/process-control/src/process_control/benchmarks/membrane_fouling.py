@@ -112,7 +112,7 @@ class MembraneFoulingConfig:
             object.__setattr__(self, "backwash", Open("backwash_trigger", 0.0, 1.0))
 
 
-def membrane_fouling_action_space(config: MembraneFoulingConfig) -> ActionSpace:
+def get_action_space(config: MembraneFoulingConfig) -> ActionSpace:
     if config.flux is None or config.air_scour is None or config.backwash is None:
         raise ValueError("all membrane drives must be configured")
     return ActionSpace.collect((config.flux, config.air_scour, config.backwash), default_period=1)
@@ -125,7 +125,7 @@ def make_membrane_fouling_benchmark(config: MembraneFoulingConfig):
     if flux_drive is None or scour_drive is None or backwash_drive is None:
         raise ValueError("all membrane drives must be configured")
     drives = {"flux_fraction": flux_drive, "air_scour": scour_drive, "backwash_trigger": backwash_drive}
-    action_space = membrane_fouling_action_space(config)
+    action_space = get_action_space(config)
     handle_bounds = {name: (0.0, 1.0) for name in action_space.names}
     membrane_params = replace(config.membrane, forced_cip_duration=config.cip_duration)
     tss_channel_params = ChannelParams(

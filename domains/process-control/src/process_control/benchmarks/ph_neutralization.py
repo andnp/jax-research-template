@@ -162,7 +162,7 @@ class PhPlantState:
     disturbance_schedule: DisturbanceSchedule
 
 
-def ph_neutralization_action_space(config: PhNeutralizationBenchmarkConfig) -> ActionSpace:
+def get_action_space(config: PhNeutralizationBenchmarkConfig) -> ActionSpace:
     if config.pump_1 is None or config.pump_2 is None:
         raise ValueError("both neutralization pump drives must be configured")
     return ActionSpace.collect((config.pump_1, config.pump_2), default_period=1)
@@ -199,7 +199,7 @@ def make_ph_neutralization_benchmark(
     if pump_1_drive is None or pump_2_drive is None:
         raise ValueError("both neutralization pump drives must be configured")
     drives = {"pump_1": pump_1_drive, "pump_2": pump_2_drive}
-    action_space = ph_neutralization_action_space(c)
+    action_space = get_action_space(c)
     handle_bounds = {"pump_1": (0.0, c.pump_1_max), "pump_2": (0.0, c.pump_2_max)}
 
     def solve(concentration: jax.Array):

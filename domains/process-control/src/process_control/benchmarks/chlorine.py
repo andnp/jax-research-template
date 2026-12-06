@@ -107,6 +107,12 @@ def direct_dosing(config: ChlorineBenchmarkConfig) -> Open:
     return Open("dose", config.pump_min_dose, config.pump_max_dose)
 
 
+def get_action_space(config: ChlorineBenchmarkConfig) -> ActionSpace:
+    if config.dosing is None:
+        raise ValueError("chlorine dosing drive must be configured")
+    return ActionSpace.collect((config.dosing,), default_period=1)
+
+
 def supervisory_dosing(config: ChlorineBenchmarkConfig, setpoint: Open) -> Loop:
     """Build a supervisory dose loop whose setpoint is an open source."""
     return Loop(_dosing_controller(config), "residual", setpoint, LoopModeCodes(remote=1, local=0))
@@ -205,7 +211,7 @@ def make_chlorine_benchmark(
     if drive is None:
         raise ValueError("chlorine dosing drive must be configured")
     drives = {"dose": drive}
-    action_space = ActionSpace.collect(tuple(drives.values()), default_period=1)
+    action_space = get_action_space(config)
     if len(action_space.names) != 1:
         raise ValueError("chlorine dosing must declare exactly one open action")
     handle_bounds = {"dose": (config.pump_min_dose, config.pump_max_dose)}
@@ -275,7 +281,7 @@ def make_chlorine_benchmark(
         # 2. Read the previous outlet residual, evaluate the declared drive, and apply the pump dynamics.
         current_residual = state.basin_state.segments[-1, 0]
         new_sensor, sensed_residual = dosing_sense(state.dosing_loop, current_residual, dosing_params, dt)
-        open_actions = {action_space.names[0]: action}
+        open_actions = {action_space.names[0]: jnp.reshape(action, (-1,))[0]}
         controls = latch_open_actions(action_space, state.controls, open_actions)
         control_output = step_controls(
             drives,

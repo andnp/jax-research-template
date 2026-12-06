@@ -166,6 +166,16 @@ def test_equalization_tank_exposes_native_action_bounds() -> None:
     assert jnp.array_equal(spec.action_high, jnp.array([150.0], dtype=jnp.float32))
 
 
+def test_single_open_drive_receives_the_declared_action_vector() -> None:
+    """Pass one-dimensional actions through the bridge without scalar squeezing."""
+    environment = make_process_control_env("equalization_tank")
+    reset = environment.reset(jax.random.PRNGKey(1))
+    step = environment.step(jax.random.PRNGKey(2), reset.state, jnp.array([70.0]))
+
+    assert step.observation.shape == (4,)
+    assert jnp.array_equal(step.info["requested_outlet"], jnp.array(25.0))
+
+
 def test_ph_neutralization_exposes_one_native_bound_per_pump_stage() -> None:
     spec = make_process_control_env("ph_neutralization").spec()
 

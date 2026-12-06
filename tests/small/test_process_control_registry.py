@@ -1,11 +1,10 @@
-from types import SimpleNamespace
-
+import jax.numpy as jnp
 import pytest
 from process_control.benchmarks.bsm1 import BSM1Config, bsm1_recycle_control
 from process_control.benchmarks.bsm1_avn import BSM1AvNBenchmarkConfig
 from process_control.benchmarks.chlorine import ChlorineBenchmarkConfig, supervisory_dosing
 from process_control.benchmarks.h2s_scrubber import H2SScrubberConfig
-from process_control.benchmarks.registry import get_action_bounds, get_action_dim, get_benchmark_entry
+from process_control.benchmarks.registry import get_action_bounds, get_action_dim, get_action_space, get_benchmark_entry
 from process_control.control_slots.sources import Open
 
 
@@ -14,7 +13,7 @@ def test_get_benchmark_entry_returns_known_metadata() -> None:
 
     assert entry.name == "chlorine"
     assert entry.module == "process_control.benchmarks.chlorine"
-    assert entry.action_dim == 1
+    assert get_action_dim(entry, ChlorineBenchmarkConfig()) == 1
 
 
 def test_get_benchmark_entry_reports_available_names() -> None:
@@ -30,7 +29,9 @@ def test_get_action_bounds_reads_scalar_configured_values() -> None:
     entry = get_benchmark_entry("chlorine")
     config = ChlorineBenchmarkConfig(pump_min_dose=1.0, pump_max_dose=10.0)
 
-    assert get_action_bounds(entry, config) == (1.0, 10.0)
+    low, high = get_action_bounds(entry, config)
+    assert jnp.array_equal(low, jnp.array([1.0]))
+    assert jnp.array_equal(high, jnp.array([10.0]))
 
 
 def test_get_action_bounds_reads_vector_configured_values() -> None:
@@ -45,7 +46,9 @@ def test_get_action_bounds_reads_vector_configured_values() -> None:
         makeup_flow_sp_max=28.0,
     )
 
-    assert get_action_bounds(entry, config) == ((8.5, 450.0, 12.0), (10.5, 750.0, 28.0))
+    low, high = get_action_bounds(entry, config)
+    assert jnp.array_equal(low, jnp.array([8.5, 450.0, 12.0]))
+    assert jnp.array_equal(high, jnp.array([10.5, 750.0, 28.0]))
 
 
 def test_bsm1_action_space_follows_its_handle_configuration() -> None:
@@ -56,7 +59,9 @@ def test_bsm1_action_space_follows_its_handle_configuration() -> None:
     assert entry.requires_x64
     assert get_action_dim(entry, BSM1Config()) == 3
     assert get_action_dim(entry, recycle) == 2
-    assert get_action_bounds(entry, recycle) == ((0.0, 0.0), (92230.0 / 24.0, 36892.0 / 24.0))
+    low, high = get_action_bounds(entry, recycle)
+    assert jnp.array_equal(low, jnp.array([0.0, 0.0]))
+    assert jnp.array_equal(high, jnp.array([92230.0 / 24.0, 36892.0 / 24.0]))
 
 
 def test_bsm1_avn_registers_its_three_physical_actions() -> None:
@@ -67,7 +72,9 @@ def test_bsm1_avn_registers_its_three_physical_actions() -> None:
 
     assert entry.requires_x64
     assert get_action_dim(entry, BSM1AvNBenchmarkConfig()) == 3
-    assert get_action_bounds(entry, BSM1AvNBenchmarkConfig()) == ((0.3, 0.3, 0.0), (3.0, 1.0, 5.0 / 24.0))
+    low, high = get_action_bounds(entry, BSM1AvNBenchmarkConfig())
+    assert jnp.array_equal(low, jnp.array([0.3, 0.3, 0.0]))
+    assert jnp.array_equal(high, jnp.array([3.0, 1.0, 5.0 / 24.0]))
 
 
 def test_get_action_bounds_keeps_chlorine_pump_bounds_for_each_drive() -> None:
@@ -76,19 +83,6 @@ def test_get_action_bounds_keeps_chlorine_pump_bounds_for_each_drive() -> None:
     base = ChlorineBenchmarkConfig()
     config = ChlorineBenchmarkConfig(dosing=supervisory_dosing(base, Open("residual_setpoint", 0.0, 8.0)))
 
-    assert get_action_bounds(entry, config) == (0.0, 8.0)
-
-
-@pytest.mark.parametrize(
-    ("field", "value"),
-    [("pump_min_dose", True), ("pump_max_dose", "invalid")],
-)
-def test_get_action_bounds_rejects_invalid_numeric_values(field: str, value: object) -> None:
-    """Reject boolean and non-numeric configured action bounds with TypeError."""
-    entry = get_benchmark_entry("chlorine")
-    config_values: dict[str, object] = {"pump_min_dose": 0.0, "pump_max_dose": 8.0}
-    config_values[field] = value
-    config = SimpleNamespace(**config_values)
-
-    with pytest.raises(TypeError, match=rf"configured action bound '{field}' must be numeric"):
-        get_action_bounds(entry, config)
+    space = get_action_space(entry, config)
+    assert jnp.array_equal(space.low, jnp.array([0.0]))
+    assert jnp.array_equal(space.high, jnp.array([8.0]))
