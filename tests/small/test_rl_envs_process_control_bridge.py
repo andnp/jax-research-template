@@ -125,7 +125,10 @@ def test_bsm1_exposes_its_configured_action_space() -> None:
     """The BSM1 action layout follows its handle configuration, in the Table 15 limits per hour."""
     with jax.enable_x64(True):
         default = make_process_control_env("bsm1").spec()
-        recycle = make_process_control_env("bsm1", handles=bsm1_recycle_control().handles).spec()
+        config = bsm1_recycle_control()
+        recycle = make_process_control_env(
+            "bsm1", drives=config.drives, drive_sensors=config.drive_sensors
+        ).spec()
 
     assert default.action_shape == (3,)
     assert default.action_low is not None

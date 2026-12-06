@@ -10,20 +10,16 @@ import numpy as np
 
 from process_control.benchmarks.bsm1 import (
     AMMONIA_SENSOR,
-    BSM1_NITRATE_CONTROL,
     BSM1_NITRATE_SENSOR,
-    BSM1_OXYGEN_CONTROL,
+    BSM1_OXYGEN_SENSOR,
     FLOW_SENSOR,
     INFLUENT_AMMONIA_SENSOR,
-    AgentSetpoint,
     BSM1Config,
-    BSM1Handles,
-    DutyCycleControl,
-    Fixed,
     InfluentTemperature,
     Observation,
     TemperatureModel,
-    action_space,
+    bsm1_action_space,
+    bsm1_aerated_drives,
     make_bsm1_benchmark_with_layout,
 )
 from process_control.benchmarks.bsm1_avn_cost import AvNCostScorer
@@ -36,6 +32,8 @@ from process_control.compliance.rolling_average import RollingAverageState
 from process_control.compliance.rolling_average import advance as advance_rolling
 from process_control.compliance.rolling_average import mean as rolling_mean
 from process_control.compliance.rolling_average import reset as reset_rolling
+from process_control.control_slots.modulator import DutyCycle, Modulator
+from process_control.control_slots.sources import Fixed, Open
 from process_control.feeds.bsm1_external_carbon import stream as external_carbon_stream
 from process_control.feeds.bsm1_profiles import bsm1_influent_profiles
 from process_control.integration import Integrator
@@ -185,13 +183,14 @@ class BSM1AvNBenchmarkConfig:
     substeps: int = 6
 
 
-AVN_DUTY_CYCLE = DutyCycleControl(("kla_3", "kla_4", "kla_5"), "aerated_fraction", 24.0 / 60.0, 0.3, 1.0)
-AVN_EXTRA_ACTION_BOUNDS = (("carbon_flow", 0.0, 5.0 / 24.0),)
+AVN_DUTY_CYCLE = Modulator(
+    ("kla_3", "kla_4", "kla_5"), DutyCycle(24.0 / 60.0), Open("aerated_fraction", 0.3, 1.0)
+)
 AVN_OBSERVATIONS = (
     Observation("s_nh4_5", 10.0, AMMONIA_SENSOR),
     Observation("s_no2_5", 10.0, BSM1_NITRATE_SENSOR),
     Observation("s_no3_5", 10.0, BSM1_NITRATE_SENSOR),
-    Observation("oxygen_5", 3.0, BSM1_OXYGEN_CONTROL.sensor),
+    Observation("oxygen_5", 3.0, BSM1_OXYGEN_SENSOR),
     Observation("s_no3_2", 10.0, BSM1_NITRATE_SENSOR),
     Observation("influent_flow", 1000.0, FLOW_SENSOR),
     Observation("influent_s_nh4", 10.0, INFLUENT_AMMONIA_SENSOR),
@@ -205,22 +204,20 @@ AVN_OBSERVATIONS = (
 )
 
 
-def _avn_handles() -> BSM1Handles:
-    oxygen = dataclasses.replace(BSM1_OXYGEN_CONTROL, setpoint=AgentSetpoint(0.3, 3.0, "do_setpoint"))
-    return BSM1Handles(
-        kla_3=oxygen,
-        kla_4=oxygen,
-        kla_5=oxygen,
-        q_a=BSM1_NITRATE_CONTROL,
+def _avn_drives():
+    drives, sensors, measurement_sources = bsm1_aerated_drives(Open("do_setpoint", 0.3, 3.0))
+    drives.update(
         q_r=Fixed(18446.0 / 24.0),
         q_w=Fixed(385.0 / 24.0),
+        carbon_flow=Open("carbon_flow", 0.0, 5.0 / 24.0),
     )
+    return drives, sensors, measurement_sources
 
 
 def _avn_action_space():
-    return action_space(
-        _avn_handles(),
-        ((AVN_DUTY_CYCLE.action, AVN_DUTY_CYCLE.minimum_fraction, AVN_DUTY_CYCLE.maximum_fraction), *AVN_EXTRA_ACTION_BOUNDS),
+    drives, sensors, measurement_sources = _avn_drives()
+    return bsm1_action_space(
+        BSM1Config(drives=drives, drive_sensors=sensors, measurement_sources=measurement_sources, modulators=(AVN_DUTY_CYCLE,))
     )
 
 
@@ -251,8 +248,11 @@ def make_bsm1_avn_config(
             )
         }
 
+    drives, drive_sensors, measurement_sources = _avn_drives()
     return BSM1Config(
-        handles=_avn_handles(),
+        drives=drives,
+        drive_sensors=drive_sensors,
+        measurement_sources=measurement_sources,
         observations=AVN_OBSERVATIONS,
         influent=config.influent,
         temperature=config.temperature,
@@ -272,8 +272,7 @@ def make_bsm1_avn_config(
             annual_influent_flow_m3=float(np.mean(bsm1_influent_profiles()["dry"].flow) * 24.0 * 365.0),
             interval_hours=1.0 / 60.0,
         ),
-        duty_cycle=AVN_DUTY_CYCLE,
-        additional_action_bounds=AVN_EXTRA_ACTION_BOUNDS,
+        modulators=(AVN_DUTY_CYCLE,),
         additional_inlets=additional_inlets,
         extension_observations=(
             "rolling_24h_effluent_nh4",
@@ -299,7 +298,7 @@ def avn_layout_with_carbon(biology_params: ASMG1Params | None = None) -> Activat
 def bsm1_avn_action_bounds(config: BSM1AvNBenchmarkConfig) -> tuple[tuple[float, ...], tuple[float, ...]]:
     del config
     space = _avn_action_space()
-    return space.low, space.high
+    return tuple(action.low for action in space.actions), tuple(action.high for action in space.actions)
 
 
 def decode_observation(vector: jax.Array) -> dict[str, jax.Array]:

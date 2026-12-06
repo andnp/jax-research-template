@@ -38,14 +38,14 @@ from process_control.benchmarks.bsm1_metrics import (
     operational_cost_index,
     sludge_production,
 )
-from process_control.controllers import pi_controller
-from process_control.controllers.pi_controller import BSM1_NITRATE_CONTROLLER, BSM1_OXYGEN_CONTROLLER, PIControllerParams, PIControllerState
-from process_control.controllers.loop_mode import LoopModeCodes
-from process_control.control_slots.action_space import ActionSpace as SlotActionSpace
+from process_control.control_slots.action_space import ActionSpace
 from process_control.control_slots.evaluation import ControlSlotsState, latch_open_actions, step_controls
 from process_control.control_slots.loop import Loop, PIControllerAdapter
-from process_control.control_slots.modulator import DutyCycle, Modulator
-from process_control.control_slots.sources import Fixed as SlotFixed, Open as SlotOpen, Source as SlotSource
+from process_control.control_slots.modulator import Modulator
+from process_control.control_slots.sources import Fixed, Open, Setpoint, Source, evaluate_setpoint
+from process_control.controllers import pi_controller
+from process_control.controllers.loop_mode import LoopModeCodes
+from process_control.controllers.pi_controller import BSM1_NITRATE_CONTROLLER, BSM1_OXYGEN_CONTROLLER, PIControllerState
 from process_control.economics.bsm1_energy import aeration_energy, mixing_energy, pumping_energy
 from process_control.feeds.bsm1_profiles import bsm1_influent, bsm1_influent_profiles
 from process_control.integration import PROJECTION, Integrator
@@ -91,54 +91,6 @@ HANDLE_LIMITS = {
 }
 
 
-@dataclass(frozen=True)
-class Fixed:
-    """The handle is held at `value`."""
-
-    value: float
-
-
-@dataclass(frozen=True)
-class Agent:
-    """The handle follows the agent action `action`, which every handle naming it shares; by default the handle's own name."""
-
-    action: str | None = None
-
-
-@dataclass(frozen=True)
-class AgentSetpoint:
-    """A controller setpoint the agent chooses within [low, high]."""
-
-    low: float
-    high: float
-    action: str | None = None
-
-
-@dataclass(frozen=True)
-class PIControl:
-    """The handle follows a PI controller acting on a sensed plant quantity toward a fixed or agent-chosen setpoint."""
-
-    measurement: str
-    setpoint: float | AgentSetpoint
-    controller: PIControllerParams
-    sensor: SensorParams
-
-
-@dataclass(frozen=True)
-class DutyCycleControl:
-    handles: tuple[str, ...]
-    action: str
-    cycle: float
-    minimum_fraction: float
-    maximum_fraction: float
-
-
-type HandleControl = Fixed | Agent | PIControl
-
-# The BSM1 default controllers of Sec. 5: DO in reactor 5 by kLa5, nitrate in reactor 2 by Qa.
-BSM1_OXYGEN_CONTROL = PIControl("oxygen_5", 2.0, BSM1_OXYGEN_CONTROLLER, BSM1_OXYGEN_SENSOR)
-BSM1_NITRATE_CONTROL = PIControl("s_nox_2", 1.0, BSM1_NITRATE_CONTROLLER, BSM1_NITRATE_SENSOR)
-
 BSM1_OPEN_LOOP_REACTORS = (
     (30.0, 2.8082, 1149.1183, 82.1349, 2551.7631, 148.3886, 448.8459, 0.0042984, 5.3699, 7.9179, 1.2166, 5.2849, 4.9277),
     (30.0, 1.4588, 1149.1182, 76.3862, 2553.3824, 148.3083, 449.5167, 6.3132e-05, 3.6619, 8.3445, 0.88207, 5.0291, 5.0802),
@@ -153,115 +105,64 @@ def bsm1_open_loop_state() -> dict[str, jax.Array]:
     return settled_state(BSM1_LAYOUT, jnp.array(BSM1_OPEN_LOOP_REACTORS), jnp.array(BSM1_OPEN_LOOP_LAYER_TSS))
 
 
-@dataclass(frozen=True)
-class BSM1Handles:
-    """How each control handle of Table 15 is driven. Every kLa command passes through the BSM1 aeration actuator.
-
-    The default lets the agent set a shared kLa for reactors 3 and 4, kLa5 and the wastage Qw, with Qa on
-    the BSM1 nitrate controller, Qr at Q0,stab and the anoxic reactors unaerated.
-    """
-
-    kla_1: HandleControl = Fixed(0.0)
-    kla_2: HandleControl = Fixed(0.0)
-    kla_3: HandleControl = Agent("kla_34")
-    kla_4: HandleControl = Agent("kla_34")
-    kla_5: HandleControl = Agent()
-    q_a: HandleControl = BSM1_NITRATE_CONTROL
-    q_r: HandleControl = Fixed(Q0_STAB)
-    q_w: HandleControl = Agent()
-
-    def items(self) -> tuple[tuple[str, HandleControl], ...]:
-        controls = (self.kla_1, self.kla_2, self.kla_3, self.kla_4, self.kla_5, self.q_a, self.q_r, self.q_w)
-        return tuple(zip(HANDLES, controls, strict=True))
-
-    def __post_init__(self) -> None:
-        for name, control in self.items():
-            low, high = HANDLE_LIMITS[name]
-            if isinstance(control, Fixed) and not low <= control.value <= high:
-                raise ValueError(f"fixed {name} = {control.value} lies outside its limits [{low}, {high}]")
+_LOOP_MODES = LoopModeCodes(remote=1, local=0)
 
 
-@dataclass(frozen=True)
-class ActionSpace:
-    names: tuple[str, ...]
-    low: tuple[float, ...]
-    high: tuple[float, ...]
+def default_bsm1_drives() -> dict[str, Source | Loop]:
+    return {
+        "kla_1": Fixed(0.0),
+        "kla_2": Fixed(0.0),
+        "kla_3": Open("kla_34", *HANDLE_LIMITS["kla_3"]),
+        "kla_4": Open("kla_34", *HANDLE_LIMITS["kla_4"]),
+        "kla_5": Open("kla_5", *HANDLE_LIMITS["kla_5"]),
+        "q_a": Loop(PIControllerAdapter(BSM1_NITRATE_CONTROLLER), "s_nox_2", Fixed(1.0), _LOOP_MODES),
+        "q_r": Fixed(Q0_STAB),
+        "q_w": Open("q_w", *HANDLE_LIMITS["q_w"]),
+    }
 
 
-def action_space(handles: BSM1Handles, extra_actions: tuple[tuple[str, float, float], ...] = ()) -> ActionSpace:
-    """The agent's actions in order of first use: shared handle commands, then any supervised setpoints."""
-    limits: dict[str, tuple[float, float]] = {}
-    for name, control in handles.items():
-        if not isinstance(control, Agent):
-            continue
-        action = control.action or name
-        if limits.setdefault(action, HANDLE_LIMITS[name]) != HANDLE_LIMITS[name]:
-            raise ValueError(f"action {action!r} drives handles with different limits")
-    setpoint_limits: dict[str, tuple[float, float]] = {}
-    for name, control in handles.items():
-        if not isinstance(control, PIControl) or not isinstance(control.setpoint, AgentSetpoint):
-            continue
-        action = control.setpoint.action or f"{name}_setpoint"
-        bounds = (control.setpoint.low, control.setpoint.high)
-        if action in limits:
-            raise ValueError(f"action {action!r} is already a handle command")
-        if action in setpoint_limits and setpoint_limits[action] != bounds:
-            raise ValueError(f"setpoint action {action!r} has different limits")
-        setpoint_limits[action] = bounds
-    limits.update(setpoint_limits)
-    for action, low, high in extra_actions:
-        if action in limits:
-            raise ValueError(f"action {action!r} is already declared")
-        limits[action] = (low, high)
-    return ActionSpace(
-        names=tuple(limits), low=tuple(low for low, _ in limits.values()), high=tuple(high for _, high in limits.values())
-    )
+def default_bsm1_drive_sensors() -> dict[str, SensorParams]:
+    return {"q_a": BSM1_NITRATE_SENSOR}
 
 
-def _extra_action_bounds(config: "BSM1Config") -> tuple[tuple[str, float, float], ...]:
-    duty_cycle = config.duty_cycle
-    duty_action = () if duty_cycle is None else ((duty_cycle.action, duty_cycle.minimum_fraction, duty_cycle.maximum_fraction),)
-    return (*duty_action, *config.additional_action_bounds)
+def bsm1_oxygen_loop(setpoint: Setpoint, measurement: str = "oxygen_5") -> Loop:
+    return Loop(PIControllerAdapter(BSM1_OXYGEN_CONTROLLER), measurement, setpoint, _LOOP_MODES)
 
 
-def _slot_controls(
-    config: "BSM1Config",
-) -> tuple[dict[str, SlotSource | Loop], tuple[Modulator, ...], SlotActionSpace, dict[str, tuple[float, float]]]:
-    drives: dict[str, SlotSource | Loop] = {}
-    for name, control in config.handles.items():
-        if isinstance(control, Fixed):
-            drives[name] = SlotFixed(control.value)
-        elif isinstance(control, Agent):
-            low, high = HANDLE_LIMITS[name]
-            drives[name] = SlotOpen(control.action or name, low, high)
+def bsm1_aerated_drives(
+    setpoint: Setpoint,
+) -> tuple[dict[str, Source | Loop], dict[str, SensorParams], dict[str, str]]:
+    drives = default_bsm1_drives()
+    sensors = default_bsm1_drive_sensors()
+    measurement_sources: dict[str, str] = {}
+    for name in ("kla_3", "kla_4", "kla_5"):
+        measurement = f"oxygen_5:{name}"
+        drives[name] = bsm1_oxygen_loop(setpoint, measurement)
+        sensors[name] = BSM1_OXYGEN_SENSOR
+        measurement_sources[measurement] = "oxygen_5"
+    return drives, sensors, measurement_sources
+
+
+def _control_layout(
+    drives: Mapping[str, Source | Loop],
+    modulators: tuple[Modulator, ...],
+    default_period: int,
+) -> tuple[ActionSpace, dict[str, tuple[float, float]]]:
+    direct_drives = tuple(drives[name] for name in HANDLES if name in drives and not isinstance(drives[name], Loop))
+    loop_drives = tuple(drives[name] for name in HANDLES if name in drives and isinstance(drives[name], Loop))
+    extra_drives = tuple(drive for name, drive in drives.items() if name not in HANDLES)
+    space = ActionSpace.collect((*direct_drives, *loop_drives, *modulators, *extra_drives), default_period)
+    bounds: dict[str, tuple[float, float]] = {}
+    for name, drive in drives.items():
+        if name in HANDLES:
+            bounds[name] = HANDLE_LIMITS[name]
+        elif isinstance(drive, Open):
+            bounds[name] = (drive.low, drive.high)
+        elif isinstance(drive, Fixed):
+            bounds[name] = (float(drive.value), float(drive.value))
         else:
-            if isinstance(control.setpoint, AgentSetpoint):
-                setpoint = SlotOpen(control.setpoint.action or f"{name}_setpoint", control.setpoint.low, control.setpoint.high)
-            else:
-                setpoint = SlotFixed(control.setpoint)
-            drives[name] = Loop(
-                PIControllerAdapter(control.controller),
-                f"controller:{name}",
-                setpoint,
-                LoopModeCodes(remote=1, local=0),
-            )
-
-    modulators = ()
-    if config.duty_cycle is not None:
-        duty_cycle = config.duty_cycle
-        modulators = (
-            Modulator(
-                duty_cycle.handles,
-                DutyCycle(duty_cycle.cycle),
-                SlotOpen(duty_cycle.action, duty_cycle.minimum_fraction, duty_cycle.maximum_fraction),
-            ),
-        )
-
-    extra_sources = tuple(SlotOpen(name, low, high) for name, low, high in config.additional_action_bounds)
-    declarations = (*drives.values(), *modulators, *extra_sources)
-    space = SlotActionSpace.collect(declarations, config.intervals_per_step)
-    handle_bounds = {name: HANDLE_LIMITS[name] for name in drives}
-    return drives, modulators, space, handle_bounds
+            raise ValueError(f"an external PI drive needs explicit handle limits: {name!r}")
+    return space, bounds
 
 
 def _pi_controller_states(states: Mapping[str, object]) -> dict[str, PIControllerState]:
@@ -271,6 +172,11 @@ def _pi_controller_states(states: Mapping[str, object]) -> dict[str, PIControlle
             raise TypeError(f"expected a PI controller state for {name!r}")
         result[name] = state
     return result
+
+
+def _initial_handle(name: str, drive: Source | Loop, operating: Mapping[str, float]) -> jax.Array:
+    value = drive.value if isinstance(drive, Fixed) else operating[name]
+    return jnp.asarray(value)
 
 
 @dataclass(frozen=True)
@@ -417,7 +323,10 @@ class BSM1Config:
     anoxic oxygen balance stable, which needs steps of at most about 20 s.
     """
 
-    handles: BSM1Handles = field(default_factory=BSM1Handles)
+    drives: dict[str, Source | Loop] = field(default_factory=default_bsm1_drives)
+    drive_sensors: dict[str, SensorParams] = field(default_factory=default_bsm1_drive_sensors)
+    measurement_sources: dict[str, str] = field(default_factory=dict)
+    modulators: tuple[Modulator, ...] = ()
     observations: tuple[Observation, ...] = DEFAULT_OBSERVATIONS
     reward: RewardWeights = field(default_factory=RewardWeights)
     temperature: TemperatureModel = field(default_factory=InfluentTemperature)
@@ -432,8 +341,6 @@ class BSM1Config:
     substeps: int = 4
     state_extension: BSM1StateExtension | None = None
     scorer: "BSM1Scorer | None" = None
-    duty_cycle: DutyCycleControl | None = None
-    additional_action_bounds: tuple[tuple[str, float, float], ...] = ()
     additional_inlets: Callable[[Mapping[str, jax.Array]], Mapping[str, Stream]] | None = None
     extension_observations: tuple[str, ...] = ()
     integrator: Integrator = "rk4"
@@ -444,12 +351,19 @@ class BSM1Config:
             raise ValueError(f"BSM1 aerates {len(KLA_HANDLES)} reactors, the layout has {len(BSM1_LAYOUT.volumes)}")
         if self.control_interval <= 0 or self.intervals_per_step < 1 or self.substeps < 1:
             raise ValueError("the control interval must be positive, with at least one interval per step and one substep")
-        if self.duty_cycle is not None:
-            cycle = self.duty_cycle
-            if cycle.cycle <= 0 or not 0 <= cycle.minimum_fraction <= cycle.maximum_fraction <= 1:
-                raise ValueError("duty-cycle period and fraction bounds must be physical")
-            if not cycle.handles or any(name not in KLA_HANDLES for name in cycle.handles):
-                raise ValueError("duty cycling requires one or more aeration handles")
+        missing_drives = set(HANDLES) - set(self.drives)
+        if missing_drives:
+            raise ValueError(f"BSM1 drives are missing handles: {sorted(missing_drives)}")
+        for name in HANDLES:
+            drive = self.drives[name]
+            if isinstance(drive, Fixed) and not HANDLE_LIMITS[name][0] <= float(drive.value) <= HANDLE_LIMITS[name][1]:
+                raise ValueError(f"fixed {name} = {drive.value} lies outside its limits {HANDLE_LIMITS[name]}")
+        loop_names = {name for name, drive in self.drives.items() if isinstance(drive, Loop)}
+        if loop_names != set(self.drive_sensors):
+            raise ValueError("each BSM1 loop needs exactly one drive sensor")
+        loop_measurements = tuple(drive.measurement for drive in self.drives.values() if isinstance(drive, Loop))
+        if len(loop_measurements) != len(set(loop_measurements)):
+            raise ValueError("each BSM1 loop needs a distinct measurement key")
 
 
 @jax_dataclass
@@ -497,9 +411,15 @@ def require_float64() -> None:
 
 
 def bsm1_action_bounds(config: BSM1Config) -> tuple[tuple[float, ...], tuple[float, ...]]:
-    extra_actions = _extra_action_bounds(config)
-    space = action_space(config.handles, extra_actions)
-    return space.low, space.high
+    space = bsm1_action_space(config)
+    return (
+        tuple(action.low for action in space.actions),
+        tuple(action.high for action in space.actions),
+    )
+
+
+def bsm1_action_space(config: BSM1Config) -> ActionSpace:
+    return _control_layout(config.drives, config.modulators, config.intervals_per_step)[0]
 
 
 def make_bsm1_benchmark(config: BSM1Config) -> tuple[ResetFn, StepFn]:
@@ -515,17 +435,20 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
     flowsheet = activated_sludge_flowsheet(layout)
     modes = flowsheet.initial_context({})
     influent_params = bsm1_influent(layout.biology, config.influent)
-    drives, modulators, space, handle_bounds = _slot_controls(config)
-    controls = config.handles.items()
-    supervised = {name: control for name, control in controls if isinstance(control, PIControl)}
-    catalog = measurements(layout, config.blanket_threshold, HANDLES, tuple(supervised))
+    drives = config.drives
+    modulators = config.modulators
+    space, handle_bounds = _control_layout(drives, modulators, config.intervals_per_step)
+    loop_drives = {name: drive for name, drive in drives.items() if isinstance(drive, Loop)}
+    catalog = measurements(layout, config.blanket_threshold, HANDLES, tuple(loop_drives))
 
     def lookup(quantity: str) -> Measure:
         if quantity not in catalog:
             raise ValueError(f"unknown plant quantity {quantity!r}; available: {sorted(catalog)}")
         return catalog[quantity]
 
-    controller_measures = {name: lookup(control.measurement) for name, control in supervised.items()}
+    controller_measures = {
+        name: lookup(config.measurement_sources.get(drive.measurement, drive.measurement)) for name, drive in loop_drives.items()
+    }
     extension_keys = set(config.extension_observations)
 
     def empty_extension_measure(snapshot: PlantSnapshot) -> jax.Array:
@@ -621,24 +544,22 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
         )
         return {"nitrogen_g": clipped_n}
 
-    def setpoints_from(actions: Mapping[str, jax.Array]) -> dict[str, jax.Array]:
-        return {
-            name: actions[control.setpoint.action or f"{name}_setpoint"]
-            if isinstance(control.setpoint, AgentSetpoint)
-            else jnp.asarray(control.setpoint)
-            for name, control in supervised.items()
-        }
+    def setpoints_from(actions: Mapping[str, jax.Array], time: jax.Array) -> dict[str, jax.Array]:
+        return {name: evaluate_setpoint(drive.setpoint, actions, time, None) for name, drive in loop_drives.items()}
 
     def reset(rng_key: jax.Array) -> tuple[BSM1State, jax.Array]:
         require_float64()
         influent_key, phase_key, controller_key, observation_key = jax.random.split(rng_key, 4)
         operating = config.operating_point.values()
-        handles = {name: jnp.asarray(control.value if isinstance(control, Fixed) else operating[name]) for name, control in controls}
-        setpoints = {
-            name: jnp.asarray((control.setpoint.low + control.setpoint.high) / 2 if isinstance(control.setpoint, AgentSetpoint) else control.setpoint)
-            for name, control in supervised.items()
-        }
         initial_actions = {name: jnp.asarray(low) for name, low in zip(space.names, space.low, strict=True)}
+        for drive in loop_drives.values():
+            setpoint = drive.setpoint
+            if isinstance(setpoint, Open):
+                initial_actions[setpoint.name] = jnp.asarray((setpoint.low + setpoint.high) / 2)
+        setpoints = setpoints_from(initial_actions, jnp.zeros(()))
+        handles = {
+            name: _initial_handle(name, drives[name], operating) for name in HANDLES
+        }
         initial_inlets = inlet_streams(initial_actions)
         unsensed = BSM1State(
             plant={
@@ -659,16 +580,22 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
         plant_now = snapshot(unsensed, setpoints, initial_inlets)
         extension_state = {} if config.state_extension is None else config.state_extension.reset(plant_now)
 
-        controller_sensors = {
-            name: response_time.reset(controller_measures[name](plant_now), control.sensor, jax.random.fold_in(controller_key, index))
-            for index, (name, control) in enumerate(supervised.items())
-        }
-        controllers = {
-            name: pi_controller.track_output(
-                PIControllerState(integral=jnp.zeros(())), controller_sensors[name].reading, setpoints[name], handles[name], control.controller
+        controller_sensors: dict[str, SensorState] = {}
+        controllers: dict[str, PIControllerState] = {}
+        for index, (name, drive) in enumerate(loop_drives.items()):
+            sensor = config.drive_sensors[name]
+            controller_sensors[name] = response_time.reset(
+                controller_measures[name](plant_now), sensor, jax.random.fold_in(controller_key, index)
             )
-            for name, control in supervised.items()
-        }
+            if not isinstance(drive.controller, PIControllerAdapter):
+                raise TypeError(f"BSM1 only supports PI loops, got {type(drive.controller).__name__} for {name!r}")
+            controllers[name] = pi_controller.track_output(
+                PIControllerState(integral=jnp.zeros(())),
+                controller_sensors[name].reading,
+                setpoints[name],
+                handles[name],
+                drive.controller.params,
+            )
         readings = jnp.stack([measure(plant_now) for measure in observation_measures])
         observation_sensors = {
             key: response_time.reset(readings[int(key)], sensor, jax.random.fold_in(observation_key, int(key))) for key, sensor in sensed.items()
@@ -690,25 +617,25 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
         actions: ControlSlotsState,
         rng_key: jax.Array,
     ) -> tuple[BSM1State, dict[str, jax.Array]]:
-        setpoints = setpoints_from(actions.held_open_values)
+        setpoints = setpoints_from(actions.held_open_values, state.time)
         additional_inlets = inlet_streams(actions.held_open_values)
         plant_now = snapshot(state, setpoints, additional_inlets)
         temperature = plant_now.temperature
 
         controller_sensors: dict[str, SensorState] = {}
         measurements_by_name: dict[str, jax.Array] = {}
-        for name, control in supervised.items():
-            if isinstance(control, PIControl):
-                controller_sensors[name], reading = response_time.step(
-                    state.controller_sensors[name], controller_measures[name](plant_now), control.sensor, dt
-                )
-                measurements_by_name[f"controller:{name}"] = reading
+        for name, drive in loop_drives.items():
+            controller_sensors[name], reading = response_time.step(
+                state.controller_sensors[name], controller_measures[name](plant_now), config.drive_sensors[name], dt
+            )
+            measurements_by_name[drive.measurement] = reading
 
+        slot_loop_states: dict[str, object] = dict(state.controllers)
         control_output = step_controls(
             drives,
             modulators,
             handle_bounds,
-            actions._replace(loop_states=state.controllers),
+            actions._replace(loop_states=slot_loop_states),
             state.time,
             None,
             measurements_by_name,
@@ -769,6 +696,7 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
         }
         if config.record_projection_clipping:
             record["projection_clipped_reactor_n_g"] = plant.quadratures[PROJECTION]["nitrogen_g"]
+        slot_loop_states: dict[str, object] = dict(controllers)
         advanced = BSM1State(
             plant=_arrays(plant.state),
             influent=tabular_influent.advance(state.influent, influent_params, dt, rng_key),
@@ -860,10 +788,11 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
         actions = {name: clipped[index] for index, name in enumerate(space.names)}
 
         interval_keys = jax.random.split(rng_key, config.intervals_per_step)
+        slot_loop_states: dict[str, object] = dict(state.controllers)
         control_state = ControlSlotsState(
             held_open_values={name: jnp.zeros_like(low) for name, low in zip(space.names, space.low, strict=True)},
             steps_until_decision={name: jnp.zeros((), dtype=jnp.int32) for name in space.names},
-            loop_states=state.controllers,
+            loop_states=slot_loop_states,
         )
         latched_actions = latch_open_actions(space, control_state, actions)
 
@@ -893,8 +822,8 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
     return reset, step
 
 
-def _without_noise(control: PIControl) -> PIControl:
-    return dataclasses.replace(control, sensor=dataclasses.replace(control.sensor, noise_std=0.0))
+def _without_noise(sensor: SensorParams) -> SensorParams:
+    return dataclasses.replace(sensor, noise_std=0.0)
 
 
 def bsm1_reference_closed_loop(weather: str = "dry", sensor_noise: bool = True) -> BSM1Config:
@@ -908,26 +837,54 @@ def bsm1_reference_closed_loop(weather: str = "dry", sensor_noise: bool = True) 
     profiles = tuple(bsm1_influent_profiles())
     if weather not in profiles:
         raise ValueError(f"weather must be one of {profiles}, got {weather!r}")
-    oxygen, nitrate = BSM1_OXYGEN_CONTROL, BSM1_NITRATE_CONTROL
-    if not sensor_noise:
-        oxygen, nitrate = _without_noise(oxygen), _without_noise(nitrate)
-    handles = BSM1Handles(
-        kla_3=Fixed(240.0 / _DAY), kla_4=Fixed(240.0 / _DAY), kla_5=oxygen, q_a=nitrate, q_r=Fixed(Q0_STAB), q_w=Fixed(385.0 / _DAY)
+    drives = default_bsm1_drives()
+    drives.update(
+        kla_3=Fixed(240.0 / _DAY),
+        kla_4=Fixed(240.0 / _DAY),
+        kla_5=bsm1_oxygen_loop(Fixed(2.0)),
+        q_r=Fixed(Q0_STAB),
+        q_w=Fixed(385.0 / _DAY),
     )
+    sensors = default_bsm1_drive_sensors()
+    sensors["kla_5"] = BSM1_OXYGEN_SENSOR
+    if not sensor_noise:
+        sensors = {name: _without_noise(sensor) for name, sensor in sensors.items()}
     weights = tuple(float(name == weather) for name in profiles)
-    return BSM1Config(handles=handles, influent=dataclasses.replace(NO_RANDOMIZATION, profile_weights=weights))
+    return BSM1Config(drives=drives, drive_sensors=sensors, influent=dataclasses.replace(NO_RANDOMIZATION, profile_weights=weights))
 
 
 def bsm1_recycle_control() -> BSM1Config:
     """The agent sets the internal recycle Qa and the return sludge Qr; aeration follows the BSM1 default strategy."""
-    handles = BSM1Handles(kla_3=Fixed(240.0 / _DAY), kla_4=Fixed(240.0 / _DAY), kla_5=BSM1_OXYGEN_CONTROL, q_a=Agent(), q_r=Agent(), q_w=Fixed(385.0 / _DAY))
-    return BSM1Config(handles=handles, observations=(*DEFAULT_OBSERVATIONS, Observation("q_r", HANDLE_LIMITS["q_r"][1])))
+    drives = default_bsm1_drives()
+    drives.update(
+        kla_3=Fixed(240.0 / _DAY),
+        kla_4=Fixed(240.0 / _DAY),
+        kla_5=bsm1_oxygen_loop(Fixed(2.0)),
+        q_a=Open("q_a", *HANDLE_LIMITS["q_a"]),
+        q_r=Open("q_r", *HANDLE_LIMITS["q_r"]),
+        q_w=Fixed(385.0 / _DAY),
+    )
+    sensors = default_bsm1_drive_sensors()
+    sensors.pop("q_a")
+    sensors["kla_5"] = BSM1_OXYGEN_SENSOR
+    return BSM1Config(
+        drives=drives,
+        drive_sensors=sensors,
+        observations=(*DEFAULT_OBSERVATIONS, Observation("q_r", HANDLE_LIMITS["q_r"][1])),
+    )
 
 
 def bsm1_combined_control() -> BSM1Config:
     """The agent sets the shared kLa of reactors 3 and 4, kLa5, Qa and Qr; wastage stays at 385 m³/d."""
-    handles = BSM1Handles(q_a=Agent(), q_r=Agent(), q_w=Fixed(385.0 / _DAY))
-    return BSM1Config(handles=handles, observations=(*DEFAULT_OBSERVATIONS, Observation("q_r", HANDLE_LIMITS["q_r"][1])))
+    drives = default_bsm1_drives()
+    drives.update(q_a=Open("q_a", *HANDLE_LIMITS["q_a"]), q_r=Open("q_r", *HANDLE_LIMITS["q_r"]), q_w=Fixed(385.0 / _DAY))
+    sensors = default_bsm1_drive_sensors()
+    sensors.pop("q_a")
+    return BSM1Config(
+        drives=drives,
+        drive_sensors=sensors,
+        observations=(*DEFAULT_OBSERVATIONS, Observation("q_r", HANDLE_LIMITS["q_r"][1])),
+    )
 
 
 def bsm1_long_term() -> BSM1Config:
@@ -937,19 +894,34 @@ def bsm1_long_term() -> BSM1Config:
 
 def bsm1_sludge_control() -> BSM1Config:
     """The agent manages the sludge inventory through Qr and Qw; aeration and Qa follow the BSM1 default strategy."""
-    handles = BSM1Handles(kla_3=Fixed(240.0 / _DAY), kla_4=Fixed(240.0 / _DAY), kla_5=BSM1_OXYGEN_CONTROL, q_a=BSM1_NITRATE_CONTROL, q_r=Agent(), q_w=Agent())
+    drives = default_bsm1_drives()
+    drives.update(
+        kla_3=Fixed(240.0 / _DAY),
+        kla_4=Fixed(240.0 / _DAY),
+        kla_5=bsm1_oxygen_loop(Fixed(2.0)),
+        q_r=Open("q_r", *HANDLE_LIMITS["q_r"]),
+        q_w=Open("q_w", *HANDLE_LIMITS["q_w"]),
+    )
+    sensors = default_bsm1_drive_sensors()
+    sensors["kla_5"] = BSM1_OXYGEN_SENSOR
     observations = (*DEFAULT_OBSERVATIONS, Observation("q_r", HANDLE_LIMITS["q_r"][1]), Observation("plant_sludge_age", 20.0 * _DAY))
-    return BSM1Config(handles=handles, observations=observations)
+    return BSM1Config(drives=drives, drive_sensors=sensors, observations=observations)
 
 
 def bsm1_supervisory_control() -> BSM1Config:
     """The agent chooses the setpoints of the BSM1 oxygen and nitrate controllers; kLa3 and kLa4 stay at 240 d⁻¹."""
-    handles = BSM1Handles(
+    drives = default_bsm1_drives()
+    nitrate_loop = drives["q_a"]
+    if not isinstance(nitrate_loop, Loop):
+        raise TypeError("the BSM1 supervisory preset requires a nitrate loop")
+    drives.update(
         kla_3=Fixed(240.0 / _DAY),
         kla_4=Fixed(240.0 / _DAY),
-        kla_5=dataclasses.replace(BSM1_OXYGEN_CONTROL, setpoint=AgentSetpoint(0.5, 4.0)),
-        q_a=dataclasses.replace(BSM1_NITRATE_CONTROL, setpoint=AgentSetpoint(0.0, 4.0)),
+        kla_5=bsm1_oxygen_loop(Open("kla_5_setpoint", 0.5, 4.0)),
+        q_a=dataclasses.replace(nitrate_loop, setpoint=Open("q_a_setpoint", 0.0, 4.0)),
         q_w=Fixed(385.0 / _DAY),
     )
+    sensors = default_bsm1_drive_sensors()
+    sensors["kla_5"] = BSM1_OXYGEN_SENSOR
     observations = (*DEFAULT_OBSERVATIONS, Observation("kla_5_setpoint", 4.0), Observation("q_a_setpoint", 4.0))
-    return BSM1Config(handles=handles, observations=observations)
+    return BSM1Config(drives=drives, drive_sensors=sensors, observations=observations)

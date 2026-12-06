@@ -9,24 +9,24 @@ import numpy as np
 import pytest
 from process_control.benchmarks.bsm1 import (
     BSM1_OPEN_LOOP_REACTORS,
-    BSM1_OXYGEN_CONTROL,
     HANDLE_LIMITS,
     BSM1Config,
-    BSM1Handles,
     BSM1Scorer,
     BSM1State,
     BSM1StateExtension,
-    DutyCycleControl,
-    Fixed,
     Observation,
     OperatingPoint,
     SeasonalTemperature,
+    bsm1_aerated_drives,
     make_bsm1_benchmark,
     make_bsm1_benchmark_with_layout,
 )
 from process_control.benchmarks.bsm1_measurements import PlantSnapshot
 from process_control.binding import NamedAccess
 from process_control.components import ComponentSchema
+from process_control.control_slots.loop import Loop
+from process_control.control_slots.modulator import DutyCycle, Modulator
+from process_control.control_slots.sources import Fixed, Open, Source
 from process_control.plants.activated_sludge import BSM1_LAYOUT, ActivatedSludgeLayout
 from process_control.plants.biology import BIOLOGY_QUALITIES, ActivatedSludgeBiology
 from process_control.scenarios.tabular_influent import NO_RANDOMIZATION
@@ -180,21 +180,16 @@ class TestReset:
         """
         An off interval freezes aerobic PI integrals while the existing actuator ramps toward zero.
         """
-        oxygen = dataclasses.replace(BSM1_OXYGEN_CONTROL, setpoint=2.0)
+        drives, drive_sensors, measurement_sources = bsm1_aerated_drives(Fixed(2.0))
+        drives.update(q_a=Fixed(0.0), q_r=Fixed(18446.0 / 24.0), q_w=Fixed(0.0))
+        drive_sensors.pop("q_a")
         config = BSM1Config(
-            handles=BSM1Handles(
-                kla_1=Fixed(0.0),
-                kla_2=Fixed(0.0),
-                kla_3=oxygen,
-                kla_4=oxygen,
-                kla_5=oxygen,
-                q_a=Fixed(0.0),
-                q_r=Fixed(18446.0 / 24.0),
-                q_w=Fixed(0.0),
-            ),
+            drives=drives,
+            drive_sensors=drive_sensors,
+            measurement_sources=measurement_sources,
             observations=IDEAL,
             influent=CONSTANT_INFLUENT,
-            duty_cycle=DutyCycleControl(("kla_3", "kla_4", "kla_5"), "aerated_fraction", 24.0 / 60.0, 0.3, 1.0),
+            modulators=(Modulator(("kla_3", "kla_4", "kla_5"), DutyCycle(24.0 / 60.0), Open("aerated_fraction", 0.3, 1.0)),),
             intervals_per_step=1,
             substeps=1,
         )
@@ -253,8 +248,8 @@ class TestReset:
     def test_operating_point_holds_without_a_transient(self) -> None:
         """Every handle fixed at the open-loop point under constant influent keeps the plant where it started."""
         operating = OperatingPoint().values()
-        handles = BSM1Handles(**{name: Fixed(value) for name, value in operating.items()})
-        config = BSM1Config(handles=handles, observations=IDEAL, influent=CONSTANT_INFLUENT)
+        drives: dict[str, Source | Loop] = {name: Fixed(value) for name, value in operating.items()}
+        config = BSM1Config(drives=drives, drive_sensors={}, observations=IDEAL, influent=CONSTANT_INFLUENT)
         (end, (observations, _, info)) = _rollout(config, jnp.zeros((1, 0)))
 
         reactors = jnp.stack([end.plant[f"reactor_{index}"][0] for index in range(1, 6)])

@@ -9,20 +9,17 @@ import jax.numpy as jnp
 import numpy as np
 
 from process_control.benchmarks.bsm1 import (
-    BSM1_NITRATE_CONTROL,
     BSM1_OPEN_LOOP_LAYER_TSS,
     BSM1_OPEN_LOOP_REACTORS,
-    BSM1_OXYGEN_CONTROL,
-    AgentSetpoint,
     BSM1Config,
-    BSM1Handles,
     BSM1State,
-    DutyCycleControl,
-    Fixed,
     Observation,
+    bsm1_aerated_drives,
     make_bsm1_benchmark_with_layout,
     require_float64,
 )
+from process_control.control_slots.modulator import DutyCycle, Modulator
+from process_control.control_slots.sources import Fixed, Open
 from process_control.interfaces.asm1_to_asmg1 import asm1_to_asmg1
 from process_control.plants.activated_sludge import BSM1_LAYOUT, ActivatedSludgeLayout
 from process_control.scenarios.tabular_influent import NO_RANDOMIZATION
@@ -72,29 +69,24 @@ def calculate_initial_state(days: int = 30, biology_params: ASMG1Params | None =
     if days < 30:
         raise ValueError("the ASMG1 pre-run must cover at least 30 days")
     require_float64()
-    oxygen_control = dataclasses.replace(BSM1_OXYGEN_CONTROL, setpoint=AgentSetpoint(2.0, 2.0, "do_setpoint"))
-    nitrate_control = dataclasses.replace(BSM1_NITRATE_CONTROL, sensor=dataclasses.replace(BSM1_NITRATE_CONTROL.sensor, noise_std=0.0))
-    handles = BSM1Handles(
-        kla_3=oxygen_control,
-        kla_4=oxygen_control,
-        kla_5=oxygen_control,
-        q_a=nitrate_control,
-        q_r=Fixed(18446.0 / 24.0),
-        q_w=Fixed(385.0 / 24.0),
-    )
+    drives, drive_sensors, measurement_sources = bsm1_aerated_drives(Fixed(2.0))
+    drive_sensors["q_a"] = dataclasses.replace(drive_sensors["q_a"], noise_std=0.0)
+    drives.update(q_r=Fixed(18446.0 / 24.0), q_w=Fixed(385.0 / 24.0))
     config = BSM1Config(
-        handles=handles,
+        drives=drives,
+        drive_sensors=drive_sensors,
+        measurement_sources=measurement_sources,
         observations=(Observation("s_nh4_5", 5.0),),
         influent=dataclasses.replace(NO_RANDOMIZATION, profile_weights=(0.0, 1.0, 0.0, 0.0)),
         initial_reactors=tuple(tuple(float(value) for value in row) for row in seeded_reactors(biology_params)),
         initial_layer_tss=BSM1_OPEN_LOOP_LAYER_TSS,
-        duty_cycle=DutyCycleControl(("kla_3", "kla_4", "kla_5"), "aerated_fraction", 24.0 / 60.0, 1.0, 1.0),
+        modulators=(Modulator(("kla_3", "kla_4", "kla_5"), DutyCycle(24.0 / 60.0), Open("aerated_fraction", 1.0, 1.0)),),
         intervals_per_step=60,
         substeps=64,
     )
     reset, step = make_bsm1_benchmark_with_layout(config, avn_layout(biology_params))
     state, _ = reset(jax.random.key(0))
-    action = jnp.array([2.0, 1.0])
+    action = jnp.array([1.0])
     keys = jax.random.split(jax.random.key(1), days * 24)
 
     def advance_hour(current: BSM1State, key: jax.Array) -> tuple[BSM1State, Mapping[str, jax.Array]]:

@@ -1,6 +1,5 @@
 """Exact BSM1 control snapshots captured before the control-slot migration."""
 
-import dataclasses
 import hashlib
 import json
 from collections.abc import Mapping

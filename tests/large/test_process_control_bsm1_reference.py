@@ -12,15 +12,15 @@ import numpy as np
 import pytest
 from process_control.benchmarks.bsm1 import (
     BSM1_OPEN_LOOP_REACTORS,
-    BSM1Handles,
     BSM1State,
-    Fixed,
     OperatingPoint,
     StepFn,
     bsm1_reference_closed_loop,
     make_bsm1_benchmark,
 )
 from process_control.benchmarks.bsm1_metrics import evaluate
+from process_control.control_slots.loop import Loop
+from process_control.control_slots.sources import Fixed, Source
 from process_control.feeds.bsm1_profiles import bsm1_influent_profiles
 from process_control.fields import Phase
 from process_control.integration_records import AdvanceStatus
@@ -161,8 +161,8 @@ def _relative_errors(measured: Mapping[str, float], reference: Mapping[str, floa
 class TestOpenLoop:
     def test_dry_weather_matches_appendix_4(self) -> None:
         """Every handle at the open-loop point, the dry-weather week reproduces the open-loop effluent, cost and violation report."""
-        handles = BSM1Handles(**{name: Fixed(value) for name, value in OperatingPoint().values().items()})
-        config = dataclasses.replace(bsm1_reference_closed_loop("dry"), handles=handles)
+        drives: dict[str, Source | Loop] = {name: Fixed(value) for name, value in OperatingPoint().values().items()}
+        config = dataclasses.replace(bsm1_reference_closed_loop("dry"), drives=drives, drive_sensors={})
         reset, step = make_bsm1_benchmark(config)
 
         _, info = _run(step, reset(jax.random.key(0))[0], DRY_DAYS)

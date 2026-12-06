@@ -9,7 +9,7 @@ from process_control.benchmarks.bsm1 import (
     BSM1Config,
     BSM1State,
     Observation,
-    action_space,
+    bsm1_action_space,
     bsm1_combined_control,
     bsm1_long_term,
     bsm1_recycle_control,
@@ -68,7 +68,7 @@ class TestRecycleControl:
         actions = jnp.array([[HANDLE_LIMITS["q_a"][1], Q0], [5000.0 / 24.0, Q0]])
         rollout = _rollout(_testable(config), actions)
 
-        assert action_space(config.handles).names == ("q_a", "q_r")
+        assert bsm1_action_space(config).names == ("q_a", "q_r")
         assert _late_mean(rollout, 0, "s_no_2") > _late_mean(rollout, 1, "s_no_2") + 1.0
         assert jnp.mean(rollout[1]["pumping_energy"][0]) > jnp.mean(rollout[1]["pumping_energy"][1])
 
@@ -80,7 +80,7 @@ class TestCombinedControl:
         actions = jnp.array([[15.0, 5.0, 2000.0, 1.5 * Q0], [3.0, 5.0, 2000.0, 0.5 * Q0]])
         rollout = _rollout(_testable(config), actions)
 
-        assert action_space(config.handles).names == ("kla_34", "kla_5", "q_a", "q_r")
+        assert bsm1_action_space(config).names == ("kla_34", "kla_5", "q_a", "q_r")
         assert _late_mean(rollout, 0, "s_o_3") > _late_mean(rollout, 1, "s_o_3")
         assert _late_mean(rollout, 0, "underflow_tss") < _late_mean(rollout, 1, "underflow_tss")
 
@@ -93,7 +93,7 @@ class TestSludgeControl:
         actions = jnp.array([[Q0, q_w_max], [Q0, 0.0], [0.4 * Q0, 0.0]])
         rollout = _rollout(_testable(config), actions)
 
-        assert action_space(config.handles).names == ("q_r", "q_w")
+        assert bsm1_action_space(config).names == ("q_r", "q_w")
         assert _late_mean(rollout, 0, "mlss") < 0.95 * _late_mean(rollout, 1, "mlss")
         assert _late_mean(rollout, 0, "blanket_height") < 0.9 * _late_mean(rollout, 1, "blanket_height")
         assert _late_mean(rollout, 2, "blanket_height") > _late_mean(rollout, 1, "blanket_height")
@@ -117,7 +117,7 @@ class TestSupervisoryControl:
         config = bsm1_supervisory_control()
         rollout = _rollout(_testable(config), jnp.array([[oxygen, nitrate]]))
 
-        assert action_space(config.handles).names == ("kla_5_setpoint", "q_a_setpoint")
+        assert bsm1_action_space(config).names == ("kla_5_setpoint", "q_a_setpoint")
         assert jnp.allclose(_late_mean(rollout, 0, "s_o_5"), oxygen, atol=0.1)
         assert jnp.allclose(_late_mean(rollout, 0, "s_no_2"), nitrate, atol=0.2)
 
@@ -128,7 +128,7 @@ class TestReferenceClosedLoop:
         config = bsm1_reference_closed_loop("constant", sensor_noise=False)
         rollout = _rollout(dataclasses.replace(config, observations=IDEAL), jnp.zeros((1, 0)))
 
-        assert action_space(config.handles).names == ()
+        assert bsm1_action_space(config).names == ()
         assert jnp.allclose(_late_mean(rollout, 0, "s_o_5"), 2.0, atol=0.02)
         assert jnp.allclose(_late_mean(rollout, 0, "s_no_2"), 1.0, atol=0.05)
 

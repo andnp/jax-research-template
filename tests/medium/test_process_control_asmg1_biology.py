@@ -4,7 +4,9 @@ from dataclasses import replace
 
 import jax
 import jax.numpy as jnp
-from process_control.benchmarks.bsm1 import BSM1Config, BSM1Handles, Fixed, Observation, make_bsm1_benchmark_with_layout
+from process_control.benchmarks.bsm1 import BSM1Config, Observation, make_bsm1_benchmark_with_layout
+from process_control.control_slots.loop import Loop
+from process_control.control_slots.sources import Fixed, Source
 from process_control.plants.activated_sludge import BSM1_LAYOUT, ActivatedSludgeLayout
 from process_control.scenarios.tabular_influent import NO_RANDOMIZATION
 from process_control.units.asmg1.biology import asmg1_biology
@@ -33,18 +35,12 @@ def test_asmg1_assembles_in_bsm1_and_sums_two_component_nox():
         particulates=BSM1_LAYOUT.particulates,
         additional_exchanges=asmg1_gas_exchanges(),
     )
-    handles = BSM1Handles(
-        kla_1=Fixed(0.0),
-        kla_2=Fixed(0.0),
-        kla_3=Fixed(0.0),
-        kla_4=Fixed(0.0),
-        kla_5=Fixed(0.0),
-        q_a=Fixed(0.0),
-        q_r=Fixed(0.0),
-        q_w=Fixed(0.0),
-    )
+    drives: dict[str, Source | Loop] = {
+        name: Fixed(0.0) for name in ("kla_1", "kla_2", "kla_3", "kla_4", "kla_5", "q_a", "q_r", "q_w")
+    }
     config = BSM1Config(
-        handles=handles,
+        drives=drives,
+        drive_sensors={},
         initial_reactors=reactors,
         initial_layer_tss=(0.0,) * 10,
         observations=(Observation("s_nox_2", 1.0),),

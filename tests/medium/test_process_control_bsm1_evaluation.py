@@ -4,8 +4,10 @@ from collections.abc import Iterator
 import jax
 import jax.numpy as jnp
 import pytest
-from process_control.benchmarks.bsm1 import BSM1Handles, BSM1State, Fixed, OperatingPoint, bsm1_reference_closed_loop, make_bsm1_benchmark
+from process_control.benchmarks.bsm1 import BSM1State, OperatingPoint, bsm1_reference_closed_loop, make_bsm1_benchmark
 from process_control.benchmarks.bsm1_metrics import EffluentLimits, evaluate
+from process_control.control_slots.loop import Loop
+from process_control.control_slots.sources import Fixed, Source
 
 STEPS_PER_DAY = 96
 WINDOW = (STEPS_PER_DAY // 2, STEPS_PER_DAY)
@@ -22,8 +24,8 @@ def float64() -> Iterator[None]:
 @pytest.fixture(scope="module")
 def dry_day(float64: None) -> Info:
     """One open-loop day of dry weather, whose diurnal load swings effluent ammonia across its limit."""
-    handles = BSM1Handles(**{name: Fixed(value) for name, value in OperatingPoint().values().items()})
-    reset, step = make_bsm1_benchmark(dataclasses.replace(bsm1_reference_closed_loop("dry"), handles=handles))
+    drives: dict[str, Source | Loop] = {name: Fixed(value) for name, value in OperatingPoint().values().items()}
+    reset, step = make_bsm1_benchmark(dataclasses.replace(bsm1_reference_closed_loop("dry"), drives=drives, drive_sensors={}))
 
     def body(state: BSM1State, key: jax.Array) -> tuple[BSM1State, Info]:
         state, _, _, _, info = step(state, jnp.zeros(0), key)
