@@ -10,6 +10,7 @@ from process_control.benchmarks.chlorine import ChlorineBenchmarkConfig, make_ch
 from process_control.benchmarks.equalization_tank import (
     EqualizationTankBenchmarkConfig,
     make_equalization_tank_benchmark,
+    pi_outlet_drive,
 )
 from process_control.benchmarks.h2s_scrubber import H2SScrubberConfig, make_h2s_scrubber_benchmark
 from process_control.control_slots.sources import Open
@@ -69,10 +70,24 @@ class TestClosedLoopTracking:
         assert float(jnp.abs(settled.mean() - config.target_residual)) < 0.3
 
     def test_equalization_tank_reaches_target_level(self) -> None:
-        config = EqualizationTankBenchmarkConfig()
+        """Check that selecting the outlet PI drive reaches the configured level.
+
+        This drive has no agent-open inputs, so the scan carries only plant state and RNG.
+        """
+        base = EqualizationTankBenchmarkConfig()
+        config = replace(base, outlet=pi_outlet_drive(base))
         reset_fn, step_fn = make_equalization_tank_benchmark(config)
-        action = jnp.array(config.pi_ff)
-        infos = _run_self_driven(reset_fn, step_fn, action, "pi_outlet", n_steps=4000)
+        rng_key = jax.random.PRNGKey(0)
+        state, _ = reset_fn(rng_key)
+
+        def body(carry: tuple[Any, jax.Array], _: None):
+            current_state, key = carry
+            key, step_key = jax.random.split(key)
+            next_state, observation, reward, done, info = step_fn(current_state, jnp.empty((0,)), step_key)
+            del observation, reward, done
+            return (next_state, key), info
+
+        (_, _), infos = jax.lax.scan(jax.jit(body), (state, rng_key), None, length=4000)
         target_level = config.target_level_fraction * config.tank_max_level
         settled = infos["measured_level"][-500:]
         assert float(jnp.abs(settled.mean() - target_level)) < 0.3

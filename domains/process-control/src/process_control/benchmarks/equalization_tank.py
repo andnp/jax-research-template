@@ -8,9 +8,18 @@ from process_control._jax_dataclass import jax_dataclass
 from process_control.actuators.ramp_limited import RampLimitedActuatorParams, RampLimitedActuatorState
 from process_control.actuators.ramp_limited import reset as actuator_reset
 from process_control.actuators.ramp_limited import step as actuator_step
-from process_control.controllers.pi_controller import PIControllerParams, PIControllerState
-from process_control.controllers.pi_controller import reset as pi_reset
-from process_control.controllers.pi_controller import step as pi_step
+from process_control.control_slots.action_space import ActionSpace
+from process_control.control_slots.evaluation import (
+    ControlSlotsState,
+    Drive,
+    initial_state,
+    latch_open_actions,
+    step_controls,
+)
+from process_control.control_slots.loop import Loop, PIControllerAdapter
+from process_control.control_slots.sources import Fixed, Open, Setpoint
+from process_control.controllers.loop_mode import LoopModeCodes
+from process_control.controllers.pi_controller import PIControllerParams
 from process_control.disturbances.events import (
     DisturbanceSchedule,
     add_event,
@@ -48,6 +57,8 @@ class EqualizationTankBenchmarkConfig:
     pump_max_flow: float = 150.0
     pump_min_flow: float = 0.0
     pump_max_ramp_rate: float = 100.0
+
+    outlet: Drive | None = None
 
     # PI controller (proportional-integral on level error → outlet flow).
     # Reverse-acting: raising the outlet flow *drains* the tank, so a
@@ -89,6 +100,10 @@ class EqualizationTankBenchmarkConfig:
     max_disturbance_events: int = 16
     disturbance_events: tuple[tuple[int, int, float, int], ...] = ()
 
+    def __post_init__(self) -> None:
+        if self.outlet is None:
+            object.__setattr__(self, "outlet", direct_outlet(self))
+
 
 @jax_dataclass
 class EqualizationPlantState:
@@ -97,7 +112,7 @@ class EqualizationPlantState:
     tank_state: TankState
     outlet_pump_state: RampLimitedActuatorState
     level_sensor_state: SensorState
-    pi_state: PIControllerState
+    controls: ControlSlotsState
     last_outlet_flow: jax.Array
     disturbance_schedule: DisturbanceSchedule
 
@@ -116,6 +131,36 @@ def _validate_reward_config(config: EqualizationTankBenchmarkConfig) -> None:
         raise ValueError("level band must satisfy 0 <= low < high <= 1")
     if config.pump_max_ramp_rate * config.dt <= 0.0 or config.mean_flow <= 0.0:
         raise ValueError("pump ramp rate, dt and mean_flow must be positive")
+
+
+def direct_outlet(config: EqualizationTankBenchmarkConfig) -> Open:
+    return Open("outlet", config.pump_min_flow, config.pump_max_flow)
+
+
+def pi_outlet_drive(
+    config: EqualizationTankBenchmarkConfig,
+    setpoint: Setpoint | None = None,
+) -> Loop:
+    params = PIControllerParams(
+        kp=config.pi_kp,
+        ki=config.pi_ki,
+        ff=config.pi_ff,
+        output_min=config.pi_output_min,
+        output_max=config.pi_output_max,
+    )
+    target = Fixed(config.target_level_fraction * config.tank_max_level) if setpoint is None else setpoint
+    return Loop(
+        PIControllerAdapter(params, initial_output=config.pi_ff),
+        "measured_level",
+        target,
+        LoopModeCodes(remote=1, local=0),
+    )
+
+
+def equalization_action_space(config: EqualizationTankBenchmarkConfig) -> ActionSpace:
+    if config.outlet is None:
+        raise ValueError("equalization outlet drive must be configured")
+    return ActionSpace.collect((config.outlet,), default_period=1)
 
 
 def make_equalization_tank_benchmark(
@@ -139,13 +184,12 @@ def make_equalization_tank_benchmark(
         min_output=config.pump_min_flow,
         max_ramp_rate=config.pump_max_ramp_rate,
     )
-    pi_params = PIControllerParams(
-        kp=config.pi_kp,
-        ki=config.pi_ki,
-        ff=config.pi_ff,
-        output_min=config.pi_output_min,
-        output_max=config.pi_output_max,
-    )
+    outlet = config.outlet
+    if outlet is None:
+        raise ValueError("equalization outlet drive must be configured")
+    drives = {"outlet": outlet}
+    action_space = equalization_action_space(config)
+    handle_bounds = {"outlet": (config.pump_min_flow, config.pump_max_flow)}
     level_sensor_params = SensorParams(
         sensor_class=SensorClass(t90=config.level_t90, order=1),
         low=-jnp.inf,
@@ -179,7 +223,7 @@ def make_equalization_tank_benchmark(
         pump_state = actuator_reset(k2)
         level_initial = tank_state.level
         ls_state = level_sensor_reset(level_initial, level_sensor_params, k3)
-        pi_state = pi_reset(k4)
+        controls = initial_state(drives, action_space, k4)
         disturbance_schedule = create_empty(max_disturbance_events)
         for start_step, end_step, magnitude, type_id in config.disturbance_events:
             disturbance_schedule = add_event(
@@ -196,7 +240,7 @@ def make_equalization_tank_benchmark(
             tank_state=tank_state,
             outlet_pump_state=pump_state,
             level_sensor_state=ls_state,
-            pi_state=pi_state,
+            controls=controls,
             last_outlet_flow=jnp.array(0.0),
             disturbance_schedule=disturbance_schedule,
         )
@@ -232,9 +276,25 @@ def make_equalization_tank_benchmark(
         inlet_flow = transport.hydraulics.flow
 
         # 2. Outlet pump realizes the desired outlet flow set point
+        open_actions = {
+            name: value
+            for name, value in zip(action_space.names, jnp.reshape(action, (-1,)), strict=True)
+        }
+        controls = latch_open_actions(action_space, state.controls, open_actions)
+        control_output = step_controls(
+            drives,
+            (),
+            handle_bounds,
+            controls,
+            state.step_count * dt,
+            None,
+            {"measured_level": state.level_sensor_state.reading},
+            dt,
+        )
+        requested_outlet = control_output.commands["outlet"]
         new_pump_state, requested_outlet = actuator_step(
             state.outlet_pump_state,
-            action,
+            requested_outlet,
             pump_params,
             dt,
         )
@@ -257,15 +317,6 @@ def make_equalization_tank_benchmark(
             state.level_sensor_state,
             true_level,
             level_sensor_params,
-            dt,
-        )
-
-        # 5. PI controller (for info/comparison — acts on level error → outlet flow)
-        new_pi_state, pi_outlet = pi_step(
-            state.pi_state,
-            measured_level,
-            target_level,
-            pi_params,
             dt,
         )
 
@@ -307,7 +358,7 @@ def make_equalization_tank_benchmark(
             tank_state=new_tank_state,
             outlet_pump_state=new_pump_state,
             level_sensor_state=new_ls_state,
-            pi_state=new_pi_state,
+            controls=control_output.state,
             last_outlet_flow=realized_outlet,
             disturbance_schedule=state.disturbance_schedule,
         )
@@ -326,9 +377,12 @@ def make_equalization_tank_benchmark(
             "overflow_penalty": overflow_penalty,
             "unmet_outlet_penalty": unmet_outlet_penalty,
             "constraint_penalty": constraint_penalty,
-            "pi_outlet": pi_outlet,
             "inlet_flow": inlet_flow,
         }
+        if "outlet" in control_output.loops:
+            loop_record = control_output.loops["outlet"]
+            info["outlet_raw_output"] = loop_record.raw_output
+            info["outlet_applied_command"] = loop_record.applied_command
 
         done = jnp.array(False)
         return new_state, obs, reward, done, info

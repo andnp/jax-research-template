@@ -19,10 +19,11 @@ def assert_legacy_trace(
     reset: Reset[State],
     step: Step[State],
     ignored_info_fields: frozenset[str] = frozenset(),
-) -> None:
+) -> list[dict[str, jax.Array]]:
     fixture_path = Path(__file__).resolve().parents[1] / "fixtures" / "control_slot_legacy" / f"{benchmark}.json"
     trace = json.loads(fixture_path.read_text())
     state, _ = reset(jax.random.PRNGKey(trace["reset_seed"]))
+    info_trace = []
 
     for index, expected in enumerate(trace["steps"]):
         state, observation, reward, done, info = step(
@@ -39,3 +40,6 @@ def assert_legacy_trace(
         assert actual_info.keys() == expected_info.keys()
         for key, expected_value in expected_info.items():
             assert jnp.array_equal(actual_info[key], jnp.asarray(expected_value))
+        info_trace.append(info)
+
+    return info_trace
