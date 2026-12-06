@@ -24,6 +24,9 @@ import jax.numpy as jnp
 from process_control._jax_dataclass import jax_dataclass
 from process_control.actuators.ramp_limited import RampLimitedActuatorParams, RampLimitedActuatorState
 from process_control.actuators.ramp_limited import step as ramp_limited_step
+from process_control.control_slots.action_space import ActionSpace
+from process_control.control_slots.evaluation import ControlSlotsState, Drive, initial_state, latch_open_actions, step_controls
+from process_control.control_slots.sources import Open
 from process_control.scenarios.diurnal_phase import diurnal_phase
 from process_control.scenarios.sinusoidal_channel import ChannelParams, channel_step
 from process_control.sensors.response_time import SensorClass, SensorParams, SensorState
@@ -45,6 +48,7 @@ class AnaerobicDigesterBenchState:
     alk_sensor: SensorState
     cod_sensor: SensorState
     temperature: jax.Array
+    controls: ControlSlotsState
 
 
 @dataclass(frozen=True)
@@ -54,6 +58,8 @@ class AnaerobicDigesterConfig:
 
     # Digester
     digester: DigesterParams = DigesterParams()
+    feed: Drive | None = None
+    temperature_setpoint: Drive | None = None
 
     # Feed COD variation
     feed_cod_mean: float = 30000.0  # mg/L (3% TS sludge)
@@ -101,8 +107,27 @@ class AnaerobicDigesterConfig:
     ph_safe_low: float = 6.5
     ph_safe_high: float = 7.8
 
+    def __post_init__(self) -> None:
+        if self.feed is None:
+            object.__setattr__(self, "feed", Open("feed_fraction", 0.0, 1.0))
+        if self.temperature_setpoint is None:
+            object.__setattr__(self, "temperature_setpoint", Open("temperature_fraction", 0.0, 1.0))
+
+
+def anaerobic_digester_action_space(config: AnaerobicDigesterConfig) -> ActionSpace:
+    if config.feed is None or config.temperature_setpoint is None:
+        raise ValueError("both digester drives must be configured")
+    return ActionSpace.collect((config.feed, config.temperature_setpoint), default_period=1)
+
 
 def make_anaerobic_digester_benchmark(config: AnaerobicDigesterConfig):
+    feed_drive = config.feed
+    temperature_drive = config.temperature_setpoint
+    if feed_drive is None or temperature_drive is None:
+        raise ValueError("both digester drives must be configured")
+    drives = {"feed_fraction": feed_drive, "temperature_fraction": temperature_drive}
+    action_space = anaerobic_digester_action_space(config)
+    handle_bounds = {"feed_fraction": (0.0, 1.0), "temperature_fraction": (0.0, 1.0)}
     cod_channel_params = ChannelParams(
         mean=config.feed_cod_mean,
         amplitude=config.feed_cod_amplitude,
@@ -169,6 +194,7 @@ def make_anaerobic_digester_benchmark(config: AnaerobicDigesterConfig):
             alk_sensor=analyzer_reset(dig.alkalinity, alk_analyzer, k5),
             cod_sensor=analyzer_reset(config.feed_cod_mean, cod_analyzer, k6),
             temperature=jnp.array(35.0),
+            controls=initial_state(drives, action_space, k1),
         )
         # Built from the same reset state fed to the sensors above, rather
         # than separately hardcoded literals that can drift out of sync with it.
@@ -193,9 +219,10 @@ def make_anaerobic_digester_benchmark(config: AnaerobicDigesterConfig):
         cod_signal = jnp.sin(2.0 * jnp.pi * t_frac)
         new_cod_drift, feed_cod = channel_step(state.cod_drift, cod_signal, cod_channel_params, k1)
 
-        # 2. Actions
-        q_feed = q_min + jnp.clip(action[0], 0.0, 1.0) * (q_max - q_min)
-        t_setpoint = t_min + jnp.clip(action[1], 0.0, 1.0) * (t_max - t_min)
+        controls = latch_open_actions(action_space, state.controls, action_space.decode(action))
+        control_output = step_controls(drives, (), handle_bounds, controls, state.step_count * dt, None, {}, dt)
+        q_feed = q_min + control_output.commands["feed_fraction"] * (q_max - q_min)
+        t_setpoint = t_min + control_output.commands["temperature_fraction"] * (t_max - t_min)
 
         _, new_temp = ramp_limited_step(
             RampLimitedActuatorState(current_output=state.temperature),
@@ -263,6 +290,7 @@ def make_anaerobic_digester_benchmark(config: AnaerobicDigesterConfig):
             alk_sensor=new_alk_s,
             cod_sensor=new_cod_s,
             temperature=new_temp,
+            controls=control_output.state,
         )
         info: dict[str, jax.Array] = {
             "q_biogas": q_biogas,
