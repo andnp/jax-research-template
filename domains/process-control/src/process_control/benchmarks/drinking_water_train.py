@@ -29,6 +29,9 @@ from process_control._jax_dataclass import jax_dataclass
 from process_control.chemistry.coagulation import CoagulationParams
 from process_control.chemistry.drinking_water_disinfection import chlorine_residual
 from process_control.chemistry.drinking_water_quality import coagulated_tss, permeate_doc
+from process_control.control_slots.action_space import ActionSpace
+from process_control.control_slots.evaluation import ControlSlotsState, Drive, initial_state, latch_open_actions, step_controls
+from process_control.control_slots.sources import Open
 from process_control.scenarios.diurnal_phase import diurnal_phase
 from process_control.scenarios.diurnal_source import DiurnalSourceParams, DiurnalSourceState
 from process_control.scenarios.diurnal_source import reset as source_reset
@@ -52,6 +55,7 @@ class DrinkingWaterTrainState:
     tmp_sensor: SensorState
     cl2_sensor: SensorState
     last_q_in: jax.Array
+    controls: ControlSlotsState
 
 
 @dataclass(frozen=True)
@@ -138,9 +142,34 @@ class DrinkingWaterTrainConfig:
     cl2_target: float = 0.5  # mg/L minimum residual
     cl2_ceiling: float = 2.0  # mg/L max residual (taste/DBP)
     tmp_alarm: float = 1.5e5  # Pa
+    coagulation: Drive | None = None
+    backwash: Drive | None = None
+    chlorine: Drive | None = None
+
+    def __post_init__(self) -> None:
+        if self.coagulation is None:
+            object.__setattr__(self, "coagulation", Open("coagulation", 0.0, 1.0))
+        if self.backwash is None:
+            object.__setattr__(self, "backwash", Open("backwash", 0.0, 1.0))
+        if self.chlorine is None:
+            object.__setattr__(self, "chlorine", Open("chlorine", 0.0, 1.0))
+
+
+def drinking_water_action_space(config: DrinkingWaterTrainConfig) -> ActionSpace:
+    if config.coagulation is None or config.backwash is None or config.chlorine is None:
+        raise ValueError("all drinking-water drives must be configured")
+    return ActionSpace.collect((config.coagulation, config.backwash, config.chlorine), default_period=1)
 
 
 def make_drinking_water_train_benchmark(config: DrinkingWaterTrainConfig):
+    coag_drive = config.coagulation
+    backwash_drive = config.backwash
+    chlorine_drive = config.chlorine
+    if coag_drive is None or backwash_drive is None or chlorine_drive is None:
+        raise ValueError("all drinking-water drives must be configured")
+    drives = {"coagulation": coag_drive, "backwash": backwash_drive, "chlorine": chlorine_drive}
+    action_space = drinking_water_action_space(config)
+    handle_bounds = {name: (0.0, 1.0) for name in action_space.names}
     source_params = DiurnalSourceParams(
         mean_flow=config.mean_flow,
         diurnal_amplitude=config.diurnal_amplitude,
@@ -229,6 +258,7 @@ def make_drinking_water_train_benchmark(config: DrinkingWaterTrainConfig):
             tmp_sensor=analyzer_reset(compute_tmp(operating_flux / 3600.0, mem, config.membrane), tmp_analyzer, k3),
             cl2_sensor=analyzer_reset(initial_cl2_residual, cl2_analyzer, k4),
             last_q_in=jnp.array(config.mean_flow),
+            controls=initial_state(drives, action_space, k1),
         )
         raw_turbidity = jnp.array(source_params.base_turbidity)
         post_coag_tss, _ = coagulated_tss(raw_turbidity, jnp.array(0.0), raw_tss_per_turbidity, config.coag)
@@ -265,8 +295,11 @@ def make_drinking_water_train_benchmark(config: DrinkingWaterTrainConfig):
             k2,
         )
 
+        controls = latch_open_actions(action_space, state.controls, action_space.decode(action))
+        control_output = step_controls(drives, (), handle_bounds, controls, state.step_count * config.dt, None, {}, dt)
+
         # 3. Coagulation stage
-        coag_dose = jnp.clip(action[0], 0.0, 1.0) * dose_max
+        coag_dose = control_output.commands["coagulation"] * dose_max
         # Approximate TSS from turbidity (rough NTU → mg/L)
         post_coag_tss, coag_eta = coagulated_tss(raw_turbidity, coag_dose, raw_tss_per_turbidity, config.coag)
 
@@ -274,7 +307,7 @@ def make_drinking_water_train_benchmark(config: DrinkingWaterTrainConfig):
         # Production follows raw feed up to the rated flux; air scour and flux
         # are not actions in this benchmark.
         flux = jnp.minimum(q_in / area, flux_max)
-        do_backwash = action[1]
+        do_backwash = control_output.commands["backwash"]
         # Air scour at constant 50% (could be action)
         air_scour = jnp.array(0.5)
 
@@ -289,7 +322,7 @@ def make_drinking_water_train_benchmark(config: DrinkingWaterTrainConfig):
         )
 
         # 5. Chlorine disinfection
-        cl2_dose = jnp.clip(action[2], 0.0, 1.0) * cl2_max
+        cl2_dose = control_output.commands["chlorine"] * cl2_max
         # Coagulation removes a saturating fraction of DOC with dose (Edwards
         # 1997); UF passes whatever DOC remains straight through, unlike TSS.
         permeate_doc_value = permeate_doc(
@@ -351,6 +384,7 @@ def make_drinking_water_train_benchmark(config: DrinkingWaterTrainConfig):
             tmp_sensor=new_tmp_sensor,
             cl2_sensor=new_cl2_sensor,
             last_q_in=q_in,
+            controls=control_output.state,
         )
         info: dict[str, jax.Array] = {
             "raw_turbidity": raw_turbidity,
