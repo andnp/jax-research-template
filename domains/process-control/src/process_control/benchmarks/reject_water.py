@@ -24,6 +24,9 @@ import jax
 import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
+from process_control.control_slots.action_space import ActionSpace
+from process_control.control_slots.evaluation import ControlSlotsState, Drive, initial_state, latch_open_actions, step_controls
+from process_control.control_slots.sources import Open
 from process_control.rate_laws.monod import monod
 from process_control.scenarios.diurnal_phase import diurnal_phase
 from process_control.scenarios.diurnal_source import DiurnalSourceParams, DiurnalSourceState
@@ -45,6 +48,7 @@ class RejectWaterBenchState:
     reject_tank_volume: jax.Array  # reject water stored (m³)
     main_nh4_sensor: SensorState
     last_q_main: jax.Array
+    controls: ControlSlotsState
 
 
 @dataclass(frozen=True)
@@ -69,6 +73,7 @@ class RejectWaterConfig:
     reject_production: float = 8.0  # m³/h continuous production from dewatering
     reject_tank_max: float = 200.0  # m³ buffer tank
     q_reject_max: float = 30.0  # m³/h max return rate
+    reject_flow: Drive | None = None
 
     # Reduced CSTR for the nitrifying zone. Volume is the BSM1 aerobic volume
     # (three 1333 m³ reactors; Alex et al. 2008, BSM1 technical report).
@@ -96,8 +101,24 @@ class RejectWaterConfig:
     reward_w_overflow: float = 1.0
     nh4_limit: float = 4.0  # mg-N/L effluent limit (BSM1 S_NH,e = 4 g N/m³)
 
+    def __post_init__(self) -> None:
+        if self.reject_flow is None:
+            object.__setattr__(self, "reject_flow", Open("reject_fraction", 0.0, 1.0))
+
+
+def reject_water_action_space(config: RejectWaterConfig) -> ActionSpace:
+    if config.reject_flow is None:
+        raise ValueError("reject-water flow drive must be configured")
+    return ActionSpace.collect((config.reject_flow,), default_period=1)
+
 
 def make_reject_water_benchmark(config: RejectWaterConfig):
+    reject_drive = config.reject_flow
+    if reject_drive is None:
+        raise ValueError("reject-water flow drive must be configured")
+    drives = {"reject_fraction": reject_drive}
+    action_space = reject_water_action_space(config)
+    handle_bounds = {"reject_fraction": (0.0, 1.0)}
     source_params = DiurnalSourceParams(
         mean_flow=config.mean_flow,
         diurnal_amplitude=config.diurnal_amplitude,
@@ -134,6 +155,7 @@ def make_reject_water_benchmark(config: RejectWaterConfig):
             reject_tank_volume=jnp.array(config.reject_tank_max * 0.5),
             main_nh4_sensor=analyzer_reset(initial_main_nh4, nh4_analyzer, k2),
             last_q_main=jnp.array(config.mean_flow),
+            controls=initial_state(drives, action_space, k2),
         )
         obs = jnp.array(
             [
@@ -158,8 +180,9 @@ def make_reject_water_benchmark(config: RejectWaterConfig):
             k1,
         )
 
-        # 2. Reject water return rate
-        q_reject = jnp.clip(action[0], 0.0, 1.0) * q_reject_max
+        controls = latch_open_actions(action_space, state.controls, action_space.decode(action))
+        control_output = step_controls(drives, (), handle_bounds, controls, state.step_count * config.dt, None, {}, jnp.array(config.dt))
+        q_reject = control_output.commands["reject_fraction"] * q_reject_max
         q_reject = jnp.minimum(q_reject, state.reject_tank_volume / config.dt)
 
         # 3. Reject tank mass balance
@@ -225,6 +248,7 @@ def make_reject_water_benchmark(config: RejectWaterConfig):
             reject_tank_volume=new_tank,
             main_nh4_sensor=new_main_sensor,
             last_q_main=q_main,
+            controls=control_output.state,
         )
         info: dict[str, jax.Array] = {
             "main_nh4": new_main_nh4,
