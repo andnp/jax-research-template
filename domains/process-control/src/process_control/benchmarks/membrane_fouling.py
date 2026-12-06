@@ -20,6 +20,9 @@ import jax
 import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
+from process_control.control_slots.action_space import ActionSpace
+from process_control.control_slots.evaluation import ControlSlotsState, Drive, initial_state, latch_open_actions, step_controls
+from process_control.control_slots.sources import Open
 from process_control.economics.membrane_energy import membrane_energy
 from process_control.scenarios.diurnal_phase import diurnal_phase
 from process_control.scenarios.sinusoidal_channel import ChannelParams, channel_step
@@ -38,6 +41,7 @@ class MembraneFoulingBenchState:
     tss_drift: jax.Array
     tmp_sensor: SensorState
     last_feed_tss: jax.Array
+    controls: ControlSlotsState
 
 
 @dataclass(frozen=True)
@@ -95,9 +99,34 @@ class MembraneFoulingConfig:
     cip_duration: float = 4.0  # h offline
     cip_chem_cost: float = 5.0  # $ per forced CIP
     tmp_target: float = 0.8e5  # Pa — target TMP (0.8 bar)
+    flux: Drive | None = None
+    air_scour: Drive | None = None
+    backwash: Drive | None = None
+
+    def __post_init__(self) -> None:
+        if self.flux is None:
+            object.__setattr__(self, "flux", Open("flux_fraction", 0.0, 1.0))
+        if self.air_scour is None:
+            object.__setattr__(self, "air_scour", Open("air_scour", 0.0, 1.0))
+        if self.backwash is None:
+            object.__setattr__(self, "backwash", Open("backwash_trigger", 0.0, 1.0))
+
+
+def membrane_fouling_action_space(config: MembraneFoulingConfig) -> ActionSpace:
+    if config.flux is None or config.air_scour is None or config.backwash is None:
+        raise ValueError("all membrane drives must be configured")
+    return ActionSpace.collect((config.flux, config.air_scour, config.backwash), default_period=1)
 
 
 def make_membrane_fouling_benchmark(config: MembraneFoulingConfig):
+    flux_drive = config.flux
+    scour_drive = config.air_scour
+    backwash_drive = config.backwash
+    if flux_drive is None or scour_drive is None or backwash_drive is None:
+        raise ValueError("all membrane drives must be configured")
+    drives = {"flux_fraction": flux_drive, "air_scour": scour_drive, "backwash_trigger": backwash_drive}
+    action_space = membrane_fouling_action_space(config)
+    handle_bounds = {name: (0.0, 1.0) for name in action_space.names}
     membrane_params = replace(config.membrane, forced_cip_duration=config.cip_duration)
     tss_channel_params = ChannelParams(
         mean=config.feed_tss_mean,
@@ -161,6 +190,7 @@ def make_membrane_fouling_benchmark(config: MembraneFoulingConfig):
             tss_drift=jnp.array(0.0),
             tmp_sensor=tmp_sensor,
             last_feed_tss=jnp.array(config.feed_tss_mean),
+            controls=initial_state(drives, action_space, k1),
         )
         obs = _observe(
             tmp_sensor.reading,
@@ -181,11 +211,23 @@ def make_membrane_fouling_benchmark(config: MembraneFoulingConfig):
         tss_signal = jnp.sin(2.0 * jnp.pi * t)
         new_tss_drift, feed_tss = channel_step(state.tss_drift, tss_signal, tss_channel_params, k1)
 
+        controls = latch_open_actions(action_space, state.controls, action_space.decode(action))
+        control_output = step_controls(
+            drives,
+            (),
+            handle_bounds,
+            controls,
+            state.step_count * config.dt,
+            None,
+            {},
+            jnp.array(config.dt),
+        )
+
         # 2. Actions
         offline = state.membrane_state.forced_cip_remaining > 0.0
-        flux = jnp.where(offline, 0.0, flux_min + jnp.clip(action[0], 0.0, 1.0) * (flux_max - flux_min))
-        air_scour = jnp.where(offline, 0.0, jnp.clip(action[1], 0.0, 1.0))
-        do_backwash = jnp.where(offline, 0.0, action[2])
+        flux = jnp.where(offline, 0.0, flux_min + control_output.commands["flux_fraction"] * (flux_max - flux_min))
+        air_scour = jnp.where(offline, 0.0, control_output.commands["air_scour"])
+        do_backwash = jnp.where(offline, 0.0, control_output.commands["backwash_trigger"])
 
         # 3. Membrane step
         new_mem, tmp, permeate_tss, q_permeate, starts_bw, tripped = membrane_step(
@@ -233,6 +275,7 @@ def make_membrane_fouling_benchmark(config: MembraneFoulingConfig):
             tss_drift=new_tss_drift,
             tmp_sensor=new_tmp_sensor,
             last_feed_tss=feed_tss,
+            controls=control_output.state,
         )
         info: dict[str, jax.Array] = {
             "tmp": tmp,
