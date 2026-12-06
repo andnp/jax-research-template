@@ -63,7 +63,7 @@ class TestChlorineBenchmarkResetAndStep:
         assert obs.shape == (4,)
         assert reward.shape == ()
         assert new_state.step_count == 1
-        assert "pi_dose" in info
+        assert "pi_dose" not in info
         assert "outlet_residual" in info
 
     def test_multi_step_execution(self) -> None:

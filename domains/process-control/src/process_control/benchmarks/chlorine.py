@@ -13,12 +13,9 @@ from process_control.control_slots.action_space import ActionSpace
 from process_control.control_slots.evaluation import ControlSlotsState, Drive, initial_state, latch_open_actions, step_controls
 from process_control.control_slots.loop import Loop, PIControllerAdapter, PIDControllerAdapter
 from process_control.control_slots.sources import Fixed, Open
-from process_control.controllers.derivative import DerivativeState
 from process_control.controllers.loop_mode import LoopModeCodes
-from process_control.controllers.pi_controller import PIControllerParams, PIControllerState, integral_limit
-from process_control.controllers.pi_controller import step_with_diagnostics as pi_step
-from process_control.controllers.pid_controller import PIDControllerParams, PIDControllerState
-from process_control.controllers.pid_controller import step_with_diagnostics as pid_step
+from process_control.controllers.pi_controller import PIControllerParams, integral_limit
+from process_control.controllers.pid_controller import PIDControllerParams
 from process_control.disturbances.events import (
     DisturbanceEvent,
     DisturbanceSchedule,
@@ -135,7 +132,7 @@ def _dosing_controller(config: ChlorineBenchmarkConfig) -> PIControllerAdapter |
         output_max=config.pump_max_dose,
     )
     if config.pi_kd == 0.0:
-        return PIControllerAdapter(pi_params)
+        return PIControllerAdapter(pi_params, initial_output=config.pi_ff)
     return PIDControllerAdapter(
         PIDControllerParams(
             kp=config.pi_kp,
@@ -145,7 +142,8 @@ def _dosing_controller(config: ChlorineBenchmarkConfig) -> PIControllerAdapter |
             output_min=config.pump_min_dose,
             output_max=config.pump_max_dose,
             max_integral=integral_limit(pi_params),
-        )
+        ),
+        initial_output=config.pi_ff,
     )
 
 
@@ -194,27 +192,15 @@ def make_chlorine_benchmark(
     )
 
     dosing_params = DosingSystemParams(
-        base_setpoint=config.target_residual,
         sensor_noise_std=config.residual_noise_std,
         sensor_t90=config.residual_t90,
         sensor_drift_std_per_sqrt_h=config.residual_drift_std_per_sqrt_h,
-        kp=config.pi_kp,
-        ki=config.pi_ki,
-        kd=config.pi_kd,
-        ff=config.pi_ff,
         output_min=config.pump_min_dose,
         output_max=config.pump_max_dose,
         max_ramp_up=config.pump_max_ramp_rate,
         max_ramp_down=config.pump_max_ramp_rate,
     )
 
-    pi_params = PIControllerParams(
-        kp=config.pi_kp,
-        ki=config.pi_ki,
-        ff=config.pi_ff,
-        output_min=config.pump_min_dose,
-        output_max=config.pump_max_dose,
-    )
     drive = config.dosing
     if drive is None:
         raise ValueError("chlorine dosing drive must be configured")
@@ -242,16 +228,6 @@ def make_chlorine_benchmark(
         fs_state = flow_sensor_reset(k3)
         ds_state = dosing_reset(0.0, config.pi_ff, k4)
         controls = initial_state(drives, action_space, k4)
-        if isinstance(drive, Loop):
-            loop_state = controls.loop_states["dose"]
-            if isinstance(loop_state, PIControllerState):
-                loop_state = PIControllerState(integral=ds_state.pi_integral)
-            elif isinstance(loop_state, PIDControllerState):
-                loop_state = PIDControllerState(
-                    pi=PIControllerState(integral=ds_state.pi_integral),
-                    derivative=DerivativeState(ds_state.pi_previous_measurement, ds_state.pi_initialized),
-                )
-            controls = controls._replace(loop_states={"dose": loop_state})
         last_dose = jnp.array(0.0)
 
         disturbance_schedule = create_empty(max_disturbance_events)
@@ -296,8 +272,7 @@ def make_chlorine_benchmark(
         flow = transport.hydraulics.flow
         demand = transport.composition.demand
 
-        # 2. Dosing loop: reads previous outlet residual from sensor state,
-        #    computes dose based on control mode
+        # 2. Read the previous outlet residual, evaluate the declared drive, and apply the pump dynamics.
         current_residual = state.basin_state.segments[-1, 0]
         new_sensor, sensed_residual = dosing_sense(state.dosing_loop, current_residual, dosing_params, dt)
         open_actions = {action_space.names[0]: action}
@@ -313,58 +288,12 @@ def make_chlorine_benchmark(
             dt,
         )
         realized_dose = control_output.commands["dose"]
+        pi_dose: jax.Array | None = None
         if isinstance(drive, Open):
-            if config.pi_kd == 0.0:
-                diagnostic_state, pi_result = pi_step(
-                    PIControllerState(integral=state.dosing_loop.pi_integral),
-                    sensed_residual,
-                    jnp.asarray(config.target_residual),
-                    pi_params,
-                    dt,
-                )
-                new_dosing = replace(state.dosing_loop, sensor=new_sensor, pi_integral=diagnostic_state.integral)
-            else:
-                diagnostic_state, pi_result = pid_step(
-                    PIDControllerState(
-                        pi=PIControllerState(integral=state.dosing_loop.pi_integral),
-                        derivative=DerivativeState(state.dosing_loop.pi_previous_measurement, state.dosing_loop.pi_initialized),
-                    ),
-                    sensed_residual,
-                    jnp.asarray(config.target_residual),
-                    PIDControllerParams(
-                        kp=config.pi_kp,
-                        ki=config.pi_ki,
-                        kd=config.pi_kd,
-                        ff=config.pi_ff,
-                        output_min=config.pump_min_dose,
-                        output_max=config.pump_max_dose,
-                        max_integral=integral_limit(pi_params),
-                    ),
-                    dt,
-                )
-                new_dosing = replace(
-                    state.dosing_loop,
-                    sensor=new_sensor,
-                    pi_integral=diagnostic_state.pi.integral,
-                    pi_previous_measurement=sensed_residual,
-                    pi_initialized=jnp.array(True),
-                )
-            pi_dose = pi_result.saturated
+            new_dosing = replace(state.dosing_loop, sensor=new_sensor)
         else:
-            loop_state = control_output.state.loop_states["dose"]
             pi_dose = control_output.loops["dose"].raw_output
-            if isinstance(loop_state, PIControllerState):
-                new_dosing = replace(state.dosing_loop, sensor=new_sensor, pi_integral=loop_state.integral)
-            elif isinstance(loop_state, PIDControllerState):
-                new_dosing = replace(
-                    state.dosing_loop,
-                    sensor=new_sensor,
-                    pi_integral=loop_state.pi.integral,
-                    pi_previous_measurement=loop_state.derivative.previous_measurement,
-                    pi_initialized=loop_state.derivative.initialized,
-                )
-            else:
-                raise TypeError("chlorine dose loop state must be PIControllerState or PIDControllerState")
+            new_dosing = replace(state.dosing_loop, sensor=new_sensor)
         new_dosing, realized_dose = dosing_actuate(new_dosing, realized_dose, dosing_params, dt)
 
         # 3. Dose injector adds chlorine to the transport composition
@@ -422,7 +351,6 @@ def make_chlorine_benchmark(
         )
 
         info: dict[str, jax.Array] = {
-            "pi_dose": pi_dose,
             "sensed_residual": sensed_residual,
             "outlet_residual": outlet_residual,
             "flow": flow,
@@ -433,6 +361,8 @@ def make_chlorine_benchmark(
             "dose_cost": dose_cost,
             "dose_movement_cost": dose_movement_cost,
         }
+        if pi_dose is not None:
+            info["pi_dose"] = pi_dose
 
         done = jnp.array(False)
         return new_state, obs, reward, done, info

@@ -73,7 +73,7 @@ def latch_open_actions(
 def step_controls(
     drives: Mapping[str, Drive],
     modulators: Sequence[Modulator],
-    handle_bounds: Mapping[str, tuple[float, float]],
+    handle_bounds: Mapping[str, tuple[float | jax.Array, float | jax.Array]],
     state: ControlSlotsState,
     time: jax.Array,
     context: object,

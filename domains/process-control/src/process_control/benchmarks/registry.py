@@ -25,8 +25,6 @@ class BenchmarkEntry:
     action_high: ActionBound | None = None
     action_low_config: ConfigBound | None = None
     action_high_config: ConfigBound | None = None
-    action_control_mode_config: str | None = None
-    action_control_mode: int | None = None
     action_space_fn: str | None = None
     """Function of the entry's module mapping a config to its (low, high) action bounds; their length is the action dimension."""
     requires_x64: bool = False
@@ -185,10 +183,6 @@ def get_action_bounds(
 ) -> tuple[ActionBound | None, ActionBound | None]:
     if entry.action_space_fn is not None:
         return _configured_space(entry, config)
-    if entry.action_control_mode is not None:
-        mode_config = entry.action_control_mode_config
-        if mode_config is not None and _config_value(config, mode_config) != entry.action_control_mode:
-            return None, None
     low = entry.action_low
     if entry.action_low_config is not None:
         low = _configured_bound(config, entry.action_low_config)

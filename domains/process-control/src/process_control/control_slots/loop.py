@@ -12,7 +12,7 @@ from process_control.control_slots.sources import Open, Setpoint, collect_open_s
 from process_control.controllers import pi_controller, pid_controller
 from process_control.controllers.derivative import DerivativeState
 from process_control.controllers.loop_mode import LoopModeCodes
-from process_control.controllers.pi_controller import PIControllerParams, PIControllerState
+from process_control.controllers.pi_controller import PIControllerParams, PIControllerState, track_output
 from process_control.controllers.pid_controller import PIDControllerParams, PIDControllerState
 
 
@@ -31,8 +31,8 @@ class LoopController(Protocol):
         measurement: jax.Array,
         setpoint: jax.Array,
         residual: jax.Array,
-        low: float,
-        high: float,
+        low: float | jax.Array,
+        high: float | jax.Array,
         dt: jax.Array,
         hold: jax.Array | bool = False,
     ) -> tuple[object, LoopResult]: ...
@@ -41,9 +41,13 @@ class LoopController(Protocol):
 @dataclass(frozen=True)
 class PIControllerAdapter:
     params: PIControllerParams
+    initial_output: float | jax.Array | None = None
 
     def reset(self, key: jax.Array) -> PIControllerState:
-        return pi_controller.reset(key)
+        state = pi_controller.reset(key)
+        if self.initial_output is None:
+            return state
+        return track_output(state, jnp.array(0.0), jnp.array(0.0), jnp.asarray(self.initial_output), self.params)
 
     def step_with_diagnostics(
         self,
@@ -51,8 +55,8 @@ class PIControllerAdapter:
         measurement: jax.Array,
         setpoint: jax.Array,
         residual: jax.Array,
-        low: float,
-        high: float,
+        low: float | jax.Array,
+        high: float | jax.Array,
         dt: jax.Array,
         hold: jax.Array | bool = False,
     ) -> tuple[PIControllerState, LoopResult]:
@@ -66,9 +70,22 @@ class PIControllerAdapter:
 @dataclass(frozen=True)
 class PIDControllerAdapter:
     params: PIDControllerParams
+    initial_output: float | jax.Array | None = None
 
     def reset(self, key: jax.Array) -> PIDControllerState:
-        return pid_controller.reset(key)
+        state = pid_controller.reset(key)
+        if self.initial_output is None:
+            return state
+        params = PIControllerParams(
+            kp=self.params.kp,
+            ki=self.params.ki,
+            ff=self.params.ff,
+            output_min=self.params.output_min,
+            output_max=self.params.output_max,
+            max_integral=self.params.max_integral,
+        )
+        pi_state = track_output(state.pi, jnp.array(0.0), jnp.array(0.0), jnp.asarray(self.initial_output), params)
+        return PIDControllerState(pi=pi_state, derivative=state.derivative)
 
     def step_with_diagnostics(
         self,
@@ -76,8 +93,8 @@ class PIDControllerAdapter:
         measurement: jax.Array,
         setpoint: jax.Array,
         residual: jax.Array,
-        low: float,
-        high: float,
+        low: float | jax.Array,
+        high: float | jax.Array,
         dt: jax.Array,
         hold: jax.Array | bool = False,
     ) -> tuple[PIDControllerState, LoopResult]:

@@ -134,6 +134,25 @@ def test_pi_loop_matches_shared_diagnostics_with_zero_residual() -> None:
     assert jnp.array_equal(record.saturated, expected.is_saturated)
 
 
+def test_pi_loop_initial_output_seeds_bumpless_controller_state() -> None:
+    """The adapter starts its loop state at the requested resting output."""
+    params = PIControllerParams(kp=2.0, ki=1.0, ff=5.0, output_min=0.0, output_max=10.0)
+    adapter = PIControllerAdapter(params, initial_output=8.0)
+    state = adapter.reset(jax.random.PRNGKey(0))
+
+    _, result = adapter.step_with_diagnostics(
+        state,
+        measurement=jnp.array(0.0),
+        setpoint=jnp.array(0.0),
+        residual=jnp.array(0.0),
+        low=0.0,
+        high=10.0,
+        dt=jnp.array(0.1),
+    )
+
+    assert jnp.allclose(result.applied, 8.0)
+
+
 def test_pi_loop_residual_shifts_output_before_handle_clipping() -> None:
     """A residual changes the applied command while diagnostics retain the raw PI output."""
     params = PIControllerParams(0.0, 0.0, 2.0, 0.0, 10.0, max_integral=0.0)
