@@ -38,6 +38,9 @@ import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
 from process_control.chemistry.precipitation import PrecipitationParams, precipitate
+from process_control.control_slots.action_space import ActionSpace
+from process_control.control_slots.evaluation import ControlSlotsState, Drive, initial_state, latch_open_actions, step_controls
+from process_control.control_slots.sources import Open
 from process_control.economics.bsm1_energy import INTERNAL_RECYCLE_KWH_PER_M3, KWH_PER_KG_OXYGEN
 from process_control.feeds.asm2d_influent import ASM2D_INFLUENT
 from process_control.fields import Phase, PortSpec, PrescribedContext
@@ -116,6 +119,7 @@ class CombinedNPState:
     no3_eff_sensor: SensorState
     po4_ana_sensor: SensorState
     last_q_in: jax.Array
+    controls: ControlSlotsState
 
 
 @dataclass(frozen=True)
@@ -190,9 +194,47 @@ class CombinedNPConfig:
     po4_limit: float = 1.0
     nh4_limit: float = 4.0
     no3_limit: float = 8.0
+    aeration: Drive | None = None
+    recycle: Drive | None = None
+    iron_dose: Drive | None = None
+    carbon_dose: Drive | None = None
+
+    def __post_init__(self) -> None:
+        if self.aeration is None:
+            object.__setattr__(self, "aeration", Open("aeration", 0.0, 1.0))
+        if self.recycle is None:
+            object.__setattr__(self, "recycle", Open("recycle", 0.0, 1.0))
+        if self.iron_dose is None:
+            object.__setattr__(self, "iron_dose", Open("iron_dose", 0.0, 1.0))
+        if self.carbon_dose is None:
+            object.__setattr__(self, "carbon_dose", Open("carbon_dose", 0.0, 1.0))
+
+
+def combined_np_action_space(config: CombinedNPConfig) -> ActionSpace:
+    aeration = config.aeration
+    recycle = config.recycle
+    iron_dose = config.iron_dose
+    carbon_dose = config.carbon_dose
+    if aeration is None or recycle is None or iron_dose is None or carbon_dose is None:
+        raise ValueError("all combined N+P drives must be configured")
+    return ActionSpace.collect((aeration, recycle, iron_dose, carbon_dose), default_period=1)
 
 
 def make_combined_np_benchmark(config: CombinedNPConfig):
+    aeration_drive = config.aeration
+    recycle_drive = config.recycle
+    iron_drive = config.iron_dose
+    carbon_drive = config.carbon_dose
+    if aeration_drive is None or recycle_drive is None or iron_drive is None or carbon_drive is None:
+        raise ValueError("all combined N+P drives must be configured")
+    drives = {
+        "aeration": aeration_drive,
+        "recycle": recycle_drive,
+        "iron_dose": iron_drive,
+        "carbon_dose": carbon_drive,
+    }
+    action_space = combined_np_action_space(config)
+    handle_bounds = {name: (0.0, 1.0) for name in action_space.names}
     source_params = DiurnalSourceParams(
         mean_flow=config.mean_flow,
         diurnal_amplitude=config.diurnal_amplitude,
@@ -279,6 +321,7 @@ def make_combined_np_benchmark(config: CombinedNPConfig):
             no3_eff_sensor=analyzer_reset(init_state[8], no3_analyzer, k4),
             po4_ana_sensor=analyzer_reset(init_state[13], po4_analyzer, k5),
             last_q_in=jnp.array(config.mean_flow),
+            controls=initial_state(drives, action_space, k1),
         )
         obs = _observe(
             state.po4_eff_sensor.reading,
@@ -304,11 +347,12 @@ def make_combined_np_benchmark(config: CombinedNPConfig):
             k1,
         )
 
-        # 2. Actions
-        kla = jnp.clip(action[0], 0.0, 1.0) * kla_max
-        q_recycle = jnp.clip(action[1], 0.0, 1.0) * q_max
-        fe_dose = jnp.clip(action[2], 0.0, 1.0) * fe_max
-        carbon_dose = jnp.clip(action[3], 0.0, 1.0) * carbon_max
+        controls = latch_open_actions(action_space, state.controls, action_space.decode(action))
+        control_output = step_controls(drives, (), handle_bounds, controls, state.step_count * config.dt, None, {}, jnp.asarray(config.dt))
+        kla = control_output.commands["aeration"] * kla_max
+        q_recycle = control_output.commands["recycle"] * q_max
+        fe_dose = control_output.commands["iron_dose"] * fe_max
+        carbon_dose = control_output.commands["carbon_dose"] * carbon_max
 
         # 3. Assemble the influent and hold the external recycle requests for the plant graph.
         q_ras = q_in * config.return_sludge_ratio
@@ -432,6 +476,7 @@ def make_combined_np_benchmark(config: CombinedNPConfig):
             no3_eff_sensor=new_no3_s,
             po4_ana_sensor=new_po4a_s,
             last_q_in=q_in,
+            controls=control_output.state,
         )
         # A reactor that could not complete the step holds the whole plant: nothing advances by dt.
         new_state = unless_failed(status, advanced, state)
