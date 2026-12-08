@@ -97,6 +97,9 @@ namespace rather than being dropped. The schema requirement is unchanged and is 
 adapter's to keep: every key in ``EnvStep.info`` must be present on every step with the same
 leaf shape and dtype, because ``lax.scan`` stacks them. An adapter that varies its info keys
 fails loudly at trace time with a pytree mismatch rather than silently losing a metric.
+The reset state's info shape must match this step schema; ``run`` infers it by tracing one
+step with ``jax.eval_shape`` and zero-initializes the first ``Timestep.info``. Agents receive
+the info from the same transition as ``Timestep.reward``.
 """
 """Metric-key namespace reserved for the loop; an agent using it is an error."""
 
@@ -183,6 +186,13 @@ def run[ObsT, EnvStateT, ActT, ParamsT, AgentStateT](
     key, agent_key, initial_reset_key = jax.random.split(key, 3)
     agent_state = agent.init(agent_key, spec)
     reset = env.reset(initial_reset_key, env_params)
+    dummy_action = jnp.zeros(spec.action_shape, dtype=spec.action_dtype)
+    info_shape = jax.eval_shape(env.step, initial_reset_key, reset.state, dummy_action, env_params).info
+
+    def zero_info(value: jax.ShapeDtypeStruct) -> jax.Array:
+        return jnp.zeros(value.shape, value.dtype)
+
+    initial_info = jax.tree_util.tree_map(zero_info, info_shape)
     initial = LoopState(
         env_state=reset.state,
         agent_state=agent_state,
@@ -192,6 +202,7 @@ def run[ObsT, EnvStateT, ActT, ParamsT, AgentStateT](
             bootstrap_observation=reset.observation,
             episode_end=jnp.zeros((), jnp.bool_),
             observation=reset.observation,
+            info=initial_info,
         ),
         episode_length=jnp.zeros((), jnp.int32),
         episode_return=jnp.zeros((), jnp.float32),
@@ -236,6 +247,7 @@ def run[ObsT, EnvStateT, ActT, ParamsT, AgentStateT](
             bootstrap_observation=env_step.observation,
             episode_end=episode_end,
             observation=observation,
+            info=env_step.info,
         )
 
         completed_length = (loop_state.episode_length + 1).astype(jnp.int32)

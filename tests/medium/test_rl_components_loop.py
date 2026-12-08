@@ -206,6 +206,7 @@ class RecordAgent:
                 "seen/bootstrap_observation": timestep.bootstrap_observation[0],
                 "seen/observation": timestep.observation[0],
                 "seen/reward": timestep.reward,
+                "seen/diagnostic": timestep.info.get("diagnostic", jnp.zeros((), jnp.float32)),
                 "seen/discount": timestep.discount,
                 "seen/episode_end": timestep.episode_end,
                 "seen/step_index": step_index.astype(jnp.float32),
@@ -291,6 +292,17 @@ class TestBoundaryObservations:
 
         np.testing.assert_allclose(_metric(metrics, "seen/bootstrap_observation"), [0, 1, 2, 3, 1, 2, 3, 1, 2], rtol=1e-6)
         np.testing.assert_allclose(_metric(metrics, "seen/observation"), [0, 1, 2, 0, 1, 2, 0, 1, 2], rtol=1e-6)
+
+    def test_info_stays_aligned_with_reward_across_reset(self) -> None:
+        """The agent receives diagnostics from the transition that earned its reward.
+
+        The first step after reset closes the boundary transition, not the new action.
+        """
+        env = InfoEnv(terminate_at=2, reward_of=lambda counter: counter.astype(jnp.float32))
+        _, metrics = run(RecordAgent(), env, jax.random.key(0), steps=5, gamma=GAMMA)
+
+        np.testing.assert_allclose(_metric(metrics, "seen/reward"), [0, 1, 2, 1, 2], rtol=1e-6)
+        np.testing.assert_allclose(_metric(metrics, "seen/diagnostic"), [0, 10, 20, 10, 20], rtol=1e-6)
 
     def test_truncation_delivers_the_true_final_observation(self) -> None:
         _, metrics = run(RecordAgent(), ToyEnv(truncate_at=3), jax.random.key(0), steps=7, gamma=GAMMA)

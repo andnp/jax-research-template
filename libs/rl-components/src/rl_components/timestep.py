@@ -41,6 +41,8 @@ must guard this ordering in its own tests.
 
 from __future__ import annotations
 
+from dataclasses import field
+
 import jax
 import jax.numpy as jnp
 
@@ -62,6 +64,7 @@ class Timestep[ObservationT]:
             boundary rather than across it.
         episode_end: Whether the closed transition broke the trajectory, which covers
             termination and truncation alike.
+        info: Environment diagnostics from the same transition as ``reward``.
         observation: The state to act from now. Equal to ``bootstrap_observation``
             except on a boundary step, where it is the post-reset observation.
     """
@@ -73,6 +76,7 @@ class Timestep[ObservationT]:
     episode_end: jax.Array
     # --- begins the next action ---
     observation: ObservationT
+    info: dict[str, jax.Array] = field(default_factory=dict)
 
 
 def bootstrap_terms(
