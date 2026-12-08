@@ -67,6 +67,7 @@ def test_bsm1_avn_assembles_three_actions_and_complete_observations() -> None:
 
     assert observation.shape == (15,)
     assert jnp.allclose(observation[9:11], jnp.asarray([0.0, 1.0]))
+    assert 0.2 <= observation[11] <= 1.4
     assert next_observation.shape == (15,)
     angle = 2.0 * jnp.pi * (59.0 / 60.0) / 24.0
     assert jnp.allclose(next_observation[9:11], jnp.asarray([jnp.sin(angle), jnp.cos(angle)]))
