@@ -65,9 +65,9 @@ def test_bsm1_avn_assembles_three_actions_and_complete_observations() -> None:
         state, jnp.asarray([(lower + upper) / 2 for lower, upper in zip(low, high, strict=True)]), jax.random.key(1)
     )
 
-    assert observation.shape == (14,)
+    assert observation.shape == (15,)
     assert jnp.allclose(observation[9:11], jnp.asarray([0.0, 1.0]))
-    assert next_observation.shape == (14,)
+    assert next_observation.shape == (15,)
     angle = 2.0 * jnp.pi * (59.0 / 60.0) / 24.0
     assert jnp.allclose(next_observation[9:11], jnp.asarray([jnp.sin(angle), jnp.cos(angle)]))
     assert not failed
