@@ -84,6 +84,9 @@ class AvNComplianceExtension:
             "nh4_violation_count": jnp.zeros((), dtype=jnp.int32),
             "n_ges_violation_count": jnp.zeros((), dtype=jnp.int32),
             "maximum_n_ges_exceedance_percent": jnp.zeros(()),
+            "levy_assessment_year": jnp.asarray(-1, dtype=jnp.int32),
+            "annual_n_ges_violation_count": jnp.zeros((), dtype=jnp.int32),
+            "annual_maximum_n_ges_exceedance_percent": jnp.zeros(()),
             "last_action_aerated_fraction": jnp.asarray(1.0),
             "last_action_carbon_flow": jnp.zeros(()),
         }
@@ -142,6 +145,10 @@ class AvNComplianceExtension:
         nh4_violation = assessed & (nh4_result.value > ABWV_CLASS_4.ammonium_n_mg_l)
         n_ges_violation = assessed & (n_ges_result.value > ABWV_CLASS_4.total_n_mg_l)
         exceedance_percent = jnp.maximum(n_ges_result.value / ABWV_CLASS_4.total_n_mg_l - 1.0, 0.0) * 100.0
+        calendar_year = record["calendar_year"]
+        new_assessment_year = calendar_year != state["levy_assessment_year"]
+        annual_violation_count = jnp.where(new_assessment_year, 0, state["annual_n_ges_violation_count"])
+        annual_maximum_exceedance = jnp.where(new_assessment_year, 0.0, state["annual_maximum_n_ges_exceedance_percent"])
         return {
             "rolling_nh4_values": nh4_rolling.values,
             "rolling_nh4_weights": nh4_rolling.weights,
@@ -166,6 +173,11 @@ class AvNComplianceExtension:
             "n_ges_violation_count": state["n_ges_violation_count"] + n_ges_violation.astype(jnp.int32),
             "maximum_n_ges_exceedance_percent": jnp.maximum(
                 state["maximum_n_ges_exceedance_percent"], jnp.where(n_ges_violation, exceedance_percent, 0.0)
+            ),
+            "levy_assessment_year": calendar_year,
+            "annual_n_ges_violation_count": annual_violation_count + n_ges_violation.astype(jnp.int32),
+            "annual_maximum_n_ges_exceedance_percent": jnp.maximum(
+                annual_maximum_exceedance, jnp.where(n_ges_violation, exceedance_percent, 0.0)
             ),
             "last_action_aerated_fraction": aerated_fraction,
             "last_action_carbon_flow": carbon_flow,

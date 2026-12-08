@@ -1,11 +1,13 @@
 """Bundled hourly ERA5 air-temperature records from Open-Meteo."""
 
+from datetime import date
 from functools import cache
 from importlib.resources import files
 
 import numpy as np
 
 AIR_TEMPERATURE_SITES = ("edmonton", "london", "phoenix")
+AIR_TEMPERATURE_RECORD_START_DATE = date(2015, 1, 1)
 
 
 @cache

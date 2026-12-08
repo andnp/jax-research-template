@@ -17,6 +17,7 @@ weeks of simulated time. Observations and rewards are returned as float32.
 import dataclasses
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from datetime import date, timedelta
 from typing import Protocol
 
 import jax
@@ -204,6 +205,7 @@ class RecordedTemperature:
 
     series: jax.Array
     start_day: int | jax.Array | None = None
+    record_start_date: date | None = None
 
     def __post_init__(self) -> None:
         if self.series.ndim != 1 or self.series.shape[0] == 0 or self.series.shape[0] % 24:
@@ -474,6 +476,13 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
     model = config.temperature
     if isinstance(model, RecordedTemperature):
         series = jnp.asarray(model.series)
+        record_years = jnp.asarray(
+            [
+                (model.record_start_date + timedelta(days=day)).year if model.record_start_date is not None else 0
+                for day in range(series.shape[0] // 24)
+            ],
+            dtype=jnp.int32,
+        )
 
         def temperature_at(time: jax.Array, phase: jax.Array, profile_temperature: jax.Array) -> jax.Array:
             del profile_temperature
@@ -483,16 +492,28 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
             upper_index = (lower_index + 1) % series.shape[0]
             # Wrapping keeps longer RL episodes inside the finite weather record.
             return series[lower_index] * (1.0 - fraction) + series[upper_index] * fraction
+
+        def calendar_year_at(time: jax.Array, phase: jax.Array) -> jax.Array:
+            day = jnp.floor(jnp.mod(phase + time + 1e-6, series.shape[0]) / _DAY).astype(jnp.int32)
+            return record_years[day]
     elif isinstance(model, InfluentTemperature):
 
         def temperature_at(time: jax.Array, phase: jax.Array, profile_temperature: jax.Array) -> jax.Array:
             del time, phase
             return profile_temperature
+
+        def calendar_year_at(time: jax.Array, phase: jax.Array) -> jax.Array:
+            del time, phase
+            return jnp.zeros((), dtype=jnp.int32)
     else:
 
         def temperature_at(time: jax.Array, phase: jax.Array, profile_temperature: jax.Array) -> jax.Array:
             del profile_temperature
             return seasonal_temperature(time, phase, model.mean, model.amplitude, model.period)
+
+        def calendar_year_at(time: jax.Array, phase: jax.Array) -> jax.Array:
+            del time, phase
+            return jnp.zeros((), dtype=jnp.int32)
 
     def signals_of(handles: Mapping[str, jax.Array], temperature: jax.Array) -> dict[str, jax.Array]:
         return {
@@ -716,6 +737,7 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
             "q_w": plant_now.handles["q_w"],
             **{f"additional_inlet_{name}_flow": stream.flow for name, stream in additional_inlets.items()},
             "temperature": temperature,
+            "calendar_year": calendar_year_at(state.time + dt, state.temperature_phase),
             "temperature_k": temperature + ZERO_CELSIUS,
             **{f"action_{name}": value for name, value in actions.held_open_values.items()},
             "split_deficit": plant_now.split_deficit,

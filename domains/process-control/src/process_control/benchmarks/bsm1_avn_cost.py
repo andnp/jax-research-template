@@ -53,6 +53,12 @@ class AvNCostScorer:
         n2o_n_kg = self._stripped_n2o(record) * self.interval_hours / 1000.0
         n2o_eur = n2o_n_kg * (44.0 / 28.0) * N2O_GWP_100 * ALLOWANCE_EUR_PER_KG_CO2E
         permit_previous = self._assessed_levy(start.extension_state)
+        annual_starting_levy = assessed_annual_levy_eur(ABWV_CLASS_4.total_n_mg_l, self.annual_influent_flow_m3, 0.0, 0)
+        permit_previous = jnp.where(
+            start.extension_state["levy_assessment_year"] != end.extension_state["levy_assessment_year"],
+            annual_starting_levy,
+            permit_previous,
+        )
         permit_current = self._assessed_levy(end.extension_state)
         permit_increment = permit_current - permit_previous
         influent_n_kg = jnp.sum(record["q_in"] * record["influent_n_tot"]) * self.interval_hours / 1000.0
@@ -74,6 +80,12 @@ class AvNCostScorer:
             "carbon_proxy_eur": carbon_proxy,
             "n2o_eur": n2o_eur,
             "permit_levy_increment_eur": permit_increment,
+            "constraint_cost": (
+                extension["nh4_violation_count"]
+                - start.extension_state["nh4_violation_count"]
+                + extension["n_ges_violation_count"]
+                - start.extension_state["n_ges_violation_count"]
+            ),
             "total_cost_eur": total,
             "energy_eur": energy,
             "n2o_n_kg": n2o_n_kg,
@@ -105,8 +117,8 @@ class AvNCostScorer:
         return assessed_annual_levy_eur(
             ABWV_CLASS_4.total_n_mg_l,
             self.annual_influent_flow_m3,
-            state["maximum_n_ges_exceedance_percent"],
-            state["n_ges_violation_count"],
+            state["annual_maximum_n_ges_exceedance_percent"],
+            state["annual_n_ges_violation_count"],
         )
 
     def _stripped_n2o(self, record: Mapping[str, jax.Array]) -> jax.Array:

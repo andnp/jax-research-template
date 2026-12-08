@@ -28,11 +28,18 @@ def test_avn_scorer_integrates_euros_and_uses_the_plant_n2o_exchange(float64: No
     start, _ = reset(jax.random.key(0))
     zero_levy = {
         "maximum_n_ges_exceedance_percent": jnp.asarray(0.0),
+        "nh4_violation_count": jnp.asarray(0),
         "n_ges_violation_count": jnp.asarray(0),
+        "levy_assessment_year": jnp.asarray(2021),
+        "annual_maximum_n_ges_exceedance_percent": jnp.asarray(0.0),
+        "annual_n_ges_violation_count": jnp.asarray(0),
     }
     violating_levy = {
         "maximum_n_ges_exceedance_percent": jnp.asarray(10.0),
         "n_ges_violation_count": jnp.asarray(1),
+        "levy_assessment_year": jnp.asarray(2021),
+        "annual_maximum_n_ges_exceedance_percent": jnp.asarray(10.0),
+        "annual_n_ges_violation_count": jnp.asarray(1),
     }
     other_extension = {
         **violating_levy,
@@ -94,3 +101,23 @@ def test_avn_scorer_integrates_euros_and_uses_the_plant_n2o_exchange(float64: No
     )
     assert jnp.allclose(reward, -REWARD_SCALE * info["total_cost_eur"])
     assert info["n2o_emission_factor"] > 0.0
+
+    new_year = {
+        **other_extension,
+        "levy_assessment_year": jnp.asarray(2022),
+        "annual_n_ges_violation_count": jnp.asarray(0),
+        "annual_maximum_n_ges_exceedance_percent": jnp.asarray(0.0),
+    }
+    previous_year_state = dataclasses.replace(start, extension_state=other_extension)
+    new_year_state = dataclasses.replace(start, extension_state=new_year)
+    _, boundary_info = scorer.score(record, previous_year_state, new_year_state, {})
+    assert boundary_info["permit_levy_increment_eur"] >= 0.0
+    assert jnp.allclose(boundary_info["permit_levy_increment_eur"], 0.0)
+
+    renewed_violation = {
+        **new_year,
+        "annual_n_ges_violation_count": jnp.asarray(1),
+        "annual_maximum_n_ges_exceedance_percent": jnp.asarray(10.0),
+    }
+    _, renewed_info = scorer.score(record, new_year_state, dataclasses.replace(start, extension_state=renewed_violation), {})
+    assert renewed_info["permit_levy_increment_eur"] > 0.0

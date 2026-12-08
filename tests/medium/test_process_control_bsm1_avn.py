@@ -1,5 +1,6 @@
 import dataclasses
 from collections.abc import Iterator
+from datetime import date
 
 import jax
 import jax.numpy as jnp
@@ -161,11 +162,75 @@ def test_real_env_closes_one_assessed_two_hour_composite_after_three_hours() -> 
     compiled_step = jax.jit(step)
 
     for hour in range(3):
-        state, _, _, failed, _ = compiled_step(state, action, jax.random.key(hour + 3))
+        previous = state.extension_state
+        state, _, _, failed, info = compiled_step(state, action, jax.random.key(hour + 3))
         assert not failed
+        expected_cost = (
+            state.extension_state["nh4_violation_count"]
+            - previous["nh4_violation_count"]
+            + state.extension_state["n_ges_violation_count"]
+            - previous["n_ges_violation_count"]
+        )
+        assert info["constraint_cost"] == expected_cost
 
     assert state.extension_state["composite_count"] == 1
     assert state.extension_state["assessed_composite_count"] == 1
+
+
+def test_new_calendar_year_restarts_levy_assessment_only() -> None:
+    """A year boundary restarts levy inputs without erasing cumulative compliance scores."""
+    config = BSM1AvNBenchmarkConfig(initial_state=_seed(), influent=NO_RANDOMIZATION)
+    reset, _ = make_bsm1_avn_benchmark(config)
+    plant_state, _ = reset(jax.random.key(81))
+    extension = AvNComplianceExtension(avn_layout(), control_interval=1.0 / 60.0)
+    before = {
+        **plant_state.extension_state,
+        "levy_assessment_year": jnp.asarray(2021, jnp.int32),
+        "annual_n_ges_violation_count": jnp.asarray(4, jnp.int32),
+        "annual_maximum_n_ges_exceedance_percent": jnp.asarray(20.0),
+        "nh4_violation_count": jnp.asarray(7, jnp.int32),
+        "n_ges_violation_count": jnp.asarray(9, jnp.int32),
+        "assessed_composite_count": jnp.asarray(11, jnp.int32),
+    }
+    schema = avn_layout().biology.schema
+    safe = jnp.zeros((len(schema.names),))
+    violating = safe.at[schema.index("s_nh4")].set(20.0).at[schema.index("s_no3")].set(20.0)
+    record = {
+        "effluent_flow": jnp.asarray(1.0),
+        "temperature": jnp.asarray(20.0),
+        "action_aerated_fraction": jnp.asarray(1.0),
+        "action_carbon_flow": jnp.asarray(0.0),
+        "calendar_year": jnp.asarray(2022, jnp.int32),
+    }
+    at_boundary = extension.advance(before, {**record, "effluent": safe}, jnp.asarray(0.0), jnp.asarray(2.0))
+    after_violation = extension.advance(at_boundary, {**record, "effluent": violating}, jnp.asarray(2.0), jnp.asarray(2.0))
+
+    assert at_boundary["annual_n_ges_violation_count"] == 0
+    assert at_boundary["annual_maximum_n_ges_exceedance_percent"] == 0.0
+    assert at_boundary["nh4_violation_count"] == 7
+    assert at_boundary["n_ges_violation_count"] == 9
+    assert at_boundary["assessed_composite_count"] == 12
+    assert after_violation["annual_n_ges_violation_count"] == 1
+    assert after_violation["nh4_violation_count"] == 8
+    assert after_violation["n_ges_violation_count"] == 10
+
+
+def test_recorded_temperature_day_sets_the_levy_calendar_year() -> None:
+    """The annual levy follows the date attached to the recorded weather day."""
+    config = BSM1AvNBenchmarkConfig(
+        initial_state=_seed(),
+        influent=NO_RANDOMIZATION,
+        temperature=RecordedTemperature(jnp.full((48,), 15.0), start_day=0, record_start_date=date(2021, 12, 31)),
+    )
+    reset, step = make_bsm1_avn_benchmark(config)
+    state, _ = reset(jax.random.key(82))
+    state = dataclasses.replace(state, time=jnp.asarray(23.0))
+
+    state, _, _, failed, _ = jax.jit(step)(state, jnp.asarray([1.5, 0.65, 0.0]), jax.random.key(83))
+
+    assert not failed
+    assert jnp.allclose(state.time, 24.0)
+    assert state.extension_state["levy_assessment_year"] == 2022, state.temperature_phase
 
 
 def test_each_policy_decodes_and_encodes_two_real_environment_steps() -> None:
