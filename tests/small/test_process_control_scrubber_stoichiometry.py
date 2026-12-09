@@ -17,7 +17,8 @@ from process_control.inventory import HoldupState
 from process_control.streams import Stream
 from process_control.units.h2s_scrubber.chlorine_demand import FreeChlorineDemandParams
 from process_control.units.h2s_scrubber.hypochlorite_decay import HypochloriteDecayParams
-from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA, liquor_readings, speciate
+from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA, speciate
+from process_control.units.h2s_scrubber.orp import liquor_readings
 from process_control.units.h2s_scrubber.sump import absorbed_load, advance_sump, initial_sump, sump_concentrations
 from process_control.units.h2s_scrubber.thiosulfate_oxidation import ThiosulfateOxidationParams
 

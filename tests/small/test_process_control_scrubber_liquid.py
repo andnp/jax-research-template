@@ -6,7 +6,8 @@ import pytest
 from process_control.chemistry.redox import ElectrodeCalibration
 from process_control.units.h2s_scrubber.chlorine_demand import FreeChlorineDemand, FreeChlorineDemandParams
 from process_control.units.h2s_scrubber.hypochlorite_decay import HypochloriteDecay, HypochloriteDecayParams
-from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA, orp_mv, speciate
+from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA, speciate
+from process_control.units.h2s_scrubber.orp import orp_mv
 from process_control.units.h2s_scrubber.stocks import caustic_stock, hypochlorite_stock
 from process_control.units.h2s_scrubber.sulfide_oxidation import oxidation
 

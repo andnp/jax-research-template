@@ -6,7 +6,6 @@ from jax.typing import ArrayLike
 from process_control.chemistry.aqueous import DEFAULT_REGISTRY
 from process_control.chemistry.basis import FamilyTotal, Retained, make_aqueous_basis
 from process_control.chemistry.network import row_component_basis
-from process_control.chemistry.redox import HYPOCHLOROUS_CHLORIDE, SULFATE_SULFIDE, ElectrodeCalibration, electrode_potential_mv
 from process_control.chemistry.speciation import DEFAULT_CONTROLS, SolveControls, evaluate_constants, solve_ideal_charge_balance
 from process_control.components import ComponentSchema
 
@@ -32,9 +31,6 @@ LIQUID_SCHEMA = ComponentSchema(
     bases=tuple(row_component_basis(LIQUID_BASIS, row) for row in LIQUID_BASIS.rows),
 )
 
-# Keeps the Nernst logarithm finite where a couple's species is exactly absent.
-_REDOX_FLOOR_MOL_PER_M3 = 1e-9
-
 
 def speciate(concentrations: jax.Array, temperature_k: ArrayLike, controls: SolveControls = DEFAULT_CONTROLS):
     """Ideal charge-balance speciation of liquor concentrations over `LIQUID_SCHEMA`."""
@@ -48,36 +44,8 @@ def speciate(concentrations: jax.Array, temperature_k: ArrayLike, controls: Solv
     )
 
 
-def liquor_readings(concentrations: jax.Array, temperature_c: jax.Array, calibration: ElectrodeCalibration):
-    temperature_k = temperature_c + 273.15
-    result = speciate(concentrations, temperature_k)
-    return result.ph, orp_mv(concentrations, result.ph, result.forms_mol_per_m3, temperature_k, calibration)
-
-
 def form(speciation_forms: jax.Array, name: str):
     """One speciated form's concentration (mol/m3) by species name."""
     return speciation_forms[..., LIQUID_BASIS.speciation.form_names.index(name)]
 
 
-def orp_mv(concentrations: jax.Array, ph: jax.Array, speciation_forms: jax.Array, temperature_k: ArrayLike, calibration: ElectrodeCalibration):
-    """Electrode ORP: HOCl/Cl- while chlorine is in excess, else the SO4--/HS- couple."""
-    index = LIQUID_SCHEMA.index
-    floor = _REDOX_FLOOR_MOL_PER_M3
-    chlorine = electrode_potential_mv(
-        HYPOCHLOROUS_CHLORIDE,
-        jnp.maximum(form(speciation_forms, "HOCl"), floor),
-        jnp.maximum(concentrations[..., index("chloride")], floor),
-        ph,
-        temperature_k,
-        calibration,
-    )
-    sulfur = electrode_potential_mv(
-        SULFATE_SULFIDE,
-        jnp.maximum(form(speciation_forms, "SO4--"), floor),
-        jnp.maximum(form(speciation_forms, "HS-"), floor),
-        ph,
-        temperature_k,
-        calibration,
-    )
-    oxidising = concentrations[..., index("free_chlorine")] > concentrations[..., index("total_sulfide")]
-    return jnp.where(oxidising, chlorine, sulfur)
