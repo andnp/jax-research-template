@@ -15,11 +15,10 @@ from process_control.benchmarks.h2s_scrubber import (
     H2SScrubberState,
     MakeupWater,
     constant_operation,
-    direct_dosing,
-    feedforward_dosing,
     make_h2s_scrubber_benchmark,
     scrubber_dynamic_params,
 )
+from process_control.benchmarks.h2s_scrubber_drives import direct_dosing, feedforward_dosing
 from process_control.benchmarks.h2s_scrubber_objective import (
     ARC0879C_OBJECTIVE,
     DEPLOYMENT_OBJECTIVE,
