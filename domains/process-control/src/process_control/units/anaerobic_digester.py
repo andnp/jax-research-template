@@ -87,6 +87,7 @@ class DigesterParams:
     headspace: float = 300.0  # gas headspace volume (m³)
     t_ref: float = 35.0  # reference temperature (°C)
     theta_hyd: float = 1.05  # Arrhenius factor for hydrolysis
+    theta_dec: float = 1.05  # assumed equal to theta_hyd; no source for a decay-specific factor
     theta_met: float = 1.10  # Arrhenius factor for methanogenesis
 
     # Hydrolysis (first-order, COD-conserving)
@@ -292,7 +293,7 @@ def step(
     # Temperature-corrected rates (constant across substeps).
     k_hyd = theta_correction(params.k_hyd, params.theta_hyd, temperature, params.t_ref)
     mu_max = theta_correction(params.mu_max, params.theta_met, temperature, params.t_ref)
-    k_dec = theta_correction(params.k_dec, params.theta_hyd, temperature, params.t_ref)
+    k_dec = theta_correction(params.k_dec, params.theta_dec, temperature, params.t_ref)
     temperature_k = temperature + 273.15
     kh_ch4 = 10.0 ** METHANE_HENRY_LOG10_MOL_L_ATM(temperature_k)
     kh_co2 = 10.0 ** CARBON_DIOXIDE_HENRY_LOG10_MOL_L_ATM(temperature_k)
