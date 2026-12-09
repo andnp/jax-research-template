@@ -516,6 +516,25 @@ def make_h2s_scrubber_benchmark(
             )
         return result
 
+    def gas_inlet(
+        gas_state: GasSourceState, step_count: jax.Array, rng_key: jax.Array
+    ) -> tuple[GasSourceState, jax.Array, jax.Array, jax.Array]:
+        if gas_trajectory is None:
+            new_gas, gas_flow, h2s_ppm = gas_step(gas_state, step_count, gas_params, rng_key)
+            return new_gas, gas_flow, h2s_ppm, jnp.array(config.synthetic_gas_temperature_c)
+        gas_flow, h2s_ppm, gas_temperature = trajectory_step(gas_trajectory, step_count)
+        return gas_state, gas_flow, h2s_ppm, gas_temperature
+
+    def measure_removal(h2s_ppm: jax.Array, outlet_ppm: jax.Array) -> tuple[jax.Array, jax.Array, jax.Array, jax.Array]:
+        measured_inlet = inlet_analyzer.read(h2s_ppm)
+        measured_outlet = outlet_analyzer.read(outlet_ppm)
+        removal = jnp.where(
+            measured_inlet > 0.0,
+            jnp.clip(1.0 - measured_outlet / jnp.maximum(measured_inlet, 1e-6), 0.0, 1.0),
+            0.0,
+        )
+        return measured_inlet, measured_outlet, outlet_analyzer.censored(measured_outlet), removal
+
     def reset(
         rng_key: jax.Array,
         dynamic: H2SDynamicParams = default_dynamic,
@@ -523,6 +542,7 @@ def make_h2s_scrubber_benchmark(
         k1, k3, k4, k5, k6, k7, k8, k9 = jax.random.split(rng_key, 8)
 
         gas_state = gas_reset(k1)
+        k_gas = jax.random.split(k1)[1]
         sump_state = initial_sump(
             config.sump.geometry.volume_m3(config.sump.nominal_level_m),
             config.sulfate_fraction,
@@ -570,7 +590,36 @@ def make_h2s_scrubber_benchmark(
             makeup_valve_closed=makeup_valve_closed,
         )
 
-        obs = observe(config, plant, jnp.array(0.0), jnp.array(0.0), jnp.array(0.0), jnp.array(1.0))
+        initial_pumps = initial_running.caustic_pumps
+        initial_caustic_running = jnp.any(initial_pumps) & (caustic_state.actuator_output >= config.caustic.stop_rpm)
+        initial_caustic_flow = caustic_pump_model.deliver(
+            caustic_state.actuator_output, jnp.argmax(initial_pumps), initial_caustic_running
+        ).flow
+        _, gas_flow, h2s_ppm, gas_temperature = gas_inlet(gas_state, jnp.array(0, dtype=jnp.int32), k_gas)
+        initial_makeup_alkalinity = (
+            held_sample(makeup_quality, jnp.array(0, dtype=jnp.int32)).alkalinity_mol_per_m3
+            * dynamic.liquid.makeup_alkalinity_scale
+        )
+        initial_column = advance_plant(
+            config,
+            dynamic,
+            sump_state,
+            sump_temperature,
+            sump_concentrations(sump_state, config.sulfate_fraction),
+            initial_caustic_flow,
+            plant.mixed_bleach_flow,
+            makeup_initial_flow,
+            gas_flow,
+            h2s_ppm,
+            gas_temperature,
+            initial_running.contactor_ntu_scale,
+            initial_makeup_alkalinity,
+            inlet_co2_ppm,
+            recirc_flow,
+            dt,
+        ).column
+        measured_inlet, measured_outlet, _, removal = measure_removal(h2s_ppm, initial_column.removal.outlet_h2s_ppm)
+        obs = observe(config, plant, measured_inlet, measured_outlet, gas_flow, removal)
         return plant, obs
 
     def step(
@@ -599,17 +648,7 @@ def make_h2s_scrubber_benchmark(
         bleach_manual, bleach_manual_output = bleach_manual | ~bleach_on, jnp.where(bleach_on, bleach_manual_output, 0.0)
 
         # ── 2. Gas source ─────────────────────────────────────────
-        if gas_trajectory is None:
-            new_gas, gas_flow, h2s_ppm = gas_step(
-                state.gas_source,
-                state.step_count,
-                gas_params,
-                k_gas,
-            )
-            gas_temperature = jnp.array(config.synthetic_gas_temperature_c)
-        else:
-            new_gas = state.gas_source
-            gas_flow, h2s_ppm, gas_temperature = trajectory_step(gas_trajectory, state.step_count)
+        new_gas, gas_flow, h2s_ppm, gas_temperature = gas_inlet(state.gas_source, state.step_count, k_gas)
 
         # ── 3. Dosing loops: process true PVs from sump ──────────
         liquor = sump_concentrations(state.sump, config.sulfate_fraction)
@@ -764,13 +803,8 @@ def make_h2s_scrubber_benchmark(
         new_sump_temperature = plant_step.sump_temperature_c
         sump_overflow = plant_step.sump_overflow
 
-        measured_inlet_h2s = inlet_analyzer.read(h2s_ppm)
-        measured_outlet_h2s = outlet_analyzer.read(contactor_result.outlet_h2s_ppm)
-        outlet_censored = outlet_analyzer.censored(measured_outlet_h2s)
-        measured_removal_efficiency = jnp.where(
-            measured_inlet_h2s > 0.0,
-            jnp.clip(1.0 - measured_outlet_h2s / jnp.maximum(measured_inlet_h2s, 1e-6), 0.0, 1.0),
-            0.0,
+        measured_inlet_h2s, measured_outlet_h2s, outlet_censored, measured_removal_efficiency = measure_removal(
+            h2s_ppm, contactor_result.outlet_h2s_ppm
         )
 
         # ── 6. Observation ────────────────────────────────────────

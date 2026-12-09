@@ -127,6 +127,16 @@ class TestReset:
         state, _ = reset_fn(rng)
         assert jnp.isclose(state.sump.volume_m3, config.sump.geometry.volume_m3(config.sump.nominal_level_m))
 
+    def test_reset_observes_the_gas_source_and_a_partial_removal(self, scrubber_benchmark: tuple[_H2SResetFn, _H2SStepFn], rng: jax.Array) -> None:
+        """Report the step-0 gas flow and the column removal of the initial liquor, not placeholder values."""
+        reset_fn, _ = scrubber_benchmark
+        _, obs = reset_fn(rng)
+        inlet_h2s, gas_flow, removal = float(obs[3]), float(obs[5]), float(obs[6])
+
+        assert inlet_h2s > 0.0
+        assert gas_flow > 0.0
+        assert 0.0 <= removal < 1.0
+
 
 class TestStep:
     def test_makeup_valve_hysteresis_uses_explicit_level_geometry(self, rng: jax.Array) -> None:
