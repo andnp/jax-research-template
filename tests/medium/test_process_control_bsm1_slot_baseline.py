@@ -110,6 +110,8 @@ def test_bsm1_and_avn_match_pre_migration_control_traces() -> None:
 
     `bsm1_control_slot_baseline.json` was generated on core commit 41264cd6 by hashing every
     pytree leaf from two fixed-action steps of each BSM1 preset and AvN's `[2.0, 0.65, 0.0]` trace.
+    The AvN entries were regenerated at 2bbf41fe after three deliberate AvN changes: the temperature
+    observation (8adca77d), the calendar-year levy (2f65b8cf) and the NOB inhibition fix (55ae0a81).
     """
     with jax.enable_x64(True):
         actual = _capture_bsm1() | _capture_avn()
