@@ -526,7 +526,7 @@ def make_h2s_scrubber_benchmark(
         sump_state = initial_sump(
             config.sump.geometry.volume_m3(config.sump.nominal_level_m),
             config.sulfate_fraction,
-            config.sump.initial_free_chlorine_mol_per_m3 * scenario.load_shift_multiplier,
+            config.sump.initial_free_chlorine_mol_per_m3,
             config.sump.initial_chloride_mol_per_m3,
             config.sump.initial_excess_base_mol_per_m3,
         )

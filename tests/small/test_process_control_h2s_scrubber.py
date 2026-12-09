@@ -662,6 +662,17 @@ def test_load_shift_scenario_is_selected_at_construction() -> None:
     assert float(shifted_info["inlet_h2s_ppm"]) > float(nominal_info["inlet_h2s_ppm"])
 
 
+def test_load_shift_starts_from_the_same_initial_sump_as_nominal() -> None:
+    """Apply the gas-load step after reset, so both scenarios start from identical liquor."""
+    nominal_reset, _ = make_h2s_scrubber_benchmark(H2SScrubberConfig())
+    shifted_reset, _ = make_h2s_scrubber_benchmark(H2SScrubberConfig(scenario=H2SScenario.LOAD_SHIFT))
+    nominal_state, _ = nominal_reset(jax.random.PRNGKey(0))
+    shifted_state, _ = shifted_reset(jax.random.PRNGKey(0))
+
+    same_leaves = jax.tree_util.tree_map(jnp.array_equal, nominal_state.sump, shifted_state.sump)
+    assert all(jax.tree_util.tree_leaves(same_leaves))
+
+
 def test_load_shift_multiplies_mass_load_without_changing_flow() -> None:
     """Scale H₂S mass load (flow × ppm) by exactly the shift multiplier, leaving gas flow unchanged."""
     base = gas_source.GasSourceParams()
