@@ -62,6 +62,7 @@ from process_control.benchmarks.h2s_scrubber_objective import (
 )
 from process_control.benchmarks.h2s_scrubber_observation import observe
 from process_control.benchmarks.h2s_scrubber_operation import MakeupWater, ScrubberOperation, constant_operation
+from process_control.benchmarks.h2s_scrubber_plant import advance_plant
 from process_control.chemistry.redox import ElectrodeCalibration
 from process_control.control_slots.evaluation import ControlSlotsState, Drive, initial_state, latch_open_actions, step_controls
 from process_control.control_slots.loop import Loop, PIControllerAdapter
@@ -69,7 +70,6 @@ from process_control.control_slots.sources import collect_open_sources
 from process_control.controllers.hysteresis import hysteresis_state
 from process_control.controllers.loop_mode import LoopModeCodes
 from process_control.controllers.pi_controller import PIControllerParams, PIControllerState, track_output
-from process_control.fields import Phase
 from process_control.integration_records import AdvanceStatus, unless_failed
 from process_control.inventory import HoldupState
 from process_control.lag_chain import advance_lag_chain
@@ -87,23 +87,11 @@ from process_control.sensors.redundant import SensorSelection, select_redundant_
 from process_control.sensors.response_time import SensorState
 from process_control.sensors.response_time import reset as sensor_reset
 from process_control.sensors.response_time import step as sensor_step
-from process_control.streams import Stream
-from process_control.units.h2s_scrubber.chlorine_demand import FreeChlorineDemandParams
-from process_control.units.h2s_scrubber.column import process_column
-from process_control.units.h2s_scrubber.contactor import (
-    ContactorParams,
-    GasInlet,
-)
+from process_control.units.h2s_scrubber.contactor import ContactorParams
 from process_control.units.h2s_scrubber.hypochlorite_decay import HypochloriteDecayParams
-from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA
 from process_control.units.h2s_scrubber.orp import liquor_readings
-from process_control.units.h2s_scrubber.stocks import caustic_stock, hypochlorite_stock
 from process_control.units.h2s_scrubber.sump import (
-    absorbed_gas_load,
-    advance_sump,
-    heat_balance,
     initial_sump,
-    makeup_and_evaporation_streams,
     sump_concentrations,
     sump_params,
 )
@@ -112,9 +100,6 @@ from process_control.units.holdup import HoldupParams
 from process_control.units.hydraulics import LevelGeometry, PrismaticGeometry
 
 # ── Configuration ─────────────────────────────────────────────────────
-
-
-_PRESSURE_PA = 101325.0
 
 
 @jax_dataclass
@@ -752,37 +737,33 @@ def make_h2s_scrubber_benchmark(
             dt,
         )[0]
 
-        liquid_temperature_k = state.sump_temperature_c + 273.15
-        pressure_pa = jnp.array(_PRESSURE_PA)
-        caustic_stream = caustic_stock(
-            dynamic.liquid.caustic_mass_fraction, dynamic.liquid.caustic_density_kg_per_l, liquid_temperature_k
-        ).feed_stream(LIQUID_SCHEMA, caustic_delivery.flow)
-        bleach_stream = hypochlorite_stock(
-            dynamic.liquid.hypochlorite_available_cl2_g_per_l,
-            dynamic.liquid.hypochlorite_density_kg_per_l,
-            liquid_temperature_k,
-            dynamic.liquid.hypochlorite_excess_naoh_g_per_l,
-        ).feed_stream(LIQUID_SCHEMA, mixed_bleach_flow)
-        recirculation_stream = Stream(recirc_flow, liquor, liquid_temperature_k, pressure_pa, LIQUID_SCHEMA, Phase.LIQUID)
-        # Dosing is injected on the recirculation pump discharge, so the column sees the reacted mixture.
-        gas_inlet = GasInlet(gas_flow=gas_flow, h2s_ppm=h2s_ppm, temperature=gas_temperature)
-        column = process_column(
-            recirculation_stream,
-            caustic_stream,
-            bleach_stream,
-            gas_inlet,
-            liquid_temperature_k,
-            pressure_pa,
-            config.sulfate_fraction,
-            replace(dynamic.contactor, ntu_ref=dynamic.contactor.ntu_ref * running.contactor_ntu_scale),
+        makeup_alkalinity = held_sample(makeup_quality, state.step_count).alkalinity_mol_per_m3 * dynamic.liquid.makeup_alkalinity_scale
+        plant_step = advance_plant(
+            config,
+            dynamic,
+            state.sump,
+            state.sump_temperature_c,
+            liquor,
+            caustic_delivery.flow,
+            mixed_bleach_flow,
+            makeup_valve_delivery.flow,
+            gas_flow,
+            h2s_ppm,
+            gas_temperature,
+            running.contactor_ntu_scale,
+            makeup_alkalinity,
+            inlet_co2_ppm,
+            recirc_flow,
+            dt,
         )
-        contactor_liquor = column.liquor
-        contactor_ph = column.ph
-        contactor_hydroxide = column.hydroxide
-        contactor_oxidant = column.oxidant
-        contactor_alkalinity = column.alkalinity
-        dissolved_co2 = column.dissolved_co2
+        column = plant_step.column
         contactor_result = column.removal
+        absorbed = plant_step.absorbed
+        sump = plant_step.sump_advance
+        new_sump = sump.state
+        new_sump_temperature = plant_step.sump_temperature_c
+        sump_overflow = plant_step.sump_overflow
+
         measured_inlet_h2s = inlet_analyzer.read(h2s_ppm)
         measured_outlet_h2s = outlet_analyzer.read(contactor_result.outlet_h2s_ppm)
         outlet_censored = outlet_analyzer.censored(measured_outlet_h2s)
@@ -790,60 +771,6 @@ def make_h2s_scrubber_benchmark(
             measured_inlet_h2s > 0.0,
             jnp.clip(1.0 - measured_outlet_h2s / jnp.maximum(measured_inlet_h2s, 1e-6), 0.0, 1.0),
             0.0,
-        )
-
-        # ── 5. Sump: the dosed recirculation returns with the absorbed sulfide ─
-        makeup_alkalinity = held_sample(makeup_quality, state.step_count).alkalinity_mol_per_m3 * dynamic.liquid.makeup_alkalinity_scale
-        makeup_stream, evaporation_stream = makeup_and_evaporation_streams(
-            makeup_valve_delivery.flow,
-            makeup_alkalinity,
-            liquid_temperature_k,
-            pressure_pa,
-            gas_flow,
-            dynamic.liquid.gas_humidity_gain_g_per_m3,
-        )
-        absorbed = absorbed_gas_load(
-            contactor_result,
-            gas_flow,
-            inlet_co2_ppm,
-            contactor_hydroxide,
-            dissolved_co2,
-            contactor_liquor[LIQUID_SCHEMA.index("total_carbonate")],
-            gas_temperature,
-            dynamic.contactor,
-            state.sump.volume_m3,
-            dt,
-            dynamic.liquid.sulfide_retained_fraction,
-        )
-        sump = advance_sump(
-            state.sump,
-            {"makeup": makeup_stream, "caustic": caustic_stream, "bleach": bleach_stream, "evaporation": evaporation_stream},
-            absorbed.load,
-            state.sump_temperature_c,
-            dynamic.sump,
-            dt,
-            config.sump.substeps,
-            config.sulfate_fraction,
-            dynamic.liquid.hypochlorite_decay,
-            FreeChlorineDemandParams(
-                gas_flow * dynamic.liquid.gas_oxidant_demand_mmol_per_m3 / 1000.0 / state.sump.volume_m3,
-                dynamic.liquid.gas_oxidant_half_saturation_mol_per_m3,
-            ),
-            dynamic.liquid.thiosulfate_oxidation,
-        )
-        new_sump = sump.state
-        new_sump_temperature, sump_overflow = heat_balance(
-            gas_flow,
-            gas_temperature,
-            state.sump_temperature_c,
-            state.sump.volume_m3,
-            state.sump.volume_m3,
-            new_sump.volume_m3,
-            makeup_stream.flow,
-            caustic_stream.flow,
-            bleach_stream.flow,
-            evaporation_stream.flow,
-            dt,
         )
 
         # ── 6. Observation ────────────────────────────────────────
@@ -925,10 +852,10 @@ def make_h2s_scrubber_benchmark(
             "orp_analyzer_b": orp_b,
             "orp_pv": sensed_orp,
             "true_level": true_level,
-            "contactor_ph": contactor_ph,
+            "contactor_ph": column.ph,
             "absorbed_co2_mol_per_h": absorbed.co2_mol_per_h,
-            "contactor_oxidant": contactor_oxidant,
-            "contactor_alkalinity": contactor_alkalinity,
+            "contactor_oxidant": column.oxidant,
+            "contactor_alkalinity": column.alkalinity,
             "sensed_makeup_flow": sensed_makeup_flow,
             "caustic_pump": caustic_pump,
             "bleach_pump": bleach_pump,
