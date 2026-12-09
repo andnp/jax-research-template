@@ -210,6 +210,26 @@ class MakeupValveLoop:
     drive: Drive | None = None
 
 
+@jax_dataclass
+class ScrubberLiquidParams:
+    """Dosing-stock strengths and the ORP electrode calibration."""
+
+    caustic_mass_fraction: float | jax.Array
+    caustic_density_kg_per_l: float | jax.Array
+    hypochlorite_available_cl2_g_per_l: float | jax.Array
+    hypochlorite_density_kg_per_l: float | jax.Array
+    hypochlorite_excess_naoh_g_per_l: float | jax.Array
+    electrode: ElectrodeCalibration
+    hypochlorite_decay: HypochloriteDecayParams
+    gas_oxidant_demand_mmol_per_m3: float | jax.Array
+    gas_oxidant_half_saturation_mol_per_m3: float | jax.Array
+    thiosulfate_oxidation: ThiosulfateOxidationParams
+    sulfide_retained_fraction: float | jax.Array
+    # Multiplies the makeup's bicarbonate alkalinity, so a calibration can trace it over a replayed makeup profile.
+    makeup_alkalinity_scale: float | jax.Array = 1.0
+    gas_humidity_gain_g_per_m3: float | jax.Array = 0.0
+
+
 @dataclass(frozen=True)
 class H2SScrubberConfig:
     dt: float = 1.0 / 12.0  # hours (5-min steps)
@@ -314,30 +334,33 @@ class H2SScrubberConfig:
     sump_initial_excess_base_mol_per_m3: float = 0.1
 
     # ── Dosing stocks ─────────────────────────────────────────────
-    # 50 % NaOH at 1.515 kg/L (https://www.laboratorynotes.com/molarity-of-50-percent-sodium-hydroxide-naoh/).
-    caustic_mass_fraction: float = 0.5
-    caustic_density_kg_per_l: float = 1.515
-    # Trade-strength (12.5 %) sodium hypochlorite, about 150 g/L available Cl2 at 1.2 kg/L.
-    hypochlorite_available_cl2_g_per_l: float = 150.0
-    hypochlorite_density_kg_per_l: float = 1.2
-    hypochlorite_excess_naoh_g_per_l: float = 0.0
     # Share of absorbed sulfide hypochlorite takes to sulfate; the rest stops at elemental sulfur.
     sulfate_fraction: float = 1.0
-    # Free chlorine's first-order self-decomposition in the sump at 20 C, and its activation temperature Ea/R.
-    hypochlorite_decay: HypochloriteDecayParams = HypochloriteDecayParams(0.0, 0.0)
-    # Free chlorine consumed by co-absorbed reductants other than H2S, per m3 of gas treated, in an oxidising liquor, and
-    # the sump's free chlorine at which that demand halves.
-    gas_oxidant_demand_mmol_per_m3: float = 0.0
-    gas_oxidant_half_saturation_mol_per_m3: float = 0.1
-    # Share of absorbed sulfide retained as reduced sulfur (booked as thiosulfate, oxidised by the gas's oxygen) instead of
-    # meeting hypochlorite at once, and that pool's second-order oxidation rate by free chlorine.
-    sulfide_retained_fraction: float = 0.0
-    thiosulfate_oxidation_m3_per_mol_h: float = 0.0
-
-    # ── ORP electrode ─────────────────────────────────────────────
-    # Placeholder to be fitted: an Ag/AgCl reference sits about -197 mV from SHE, and a Pt electrode's
-    # mixed potential in chlorinated liquor reads further below the ideal HOCl/Cl- couple.
-    electrode: ElectrodeCalibration = ElectrodeCalibration(-400.0, 1.0)
+    liquid: ScrubberLiquidParams = ScrubberLiquidParams(
+        # 50 % NaOH at 1.515 kg/L (https://www.laboratorynotes.com/molarity-of-50-percent-sodium-hydroxide-naoh/).
+        caustic_mass_fraction=0.5,
+        caustic_density_kg_per_l=1.515,
+        # Trade-strength (12.5 %) sodium hypochlorite, about 150 g/L available Cl2 at 1.2 kg/L.
+        hypochlorite_available_cl2_g_per_l=150.0,
+        hypochlorite_density_kg_per_l=1.2,
+        hypochlorite_excess_naoh_g_per_l=0.0,
+        # Placeholder to be fitted: an Ag/AgCl reference sits about -197 mV from SHE, and a Pt electrode's
+        # mixed potential in chlorinated liquor reads further below the ideal HOCl/Cl- couple.
+        electrode=ElectrodeCalibration(-400.0, 1.0),
+        # Free chlorine's first-order self-decomposition in the sump at 20 C, and its activation temperature Ea/R.
+        hypochlorite_decay=HypochloriteDecayParams(0.0, 0.0),
+        # Free chlorine consumed by co-absorbed reductants other than H2S, per m3 of gas treated, in an oxidising liquor, and
+        # the sump's free chlorine at which that demand halves.
+        gas_oxidant_demand_mmol_per_m3=0.0,
+        gas_oxidant_half_saturation_mol_per_m3=0.1,
+        # Share of absorbed sulfide retained as reduced sulfur (booked as thiosulfate, oxidised by the gas's oxygen) instead of
+        # meeting hypochlorite at once, and that pool's second-order oxidation rate by free chlorine.
+        sulfide_retained_fraction=0.0,
+        thiosulfate_oxidation=ThiosulfateOxidationParams(0.0),
+        # Water the gas takes up from the liquor per m3 passed: its humidity rise through the contactor. Evaporation leaves the
+        # solutes behind, so less liquor overflows for the same makeup (saturated air holds ~9 g/m3 at 10 C, ~17 at 20 C).
+        gas_humidity_gain_g_per_m3=0.0,
+    )
 
     # ── Contactor ─────────────────────────────────────────────────
     contactor: ContactorParams = ContactorParams(
@@ -364,9 +387,6 @@ class H2SScrubberConfig:
     # Ambient-air CO2 (~420 ppmv, NOAA global mean, https://gml.noaa.gov/ccgg/trends/global.html) as a
     # first-principles placeholder for the inlet gas; to be fitted, since process air can carry far more.
     inlet_co2_ppm: float = 420.0
-    # Water the gas takes up from the liquor per m3 passed: its humidity rise through the contactor. Evaporation leaves the
-    # solutes behind, so less liquor overflows for the same makeup (saturated air holds ~9 g/m3 at 10 C, ~17 at 20 C).
-    gas_humidity_gain_g_per_m3: float = 0.0
     # Softened makeup's bicarbonate alkalinity; softening swaps hardness for sodium, so it enters as NaHCO3.
     makeup_alkalinity_mol_per_m3: float = 0.0
     steps_per_day: int = 288
@@ -457,26 +477,6 @@ class H2SScrubberState:
 
 
 @jax_dataclass
-class ScrubberLiquidParams:
-    """Dosing-stock strengths and the ORP electrode calibration."""
-
-    caustic_mass_fraction: float | jax.Array
-    caustic_density_kg_per_l: float | jax.Array
-    hypochlorite_available_cl2_g_per_l: float | jax.Array
-    hypochlorite_density_kg_per_l: float | jax.Array
-    hypochlorite_excess_naoh_g_per_l: float | jax.Array
-    electrode: ElectrodeCalibration
-    hypochlorite_decay: HypochloriteDecayParams
-    gas_oxidant_demand_mmol_per_m3: float | jax.Array
-    gas_oxidant_half_saturation_mol_per_m3: float | jax.Array
-    thiosulfate_oxidation: ThiosulfateOxidationParams
-    sulfide_retained_fraction: float | jax.Array
-    # Multiplies the makeup's bicarbonate alkalinity, so a calibration can trace it over a replayed makeup profile.
-    makeup_alkalinity_scale: float | jax.Array = 1.0
-    gas_humidity_gain_g_per_m3: float | jax.Array = 0.0
-
-
-@jax_dataclass
 class H2SDynamicParams:
     """The subset of H2SScrubberConfig calibration can vary, bundled as one pytree.
 
@@ -557,24 +557,6 @@ def scrubber_sump_params(config: H2SScrubberConfig) -> HoldupParams:
     )
 
 
-def scrubber_liquid_params(config: H2SScrubberConfig) -> ScrubberLiquidParams:
-    """Stock strengths and ORP calibration for a scrubber configuration."""
-    return ScrubberLiquidParams(
-        caustic_mass_fraction=config.caustic_mass_fraction,
-        caustic_density_kg_per_l=config.caustic_density_kg_per_l,
-        hypochlorite_available_cl2_g_per_l=config.hypochlorite_available_cl2_g_per_l,
-        hypochlorite_density_kg_per_l=config.hypochlorite_density_kg_per_l,
-        hypochlorite_excess_naoh_g_per_l=config.hypochlorite_excess_naoh_g_per_l,
-        electrode=config.electrode,
-        hypochlorite_decay=config.hypochlorite_decay,
-        gas_oxidant_demand_mmol_per_m3=config.gas_oxidant_demand_mmol_per_m3,
-        gas_oxidant_half_saturation_mol_per_m3=config.gas_oxidant_half_saturation_mol_per_m3,
-        thiosulfate_oxidation=ThiosulfateOxidationParams(config.thiosulfate_oxidation_m3_per_mol_h),
-        sulfide_retained_fraction=config.sulfide_retained_fraction,
-        gas_humidity_gain_g_per_m3=config.gas_humidity_gain_g_per_m3,
-    )
-
-
 def scrubber_dynamic_params(config: H2SScrubberConfig) -> H2SDynamicParams:
     """The calibratable parameters a scrubber configuration sets, as the traced pytree `reset`/`step` accept."""
     caustic_params = DosingSystemParams(
@@ -609,7 +591,7 @@ def scrubber_dynamic_params(config: H2SScrubberConfig) -> H2SDynamicParams:
 
     return H2SDynamicParams(
         sump=scrubber_sump_params(config),
-        liquid=scrubber_liquid_params(config),
+        liquid=config.liquid,
         contactor=config.contactor,
         caustic=caustic_params,
         bleach=bleach_params,

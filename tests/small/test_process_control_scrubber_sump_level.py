@@ -158,7 +158,7 @@ class TestEvaporation:
         """The water the gas carries off leaves its sodium behind, so a day's liquor ends richer than without it."""
 
         def sodium_after_a_day(gain: float):
-            config = replace(CONFIG, gas_humidity_gain_g_per_m3=gain)
+            config = replace(CONFIG, liquid=replace(CONFIG.liquid, gas_humidity_gain_g_per_m3=gain))
             reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
 
             def body(carry: H2SScrubberState, i: jax.Array):

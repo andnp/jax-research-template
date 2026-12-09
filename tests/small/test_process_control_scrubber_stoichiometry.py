@@ -9,7 +9,6 @@ from process_control.benchmarks.h2s_scrubber import (
     H2SScrubberConfig,
     H2SScrubberState,
     make_h2s_scrubber_benchmark,
-    scrubber_liquid_params,
     scrubber_sump_params,
 )
 from process_control.fields import Phase
@@ -91,7 +90,7 @@ class TestSulfideOxidation:
 
     def test_exhausted_oxidant_lets_sulfide_accumulate_and_orp_fall(self):
         """Past the chlorine equivalence point the excess sulfide stays dissolved and ORP drops."""
-        liquid = scrubber_liquid_params(CONFIG)
+        liquid = CONFIG.liquid
         before = _below_crest(free_chlorine=1.0)
         free_chlorine_mol = _amounts(before)["free_chlorine"]
         after = _absorb(before, mol_per_h=free_chlorine_mol, hours=1.0)
@@ -241,7 +240,7 @@ class TestRetainedSulfurPool:
     def test_pool_alone_never_frees_sulfide_to_switch_the_reading(self):
         """Absorbing past the chlorine equivalence into the pool exhausts no couple: free sulfide stays absent and the reading
         keeps the chlorine couple, unlike the free path's >300 mV fall."""
-        liquid = scrubber_liquid_params(CONFIG)
+        liquid = CONFIG.liquid
         before = _below_crest(free_chlorine=1.0)
         free_chlorine_mol = _amounts(before)["free_chlorine"]
         after = _absorb_split(before, mol_per_h=free_chlorine_mol, hours=1.0, retained=1.0, rate=1.0)

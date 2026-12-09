@@ -371,8 +371,8 @@ class TestActions:
 
     def test_caustic_strength_changes_ph_response_to_dosing(self, rng: jax.Array) -> None:
         """Confirm the caustic stock strength is wired into the sump chemistry, not ignored."""
-        low_config = H2SScrubberConfig(caustic_mass_fraction=0.05)
-        high_config = H2SScrubberConfig(caustic_mass_fraction=0.5)
+        low_config = H2SScrubberConfig(liquid=replace(H2SScrubberConfig.liquid, caustic_mass_fraction=0.05))
+        high_config = H2SScrubberConfig(liquid=replace(H2SScrubberConfig.liquid, caustic_mass_fraction=0.5))
         high_action = jnp.array([low_config.caustic.setpoint.high, low_config.bleach.setpoint.high, low_config.makeup.setpoint.high])
 
         def run(config: H2SScrubberConfig) -> jax.Array:
@@ -962,7 +962,7 @@ class TestStability:
         """
         config = H2SScrubberConfig(
             sump_initial_temperature_c=14.6,
-            caustic_mass_fraction=0.357,
+            liquid=replace(H2SScrubberConfig.liquid, caustic_mass_fraction=0.357),
             caustic=replace(H2SScrubberConfig.caustic, controller=replace(H2SScrubberConfig.caustic.controller, ff=11.6)),
             sulfate_fraction=0.22,
             contactor=ContactorParams(ntu_ref=5.2, co2_transfer_m3_per_h=600.0),
