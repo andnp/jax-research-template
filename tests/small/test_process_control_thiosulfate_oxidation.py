@@ -1,7 +1,7 @@
 import jax.numpy as jnp
 import pytest
 from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA
-from process_control.units.thiosulfate_oxidation import ThiosulfateOxidation, ThiosulfateOxidationParams
+from process_control.units.h2s_scrubber.thiosulfate_oxidation import ThiosulfateOxidation, ThiosulfateOxidationParams
 
 
 def test_thiosulfate_oxidation_preserves_the_four_to_two_to_four_yield() -> None:

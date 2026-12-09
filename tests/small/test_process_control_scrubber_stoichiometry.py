@@ -19,7 +19,7 @@ from process_control.units.free_chlorine_demand import FreeChlorineDemandParams
 from process_control.units.hypochlorite_decay import HypochloriteDecayParams
 from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA, liquor_readings, speciate
 from process_control.units.scrubber_sump import absorbed_load, advance_sump, initial_sump, sump_concentrations
-from process_control.units.thiosulfate_oxidation import ThiosulfateOxidationParams
+from process_control.units.h2s_scrubber.thiosulfate_oxidation import ThiosulfateOxidationParams
 
 CONFIG = H2SScrubberConfig(
     caustic_sensor_noise=0.0,

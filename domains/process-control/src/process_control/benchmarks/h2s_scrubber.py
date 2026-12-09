@@ -96,7 +96,9 @@ from process_control.units.scrubber_sump import (
     sump_concentrations,
     sump_params,
 )
-from process_control.units.thiosulfate_oxidation import ThiosulfateOxidationParams
+from process_control.units.h2s_scrubber.thiosulfate_oxidation import ThiosulfateOxidationParams
+from process_control.units.holdup import HoldupParams
+from process_control.units.hydraulics import LevelGeometry, PrismaticGeometry
 
 # ── Configuration ─────────────────────────────────────────────────────
 
