@@ -14,7 +14,7 @@ from process_control.fields import CONTEXT_TEMPERATURE, Phase, PrescribedContext
 from process_control.flowsheet import advance_unit
 from process_control.inventory import HoldupState, reconstruct
 from process_control.streams import Stream
-from process_control.units.free_chlorine_demand import FreeChlorineDemand, FreeChlorineDemandParams
+from process_control.units.h2s_scrubber.chlorine_demand import FreeChlorineDemand, FreeChlorineDemandParams
 from process_control.units.gas_liquid_contactor import ContactorParams, ContactorResult, co2_absorption_mol_per_h
 from process_control.units.holdup import HoldupParams, HoldupTolerance, VariableHoldup, holdup_policy, load_signal
 from process_control.units.hydraulics import LevelGeometry, RectangularWeir

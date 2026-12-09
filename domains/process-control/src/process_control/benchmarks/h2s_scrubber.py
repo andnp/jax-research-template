@@ -72,7 +72,7 @@ from process_control.sensors.response_time import SensorClass, SensorParams, Sen
 from process_control.sensors.response_time import reset as sensor_reset
 from process_control.sensors.response_time import step as sensor_step
 from process_control.streams import Stream
-from process_control.units.free_chlorine_demand import FreeChlorineDemandParams
+from process_control.units.h2s_scrubber.chlorine_demand import FreeChlorineDemandParams
 from process_control.units.gas_liquid_contactor import (
     ContactorParams,
     GasInlet,

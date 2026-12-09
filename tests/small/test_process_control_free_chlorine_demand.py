@@ -1,6 +1,6 @@
 import jax.numpy as jnp
 import pytest
-from process_control.units.free_chlorine_demand import FreeChlorineDemand, FreeChlorineDemandParams
+from process_control.units.h2s_scrubber.chlorine_demand import FreeChlorineDemand, FreeChlorineDemandParams
 from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA
 
 
