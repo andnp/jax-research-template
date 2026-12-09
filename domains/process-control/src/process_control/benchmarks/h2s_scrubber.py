@@ -281,8 +281,7 @@ class H2SScrubberConfig:
     # Share of absorbed sulfide hypochlorite takes to sulfate; the rest stops at elemental sulfur.
     sulfate_fraction: float = 1.0
     # Free chlorine's first-order self-decomposition in the sump at 20 C, and its activation temperature Ea/R.
-    hypochlorite_decay_per_h: float = 0.0
-    hypochlorite_decay_activation_k: float = 0.0
+    hypochlorite_decay: HypochloriteDecayParams = HypochloriteDecayParams(0.0, 0.0)
     # Free chlorine consumed by co-absorbed reductants other than H2S, per m3 of gas treated, in an oxidising liquor, and
     # the sump's free chlorine at which that demand halves.
     gas_oxidant_demand_mmol_per_m3: float = 0.0
@@ -654,7 +653,7 @@ def scrubber_liquid_params(config: H2SScrubberConfig) -> ScrubberLiquidParams:
         hypochlorite_density_kg_per_l=config.hypochlorite_density_kg_per_l,
         hypochlorite_excess_naoh_g_per_l=config.hypochlorite_excess_naoh_g_per_l,
         electrode=config.electrode,
-        hypochlorite_decay=HypochloriteDecayParams(config.hypochlorite_decay_per_h, config.hypochlorite_decay_activation_k),
+        hypochlorite_decay=config.hypochlorite_decay,
         gas_oxidant_demand_mmol_per_m3=config.gas_oxidant_demand_mmol_per_m3,
         gas_oxidant_half_saturation_mol_per_m3=config.gas_oxidant_half_saturation_mol_per_m3,
         thiosulfate_oxidation=ThiosulfateOxidationParams(config.thiosulfate_oxidation_m3_per_mol_h),
