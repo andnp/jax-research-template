@@ -6,15 +6,8 @@ import jax.numpy as jnp
 import pytest
 from process_control.chemistry.aqueous import DEFAULT_REGISTRY
 from process_control.chemistry.speciation import fractions
-from process_control.units.h2s_scrubber.contactor import (
-    ContactorParams,
-    ContactorResult,
-    GasInlet,
-    co2_absorption_mol_per_h,
-    compute_removal,
-    h2s_equilibrium_ppmv,
-    kremser_fraction,
-)
+from process_control.gas_transfer.kremser import kremser_fraction
+from process_control.units.h2s_scrubber.contactor import ContactorParams, ContactorResult, GasInlet, co2_absorption_mol_per_h, compute_removal, h2s_equilibrium_ppmv
 
 
 @pytest.fixture

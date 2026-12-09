@@ -54,6 +54,7 @@ from process_control.chemistry.reactive_absorption import (
 from process_control.chemistry.solubility import equilibrium_partial_pressure, henry_hcp
 from process_control.chemistry.speciation import fractions
 from process_control.chemistry.thermo import GAS_CONSTANT_J_PER_MOL_K
+from process_control.gas_transfer.kremser import kremser_fraction
 
 _H2S_KA1 = DEFAULT_REGISTRY.get_family("sulfide").log_ka[0]
 _H2S_MOLAR_MASS = DEFAULT_REGISTRY.get_species("H2S").molar_mass_g_per_mol
@@ -143,19 +144,6 @@ def compute_removal(
         sulfide_load=sulfide_load,
         equilibration_flow=fraction * stripping_factor * recirc_flow,
     )
-
-
-def kremser_fraction(ntu: jax.Array, stripping_factor: jax.Array):
-    """Share of the inlet's approach to equilibrium a counter-current column achieves, (y_in - y_out)/(y_in - m x_in).
-
-    Kremser in overall gas transfer units with S = m G / L: (1 - u)/(1 - S u) for S < 1 and (1 - u)/(S - u) for
-    S > 1, u = exp(-NTU |1 - S|), tending to 1 - exp(-NTU) as the liquid flow grows and NTU/(1 + NTU) at S = 1.
-    """
-    gap = jnp.abs(1.0 - stripping_factor)
-    near_one = gap * ntu < 1e-6
-    u = jnp.exp(-ntu * gap)
-    inverse_reach = jnp.where(near_one, 1.0 / ntu, gap * jnp.where(stripping_factor > 1.0, u, 1.0) / jnp.where(near_one, 1.0, -jnp.expm1(-ntu * gap)))
-    return 1.0 / (inverse_reach + stripping_factor)
 
 
 def h2s_equilibrium_ppmv(
