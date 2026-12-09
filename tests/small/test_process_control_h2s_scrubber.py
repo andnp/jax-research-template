@@ -20,12 +20,8 @@ from process_control.benchmarks.h2s_scrubber import (
     H2SScrubberState,
     MakeupWater,
     constant_operation,
-    direct_bleach_dosing,
-    direct_caustic_dosing,
-    direct_makeup_dosing,
-    feedforward_bleach_dosing,
-    feedforward_caustic_dosing,
-    feedforward_makeup_dosing,
+    direct_dosing,
+    feedforward_dosing,
     make_h2s_scrubber_benchmark,
     scrubber_dynamic_params,
 )
@@ -203,8 +199,8 @@ class TestActions:
         )
         config = replace(
             config,
-            caustic=replace(config.caustic, drive=direct_caustic_dosing(config)),
-            bleach=replace(config.bleach, drive=direct_bleach_dosing(config)),
+            caustic=replace(config.caustic, drive=direct_dosing(config, "caustic")),
+            bleach=replace(config.bleach, drive=direct_dosing(config, "bleach")),
         )
         reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
         state, _ = reset_fn(rng)
@@ -230,7 +226,7 @@ class TestActions:
     def test_selected_standby_caustic_pump_uses_its_own_curve(self, rng: jax.Array) -> None:
         """Select pump B explicitly and deliver its lower documented caustic rate."""
         config = H2SScrubberConfig(caustic=replace(H2SScrubberConfig.caustic, device="B", max_ramp=2_000.0))
-        config = replace(config, caustic=replace(config.caustic, drive=direct_caustic_dosing(config)))
+        config = replace(config, caustic=replace(config.caustic, drive=direct_dosing(config, "caustic")))
         reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
         state, _ = reset_fn(rng)
 
@@ -247,7 +243,7 @@ class TestActions:
     def test_replayed_pump_selection_sets_each_steps_chemical_flow(self, rng: jax.Array) -> None:
         """The same command doses at pump A's rate, then pump B's, then nothing once both pumps stop."""
         config = H2SScrubberConfig()
-        config = replace(config, caustic=replace(config.caustic, drive=direct_caustic_dosing(config)))
+        config = replace(config, caustic=replace(config.caustic, drive=direct_dosing(config, "caustic")))
         operation = replace(constant_operation(config), caustic_pumps=jnp.array([[True, False], [False, True], [False, False]]))
         reset_fn, step_fn = make_h2s_scrubber_benchmark(config, operation=operation)
         state, _ = reset_fn(rng)
@@ -278,7 +274,7 @@ class TestActions:
     def test_a_command_below_the_stop_speed_stops_the_pump(self, rng: jax.Array) -> None:
         """A command below the stop speed doses nothing; at the stop speed the pump runs."""
         config = H2SScrubberConfig(bleach=replace(H2SScrubberConfig.bleach, max_ramp=inf, stop_rpm=1.0))
-        config = replace(config, bleach=replace(config.bleach, drive=direct_bleach_dosing(config)))
+        config = replace(config, bleach=replace(config.bleach, drive=direct_dosing(config, "bleach")))
         reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
         state, _ = reset_fn(rng)
 
@@ -1030,9 +1026,9 @@ def test_dosing_drives_match_the_legacy_output_trace() -> None:
             "0",
             replace(
                 defaults,
-                caustic=replace(defaults.caustic, drive=direct_caustic_dosing(defaults)),
-                bleach=replace(defaults.bleach, drive=direct_bleach_dosing(defaults)),
-                makeup=replace(defaults.makeup, drive=direct_makeup_dosing(defaults)),
+                caustic=replace(defaults.caustic, drive=direct_dosing(defaults, "caustic")),
+                bleach=replace(defaults.bleach, drive=direct_dosing(defaults, "bleach")),
+                makeup=replace(defaults.makeup, drive=direct_dosing(defaults, "makeup")),
             ),
             (jnp.array([30.0, 40.0, 20.0]), jnp.array([35.0, 45.0, 25.0]), jnp.array([20.0, 30.0, 15.0])),
         ),
@@ -1045,11 +1041,11 @@ def test_dosing_drives_match_the_legacy_output_trace() -> None:
             "2",
             replace(
                 defaults,
-                caustic=replace(defaults.caustic, drive=feedforward_caustic_dosing(defaults, Open("caustic_residual", -1.0, 1.0))),
-                bleach=replace(defaults.bleach, drive=feedforward_bleach_dosing(defaults, Open("bleach_residual", -1.0, 1.0))),
+                caustic=replace(defaults.caustic, drive=feedforward_dosing(defaults, "caustic", Open("caustic_residual", -1.0, 1.0))),
+                bleach=replace(defaults.bleach, drive=feedforward_dosing(defaults, "bleach", Open("bleach_residual", -1.0, 1.0))),
                 makeup=replace(
                     defaults.makeup,
-                    drive=feedforward_makeup_dosing(defaults, Open("makeup_residual", -1.0, 1.0)),
+                    drive=feedforward_dosing(defaults, "makeup", Open("makeup_residual", -1.0, 1.0)),
                 ),
             ),
             (jnp.array([0.5, 0.5, 0.5]), jnp.array([1.0, 1.0, 1.0]), jnp.array([0.25, 0.25, 0.25])),

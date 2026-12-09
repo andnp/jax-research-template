@@ -34,6 +34,7 @@ from dataclasses import dataclass, replace
 from enum import StrEnum
 from math import inf, isclose, isfinite, pi
 from types import MappingProxyType
+from typing import Literal
 
 import jax
 import jax.numpy as jnp
@@ -378,140 +379,46 @@ class H2SScrubberConfig:
 
     def __post_init__(self) -> None:
         if self.caustic.drive is None:
-            object.__setattr__(self, "caustic", replace(self.caustic, drive=supervisory_caustic_dosing(self)))
+            object.__setattr__(self, "caustic", replace(self.caustic, drive=supervisory_dosing(self, "caustic")))
         if self.bleach.drive is None:
-            object.__setattr__(self, "bleach", replace(self.bleach, drive=supervisory_bleach_dosing(self)))
+            object.__setattr__(self, "bleach", replace(self.bleach, drive=supervisory_dosing(self, "bleach")))
         if self.makeup.drive is None:
-            object.__setattr__(self, "makeup", replace(self.makeup, drive=supervisory_makeup_dosing(self)))
+            object.__setattr__(self, "makeup", replace(self.makeup, drive=supervisory_dosing(self, "makeup")))
 
 
-def direct_dosing(name: str, low: float, high: float, period: int = 1) -> Open:
-    """Build a direct open source for a dosing handle."""
-    return Open(f"{name}_dose", low, high, period)
+_MEASUREMENTS = {"caustic": "ph", "bleach": "orp", "makeup": "makeup_flow"}
+type DosingLoopName = Literal["caustic", "bleach", "makeup"]
 
 
-def _supervisory_dosing(
-    config: H2SScrubberConfig,
-    measurement: str,
-    name: str,
-    setpoint_low: float,
-    setpoint_high: float,
-    kp: float,
-    ki: float,
-    ff: float,
-    output_low: float,
-    output_high: float,
-    setpoint_weight: float,
-) -> Loop:
-    controller = PIControllerAdapter(
-        PIControllerParams(
-            kp=kp,
-            ki=ki,
-            ff=ff,
-            output_min=output_low,
-            output_max=output_high,
-            setpoint_weight=setpoint_weight,
-        ),
-        initial_output=ff,
-    )
+def _dosing_loop(config: H2SScrubberConfig, loop: DosingLoopName) -> MeteringPumpLoop | MakeupValveLoop:
+    match loop:
+        case "caustic":
+            return config.caustic
+        case "bleach":
+            return config.bleach
+        case "makeup":
+            return config.makeup
+
+
+def _supervisory_period(config: H2SScrubberConfig) -> int:
+    return round(config.supervisory_period_hours / config.dt)
+
+
+def supervisory_dosing(config: H2SScrubberConfig, loop: DosingLoopName) -> Loop:
+    spec = _dosing_loop(config, loop)
+    controller = PIControllerAdapter(spec.controller, initial_output=spec.controller.ff)
     return Loop(
         controller,
-        measurement,
-        Open(f"{name}_setpoint", setpoint_low, setpoint_high, round(config.supervisory_period_hours / config.dt)),
+        _MEASUREMENTS[loop],
+        Open(f"{loop}_setpoint", spec.setpoint.low, spec.setpoint.high, _supervisory_period(config)),
         config.loop_modes,
     )
 
 
-def _feedforward_dosing(
-    config: H2SScrubberConfig,
-    measurement: str,
-    setpoint: float,
-    kp: float,
-    ki: float,
-    ff: float,
-    output_low: float,
-    output_high: float,
-    setpoint_weight: float,
-    residual: Open,
-) -> Loop:
-    controller = PIControllerAdapter(
-        PIControllerParams(
-            kp=kp,
-            ki=ki,
-            ff=ff,
-            output_min=output_low,
-            output_max=output_high,
-            setpoint_weight=setpoint_weight,
-        ),
-        initial_output=ff,
-    )
-    period = round(config.supervisory_period_hours / config.dt)
-    return Loop(controller, measurement, Fixed(setpoint), config.loop_modes, replace(residual, period=period))
-
-
-def supervisory_caustic_dosing(config: H2SScrubberConfig) -> Loop:
-    return _supervisory_dosing(
-        config,
-        "ph",
-        "caustic",
-        config.caustic.setpoint.low,
-        config.caustic.setpoint.high,
-        config.caustic.controller.kp,
-        config.caustic.controller.ki,
-        config.caustic.controller.ff,
-        config.caustic.controller.output_min,
-        config.caustic.controller.output_max,
-        config.caustic.controller.setpoint_weight,
-    )
-
-
-def supervisory_bleach_dosing(config: H2SScrubberConfig) -> Loop:
-    return _supervisory_dosing(
-        config,
-        "orp",
-        "bleach",
-        config.bleach.setpoint.low,
-        config.bleach.setpoint.high,
-        config.bleach.controller.kp,
-        config.bleach.controller.ki,
-        config.bleach.controller.ff,
-        config.bleach.controller.output_min,
-        config.bleach.controller.output_max,
-        config.bleach.controller.setpoint_weight,
-    )
-
-
-def supervisory_makeup_dosing(config: H2SScrubberConfig) -> Loop:
-    return _supervisory_dosing(
-        config,
-        "makeup_flow",
-        "makeup",
-        config.makeup.setpoint.low,
-        config.makeup.setpoint.high,
-        config.makeup.controller.kp,
-        config.makeup.controller.ki,
-        config.makeup.controller.ff,
-        config.makeup.controller.output_min,
-        config.makeup.controller.output_max,
-        1.0,
-    )
-
-
-def direct_caustic_dosing(config: H2SScrubberConfig) -> Open:
-    return direct_dosing("caustic", config.caustic.controller.output_min, config.caustic.controller.output_max, round(config.supervisory_period_hours / config.dt))
-
-
-def direct_bleach_dosing(config: H2SScrubberConfig) -> Open:
-    return direct_dosing("bleach", config.bleach.controller.output_min, config.bleach.controller.output_max, round(config.supervisory_period_hours / config.dt))
-
-
-def direct_makeup_dosing(config: H2SScrubberConfig) -> Open:
-    return direct_dosing(
-        "makeup",
-        config.makeup.controller.output_min,
-        config.makeup.controller.output_max,
-        round(config.supervisory_period_hours / config.dt),
-    )
+def direct_dosing(config: H2SScrubberConfig, loop: DosingLoopName) -> Open:
+    spec = _dosing_loop(config, loop)
+    bounds = spec.controller
+    return Open(f"{loop}_dose", float(bounds.output_min), float(bounds.output_max), _supervisory_period(config))
 
 
 def get_action_space(config: H2SScrubberConfig) -> ActionSpace:
@@ -521,49 +428,11 @@ def get_action_space(config: H2SScrubberConfig) -> ActionSpace:
     return replace(ActionSpace.collect(drives, default_period=1), env_step_period=1)
 
 
-def feedforward_caustic_dosing(config: H2SScrubberConfig, residual: Open) -> Loop:
-    return _feedforward_dosing(
-        config,
-        "ph",
-        config.caustic.setpoint.default,
-        config.caustic.controller.kp,
-        config.caustic.controller.ki,
-        config.caustic.controller.ff,
-        config.caustic.controller.output_min,
-        config.caustic.controller.output_max,
-        config.caustic.controller.setpoint_weight,
-        residual,
-    )
-
-
-def feedforward_bleach_dosing(config: H2SScrubberConfig, residual: Open) -> Loop:
-    return _feedforward_dosing(
-        config,
-        "orp",
-        config.bleach.setpoint.default,
-        config.bleach.controller.kp,
-        config.bleach.controller.ki,
-        config.bleach.controller.ff,
-        config.bleach.controller.output_min,
-        config.bleach.controller.output_max,
-        config.bleach.controller.setpoint_weight,
-        residual,
-    )
-
-
-def feedforward_makeup_dosing(config: H2SScrubberConfig, residual: Open) -> Loop:
-    return _feedforward_dosing(
-        config,
-        "makeup_flow",
-        config.makeup.setpoint.default,
-        config.makeup.controller.kp,
-        config.makeup.controller.ki,
-        config.makeup.controller.ff,
-        config.makeup.controller.output_min,
-        config.makeup.controller.output_max,
-        1.0,
-        residual,
-    )
+def feedforward_dosing(config: H2SScrubberConfig, loop: DosingLoopName, residual: Open) -> Loop:
+    spec = _dosing_loop(config, loop)
+    controller = PIControllerAdapter(spec.controller, initial_output=spec.controller.ff)
+    period = _supervisory_period(config)
+    return Loop(controller, _MEASUREMENTS[loop], Fixed(spec.setpoint.default), config.loop_modes, replace(residual, period=period))
 
 
 # ── Plant State ───────────────────────────────────────────────────────
