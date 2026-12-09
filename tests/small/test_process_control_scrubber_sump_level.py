@@ -16,8 +16,7 @@ from process_control.fields import Phase
 from process_control.integration_records import AdvanceStatus
 from process_control.inventory import HoldupState
 from process_control.streams import Stream
-from process_control.units.hydraulics import GRAVITY_M_PER_S2, RectangularWeir
-from process_control.units.scrubber_liquid_chemistry import LIQUID_SCHEMA
+from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA
 from process_control.units.scrubber_sump import advance_sump, initial_sump, sump_concentrations
 
 CONFIG = H2SScrubberConfig(

@@ -81,7 +81,7 @@ from process_control.units.holdup import HoldupParams
 from process_control.units.hydraulics import LevelGeometry, PrismaticGeometry
 from process_control.units.hypochlorite_decay import HypochloriteDecayParams
 from process_control.units.scrubber_column import process_column
-from process_control.units.scrubber_liquid_chemistry import (
+from process_control.units.h2s_scrubber.liquor import (
     LIQUID_SCHEMA,
     caustic_stock,
     hypochlorite_stock,

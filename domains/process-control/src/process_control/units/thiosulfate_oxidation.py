@@ -8,7 +8,7 @@ import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
 from process_control.components import ComponentSchema
-from process_control.units.scrubber_liquid_chemistry import LIQUID_SCHEMA
+from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA
 
 THIOSULFATE_OXIDATION_RATE = "thiosulfate_oxidation_m3_per_mol_h"
 # S2O3-- + 4 OCl- + 2 OH- -> 2 SO4-- + 4 Cl- + H2O

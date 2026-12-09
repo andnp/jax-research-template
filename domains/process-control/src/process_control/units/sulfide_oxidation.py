@@ -6,7 +6,7 @@ from functools import cache
 from process_control.chemistry.aqueous import DEFAULT_REGISTRY
 from process_control.chemistry.fast_closure import make_fixed_yield_closure
 from process_control.chemistry.reactions import Reaction, compile_reactions
-from process_control.units.scrubber_liquid_chemistry import LIQUID_BASIS, LIQUID_SCHEMA
+from process_control.units.h2s_scrubber.liquor import LIQUID_BASIS, LIQUID_SCHEMA
 
 SULFIDE_TO_SULFATE = Reaction(
     "sulfide_to_sulfate",

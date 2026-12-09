@@ -1,7 +1,7 @@
 import jax.numpy as jnp
 import pytest
 from process_control.units.free_chlorine_demand import FreeChlorineDemand, FreeChlorineDemandParams
-from process_control.units.scrubber_liquid_chemistry import LIQUID_SCHEMA
+from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA
 
 
 def test_free_chlorine_demand_saturates_and_transfers_loss_to_chloride() -> None:

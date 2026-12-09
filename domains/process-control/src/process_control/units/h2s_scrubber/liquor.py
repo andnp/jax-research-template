@@ -3,7 +3,6 @@
 import jax
 import jax.numpy as jnp
 from jax.typing import ArrayLike
-
 from process_control.chemistry.aqueous import DEFAULT_REGISTRY
 from process_control.chemistry.basis import FamilyTotal, Retained, make_aqueous_basis
 from process_control.chemistry.network import row_component_basis

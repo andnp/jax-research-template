@@ -9,7 +9,7 @@ import jax.numpy as jnp
 from process_control._jax_dataclass import jax_dataclass
 from process_control.components import ComponentSchema
 from process_control.temperature.arrhenius import arrhenius
-from process_control.units.scrubber_liquid_chemistry import LIQUID_SCHEMA
+from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA
 
 HYPOCHLORITE_DECAY_RATE = "hypochlorite_decay_per_h"
 HYPOCHLORITE_DECAY_ACTIVATION = "hypochlorite_decay_activation_k"

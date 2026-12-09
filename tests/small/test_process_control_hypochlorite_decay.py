@@ -2,7 +2,7 @@ import jax
 import jax.numpy as jnp
 import pytest
 from process_control.units.hypochlorite_decay import HypochloriteDecay, HypochloriteDecayParams
-from process_control.units.scrubber_liquid_chemistry import LIQUID_SCHEMA
+from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA
 
 
 def _rates(params: HypochloriteDecayParams, temperature_k: float) -> jax.Array:

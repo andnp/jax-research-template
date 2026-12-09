@@ -1,5 +1,5 @@
 import jax.numpy as jnp
-from process_control.units.scrubber_liquid_chemistry import LIQUID_SCHEMA
+from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA
 from process_control.units.scrubber_sump import (
     absorbed_load,
     heat_balance,

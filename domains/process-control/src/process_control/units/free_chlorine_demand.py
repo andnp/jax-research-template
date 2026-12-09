@@ -7,7 +7,7 @@ import jax.numpy as jnp
 from process_control._jax_dataclass import jax_dataclass
 from process_control.components import ComponentSchema
 from process_control.rate_laws.monod import monod
-from process_control.units.scrubber_liquid_chemistry import LIQUID_SCHEMA
+from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA
 
 FREE_CHLORINE_DEMAND = "free_chlorine_demand_mol_per_m3_h"
 FREE_CHLORINE_DEMAND_HALF_SATURATION = "free_chlorine_demand_half_saturation_mol_per_m3"
