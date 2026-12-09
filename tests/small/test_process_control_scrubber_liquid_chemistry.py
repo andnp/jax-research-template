@@ -1,7 +1,8 @@
 import jax.numpy as jnp
 from process_control.chemistry.redox import ElectrodeCalibration
-from process_control.units.h2s_scrubber.liquor import LIQUID_BASIS, LIQUID_SCHEMA, speciate
+from process_control.units.h2s_scrubber.liquor import LIQUID_BASIS, LIQUID_SCHEMA
 from process_control.units.h2s_scrubber.orp import liquor_readings
+from process_control.units.h2s_scrubber.speciation import speciate
 from process_control.units.h2s_scrubber.stocks import caustic_stock
 
 

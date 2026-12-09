@@ -4,7 +4,8 @@ import jax
 import jax.numpy as jnp
 from jax.typing import ArrayLike
 from process_control.chemistry.redox import HYPOCHLOROUS_CHLORIDE, SULFATE_SULFIDE, ElectrodeCalibration, electrode_potential_mv
-from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA, form, speciate
+from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA
+from process_control.units.h2s_scrubber.speciation import form, speciate
 
 # Keeps the Nernst logarithm finite where a couple's species is exactly absent.
 _REDOX_FLOOR_MOL_PER_M3 = 1e-9
