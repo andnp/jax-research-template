@@ -36,10 +36,6 @@ STOCK_CHANNELS = StockChannels(
     sodium="sodium", chloride="chloride", chlorate="chlorate", free_chlorine="free_chlorine", carbonate="total_carbonate"
 )
 
-_FREE_CHLORINE_ROW = LIQUID_SCHEMA.index("free_chlorine")
-_CHLORIDE_ROW = LIQUID_SCHEMA.index("chloride")
-_THIOSULFATE_ROW = LIQUID_SCHEMA.index("thiosulfate")
-_SULFATE_ROW = LIQUID_SCHEMA.index("total_sulfate")
 # Keeps the Nernst logarithm finite where a couple's species is exactly absent.
 _REDOX_FLOOR_MOL_PER_M3 = 1e-9
 _STANDARD_PRESSURE_PA = 101325.0
