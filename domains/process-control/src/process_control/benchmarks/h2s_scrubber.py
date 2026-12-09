@@ -559,7 +559,7 @@ def make_h2s_scrubber_benchmark(
             ph_analyzer_a=sensor_reset(init_ph, ph_sensor_params, k6),
             ph_analyzer_b=sensor_reset(init_ph, ph_sensor_params, k7),
             orp_analyzer_a=sensor_reset(init_orp, orp_sensor_params, k8),
-            orp_analyzer_b=sensor_reset(init_orp, orp_sensor_params, k9),
+            orp_analyzer_b=sensor_reset(init_orp, orp_sensor_params, jax.random.split(k9)[1]),
             mixed_bleach_flow=bleach_pump_model.deliver(dynamic.bleach_controller.ff, 0).flow,
             gas_source=gas_state,
             sump=sump_state,
