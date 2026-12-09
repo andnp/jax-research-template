@@ -23,8 +23,7 @@ from process_control.units.hydraulics import GRAVITY_M_PER_S2, RectangularWeir
 CONFIG = H2SScrubberConfig(
     caustic=replace(H2SScrubberConfig.caustic, sensor_noise=0.0, sensor_drift_std_per_sqrt_h=0.0),
     bleach=replace(H2SScrubberConfig.bleach, sensor_noise=0.0, sensor_drift_std_per_sqrt_h=0.0),
-    makeup_sensor_noise=0.0,
-    makeup_sensor_drift_std_per_sqrt_h=0.0,
+    makeup=replace(H2SScrubberConfig.makeup, sensor_noise=0.0, sensor_drift_std_per_sqrt_h=0.0),
 )
 WEIR = RectangularWeir(
     CONFIG.sump_overflow_crest_m,

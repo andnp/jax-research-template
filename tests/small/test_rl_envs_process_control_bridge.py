@@ -45,8 +45,7 @@ def test_h2s_env_tracks_configured_setpoint_bounds() -> None:
         "h2s_scrubber",
         caustic=replace(H2SScrubberConfig.caustic, setpoint=replace(H2SScrubberConfig.caustic.setpoint, low=8.5, high=10.5)),
         bleach=replace(H2SScrubberConfig.bleach, setpoint=replace(H2SScrubberConfig.bleach.setpoint, low=450.0, high=750.0)),
-        makeup_flow_sp_min=12.0,
-        makeup_flow_sp_max=28.0,
+        makeup=replace(H2SScrubberConfig.makeup, setpoint=replace(H2SScrubberConfig.makeup.setpoint, low=12.0, high=28.0)),
     ).spec()
 
     assert spec.action_low is not None

@@ -191,6 +191,25 @@ class MeteringPumpLoop:
 
 
 @dataclass(frozen=True)
+class MakeupValveLoop:
+    """A PI loop setting the makeup valve from the metered makeup flow, cut off above a high sump level."""
+
+    setpoint: SetpointRange
+    controller: PIControllerParams  # output_min/output_max are the valve position bounds (%)
+    position_knots_pct: tuple[float, ...]
+    flow_knots_l_per_min: tuple[float, ...]
+    close_level_mm: float
+    reopen_level_mm: float
+    flow_max_l_per_min: float
+    max_ramp: float  # valve position % per hour
+    sensor_noise: float
+    sensor_t90: float
+    sensor_drift_std_per_sqrt_h: float
+    selector_mode: int
+    drive: Drive | None = None
+
+
+@dataclass(frozen=True)
 class H2SScrubberConfig:
     dt: float = 1.0 / 12.0  # hours (5-min steps)
     supervisory_period_hours: float = 0.5
@@ -203,15 +222,8 @@ class H2SScrubberConfig:
     h2s_analyzer_end_tolerance: float = 0.0
     h2s_analyzer_censors_low: bool = True
     loop_modes: LoopModeCodes = LoopModeCodes(remote=32, local=16)
-    makeup_selector_mode: int = 32
     ph_analyzer_selection: SensorSelection = SensorSelection.AVERAGE
     orp_analyzer_selection: SensorSelection = SensorSelection.AVERAGE
-    operator_makeup_flow_sp: float = 19.0
-
-    # ── Action ranges (setpoint bounds) ───────────────────────────
-    makeup_flow_sp_min: float = 10.0  # L/min
-    makeup_flow_sp_max: float = 30.0
-    makeup_flow_sp_default: float = 20.0
 
     # ── Caustic dosing loop (pH control) ──────────────────────────
     caustic: MeteringPumpLoop = MeteringPumpLoop(
@@ -264,21 +276,26 @@ class H2SScrubberConfig:
     bleach_mixing_time_constant: float = 0.0  # h; zero means no mixing lag
 
     # ── Makeup flow loop (level control) ──────────────────────────
-    makeup_dosing: Drive | None = None
-    makeup_sensor_noise: float = 0.02  # L/min
-    makeup_sensor_t90: float = 0.5379746863177401  # old a=0.7 every 1/12 h: T90 = -ln10*(1/12)h/ln(0.7)
-    makeup_sensor_drift_std_per_sqrt_h: float = 0.0017320508075688772  # old sigma=0.0005/step at dt=1/12 h: sigma/sqrt(dt)
-    makeup_kp: float = 5.0  # valve position % per (L/min)
-    makeup_ki: float = 2.0  # valve position % per (L/min·h)
-    makeup_ff: float = 47.5  # valve position % for nominal 19 L/min at the illustrative linear curve
-    makeup_valve_min_position_pct: float = 0.0
-    makeup_valve_max_position_pct: float = 100.0
-    makeup_valve_position_knots_pct: tuple[float, ...] = (0.0, 100.0)
-    makeup_valve_flow_knots_l_per_min: tuple[float, ...] = (0.0, 40.0)
-    makeup_valve_close_level_mm: float = 695.0
-    makeup_valve_reopen_level_mm: float = 600.0
-    makeup_flow_max_l_per_min: float = 40.0
-    makeup_max_ramp: float = 50.0  # valve position percent per hour
+    makeup: MakeupValveLoop = MakeupValveLoop(
+        setpoint=SetpointRange(low=10.0, high=30.0, default=20.0, operator=19.0),  # L/min
+        controller=PIControllerParams(
+            kp=5.0,  # valve position % per (L/min)
+            ki=2.0,  # valve position % per (L/min·h)
+            ff=47.5,  # valve position % for nominal 19 L/min at the illustrative linear curve
+            output_min=0.0,
+            output_max=100.0,
+        ),
+        position_knots_pct=(0.0, 100.0),
+        flow_knots_l_per_min=(0.0, 40.0),
+        close_level_mm=695.0,
+        reopen_level_mm=600.0,
+        flow_max_l_per_min=40.0,
+        max_ramp=50.0,  # valve position percent per hour
+        sensor_noise=0.02,  # L/min
+        sensor_t90=0.5379746863177401,  # old a=0.7 every 1/12 h: T90 = -ln10*(1/12)h/ln(0.7)
+        sensor_drift_std_per_sqrt_h=0.0017320508075688772,  # old sigma=0.0005/step at dt=1/12 h: sigma/sqrt(dt)
+        selector_mode=32,
+    )
 
     # ── Sump chemistry ────────────────────────────────────────────
     sump_geometry: LevelGeometry = PrismaticGeometry(area_m2=pi * 2.896**2 / 4.0)  # sump integral to a 2.896 m tower
@@ -364,8 +381,8 @@ class H2SScrubberConfig:
             object.__setattr__(self, "caustic", replace(self.caustic, drive=supervisory_caustic_dosing(self)))
         if self.bleach.drive is None:
             object.__setattr__(self, "bleach", replace(self.bleach, drive=supervisory_bleach_dosing(self)))
-        if self.makeup_dosing is None:
-            object.__setattr__(self, "makeup_dosing", supervisory_makeup_dosing(self))
+        if self.makeup.drive is None:
+            object.__setattr__(self, "makeup", replace(self.makeup, drive=supervisory_makeup_dosing(self)))
 
 
 def direct_dosing(name: str, low: float, high: float, period: int = 1) -> Open:
@@ -469,13 +486,13 @@ def supervisory_makeup_dosing(config: H2SScrubberConfig) -> Loop:
         config,
         "makeup_flow",
         "makeup",
-        config.makeup_flow_sp_min,
-        config.makeup_flow_sp_max,
-        config.makeup_kp,
-        config.makeup_ki,
-        config.makeup_ff,
-        config.makeup_valve_min_position_pct,
-        config.makeup_valve_max_position_pct,
+        config.makeup.setpoint.low,
+        config.makeup.setpoint.high,
+        config.makeup.controller.kp,
+        config.makeup.controller.ki,
+        config.makeup.controller.ff,
+        config.makeup.controller.output_min,
+        config.makeup.controller.output_max,
         1.0,
     )
 
@@ -491,16 +508,16 @@ def direct_bleach_dosing(config: H2SScrubberConfig) -> Open:
 def direct_makeup_dosing(config: H2SScrubberConfig) -> Open:
     return direct_dosing(
         "makeup",
-        config.makeup_valve_min_position_pct,
-        config.makeup_valve_max_position_pct,
+        config.makeup.controller.output_min,
+        config.makeup.controller.output_max,
         round(config.supervisory_period_hours / config.dt),
     )
 
 
 def get_action_space(config: H2SScrubberConfig) -> ActionSpace:
-    if config.caustic.drive is None or config.bleach.drive is None or config.makeup_dosing is None:
+    if config.caustic.drive is None or config.bleach.drive is None or config.makeup.drive is None:
         raise ValueError("every H2S dosing handle must declare a drive")
-    drives = (config.caustic.drive, config.bleach.drive, config.makeup_dosing)
+    drives = (config.caustic.drive, config.bleach.drive, config.makeup.drive)
     return replace(ActionSpace.collect(drives, default_period=1), env_step_period=1)
 
 
@@ -538,12 +555,12 @@ def feedforward_makeup_dosing(config: H2SScrubberConfig, residual: Open) -> Loop
     return _feedforward_dosing(
         config,
         "makeup_flow",
-        config.makeup_flow_sp_default,
-        config.makeup_kp,
-        config.makeup_ki,
-        config.makeup_ff,
-        config.makeup_valve_min_position_pct,
-        config.makeup_valve_max_position_pct,
+        config.makeup.setpoint.default,
+        config.makeup.controller.kp,
+        config.makeup.controller.ki,
+        config.makeup.controller.ff,
+        config.makeup.controller.output_min,
+        config.makeup.controller.output_max,
         1.0,
         residual,
     )
@@ -648,9 +665,9 @@ def constant_operation(config: H2SScrubberConfig) -> ScrubberOperation:
     return ScrubberOperation(
         caustic_pumps=running(config.caustic.device),
         bleach_pumps=running(config.bleach.device),
-        modes=jnp.array([[config.caustic.selector_mode, config.bleach.selector_mode, config.makeup_selector_mode]], dtype=jnp.int32),
-        local_setpoints=jnp.array([[config.caustic.setpoint.operator, config.bleach.setpoint.operator, config.operator_makeup_flow_sp]]),
-        manual_outputs=jnp.array([[config.caustic.controller.ff, config.bleach.controller.ff, config.makeup_ff]]),
+        modes=jnp.array([[config.caustic.selector_mode, config.bleach.selector_mode, config.makeup.selector_mode]], dtype=jnp.int32),
+        local_setpoints=jnp.array([[config.caustic.setpoint.operator, config.bleach.setpoint.operator, config.makeup.setpoint.operator]]),
+        manual_outputs=jnp.array([[config.caustic.controller.ff, config.bleach.controller.ff, config.makeup.controller.ff]]),
         contactor_ntu_scale=jnp.ones(1),
         caustic_setpoint_weight=jnp.array([config.caustic.controller.setpoint_weight]),
         bleach_pump_flow_l_per_h_per_rpm=jnp.array([config.bleach.flow_l_per_h_per_rpm]),
@@ -712,13 +729,13 @@ def scrubber_dynamic_params(config: H2SScrubberConfig) -> H2SDynamicParams:
     )
 
     makeup_params = DosingSystemParams(
-        sensor_noise_std=config.makeup_sensor_noise,
-        sensor_t90=config.makeup_sensor_t90,
-        sensor_drift_std_per_sqrt_h=config.makeup_sensor_drift_std_per_sqrt_h,
-        output_min=config.makeup_valve_min_position_pct,
-        output_max=config.makeup_valve_max_position_pct,
-        max_ramp_up=config.makeup_max_ramp,
-        max_ramp_down=config.makeup_max_ramp,
+        sensor_noise_std=config.makeup.sensor_noise,
+        sensor_t90=config.makeup.sensor_t90,
+        sensor_drift_std_per_sqrt_h=config.makeup.sensor_drift_std_per_sqrt_h,
+        output_min=config.makeup.controller.output_min,
+        output_max=config.makeup.controller.output_max,
+        max_ramp_up=config.makeup.max_ramp,
+        max_ramp_down=config.makeup.max_ramp,
     )
 
     return H2SDynamicParams(
@@ -730,13 +747,7 @@ def scrubber_dynamic_params(config: H2SScrubberConfig) -> H2SDynamicParams:
         makeup=makeup_params,
         caustic_controller=config.caustic.controller,
         bleach_controller=config.bleach.controller,
-        makeup_controller=PIControllerParams(
-            kp=config.makeup_kp,
-            ki=config.makeup_ki,
-            ff=config.makeup_ff,
-            output_min=config.makeup_valve_min_position_pct,
-            output_max=config.makeup_valve_max_position_pct,
-        ),
+        makeup_controller=config.makeup.controller,
     )
 
 
@@ -782,9 +793,9 @@ def make_h2s_scrubber_benchmark(
         config.outlet_h2s_analyzer_min_ppm, config.outlet_h2s_analyzer_max_ppm, config.h2s_analyzer_end_tolerance, config.h2s_analyzer_censors_low
     )
     if (
-        not isfinite(config.makeup_valve_reopen_level_mm)
-        or not isfinite(config.makeup_valve_close_level_mm)
-        or config.makeup_valve_reopen_level_mm >= config.makeup_valve_close_level_mm
+        not isfinite(config.makeup.reopen_level_mm)
+        or not isfinite(config.makeup.close_level_mm)
+        or config.makeup.reopen_level_mm >= config.makeup.close_level_mm
     ):
         raise ValueError("makeup valve level thresholds must be finite and increasing")
 
@@ -830,10 +841,10 @@ def make_h2s_scrubber_benchmark(
     )
     makeup_valve_model = CalibratedFlowActuator(
         names=("makeup",),
-        command_knots=jnp.array([config.makeup_valve_position_knots_pct]),
-        flow_knots=jnp.array([config.makeup_valve_flow_knots_l_per_min]),
-        min_command=jnp.array([config.makeup_valve_min_position_pct]),
-        max_command=jnp.array([config.makeup_valve_max_position_pct]),
+        command_knots=jnp.array([config.makeup.position_knots_pct]),
+        flow_knots=jnp.array([config.makeup.flow_knots_l_per_min]),
+        min_command=jnp.array([config.makeup.controller.output_min]),
+        max_command=jnp.array([config.makeup.controller.output_max]),
         command_unit="%",
         flow_unit="L/min",
     )
@@ -876,12 +887,12 @@ def make_h2s_scrubber_benchmark(
         drift_std_per_sqrt_h=config.bleach.sensor_drift_std_per_sqrt_h,
         noise_period=config.dt,
     )
-    if config.caustic.drive is None or config.bleach.drive is None or config.makeup_dosing is None:
+    if config.caustic.drive is None or config.bleach.drive is None or config.makeup.drive is None:
         raise ValueError("every H2S dosing handle must declare a drive")
     drives = {
         "caustic": config.caustic.drive,
         "bleach": config.bleach.drive,
-        "makeup": config.makeup_dosing,
+        "makeup": config.makeup.drive,
     }
     action_space = get_action_space(config)
     if len(action_space.names) != 3:
@@ -928,7 +939,7 @@ def make_h2s_scrubber_benchmark(
         caustic_state = dosing_reset(init_ph, dynamic.caustic_controller.ff, k3)
         bleach_state = dosing_reset(init_orp, dynamic.bleach_controller.ff, k4)
         makeup_valve_closed = jnp.asarray(
-            config.sump_nominal_level_m * 1000.0 >= config.makeup_valve_close_level_mm
+            config.sump_nominal_level_m * 1000.0 >= config.makeup.close_level_mm
         )
         makeup_initial_position = jnp.where(
             makeup_valve_closed,
@@ -1015,8 +1026,8 @@ def make_h2s_scrubber_benchmark(
         makeup_valve_closed = hysteresis_state(
             state.makeup_valve_closed,
             config.sump_geometry.level_m(state.sump.volume_m3) * 1000.0,
-            config.makeup_valve_reopen_level_mm,
-            config.makeup_valve_close_level_mm,
+            config.makeup.reopen_level_mm,
+            config.makeup.close_level_mm,
         )
         true_makeup_position = jnp.where(
             makeup_valve_closed,
@@ -1084,7 +1095,7 @@ def make_h2s_scrubber_benchmark(
         )
         makeup_pi, makeup_controller_state = controller_record(
             "makeup", active_drives["makeup"], dynamic.makeup, sensed_makeup_flow,
-            jnp.asarray(config.makeup_flow_sp_default), makeup_manual, makeup_command,
+            jnp.asarray(config.makeup.setpoint.default), makeup_manual, makeup_command,
         )
         next_loop_states = dict(control_output.state.loop_states)
         for name, controller_state in (
@@ -1353,7 +1364,7 @@ def make_h2s_scrubber_benchmark(
                 removal_eff,  # removal efficiency (0–1)
                 plant.caustic_loop.actuator_output / config.caustic.controller.output_max,
                 plant.bleach_loop.actuator_output / config.bleach.controller.output_max,
-                plant.makeup_loop.sensor.reading / config.makeup_flow_max_l_per_min,
+                plant.makeup_loop.sensor.reading / config.makeup.flow_max_l_per_min,
                 plant.sump_temperature_c / 50.0,  # temperature (normalised)
                 day_frac,  # diurnal phase
             ]

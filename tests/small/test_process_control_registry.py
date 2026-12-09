@@ -42,8 +42,7 @@ def test_get_action_bounds_reads_vector_configured_values() -> None:
     config = H2SScrubberConfig(
         caustic=replace(H2SScrubberConfig.caustic, setpoint=replace(H2SScrubberConfig.caustic.setpoint, low=8.5, high=10.5)),
         bleach=replace(H2SScrubberConfig.bleach, setpoint=replace(H2SScrubberConfig.bleach.setpoint, low=450.0, high=750.0)),
-        makeup_flow_sp_min=12.0,
-        makeup_flow_sp_max=28.0,
+        makeup=replace(H2SScrubberConfig.makeup, setpoint=replace(H2SScrubberConfig.makeup.setpoint, low=12.0, high=28.0)),
     )
 
     low, high = get_action_bounds(entry, config)

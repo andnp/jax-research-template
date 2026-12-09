@@ -26,8 +26,7 @@ from process_control.units.h2s_scrubber.thiosulfate_oxidation import Thiosulfate
 CONFIG = H2SScrubberConfig(
     caustic=replace(H2SScrubberConfig.caustic, sensor_noise=0.0, sensor_drift_std_per_sqrt_h=0.0),
     bleach=replace(H2SScrubberConfig.bleach, sensor_noise=0.0, sensor_drift_std_per_sqrt_h=0.0),
-    makeup_sensor_noise=0.0,
-    makeup_sensor_drift_std_per_sqrt_h=0.0,
+    makeup=replace(H2SScrubberConfig.makeup, sensor_noise=0.0, sensor_drift_std_per_sqrt_h=0.0),
 )
 TEMPERATURE_C = jnp.array(25.0)
 INDEX = {name: i for i, name in enumerate(LIQUID_SCHEMA.names)}
@@ -110,7 +109,7 @@ class TestChargeBalance:
         reset_fn, step_fn = make_h2s_scrubber_benchmark(CONFIG)
         rng = jax.random.key(0)
         state, _ = reset_fn(rng)
-        action = jnp.array([CONFIG.caustic.setpoint.operator, CONFIG.bleach.setpoint.operator, CONFIG.operator_makeup_flow_sp])
+        action = jnp.array([CONFIG.caustic.setpoint.operator, CONFIG.bleach.setpoint.operator, CONFIG.makeup.setpoint.operator])
 
         def body(current: H2SScrubberState, i: jax.Array):
             return step_fn(current, action, jax.random.fold_in(rng, i))[0], None
@@ -129,7 +128,7 @@ class TestCausticDemand:
         reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
         rng = jax.random.key(0)
         state, _ = reset_fn(rng)
-        action = jnp.array([config.caustic.setpoint.operator, config.bleach.setpoint.operator, config.operator_makeup_flow_sp])
+        action = jnp.array([config.caustic.setpoint.operator, config.bleach.setpoint.operator, config.makeup.setpoint.operator])
 
         def body(current: H2SScrubberState, i: jax.Array):
             current, _, _, _, info = step_fn(current, action, jax.random.fold_in(rng, i))
