@@ -43,6 +43,7 @@ from process_control.actuators.dosing_system import DosingSystemParams, DosingSy
 from process_control.actuators.dosing_system import actuate as dosing_actuate
 from process_control.actuators.dosing_system import reset as dosing_reset
 from process_control.actuators.dosing_system import sense as dosing_sense
+from process_control.benchmarks.h2s_scrubber_cost import H2SOperatingCosts
 from process_control.benchmarks.h2s_scrubber_objective import (
     ARC0879C_OBJECTIVE,
     H2S_SCENARIO_CONTRACTS,
@@ -208,16 +209,6 @@ class H2SAnalyzers:
     censors_low: bool = True
     ph_selection: SensorSelection = SensorSelection.AVERAGE
     orp_selection: SensorSelection = SensorSelection.AVERAGE
-
-
-@dataclass(frozen=True)
-class H2SOperatingCosts:
-    """The reward's OPEX weight and the hourly cost of each dosing pump's speed and the makeup flow."""
-
-    weight: float = 0.12  # Preserves the prior tradeoff for 5-minute steps after integrating $/h.
-    caustic_per_rpm_h: float = 0.4536  # $/h per rpm.
-    bleach_per_rpm_h: float = 1.355  # $/h per rpm (1.632 L/h per rpm × $0.83/L)
-    makeup_per_l_per_min_h: float = 0.084  # $/h per L/min (plant OPEX tag coefficient)
 
 
 @dataclass(frozen=True)
