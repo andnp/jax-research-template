@@ -43,10 +43,8 @@ def test_h2s_env_tracks_configured_setpoint_bounds() -> None:
     """Reflect custom H2S setpoint limits in the canonical environment spec."""
     spec = make_process_control_env(
         "h2s_scrubber",
-        ph_sp_min=8.5,
-        ph_sp_max=10.5,
-        orp_sp_min=450.0,
-        orp_sp_max=750.0,
+        caustic=replace(H2SScrubberConfig.caustic, setpoint=replace(H2SScrubberConfig.caustic.setpoint, low=8.5, high=10.5)),
+        bleach=replace(H2SScrubberConfig.bleach, setpoint=replace(H2SScrubberConfig.bleach.setpoint, low=450.0, high=750.0)),
         makeup_flow_sp_min=12.0,
         makeup_flow_sp_max=28.0,
     ).spec()

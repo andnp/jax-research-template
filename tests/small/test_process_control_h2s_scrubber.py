@@ -68,10 +68,8 @@ def _rollout_infos(
 def _noise_free_config(scenario: H2SScenario) -> H2SScrubberConfig:
     return H2SScrubberConfig(
         scenario=scenario,
-        caustic_sensor_noise=0.0,
-        caustic_sensor_drift_std_per_sqrt_h=0.0,
-        bleach_sensor_noise=0.0,
-        bleach_sensor_drift_std_per_sqrt_h=0.0,
+        caustic=replace(H2SScrubberConfig.caustic, sensor_noise=0.0, sensor_drift_std_per_sqrt_h=0.0),
+        bleach=replace(H2SScrubberConfig.bleach, sensor_noise=0.0, sensor_drift_std_per_sqrt_h=0.0),
         makeup_sensor_noise=0.0,
         makeup_sensor_drift_std_per_sqrt_h=0.0,
     )
@@ -142,10 +140,8 @@ class TestStep:
             sump_geometry=PrismaticGeometry(area_m2=10.0),
             sump_level_max_m=1.5,
             sump_nominal_level_m=0.5,
-            caustic_sensor_noise=0.0,
-            caustic_sensor_drift_std_per_sqrt_h=0.0,
-            bleach_sensor_noise=0.0,
-            bleach_sensor_drift_std_per_sqrt_h=0.0,
+            caustic=replace(H2SScrubberConfig.caustic, sensor_noise=0.0, sensor_drift_std_per_sqrt_h=0.0),
+            bleach=replace(H2SScrubberConfig.bleach, sensor_noise=0.0, sensor_drift_std_per_sqrt_h=0.0),
             makeup_sensor_noise=0.0,
             makeup_sensor_drift_std_per_sqrt_h=0.0,
         )
@@ -204,10 +200,14 @@ class TestActions:
     def test_dosing_speed_uses_calibrated_pump_flow(self, rng: jax.Array) -> None:
         """The plant pump speed limits and flow calibration define delivered chemical flow."""
         config = H2SScrubberConfig(
-            caustic_max_ramp=2_000.0,
-            bleach_max_ramp=2_000.0,
+            caustic=replace(H2SScrubberConfig.caustic, max_ramp=2_000.0),
+            bleach=replace(H2SScrubberConfig.bleach, max_ramp=2_000.0),
         )
-        config = replace(config, caustic_dosing=direct_caustic_dosing(config), bleach_dosing=direct_bleach_dosing(config))
+        config = replace(
+            config,
+            caustic=replace(config.caustic, drive=direct_caustic_dosing(config)),
+            bleach=replace(config.bleach, drive=direct_bleach_dosing(config)),
+        )
         reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
         state, _ = reset_fn(rng)
 
@@ -220,10 +220,10 @@ class TestActions:
         assert jnp.isclose(info["caustic_pump"], 125.0)
         assert jnp.isclose(info["bleach_pump"], 125.0)
         assert jnp.isclose(
-            info["caustic_flow"], 125.0 * config.caustic_pump_flow_l_per_h_per_rpm[0] * 1000.0 / 60.0
+            info["caustic_flow"], 125.0 * config.caustic.flow_l_per_h_per_rpm[0] * 1000.0 / 60.0
         )
         assert jnp.isclose(
-            info["bleach_flow"], 125.0 * config.bleach_pump_flow_l_per_h_per_rpm[0] * 1000.0 / 60.0
+            info["bleach_flow"], 125.0 * config.bleach.flow_l_per_h_per_rpm[0] * 1000.0 / 60.0
         )
         _, _, _, _, idle_info = step_fn(state, jnp.array([0.0, 0.0, config.makeup_flow_sp_default]), rng)
         assert info["contactor_oxidant"] > idle_info["contactor_oxidant"]
@@ -231,60 +231,62 @@ class TestActions:
 
     def test_selected_standby_caustic_pump_uses_its_own_curve(self, rng: jax.Array) -> None:
         """Select pump B explicitly and deliver its lower documented caustic rate."""
-        config = H2SScrubberConfig(caustic_pump_device="B", caustic_max_ramp=2_000.0)
-        config = replace(config, caustic_dosing=direct_caustic_dosing(config))
+        config = H2SScrubberConfig(caustic=replace(H2SScrubberConfig.caustic, device="B", max_ramp=2_000.0))
+        config = replace(config, caustic=replace(config.caustic, drive=direct_caustic_dosing(config)))
         reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
         state, _ = reset_fn(rng)
 
         _, _, _, _, info = step_fn(
             state,
-            jnp.array([125.0, config.orp_sp_default, config.makeup_flow_sp_default]),
+            jnp.array([125.0, config.bleach.setpoint.default, config.makeup_flow_sp_default]),
             rng,
         )
 
-        expected_flow = 125.0 * config.caustic_pump_flow_l_per_h_per_rpm[1] * 1000.0 / 60.0
+        expected_flow = 125.0 * config.caustic.flow_l_per_h_per_rpm[1] * 1000.0 / 60.0
         assert info["caustic_pump"] == pytest.approx(125.0)
         assert info["caustic_flow"] == pytest.approx(expected_flow)
 
     def test_replayed_pump_selection_sets_each_steps_chemical_flow(self, rng: jax.Array) -> None:
         """The same command doses at pump A's rate, then pump B's, then nothing once both pumps stop."""
         config = H2SScrubberConfig()
-        config = replace(config, caustic_dosing=direct_caustic_dosing(config))
+        config = replace(config, caustic=replace(config.caustic, drive=direct_caustic_dosing(config)))
         operation = replace(constant_operation(config), caustic_pumps=jnp.array([[True, False], [False, True], [False, False]]))
         reset_fn, step_fn = make_h2s_scrubber_benchmark(config, operation=operation)
         state, _ = reset_fn(rng)
 
-        _, _, _, infos = _rollout_infos(step_fn, state, lambda _: jnp.array([60.0, config.orp_sp_default, config.makeup_flow_sp_default]), rng, 3)
+        _, _, _, infos = _rollout_infos(step_fn, state, lambda _: jnp.array([60.0, config.bleach.setpoint.default, config.makeup_flow_sp_default]), rng, 3)
 
-        rates = jnp.array([*config.caustic_pump_flow_l_per_h_per_rpm, 0.0])
+        rates = jnp.array([*config.caustic.flow_l_per_h_per_rpm, 0.0])
         assert jnp.allclose(infos["caustic_flow"], 60.0 * rates * 1000.0 / 60.0)
 
     def test_a_loop_with_no_pump_running_resumes_from_a_stopped_output(self, rng: jax.Array) -> None:
         """While both bleach pumps are stopped for an hour the ORP loop tracks the stopped output, so on restart it doses
         from near zero rather than from an integral wound up against an error it could not act on."""
-        config = H2SScrubberConfig(bleach_kp=0.1, bleach_ki=0.3)
+        config = H2SScrubberConfig(
+            bleach=replace(H2SScrubberConfig.bleach, controller=replace(H2SScrubberConfig.bleach.controller, kp=0.1, ki=0.3)),
+        )
         stopped = jnp.zeros((12, 2), dtype=bool)
         bleach_pumps = jnp.concatenate([stopped, jnp.array([[True, False]])])
         operation = replace(constant_operation(config), bleach_pumps=bleach_pumps)
         reset_fn, step_fn = make_h2s_scrubber_benchmark(config, operation=operation)
         state, _ = reset_fn(rng)
 
-        _, _, _, infos = _rollout_infos(step_fn, state, lambda _: jnp.array([config.ph_sp_default, config.orp_sp_max, config.makeup_flow_sp_default]), rng, 13)
+        _, _, _, infos = _rollout_infos(step_fn, state, lambda _: jnp.array([config.caustic.setpoint.default, config.bleach.setpoint.high, config.makeup_flow_sp_default]), rng, 13)
 
         assert jnp.all(infos["bleach_pump"][:-1] == 0.0)
-        assert infos["bleach_pump"][-1] < 0.1 * config.bleach_pump_max
+        assert infos["bleach_pump"][-1] < 0.1 * config.bleach.controller.output_max
 
     def test_a_command_below_the_stop_speed_stops_the_pump(self, rng: jax.Array) -> None:
         """A command below the stop speed doses nothing; at the stop speed the pump runs."""
-        config = H2SScrubberConfig(bleach_max_ramp=inf, bleach_pump_stop_rpm=1.0)
-        config = replace(config, bleach_dosing=direct_bleach_dosing(config))
+        config = H2SScrubberConfig(bleach=replace(H2SScrubberConfig.bleach, max_ramp=inf, stop_rpm=1.0))
+        config = replace(config, bleach=replace(config.bleach, drive=direct_bleach_dosing(config)))
         reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
         state, _ = reset_fn(rng)
 
-        infos = [step_fn(state, jnp.array([config.ph_sp_default, command, config.makeup_flow_sp_default]), rng)[4] for command in (0.9, 1.0)]
+        infos = [step_fn(state, jnp.array([config.caustic.setpoint.default, command, config.makeup_flow_sp_default]), rng)[4] for command in (0.9, 1.0)]
 
         assert [float(info["bleach_pump"]) for info in infos] == pytest.approx([0.0, 1.0])
-        assert [float(info["bleach_flow"]) for info in infos] == pytest.approx([0.0, config.bleach_pump_flow_l_per_h_per_rpm[0] * 1000.0 / 60.0])
+        assert [float(info["bleach_flow"]) for info in infos] == pytest.approx([0.0, config.bleach.flow_l_per_h_per_rpm[0] * 1000.0 / 60.0])
 
     def test_each_loop_follows_the_setpoint_or_output_its_mode_selects(self, rng: jax.Array) -> None:
         """Caustic follows its local setpoint, bleach the agent's, and the manual makeup valve holds the logged output."""
@@ -324,8 +326,8 @@ class TestActions:
         config = H2SScrubberConfig()
         reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
         state, _ = reset_fn(rng)
-        first_action = jnp.array([config.ph_sp_min, config.orp_sp_min, config.makeup_flow_sp_min])
-        next_action = jnp.array([config.ph_sp_max, config.orp_sp_max, config.makeup_flow_sp_max])
+        first_action = jnp.array([config.caustic.setpoint.low, config.bleach.setpoint.low, config.makeup_flow_sp_min])
+        next_action = jnp.array([config.caustic.setpoint.high, config.bleach.setpoint.high, config.makeup_flow_sp_max])
 
         state, _, _, _, _ = step_fn(state, first_action, rng)
         for index in range(5):
@@ -349,7 +351,7 @@ class TestActions:
         state, _ = reset_fn(rng)
         _, _, _, _, info = step_fn(
             state,
-            jnp.array([config.ph_sp_max, config.orp_sp_max, config.makeup_flow_sp_max]),
+            jnp.array([config.caustic.setpoint.high, config.bleach.setpoint.high, config.makeup_flow_sp_max]),
             rng,
         )
 
@@ -361,19 +363,19 @@ class TestActions:
         reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
         state, _ = reset_fn(rng)
 
-        high_action = jnp.array([config.ph_sp_max, config.orp_sp_max, config.makeup_flow_sp_max])
+        high_action = jnp.array([config.caustic.setpoint.high, config.bleach.setpoint.high, config.makeup_flow_sp_max])
         for i in range(50):
             k = jax.random.fold_in(rng, i)
             state, _, _, _, info = step_fn(state, high_action, k)
 
         # At least caustic or bleach pump should be elevated
-        assert float(info["caustic_pump"]) > config.caustic_ff * 0.5 or float(info["bleach_pump"]) > config.bleach_ff * 0.5
+        assert float(info["caustic_pump"]) > config.caustic.controller.ff * 0.5 or float(info["bleach_pump"]) > config.bleach.controller.ff * 0.5
 
     def test_caustic_strength_changes_ph_response_to_dosing(self, rng: jax.Array) -> None:
         """Confirm the caustic stock strength is wired into the sump chemistry, not ignored."""
         low_config = H2SScrubberConfig(caustic_mass_fraction=0.05)
         high_config = H2SScrubberConfig(caustic_mass_fraction=0.5)
-        high_action = jnp.array([low_config.ph_sp_max, low_config.orp_sp_max, low_config.makeup_flow_sp_max])
+        high_action = jnp.array([low_config.caustic.setpoint.high, low_config.bleach.setpoint.high, low_config.makeup_flow_sp_max])
 
         def run(config: H2SScrubberConfig) -> jax.Array:
             reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
@@ -398,7 +400,7 @@ class TestActions:
 
         def run(flow_setpoint: float) -> dict[str, jax.Array]:
             state, _ = reset_fn(rng)
-            action = jnp.array([config.ph_sp_default, config.orp_sp_default, flow_setpoint])
+            action = jnp.array([config.caustic.setpoint.default, config.bleach.setpoint.default, flow_setpoint])
             for i in range(80):
                 state, _, _, _, info = step_fn(state, action, jax.random.fold_in(rng, i))
             return info
@@ -421,8 +423,8 @@ def test_gas_trajectory_replay_replaces_generated_influent() -> None:
     )
     reset_fn, step_fn = make_h2s_scrubber_benchmark(
         H2SScrubberConfig(
-            caustic_sensor_noise=0.0,
-            bleach_sensor_noise=0.0,
+            caustic=replace(H2SScrubberConfig.caustic, sensor_noise=0.0),
+            bleach=replace(H2SScrubberConfig.bleach, sensor_noise=0.0),
             makeup_sensor_noise=0.0,
         ),
         gas_trajectory=trajectory,
@@ -485,7 +487,7 @@ def test_contactor_ntu_scale_multiplies_the_configured_transfer_units() -> None:
 
 def test_replayed_caustic_setpoint_weight_overrides_the_configured_kick() -> None:
     """A replayed setpoint weight equal to the configured one doses the same; a larger one kicks the pump harder."""
-    config = H2SScrubberConfig(caustic_setpoint_weight=1.0)
+    config = H2SScrubberConfig(caustic=replace(H2SScrubberConfig.caustic, controller=replace(H2SScrubberConfig.caustic.controller, setpoint_weight=1.0)))
     pump = []
     for weight in (None, 1.0, 2.0):
         operation = None if weight is None else replace(constant_operation(config), caustic_setpoint_weight=jnp.array([weight]))
@@ -502,7 +504,7 @@ def test_replayed_bleach_pump_flow_overrides_the_configured_curve() -> None:
     config = H2SScrubberConfig()
     flows = []
     for scale in (None, 1.0, 2.0):
-        rates = None if scale is None else jnp.array([config.bleach_pump_flow_l_per_h_per_rpm]) * scale
+        rates = None if scale is None else jnp.array([config.bleach.flow_l_per_h_per_rpm]) * scale
         operation = None if rates is None else replace(constant_operation(config), bleach_pump_flow_l_per_h_per_rpm=rates)
         reset_fn, step_fn = make_h2s_scrubber_benchmark(config, operation=operation)
         state, _ = reset_fn(jax.random.key(0))
@@ -567,7 +569,10 @@ def test_traced_makeup_alkalinity_scale_matches_scaling_the_makeup() -> None:
 def test_acidic_oxidant_starved_sump_strips_sulfide_without_failing() -> None:
     """Analyzers reading high drive a plant-scale sump acidic and starve it of bleach; it strips H2S yet keeps integrating."""
     gas = GasSourceTrajectory(jnp.array([52_000.0]), jnp.array([50.0]), jnp.array([15.0]))
-    config = H2SScrubberConfig(contactor=ContactorParams(nominal_gas_flow=52_000.0), caustic_kp=17.4, caustic_ki=7.3)
+    config = H2SScrubberConfig(
+        contactor=ContactorParams(nominal_gas_flow=52_000.0),
+        caustic=replace(H2SScrubberConfig.caustic, controller=replace(H2SScrubberConfig.caustic.controller, kp=17.4, ki=7.3)),
+    )
     reset_fn, step_fn = make_h2s_scrubber_benchmark(config, gas_trajectory=gas)
     state, _ = reset_fn(jax.random.key(0))
     reads_high = {
@@ -577,7 +582,7 @@ def test_acidic_oxidant_starved_sump_strips_sulfide_without_failing() -> None:
         "orp_analyzer_b": replace(state.orp_analyzer_b, drift_bias=jnp.array(1000.0)),
     }
     state = replace(state, **reads_high)
-    action = jnp.array([config.ph_sp_default, config.orp_sp_default, config.makeup_flow_sp_default])
+    action = jnp.array([config.caustic.setpoint.default, config.bleach.setpoint.default, config.makeup_flow_sp_default])
 
     def body(current: H2SScrubberState, i: jax.Array):
         current, _, _, _, info = step_fn(current, action, jax.random.key(i))
@@ -824,8 +829,8 @@ class TestReward:
         Makeup flow is held at its minimum so this isolates reagent control.
         """
         config = _noise_free_config(scenario)
-        low_action = (config.ph_sp_min, config.orp_sp_min, config.makeup_flow_sp_min)
-        high_action = (config.ph_sp_max, config.orp_sp_max, config.makeup_flow_sp_min)
+        low_action = (config.caustic.setpoint.low, config.bleach.setpoint.low, config.makeup_flow_sp_min)
+        high_action = (config.caustic.setpoint.high, config.bleach.setpoint.high, config.makeup_flow_sp_min)
 
         _, low_efficiency = _settled_rollout(scenario, low_action)
         _, high_efficiency = _settled_rollout(scenario, high_action)
@@ -837,10 +842,10 @@ class TestReward:
         config = _noise_free_config(H2SScenario.NOMINAL)
 
         low_cost, low_efficiency = _settled_rollout(
-            H2SScenario.NOMINAL, (config.ph_sp_min, config.orp_sp_min, config.makeup_flow_sp_min)
+            H2SScenario.NOMINAL, (config.caustic.setpoint.low, config.bleach.setpoint.low, config.makeup_flow_sp_min)
         )
         high_cost, high_efficiency = _settled_rollout(
-            H2SScenario.NOMINAL, (config.ph_sp_max, config.orp_sp_max, config.makeup_flow_sp_default)
+            H2SScenario.NOMINAL, (config.caustic.setpoint.high, config.bleach.setpoint.high, config.makeup_flow_sp_default)
         )
 
         assert low_cost < high_cost
@@ -909,9 +914,7 @@ class TestAnalyzerSelection:
     ) -> None:
         """Route the chosen redundant pH reading to the dosing controller."""
         config = H2SScrubberConfig(
-            caustic_sensor_noise=0.0,
-            caustic_sensor_t90=float("inf"),
-            caustic_sensor_drift_std_per_sqrt_h=0.0,
+            caustic=replace(H2SScrubberConfig.caustic, sensor_noise=0.0, sensor_t90=float("inf"), sensor_drift_std_per_sqrt_h=0.0),
             ph_analyzer_selection=selection,
         )
         reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
@@ -963,12 +966,11 @@ class TestStability:
         config = H2SScrubberConfig(
             sump_initial_temperature_c=14.6,
             caustic_mass_fraction=0.357,
-            caustic_ff=11.6,
+            caustic=replace(H2SScrubberConfig.caustic, controller=replace(H2SScrubberConfig.caustic.controller, ff=11.6)),
             sulfate_fraction=0.22,
             contactor=ContactorParams(ntu_ref=5.2, co2_transfer_m3_per_h=600.0),
             inlet_co2_ppm=4150.0,
-            bleach_ff=0.0,
-            bleach_pump_max=0.0,
+            bleach=replace(H2SScrubberConfig.bleach, controller=replace(H2SScrubberConfig.bleach.controller, ff=0.0, output_max=0.0)),
         )
         gas = GasSourceTrajectory(jnp.array([52_400.0]), jnp.array([12.0]), jnp.array([14.6]))
         reset_fn, step_fn = make_h2s_scrubber_benchmark(config, gas_trajectory=gas)
@@ -1006,8 +1008,8 @@ class TestEfficiencyHeadroom:
         config = _noise_free_config(H2SScenario.NOMINAL)
         reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
         state, _ = reset_fn(rng)
-        ph_sp = config.ph_sp_default if setpoints == "default" else config.ph_sp_max
-        orp_sp = config.orp_sp_default if setpoints == "default" else config.orp_sp_max
+        ph_sp = config.caustic.setpoint.default if setpoints == "default" else config.caustic.setpoint.high
+        orp_sp = config.bleach.setpoint.default if setpoints == "default" else config.bleach.setpoint.high
         action = jnp.array([ph_sp, orp_sp, config.makeup_flow_sp_default])
 
         _, _, _, infos = _rollout_infos(step_fn, state, lambda _: action, rng, 2 * config.steps_per_day)
@@ -1027,8 +1029,8 @@ def test_dosing_drives_match_the_legacy_output_trace() -> None:
             "0",
             replace(
                 defaults,
-                caustic_dosing=direct_caustic_dosing(defaults),
-                bleach_dosing=direct_bleach_dosing(defaults),
+                caustic=replace(defaults.caustic, drive=direct_caustic_dosing(defaults)),
+                bleach=replace(defaults.bleach, drive=direct_bleach_dosing(defaults)),
                 makeup_dosing=direct_makeup_dosing(defaults),
             ),
             (jnp.array([30.0, 40.0, 20.0]), jnp.array([35.0, 45.0, 25.0]), jnp.array([20.0, 30.0, 15.0])),
@@ -1042,8 +1044,8 @@ def test_dosing_drives_match_the_legacy_output_trace() -> None:
             "2",
             replace(
                 defaults,
-                caustic_dosing=feedforward_caustic_dosing(defaults, Open("caustic_residual", -1.0, 1.0)),
-                bleach_dosing=feedforward_bleach_dosing(defaults, Open("bleach_residual", -1.0, 1.0)),
+                caustic=replace(defaults.caustic, drive=feedforward_caustic_dosing(defaults, Open("caustic_residual", -1.0, 1.0))),
+                bleach=replace(defaults.bleach, drive=feedforward_bleach_dosing(defaults, Open("bleach_residual", -1.0, 1.0))),
                 makeup_dosing=feedforward_makeup_dosing(defaults, Open("makeup_residual", -1.0, 1.0)),
             ),
             (jnp.array([0.5, 0.5, 0.5]), jnp.array([1.0, 1.0, 1.0]), jnp.array([0.25, 0.25, 0.25])),

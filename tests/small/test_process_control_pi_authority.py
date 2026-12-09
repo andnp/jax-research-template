@@ -95,10 +95,10 @@ class TestClosedLoopTracking:
     def test_h2s_scrubber_caustic_reaches_ph_setpoint(self) -> None:
         config = H2SScrubberConfig()
         reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
-        action = jnp.array([config.ph_sp_default, config.orp_sp_default, config.makeup_flow_sp_default])
+        action = jnp.array([config.caustic.setpoint.default, config.bleach.setpoint.default, config.makeup_flow_sp_default])
         infos = _run(reset_fn, step_fn, action, n_steps=1000)
         settled = infos["true_ph"][-200:]
-        assert float(jnp.abs(settled.mean() - config.ph_sp_default)) < 0.3
+        assert float(jnp.abs(settled.mean() - config.caustic.setpoint.default)) < 0.3
 
     def test_h2s_scrubber_bleach_moves_toward_orp_setpoint(self) -> None:
         """Bleach ORP control is slow (small ki by design) and its sensor
@@ -107,7 +107,7 @@ class TestClosedLoopTracking:
         """
         config = H2SScrubberConfig()
         reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
-        action = jnp.array([config.ph_sp_default, config.orp_sp_default, config.makeup_flow_sp_default])
+        action = jnp.array([config.caustic.setpoint.default, config.bleach.setpoint.default, config.makeup_flow_sp_default])
         infos = _run(reset_fn, step_fn, action, n_steps=1000)
         settled = infos["true_orp"][-200:]
-        assert float(jnp.abs(settled.mean() - config.orp_sp_default)) < 100.0
+        assert float(jnp.abs(settled.mean() - config.bleach.setpoint.default)) < 100.0

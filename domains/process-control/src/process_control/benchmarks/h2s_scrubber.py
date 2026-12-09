@@ -164,6 +164,33 @@ _PRESSURE_PA = 101325.0
 
 
 @dataclass(frozen=True)
+class SetpointRange:
+    """The agent's setpoint bounds, the setpoint a direct-dosing loop holds, and the operator's local setpoint."""
+
+    low: float
+    high: float
+    default: float
+    operator: float
+
+
+@dataclass(frozen=True)
+class MeteringPumpLoop:
+    """A PI loop trimming a duty/standby pair of metering pumps from an analyzer reading."""
+
+    setpoint: SetpointRange
+    controller: PIControllerParams  # output_min/output_max are the pump speed bounds (rpm)
+    flow_l_per_h_per_rpm: tuple[float, float]
+    device: str
+    stop_rpm: float
+    max_ramp: float  # rpm per hour
+    sensor_noise: float
+    sensor_t90: float
+    sensor_drift_std_per_sqrt_h: float
+    selector_mode: int
+    drive: Drive | None = None
+
+
+@dataclass(frozen=True)
 class H2SScrubberConfig:
     dt: float = 1.0 / 12.0  # hours (5-min steps)
     supervisory_period_hours: float = 0.5
@@ -176,67 +203,65 @@ class H2SScrubberConfig:
     h2s_analyzer_end_tolerance: float = 0.0
     h2s_analyzer_censors_low: bool = True
     loop_modes: LoopModeCodes = LoopModeCodes(remote=32, local=16)
-    caustic_selector_mode: int = 32
-    bleach_selector_mode: int = 32
     makeup_selector_mode: int = 32
     ph_analyzer_selection: SensorSelection = SensorSelection.AVERAGE
     orp_analyzer_selection: SensorSelection = SensorSelection.AVERAGE
-    operator_ph_sp: float = 9.8
-    operator_orp_sp: float = 670.0
     operator_makeup_flow_sp: float = 19.0
 
     # ── Action ranges (setpoint bounds) ───────────────────────────
-    ph_sp_min: float = 9.4
-    ph_sp_max: float = 10.0
-    ph_sp_default: float = 9.8
-
-    orp_sp_min: float = 650.0  # mV
-    orp_sp_max: float = 750.0
-    orp_sp_default: float = 700.0
-
     makeup_flow_sp_min: float = 10.0  # L/min
     makeup_flow_sp_max: float = 30.0
     makeup_flow_sp_default: float = 20.0
 
     # ── Caustic dosing loop (pH control) ──────────────────────────
-    caustic_dosing: Drive | None = None
-    caustic_pump_flow_l_per_h_per_rpm: tuple[float, float] = (1.008, 0.576)
-    caustic_pump_device: str = "A"
-    caustic_sensor_noise: float = 0.05
-    caustic_sensor_t90: float = 1.1806753322569987  # old a=0.85 every 1/12 h: T90 = -ln10*(1/12)h/ln(0.85)
-    caustic_sensor_drift_std_per_sqrt_h: float = 0.0034641016151377543  # old sigma=0.001/step at dt=1/12 h: sigma/sqrt(dt)
-    caustic_kp: float = 5.0 / _CAUSTIC_ML_PER_MIN_PER_RPM  # rpm per pH
-    caustic_ki: float = 1.0 / _CAUSTIC_ML_PER_MIN_PER_RPM  # rpm per (pH·h)
-    caustic_setpoint_weight: float = 1.0
-    caustic_ff: float = 15.0 / _CAUSTIC_ML_PER_MIN_PER_RPM  # resting pump speed (rpm)
-    caustic_pump_min: float = 0.0
-    caustic_pump_max: float = 125.0  # rpm
-    # A loop output below this speed stops the duty pump while the PI keeps running; it restarts at the same speed.
-    caustic_pump_stop_rpm: float = 0.0
-    # The plant's caustic output, like its bleach output, steps by several rpm in five minutes, so no ramp limit
-    # applies unless one is configured.
-    caustic_max_ramp: float = inf  # rpm per hour
+    caustic: MeteringPumpLoop = MeteringPumpLoop(
+        setpoint=SetpointRange(low=9.4, high=10.0, default=9.8, operator=9.8),
+        controller=PIControllerParams(
+            kp=5.0 / _CAUSTIC_ML_PER_MIN_PER_RPM,  # rpm per pH
+            ki=1.0 / _CAUSTIC_ML_PER_MIN_PER_RPM,  # rpm per (pH·h)
+            ff=15.0 / _CAUSTIC_ML_PER_MIN_PER_RPM,  # resting pump speed (rpm)
+            output_min=0.0,
+            output_max=125.0,  # rpm
+            setpoint_weight=1.0,
+        ),
+        flow_l_per_h_per_rpm=(1.008, 0.576),
+        device="A",
+        # A loop output below this speed stops the duty pump while the PI keeps running; it restarts at the same speed.
+        stop_rpm=0.0,
+        # The plant's caustic output, like its bleach output, steps by several rpm in five minutes, so no ramp limit
+        # applies unless one is configured.
+        max_ramp=inf,  # rpm per hour
+        sensor_noise=0.05,
+        sensor_t90=1.1806753322569987,  # old a=0.85 every 1/12 h: T90 = -ln10*(1/12)h/ln(0.85)
+        sensor_drift_std_per_sqrt_h=0.0034641016151377543,  # old sigma=0.001/step at dt=1/12 h: sigma/sqrt(dt)
+        selector_mode=32,
+    )
 
     # ── Bleach dosing loop (ORP control) ──────────────────────────
-    bleach_dosing: Drive | None = None
-    bleach_pump_flow_l_per_h_per_rpm: tuple[float, float] = (1.632, 1.632)
-    bleach_pump_device: str = "A"
-    bleach_sensor_noise: float = 5.0  # mV
-    bleach_sensor_t90: float = 0.859904263209681  # old a=0.8 every 1/12 h: T90 = -ln10*(1/12)h/ln(0.8)
-    bleach_sensor_drift_std_per_sqrt_h: float = 1.7320508075688772  # old sigma=0.5/step at dt=1/12 h: sigma/sqrt(dt)
-    bleach_kp: float = 0.1 / _BLEACH_ML_PER_MIN_PER_RPM  # mV → rpm (small gain, ORP range is large)
-    bleach_ki: float = 0.02 / _BLEACH_ML_PER_MIN_PER_RPM  # rpm per (mV·h)
-    bleach_setpoint_weight: float = 1.0
-    bleach_ff: float = 20.0 / _BLEACH_ML_PER_MIN_PER_RPM  # resting pump speed (rpm)
-    bleach_pump_min: float = 0.0
-    bleach_pump_max: float = 125.0  # rpm
-    bleach_pump_stop_rpm: float = 0.0
+    bleach: MeteringPumpLoop = MeteringPumpLoop(
+        setpoint=SetpointRange(low=650.0, high=750.0, default=700.0, operator=670.0),  # mV
+        controller=PIControllerParams(
+            kp=0.1 / _BLEACH_ML_PER_MIN_PER_RPM,  # mV → rpm (small gain, ORP range is large)
+            ki=0.02 / _BLEACH_ML_PER_MIN_PER_RPM,  # rpm per (mV·h)
+            ff=20.0 / _BLEACH_ML_PER_MIN_PER_RPM,  # resting pump speed (rpm)
+            output_min=0.0,
+            output_max=125.0,  # rpm
+            setpoint_weight=1.0,
+        ),
+        flow_l_per_h_per_rpm=(1.632, 1.632),
+        device="A",
+        stop_rpm=0.0,
+        # A metering pump follows its speed command within a control period, and the plant's bleach output steps
+        # by tens of rpm in five minutes, so no ramp limit applies unless one is configured.
+        max_ramp=inf,  # rpm per hour
+        sensor_noise=5.0,  # mV
+        sensor_t90=0.859904263209681,  # old a=0.8 every 1/12 h: T90 = -ln10*(1/12)h/ln(0.8)
+        sensor_drift_std_per_sqrt_h=1.7320508075688772,  # old sigma=0.5/step at dt=1/12 h: sigma/sqrt(dt)
+        selector_mode=32,
+    )
     # Dosed hypochlorite reaches the mixed liquor through a first-order lag per step (dosing line, injection and
     # mixing), so a bleach change moves the ORP later than a pH change does.
     bleach_mixing_time_constant: float = 0.0  # h; zero means no mixing lag
-    # A metering pump follows its speed command within a control period, and the plant's bleach output steps
-    # by tens of rpm in five minutes, so no ramp limit applies unless one is configured.
-    bleach_max_ramp: float = inf  # rpm per hour
 
     # ── Makeup flow loop (level control) ──────────────────────────
     makeup_dosing: Drive | None = None
@@ -335,10 +360,10 @@ class H2SScrubberConfig:
     makeup_unit_cost: float = 0.084  # $/h per L/min (plant OPEX tag coefficient)
 
     def __post_init__(self) -> None:
-        if self.caustic_dosing is None:
-            object.__setattr__(self, "caustic_dosing", supervisory_caustic_dosing(self))
-        if self.bleach_dosing is None:
-            object.__setattr__(self, "bleach_dosing", supervisory_bleach_dosing(self))
+        if self.caustic.drive is None:
+            object.__setattr__(self, "caustic", replace(self.caustic, drive=supervisory_caustic_dosing(self)))
+        if self.bleach.drive is None:
+            object.__setattr__(self, "bleach", replace(self.bleach, drive=supervisory_bleach_dosing(self)))
         if self.makeup_dosing is None:
             object.__setattr__(self, "makeup_dosing", supervisory_makeup_dosing(self))
 
@@ -412,14 +437,14 @@ def supervisory_caustic_dosing(config: H2SScrubberConfig) -> Loop:
         config,
         "ph",
         "caustic",
-        config.ph_sp_min,
-        config.ph_sp_max,
-        config.caustic_kp,
-        config.caustic_ki,
-        config.caustic_ff,
-        config.caustic_pump_min,
-        config.caustic_pump_max,
-        config.caustic_setpoint_weight,
+        config.caustic.setpoint.low,
+        config.caustic.setpoint.high,
+        config.caustic.controller.kp,
+        config.caustic.controller.ki,
+        config.caustic.controller.ff,
+        config.caustic.controller.output_min,
+        config.caustic.controller.output_max,
+        config.caustic.controller.setpoint_weight,
     )
 
 
@@ -428,14 +453,14 @@ def supervisory_bleach_dosing(config: H2SScrubberConfig) -> Loop:
         config,
         "orp",
         "bleach",
-        config.orp_sp_min,
-        config.orp_sp_max,
-        config.bleach_kp,
-        config.bleach_ki,
-        config.bleach_ff,
-        config.bleach_pump_min,
-        config.bleach_pump_max,
-        config.bleach_setpoint_weight,
+        config.bleach.setpoint.low,
+        config.bleach.setpoint.high,
+        config.bleach.controller.kp,
+        config.bleach.controller.ki,
+        config.bleach.controller.ff,
+        config.bleach.controller.output_min,
+        config.bleach.controller.output_max,
+        config.bleach.controller.setpoint_weight,
     )
 
 
@@ -456,11 +481,11 @@ def supervisory_makeup_dosing(config: H2SScrubberConfig) -> Loop:
 
 
 def direct_caustic_dosing(config: H2SScrubberConfig) -> Open:
-    return direct_dosing("caustic", config.caustic_pump_min, config.caustic_pump_max, round(config.supervisory_period_hours / config.dt))
+    return direct_dosing("caustic", config.caustic.controller.output_min, config.caustic.controller.output_max, round(config.supervisory_period_hours / config.dt))
 
 
 def direct_bleach_dosing(config: H2SScrubberConfig) -> Open:
-    return direct_dosing("bleach", config.bleach_pump_min, config.bleach_pump_max, round(config.supervisory_period_hours / config.dt))
+    return direct_dosing("bleach", config.bleach.controller.output_min, config.bleach.controller.output_max, round(config.supervisory_period_hours / config.dt))
 
 
 def direct_makeup_dosing(config: H2SScrubberConfig) -> Open:
@@ -473,9 +498,9 @@ def direct_makeup_dosing(config: H2SScrubberConfig) -> Open:
 
 
 def get_action_space(config: H2SScrubberConfig) -> ActionSpace:
-    if config.caustic_dosing is None or config.bleach_dosing is None or config.makeup_dosing is None:
+    if config.caustic.drive is None or config.bleach.drive is None or config.makeup_dosing is None:
         raise ValueError("every H2S dosing handle must declare a drive")
-    drives = (config.caustic_dosing, config.bleach_dosing, config.makeup_dosing)
+    drives = (config.caustic.drive, config.bleach.drive, config.makeup_dosing)
     return replace(ActionSpace.collect(drives, default_period=1), env_step_period=1)
 
 
@@ -483,13 +508,13 @@ def feedforward_caustic_dosing(config: H2SScrubberConfig, residual: Open) -> Loo
     return _feedforward_dosing(
         config,
         "ph",
-        config.ph_sp_default,
-        config.caustic_kp,
-        config.caustic_ki,
-        config.caustic_ff,
-        config.caustic_pump_min,
-        config.caustic_pump_max,
-        config.caustic_setpoint_weight,
+        config.caustic.setpoint.default,
+        config.caustic.controller.kp,
+        config.caustic.controller.ki,
+        config.caustic.controller.ff,
+        config.caustic.controller.output_min,
+        config.caustic.controller.output_max,
+        config.caustic.controller.setpoint_weight,
         residual,
     )
 
@@ -498,13 +523,13 @@ def feedforward_bleach_dosing(config: H2SScrubberConfig, residual: Open) -> Loop
     return _feedforward_dosing(
         config,
         "orp",
-        config.orp_sp_default,
-        config.bleach_kp,
-        config.bleach_ki,
-        config.bleach_ff,
-        config.bleach_pump_min,
-        config.bleach_pump_max,
-        config.bleach_setpoint_weight,
+        config.bleach.setpoint.default,
+        config.bleach.controller.kp,
+        config.bleach.controller.ki,
+        config.bleach.controller.ff,
+        config.bleach.controller.output_min,
+        config.bleach.controller.output_max,
+        config.bleach.controller.setpoint_weight,
         residual,
     )
 
@@ -621,14 +646,14 @@ def constant_operation(config: H2SScrubberConfig) -> ScrubberOperation:
         return jnp.array([[name == device for name in _PUMP_DEVICE_NAMES]])
 
     return ScrubberOperation(
-        caustic_pumps=running(config.caustic_pump_device),
-        bleach_pumps=running(config.bleach_pump_device),
-        modes=jnp.array([[config.caustic_selector_mode, config.bleach_selector_mode, config.makeup_selector_mode]], dtype=jnp.int32),
-        local_setpoints=jnp.array([[config.operator_ph_sp, config.operator_orp_sp, config.operator_makeup_flow_sp]]),
-        manual_outputs=jnp.array([[config.caustic_ff, config.bleach_ff, config.makeup_ff]]),
+        caustic_pumps=running(config.caustic.device),
+        bleach_pumps=running(config.bleach.device),
+        modes=jnp.array([[config.caustic.selector_mode, config.bleach.selector_mode, config.makeup_selector_mode]], dtype=jnp.int32),
+        local_setpoints=jnp.array([[config.caustic.setpoint.operator, config.bleach.setpoint.operator, config.operator_makeup_flow_sp]]),
+        manual_outputs=jnp.array([[config.caustic.controller.ff, config.bleach.controller.ff, config.makeup_ff]]),
         contactor_ntu_scale=jnp.ones(1),
-        caustic_setpoint_weight=jnp.array([config.caustic_setpoint_weight]),
-        bleach_pump_flow_l_per_h_per_rpm=jnp.array([config.bleach_pump_flow_l_per_h_per_rpm]),
+        caustic_setpoint_weight=jnp.array([config.caustic.controller.setpoint_weight]),
+        bleach_pump_flow_l_per_h_per_rpm=jnp.array([config.bleach.flow_l_per_h_per_rpm]),
     )
 
 
@@ -670,20 +695,20 @@ def scrubber_dynamic_params(config: H2SScrubberConfig) -> H2SDynamicParams:
         sensor_noise_std=0.0,
         sensor_t90=0.0,
         sensor_drift_std_per_sqrt_h=0.0,
-        output_min=config.caustic_pump_min,
-        output_max=config.caustic_pump_max,
-        max_ramp_up=config.caustic_max_ramp,
-        max_ramp_down=config.caustic_max_ramp,
+        output_min=config.caustic.controller.output_min,
+        output_max=config.caustic.controller.output_max,
+        max_ramp_up=config.caustic.max_ramp,
+        max_ramp_down=config.caustic.max_ramp,
     )
 
     bleach_params = DosingSystemParams(
         sensor_noise_std=0.0,
         sensor_t90=0.0,
         sensor_drift_std_per_sqrt_h=0.0,
-        output_min=config.bleach_pump_min,
-        output_max=config.bleach_pump_max,
-        max_ramp_up=config.bleach_max_ramp,
-        max_ramp_down=config.bleach_max_ramp,
+        output_min=config.bleach.controller.output_min,
+        output_max=config.bleach.controller.output_max,
+        max_ramp_up=config.bleach.max_ramp,
+        max_ramp_down=config.bleach.max_ramp,
     )
 
     makeup_params = DosingSystemParams(
@@ -703,22 +728,8 @@ def scrubber_dynamic_params(config: H2SScrubberConfig) -> H2SDynamicParams:
         caustic=caustic_params,
         bleach=bleach_params,
         makeup=makeup_params,
-        caustic_controller=PIControllerParams(
-            kp=config.caustic_kp,
-            ki=config.caustic_ki,
-            ff=config.caustic_ff,
-            output_min=config.caustic_pump_min,
-            output_max=config.caustic_pump_max,
-            setpoint_weight=config.caustic_setpoint_weight,
-        ),
-        bleach_controller=PIControllerParams(
-            kp=config.bleach_kp,
-            ki=config.bleach_ki,
-            ff=config.bleach_ff,
-            output_min=config.bleach_pump_min,
-            output_max=config.bleach_pump_max,
-            setpoint_weight=config.bleach_setpoint_weight,
-        ),
+        caustic_controller=config.caustic.controller,
+        bleach_controller=config.bleach.controller,
         makeup_controller=PIControllerParams(
             kp=config.makeup_kp,
             ki=config.makeup_ki,
@@ -757,10 +768,10 @@ def make_h2s_scrubber_benchmark(
     supervisory_period_steps = int(round(period_steps_float))
     if not isclose(period_steps_float, supervisory_period_steps):
         raise ValueError("supervisory period must be a multiple of the process step")
-    if config.caustic_pump_device not in _PUMP_DEVICE_NAMES or config.bleach_pump_device not in _PUMP_DEVICE_NAMES:
+    if config.caustic.device not in _PUMP_DEVICE_NAMES or config.bleach.device not in _PUMP_DEVICE_NAMES:
         raise ValueError("selected chemical pump must be A or B")
-    pump_rates = (*config.caustic_pump_flow_l_per_h_per_rpm, *config.bleach_pump_flow_l_per_h_per_rpm)
-    if len(config.caustic_pump_flow_l_per_h_per_rpm) != 2 or len(config.bleach_pump_flow_l_per_h_per_rpm) != 2:
+    pump_rates = (*config.caustic.flow_l_per_h_per_rpm, *config.bleach.flow_l_per_h_per_rpm)
+    if len(config.caustic.flow_l_per_h_per_rpm) != 2 or len(config.bleach.flow_l_per_h_per_rpm) != 2:
         raise ValueError("chemical pump curves must define A and B flow rates")
     if any(not isfinite(rate) or rate <= 0.0 for rate in pump_rates):
         raise ValueError("chemical pump flow rates must be finite and positive")
@@ -791,29 +802,29 @@ def make_h2s_scrubber_benchmark(
     cost_w = jnp.array(config.cost_weight)
     caustic_pump_model = CalibratedFlowActuator(
         names=_PUMP_DEVICE_NAMES,
-        command_knots=jnp.array([[0.0, config.caustic_pump_max], [0.0, config.caustic_pump_max]]),
+        command_knots=jnp.array([[0.0, config.caustic.controller.output_max], [0.0, config.caustic.controller.output_max]]),
         flow_knots=jnp.array(
             [
-                [0.0, config.caustic_pump_max * rate]
-                for rate in config.caustic_pump_flow_l_per_h_per_rpm
+                [0.0, config.caustic.controller.output_max * rate]
+                for rate in config.caustic.flow_l_per_h_per_rpm
             ]
         ),
-        min_command=jnp.array([config.caustic_pump_min, config.caustic_pump_min]),
-        max_command=jnp.array([config.caustic_pump_max, config.caustic_pump_max]),
+        min_command=jnp.array([config.caustic.controller.output_min, config.caustic.controller.output_min]),
+        max_command=jnp.array([config.caustic.controller.output_max, config.caustic.controller.output_max]),
         command_unit="rpm",
         flow_unit="L/h",
     )
     bleach_pump_model = CalibratedFlowActuator(
         names=_PUMP_DEVICE_NAMES,
-        command_knots=jnp.array([[0.0, config.bleach_pump_max], [0.0, config.bleach_pump_max]]),
+        command_knots=jnp.array([[0.0, config.bleach.controller.output_max], [0.0, config.bleach.controller.output_max]]),
         flow_knots=jnp.array(
             [
-                [0.0, config.bleach_pump_max * rate]
-                for rate in config.bleach_pump_flow_l_per_h_per_rpm
+                [0.0, config.bleach.controller.output_max * rate]
+                for rate in config.bleach.flow_l_per_h_per_rpm
             ]
         ),
-        min_command=jnp.array([config.bleach_pump_min, config.bleach_pump_min]),
-        max_command=jnp.array([config.bleach_pump_max, config.bleach_pump_max]),
+        min_command=jnp.array([config.bleach.controller.output_min, config.bleach.controller.output_min]),
+        max_command=jnp.array([config.bleach.controller.output_max, config.bleach.controller.output_max]),
         command_unit="rpm",
         flow_unit="L/h",
     )
@@ -843,33 +854,33 @@ def make_h2s_scrubber_benchmark(
     makeup_cost = jnp.array(config.makeup_unit_cost)
 
     # Observation normalization constants
-    ph_scale = jnp.array(config.ph_sp_max - config.ph_sp_min)
-    orp_scale = jnp.array(config.orp_sp_max - config.orp_sp_min)
+    ph_scale = jnp.array(config.caustic.setpoint.high - config.caustic.setpoint.low)
+    orp_scale = jnp.array(config.bleach.setpoint.high - config.bleach.setpoint.low)
     level_scale = jnp.array(config.sump_level_max_m)
     h2s_scale = jnp.array(config.gas_source.mean_h2s_ppm * 2.0)
     flow_scale = jnp.array(config.gas_source.mean_gas_flow)
     steps_per_day = jnp.array(config.steps_per_day, dtype=jnp.float32)
     ph_sensor_params = SensorParams(
-        sensor_class=SensorClass(t90=config.caustic_sensor_t90, order=1),
+        sensor_class=SensorClass(t90=config.caustic.sensor_t90, order=1),
         low=-jnp.inf,
         high=jnp.inf,
-        noise_std=config.caustic_sensor_noise,
-        drift_std_per_sqrt_h=config.caustic_sensor_drift_std_per_sqrt_h,
+        noise_std=config.caustic.sensor_noise,
+        drift_std_per_sqrt_h=config.caustic.sensor_drift_std_per_sqrt_h,
         noise_period=config.dt,
     )
     orp_sensor_params = SensorParams(
-        sensor_class=SensorClass(t90=config.bleach_sensor_t90, order=1),
+        sensor_class=SensorClass(t90=config.bleach.sensor_t90, order=1),
         low=-jnp.inf,
         high=jnp.inf,
-        noise_std=config.bleach_sensor_noise,
-        drift_std_per_sqrt_h=config.bleach_sensor_drift_std_per_sqrt_h,
+        noise_std=config.bleach.sensor_noise,
+        drift_std_per_sqrt_h=config.bleach.sensor_drift_std_per_sqrt_h,
         noise_period=config.dt,
     )
-    if config.caustic_dosing is None or config.bleach_dosing is None or config.makeup_dosing is None:
+    if config.caustic.drive is None or config.bleach.drive is None or config.makeup_dosing is None:
         raise ValueError("every H2S dosing handle must declare a drive")
     drives = {
-        "caustic": config.caustic_dosing,
-        "bleach": config.bleach_dosing,
+        "caustic": config.caustic.drive,
+        "bleach": config.bleach.drive,
         "makeup": config.makeup_dosing,
     }
     action_space = get_action_space(config)
@@ -1065,11 +1076,11 @@ def make_h2s_scrubber_benchmark(
 
         caustic_pi, caustic_controller_state = controller_record(
             "caustic", active_drives["caustic"], dynamic.caustic, sensed_ph,
-            jnp.asarray(config.ph_sp_default), caustic_manual, caustic_command,
+            jnp.asarray(config.caustic.setpoint.default), caustic_manual, caustic_command,
         )
         bleach_pi, bleach_controller_state = controller_record(
             "bleach", active_drives["bleach"], dynamic.bleach, sensed_orp,
-            jnp.asarray(config.orp_sp_default), bleach_manual, bleach_command,
+            jnp.asarray(config.bleach.setpoint.default), bleach_manual, bleach_command,
         )
         makeup_pi, makeup_controller_state = controller_record(
             "makeup", active_drives["makeup"], dynamic.makeup, sensed_makeup_flow,
@@ -1102,11 +1113,11 @@ def make_h2s_scrubber_benchmark(
         makeup_valve_position = makeup_valve_delivery.realized_command
         new_makeup = replace(new_makeup, actuator_output=makeup_valve_position)
 
-        caustic_running = caustic_on & (caustic_pump >= config.caustic_pump_stop_rpm)
-        bleach_running = bleach_on & (bleach_pump >= config.bleach_pump_stop_rpm)
+        caustic_running = caustic_on & (caustic_pump >= config.caustic.stop_rpm)
+        bleach_running = bleach_on & (bleach_pump >= config.bleach.stop_rpm)
         caustic_delivery = caustic_pump_model.deliver(caustic_pump, jnp.argmax(running.caustic_pumps), caustic_running)
         bleach_rates = running.bleach_pump_flow_l_per_h_per_rpm
-        bleach_curves = replace(bleach_pump_model, flow_knots=jnp.stack([jnp.zeros(2), config.bleach_pump_max * bleach_rates], axis=1))
+        bleach_curves = replace(bleach_pump_model, flow_knots=jnp.stack([jnp.zeros(2), config.bleach.controller.output_max * bleach_rates], axis=1))
         bleach_delivery = bleach_curves.deliver(bleach_pump, jnp.argmax(running.bleach_pumps), bleach_running)
         caustic_pump = caustic_delivery.realized_command
         bleach_pump = bleach_delivery.realized_command
@@ -1340,8 +1351,8 @@ def make_h2s_scrubber_benchmark(
                 outlet_h2s / h2s_scale,  # outlet H₂S
                 gas_flow / flow_scale,  # gas flow
                 removal_eff,  # removal efficiency (0–1)
-                plant.caustic_loop.actuator_output / config.caustic_pump_max,
-                plant.bleach_loop.actuator_output / config.bleach_pump_max,
+                plant.caustic_loop.actuator_output / config.caustic.controller.output_max,
+                plant.bleach_loop.actuator_output / config.bleach.controller.output_max,
                 plant.makeup_loop.sensor.reading / config.makeup_flow_max_l_per_min,
                 plant.sump_temperature_c / 50.0,  # temperature (normalised)
                 day_frac,  # diurnal phase

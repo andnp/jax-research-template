@@ -21,10 +21,8 @@ from process_control.units.h2s_scrubber.sump import advance_sump, initial_sump, 
 from process_control.units.hydraulics import GRAVITY_M_PER_S2, RectangularWeir
 
 CONFIG = H2SScrubberConfig(
-    caustic_sensor_noise=0.0,
-    caustic_sensor_drift_std_per_sqrt_h=0.0,
-    bleach_sensor_noise=0.0,
-    bleach_sensor_drift_std_per_sqrt_h=0.0,
+    caustic=replace(H2SScrubberConfig.caustic, sensor_noise=0.0, sensor_drift_std_per_sqrt_h=0.0),
+    bleach=replace(H2SScrubberConfig.bleach, sensor_noise=0.0, sensor_drift_std_per_sqrt_h=0.0),
     makeup_sensor_noise=0.0,
     makeup_sensor_drift_std_per_sqrt_h=0.0,
 )
