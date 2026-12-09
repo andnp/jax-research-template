@@ -5,7 +5,7 @@ import jax.numpy as jnp
 import pytest
 from process_control.chemistry.redox import ElectrodeCalibration
 from process_control.units.free_chlorine_demand import FreeChlorineDemand, FreeChlorineDemandParams
-from process_control.units.hypochlorite_decay import HypochloriteDecay, HypochloriteDecayParams
+from process_control.units.h2s_scrubber.hypochlorite_decay import HypochloriteDecay, HypochloriteDecayParams
 from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA, caustic_stock, hypochlorite_stock, orp_mv, speciate
 from process_control.units.h2s_scrubber.sulfide_oxidation import oxidation
 

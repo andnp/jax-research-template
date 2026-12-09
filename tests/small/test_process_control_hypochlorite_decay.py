@@ -1,7 +1,7 @@
 import jax
 import jax.numpy as jnp
 import pytest
-from process_control.units.hypochlorite_decay import HypochloriteDecay, HypochloriteDecayParams
+from process_control.units.h2s_scrubber.hypochlorite_decay import HypochloriteDecay, HypochloriteDecayParams
 from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA
 
 

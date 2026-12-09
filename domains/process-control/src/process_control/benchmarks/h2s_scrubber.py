@@ -77,9 +77,7 @@ from process_control.units.gas_liquid_contactor import (
     ContactorParams,
     GasInlet,
 )
-from process_control.units.holdup import HoldupParams
-from process_control.units.hydraulics import LevelGeometry, PrismaticGeometry
-from process_control.units.hypochlorite_decay import HypochloriteDecayParams
+from process_control.units.h2s_scrubber.hypochlorite_decay import HypochloriteDecayParams
 from process_control.units.scrubber_column import process_column
 from process_control.units.h2s_scrubber.liquor import (
     LIQUID_SCHEMA,

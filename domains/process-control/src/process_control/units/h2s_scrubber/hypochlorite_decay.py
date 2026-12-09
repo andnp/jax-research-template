@@ -5,7 +5,6 @@ from dataclasses import dataclass
 
 import jax
 import jax.numpy as jnp
-
 from process_control._jax_dataclass import jax_dataclass
 from process_control.components import ComponentSchema
 from process_control.temperature.arrhenius import arrhenius
