@@ -838,8 +838,8 @@ def make_h2s_scrubber_benchmark(
             config.costs,
             measured_inlet_h2s,
             measured_removal_efficiency,
-            caustic_pump,
-            bleach_pump,
+            caustic_delivery.flow,
+            bleach_delivery.flow,
             sensed_makeup_flow,
             dt,
         )

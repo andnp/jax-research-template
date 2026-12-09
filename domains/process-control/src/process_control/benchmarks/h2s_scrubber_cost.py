@@ -11,12 +11,12 @@ from process_control.benchmarks.h2s_scrubber_objective import H2SObjectiveProfil
 
 @dataclass(frozen=True)
 class H2SOperatingCosts:
-    """The reward's OPEX weight and the hourly cost of each dosing pump's speed and the makeup flow."""
+    """The reward's OPEX weight and the price of each delivered litre of caustic, bleach and makeup water."""
 
     weight: float = 0.12  # Preserves the prior tradeoff for 5-minute steps after integrating $/h.
-    caustic_per_rpm_h: float = 0.4536  # $/h per rpm.
-    bleach_per_rpm_h: float = 1.355  # $/h per rpm (1.632 L/h per rpm × $0.83/L)
-    makeup_per_l_per_min_h: float = 0.084  # $/h per L/min (plant OPEX tag coefficient)
+    caustic_per_l: float = 0.45  # $/L (pump A: 1.008 L/h per rpm)
+    bleach_per_l: float = 0.83  # $/L (bleach pumps: 1.632 L/h per rpm)
+    makeup_per_l: float = 0.0014  # $/L (plant OPEX tag coefficient, 0.084 $/h per L/min ÷ 60)
 
 
 class H2SRewardTerms(NamedTuple):
@@ -32,9 +32,9 @@ def h2s_reward(
     costs: H2SOperatingCosts,
     measured_inlet_h2s: jax.Array,
     measured_removal_efficiency: jax.Array,
-    caustic_pump: jax.Array,
-    bleach_pump: jax.Array,
-    sensed_makeup_flow: jax.Array,
+    caustic_flow_l_per_h: jax.Array,
+    bleach_flow_l_per_h: jax.Array,
+    sensed_makeup_flow_l_per_min: jax.Array,
     dt: jax.Array,
 ) -> H2SRewardTerms:
     """Efficiency-penalty and OPEX reward of one H2S scrubber step."""
@@ -42,9 +42,9 @@ def h2s_reward(
     outlet_limit = jnp.array(objective.outlet_h2s_limit_ppm)
     eff_penalty_w = jnp.array(objective.efficiency_penalty_weight)
     cost_w = jnp.array(costs.weight)
-    caustic_cost = jnp.array(costs.caustic_per_rpm_h)
-    bleach_cost = jnp.array(costs.bleach_per_rpm_h)
-    makeup_cost = jnp.array(costs.makeup_per_l_per_min_h)
+    caustic_cost = jnp.array(costs.caustic_per_l)
+    bleach_cost = jnp.array(costs.bleach_per_l)
+    makeup_cost = jnp.array(costs.makeup_per_l)
 
     # Outlet below the limit is the same as efficiency above 1 - limit/inlet, so either meets the OR goal.
     effective_target = jnp.minimum(
@@ -55,7 +55,8 @@ def h2s_reward(
     eff_deficit = jnp.maximum(effective_target - measured_removal_efficiency, 0.0)
     eff_penalty = eff_penalty_w * eff_deficit
 
-    opex_rate = caustic_cost * caustic_pump + bleach_cost * bleach_pump + makeup_cost * sensed_makeup_flow
+    makeup_l_per_h = 60.0 * sensed_makeup_flow_l_per_min
+    opex_rate = caustic_cost * caustic_flow_l_per_h + bleach_cost * bleach_flow_l_per_h + makeup_cost * makeup_l_per_h
     opex_cost = opex_rate * dt
     reward = -(eff_penalty + cost_w * opex_cost)
     return H2SRewardTerms(reward, effective_target, eff_penalty, opex_rate, opex_cost)

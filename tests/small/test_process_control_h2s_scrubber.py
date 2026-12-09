@@ -729,7 +729,7 @@ class TestReward:
 
     def test_efficiency_penalty_is_linear_one_sided_hinge(self, rng: jax.Array) -> None:
         """Penalize each unit of deficit linearly, but never reward compliance."""
-        assert H2SScrubberConfig().costs.caustic_per_rpm_h == pytest.approx(0.4536)
+        assert H2SScrubberConfig().costs.caustic_per_l * 1.008 == pytest.approx(0.4536)
         objective = replace(ARC0879C_OBJECTIVE, outlet_h2s_limit_ppm=0.0)
         config = H2SScrubberConfig(objective=objective)
         reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
@@ -740,10 +740,12 @@ class TestReward:
             config.objective.target_efficiency - float(info["removal_efficiency"]), 0.0
         )
         expected -= config.costs.weight * float(info["opex_cost"])
+        caustic_l_per_h = info["caustic_flow"] * 60.0 / 1000.0
+        bleach_l_per_h = info["bleach_flow"] * 60.0 / 1000.0
         expected_opex = (
-            config.costs.caustic_per_rpm_h * info["caustic_pump"]
-            + config.costs.bleach_per_rpm_h * info["bleach_pump"]
-            + config.costs.makeup_per_l_per_min_h * info["sensed_makeup_flow"]
+            config.costs.caustic_per_l * caustic_l_per_h
+            + config.costs.bleach_per_l * bleach_l_per_h
+            + config.costs.makeup_per_l * 60.0 * info["sensed_makeup_flow"]
         )
         assert jnp.isclose(info["opex_rate"], expected_opex)
         assert jnp.isclose(info["opex_cost"], info["opex_rate"] * config.dt)
