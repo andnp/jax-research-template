@@ -11,11 +11,6 @@ import jax
 import jax.numpy as jnp
 import pytest
 from process_control.benchmarks.h2s_scrubber import (
-    ARC0879C_OBJECTIVE,
-    DEPLOYMENT_OBJECTIVE,
-    HISTORICAL_OBJECTIVE,
-    H2SObjectiveProfile,
-    H2SScenario,
     H2SScrubberConfig,
     H2SScrubberState,
     MakeupWater,
@@ -24,6 +19,13 @@ from process_control.benchmarks.h2s_scrubber import (
     feedforward_dosing,
     make_h2s_scrubber_benchmark,
     scrubber_dynamic_params,
+)
+from process_control.benchmarks.h2s_scrubber_objective import (
+    ARC0879C_OBJECTIVE,
+    DEPLOYMENT_OBJECTIVE,
+    HISTORICAL_OBJECTIVE,
+    H2SObjectiveProfile,
+    H2SScenario,
 )
 from process_control.control_slots.sources import Open
 from process_control.controllers.loop_mode import LoopModeCodes
