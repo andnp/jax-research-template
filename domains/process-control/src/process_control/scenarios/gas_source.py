@@ -39,6 +39,7 @@ class GasSourceParams:
     steps_per_day: int = 288  # 5-min steps → 288/day
     h2s_phase_shift: float = 0.0  # phase offset (0–1) for H₂S vs gas flow
     load_shift_step: int | None = None
+    # Scales H₂S ppm only, so mass load (flow × ppm) scales by this factor with hydraulics unchanged.
     load_shift_multiplier: float = 1.0
 
 
@@ -135,7 +136,6 @@ def step(
     )
     if params.load_shift_step is not None:
         load_multiplier = jnp.where(step_count >= params.load_shift_step, params.load_shift_multiplier, 1.0)
-        gas_flow *= load_multiplier
         h2s_ppm *= load_multiplier
 
     new_state = GasSourceState(

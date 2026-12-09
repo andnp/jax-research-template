@@ -31,6 +31,7 @@ from process_control.benchmarks.h2s_scrubber import (
 )
 from process_control.control_slots.sources import Open
 from process_control.controllers.loop_mode import LoopModeCodes
+from process_control.scenarios import gas_source
 from process_control.scenarios.gas_source import GasSourceTrajectory
 from process_control.sensors.redundant import SensorSelection
 from process_control.units.hydraulics import PrismaticGeometry, RectangularWeir
@@ -656,6 +657,20 @@ def test_load_shift_scenario_is_selected_at_construction() -> None:
     _, _, _, _, shifted_info = shifted_step(shifted_state, jnp.zeros(3), jax.random.PRNGKey(1))
 
     assert float(shifted_info["inlet_h2s_ppm"]) > float(nominal_info["inlet_h2s_ppm"])
+
+
+def test_load_shift_multiplies_mass_load_without_changing_flow() -> None:
+    """Scale H₂S mass load (flow × ppm) by exactly the shift multiplier, leaving gas flow unchanged."""
+    base = gas_source.GasSourceParams()
+    state = gas_source.reset(jax.random.PRNGKey(0))
+    key = jax.random.PRNGKey(1)
+    _, flow_nominal, ppm_nominal = gas_source.step(state, jnp.array(0), replace(base, load_shift_step=None), key)
+    _, flow_shifted, ppm_shifted = gas_source.step(
+        state, jnp.array(0), replace(base, load_shift_step=0, load_shift_multiplier=2.0), key
+    )
+
+    assert jnp.allclose(flow_shifted, flow_nominal)
+    assert jnp.allclose(flow_shifted * ppm_shifted, 2.0 * flow_nominal * ppm_nominal)
 
 
 class TestReward:
