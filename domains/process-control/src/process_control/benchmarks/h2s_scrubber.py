@@ -46,6 +46,7 @@ from process_control.benchmarks.h2s_scrubber_cost import H2SOperatingCosts
 from process_control.benchmarks.h2s_scrubber_drives import (
     BLEACH_ML_PER_MIN_PER_RPM,
     CAUSTIC_ML_PER_MIN_PER_RPM,
+    PUMP_DEVICE_NAMES,
     MakeupValveLoop,
     MeteringPumpLoop,
     SetpointRange,
@@ -58,6 +59,7 @@ from process_control.benchmarks.h2s_scrubber_objective import (
     H2SObjectiveProfile,
     H2SScenario,
 )
+from process_control.benchmarks.h2s_scrubber_operation import MakeupWater, ScrubberOperation, constant_operation
 from process_control.chemistry.redox import ElectrodeCalibration
 from process_control.control_slots.evaluation import ControlSlotsState, Drive, initial_state, latch_open_actions, step_controls
 from process_control.control_slots.loop import Loop, PIControllerAdapter
@@ -111,7 +113,6 @@ from process_control.units.hydraulics import LevelGeometry, PrismaticGeometry
 # ── Configuration ─────────────────────────────────────────────────────
 
 
-_PUMP_DEVICE_NAMES = ("A", "B")
 _PRESSURE_PA = 101325.0
 
 
@@ -365,51 +366,6 @@ class H2SDynamicParams:
     makeup_controller: PIControllerParams
 
 
-@jax_dataclass
-class ScrubberOperation:
-    """Per-step plant operation the controllers do not choose, replayed or held constant.
-
-    Each chemical's pump flags mark which of its A/B dosing pumps runs; with none running, nothing is dosed. Each
-    loop (caustic, bleach, makeup) follows its logged mode: the agent's setpoint, its local setpoint, or a manual output.
-    The contactor's H2S transfer units scale with the packing's condition, which maintenance and fouling change; the pH
-    PI's setpoint kick may differ between those regimes, and a bleach pump's flow per rpm may change between them too.
-    """
-
-    caustic_pumps: jax.Array  # (steps, 2) running flags
-    bleach_pumps: jax.Array
-    modes: jax.Array  # (steps, 3) mode codes
-    local_setpoints: jax.Array  # (steps, 3)
-    manual_outputs: jax.Array  # (steps, 3) pump rpm, pump rpm, valve %
-    contactor_ntu_scale: jax.Array  # (steps,) multiplier on the configured H2S transfer units
-    caustic_setpoint_weight: jax.Array  # (steps,) the pH PI's proportional setpoint weight
-    bleach_pump_flow_l_per_h_per_rpm: jax.Array  # (steps, 2) pumps A and B
-
-
-@jax_dataclass
-class MakeupWater:
-    """Per-step makeup-water quality, replayed or held at the configured constant."""
-
-    alkalinity_mol_per_m3: jax.Array  # (steps,) bicarbonate, entering with sodium
-
-
-def constant_operation(config: H2SScrubberConfig) -> ScrubberOperation:
-    """The configured pumps, modes and local setpoints at every step; manual loops hold their feed-forward output."""
-
-    def running(device: str):
-        return jnp.array([[name == device for name in _PUMP_DEVICE_NAMES]])
-
-    return ScrubberOperation(
-        caustic_pumps=running(config.caustic.device),
-        bleach_pumps=running(config.bleach.device),
-        modes=jnp.array([[config.caustic.selector_mode, config.bleach.selector_mode, config.makeup.selector_mode]], dtype=jnp.int32),
-        local_setpoints=jnp.array([[config.caustic.setpoint.operator, config.bleach.setpoint.operator, config.makeup.setpoint.operator]]),
-        manual_outputs=jnp.array([[config.caustic.controller.ff, config.bleach.controller.ff, config.makeup.controller.ff]]),
-        contactor_ntu_scale=jnp.ones(1),
-        caustic_setpoint_weight=jnp.array([config.caustic.controller.setpoint_weight]),
-        bleach_pump_flow_l_per_h_per_rpm=jnp.array([config.bleach.flow_l_per_h_per_rpm]),
-    )
-
-
 # ── Benchmark Factory ─────────────────────────────────────────────────
 
 
@@ -497,7 +453,7 @@ def make_h2s_scrubber_benchmark(
     supervisory_period_steps = int(round(period_steps_float))
     if not isclose(period_steps_float, supervisory_period_steps):
         raise ValueError("supervisory period must be a multiple of the process step")
-    if config.caustic.device not in _PUMP_DEVICE_NAMES or config.bleach.device not in _PUMP_DEVICE_NAMES:
+    if config.caustic.device not in PUMP_DEVICE_NAMES or config.bleach.device not in PUMP_DEVICE_NAMES:
         raise ValueError("selected chemical pump must be A or B")
     pump_rates = (*config.caustic.flow_l_per_h_per_rpm, *config.bleach.flow_l_per_h_per_rpm)
     if len(config.caustic.flow_l_per_h_per_rpm) != 2 or len(config.bleach.flow_l_per_h_per_rpm) != 2:
@@ -530,7 +486,7 @@ def make_h2s_scrubber_benchmark(
     eff_penalty_w = jnp.array(config.objective.efficiency_penalty_weight)
     cost_w = jnp.array(config.costs.weight)
     caustic_pump_model = CalibratedFlowActuator(
-        names=_PUMP_DEVICE_NAMES,
+        names=PUMP_DEVICE_NAMES,
         command_knots=jnp.array([[0.0, config.caustic.controller.output_max], [0.0, config.caustic.controller.output_max]]),
         flow_knots=jnp.array(
             [
@@ -544,7 +500,7 @@ def make_h2s_scrubber_benchmark(
         flow_unit="L/h",
     )
     bleach_pump_model = CalibratedFlowActuator(
-        names=_PUMP_DEVICE_NAMES,
+        names=PUMP_DEVICE_NAMES,
         command_knots=jnp.array([[0.0, config.bleach.controller.output_max], [0.0, config.bleach.controller.output_max]]),
         flow_knots=jnp.array(
             [

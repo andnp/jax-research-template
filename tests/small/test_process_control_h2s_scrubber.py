@@ -13,8 +13,6 @@ import pytest
 from process_control.benchmarks.h2s_scrubber import (
     H2SScrubberConfig,
     H2SScrubberState,
-    MakeupWater,
-    constant_operation,
     make_h2s_scrubber_benchmark,
     scrubber_dynamic_params,
 )
@@ -26,6 +24,7 @@ from process_control.benchmarks.h2s_scrubber_objective import (
     H2SObjectiveProfile,
     H2SScenario,
 )
+from process_control.benchmarks.h2s_scrubber_operation import MakeupWater, constant_operation
 from process_control.control_slots.sources import Open
 from process_control.controllers.loop_mode import LoopModeCodes
 from process_control.scenarios import gas_source

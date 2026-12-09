@@ -19,6 +19,7 @@ if TYPE_CHECKING:
 CAUSTIC_ML_PER_MIN_PER_RPM = 1.008 * 1000.0 / 60.0
 # bleach pumps PDP-65313/14: 1.632 L/h per rpm
 BLEACH_ML_PER_MIN_PER_RPM = 1.632 * 1000.0 / 60.0
+PUMP_DEVICE_NAMES = ("A", "B")
 
 
 @dataclass(frozen=True)
