@@ -231,6 +231,25 @@ class ScrubberLiquidParams:
 
 
 @dataclass(frozen=True)
+class SumpConfig:
+    """Sump geometry, level-gauge range, overflow weir, initial liquor and integration substeps."""
+
+    geometry: LevelGeometry = PrismaticGeometry(area_m2=pi * 2.896**2 / 4.0)  # sump integral to a 2.896 m tower
+    level_min_m: float = 0.05  # numerical floor; the level gauge spans 0–0.7 m
+    level_max_m: float = 0.7
+    nominal_level_m: float = 0.595
+    overflow_crest_m: float = 0.585  # puts the head near 1 cm at 23 L/min makeup
+    overflow_pipe_diameter_m: float = 0.075
+    overflow_discharge_coefficient: float = 0.6
+    initial_temperature_c: float = 25.0
+    substeps: int = 10
+    # Initial liquor: free chlorine near 200 mg/L as NaOCl, a chloride background and a small hydroxide excess.
+    initial_free_chlorine_mol_per_m3: float = 2.7
+    initial_chloride_mol_per_m3: float = 30.0
+    initial_excess_base_mol_per_m3: float = 0.1
+
+
+@dataclass(frozen=True)
 class H2SScrubberConfig:
     dt: float = 1.0 / 12.0  # hours (5-min steps)
     supervisory_period_hours: float = 0.5
@@ -319,19 +338,7 @@ class H2SScrubberConfig:
     )
 
     # ── Sump chemistry ────────────────────────────────────────────
-    sump_geometry: LevelGeometry = PrismaticGeometry(area_m2=pi * 2.896**2 / 4.0)  # sump integral to a 2.896 m tower
-    sump_level_min_m: float = 0.05  # numerical floor; the level gauge spans 0–0.7 m
-    sump_level_max_m: float = 0.7
-    sump_nominal_level_m: float = 0.595
-    sump_overflow_crest_m: float = 0.585  # puts the head near 1 cm at 23 L/min makeup
-    sump_overflow_pipe_diameter_m: float = 0.075
-    sump_overflow_discharge_coefficient: float = 0.6
-    sump_initial_temperature_c: float = 25.0
-    sump_substeps: int = 10
-    # Initial liquor: free chlorine near 200 mg/L as NaOCl, a chloride background and a small hydroxide excess.
-    sump_initial_free_chlorine_mol_per_m3: float = 2.7
-    sump_initial_chloride_mol_per_m3: float = 30.0
-    sump_initial_excess_base_mol_per_m3: float = 0.1
+    sump: SumpConfig = SumpConfig()
 
     # ── Dosing stocks ─────────────────────────────────────────────
     # Share of absorbed sulfide hypochlorite takes to sulfate; the rest stops at elemental sulfur.
@@ -549,11 +556,11 @@ def constant_operation(config: H2SScrubberConfig) -> ScrubberOperation:
 def scrubber_sump_params(config: H2SScrubberConfig) -> HoldupParams:
     """Sump wet-domain floor, level geometry and overflow weir for a scrubber configuration."""
     return sump_params(
-        config.sump_level_min_m,
-        geometry=config.sump_geometry,
-        overflow_crest_m=config.sump_overflow_crest_m,
-        overflow_pipe_diameter_m=config.sump_overflow_pipe_diameter_m,
-        overflow_discharge_coefficient=config.sump_overflow_discharge_coefficient,
+        config.sump.level_min_m,
+        geometry=config.sump.geometry,
+        overflow_crest_m=config.sump.overflow_crest_m,
+        overflow_pipe_diameter_m=config.sump.overflow_pipe_diameter_m,
+        overflow_discharge_coefficient=config.sump.overflow_discharge_coefficient,
     )
 
 
@@ -718,7 +725,7 @@ def make_h2s_scrubber_benchmark(
     # Observation normalization constants
     ph_scale = jnp.array(config.caustic.setpoint.high - config.caustic.setpoint.low)
     orp_scale = jnp.array(config.bleach.setpoint.high - config.bleach.setpoint.low)
-    level_scale = jnp.array(config.sump_level_max_m)
+    level_scale = jnp.array(config.sump.level_max_m)
     h2s_scale = jnp.array(config.gas_source.mean_h2s_ppm * 2.0)
     flow_scale = jnp.array(config.gas_source.mean_gas_flow)
     steps_per_day = jnp.array(config.steps_per_day, dtype=jnp.float32)
@@ -777,20 +784,20 @@ def make_h2s_scrubber_benchmark(
 
         gas_state = gas_reset(k1)
         sump_state = initial_sump(
-            config.sump_geometry.volume_m3(config.sump_nominal_level_m),
+            config.sump.geometry.volume_m3(config.sump.nominal_level_m),
             config.sulfate_fraction,
-            config.sump_initial_free_chlorine_mol_per_m3 * scenario.load_shift_multiplier,
-            config.sump_initial_chloride_mol_per_m3,
-            config.sump_initial_excess_base_mol_per_m3,
+            config.sump.initial_free_chlorine_mol_per_m3 * scenario.load_shift_multiplier,
+            config.sump.initial_chloride_mol_per_m3,
+            config.sump.initial_excess_base_mol_per_m3,
         )
-        sump_temperature = jnp.array(config.sump_initial_temperature_c)
+        sump_temperature = jnp.array(config.sump.initial_temperature_c)
         init_ph, init_orp = liquor_readings(
             sump_concentrations(sump_state, config.sulfate_fraction), sump_temperature, dynamic.liquid.electrode
         )
         caustic_state = dosing_reset(init_ph, dynamic.caustic_controller.ff, k3)
         bleach_state = dosing_reset(init_orp, dynamic.bleach_controller.ff, k4)
         makeup_valve_closed = jnp.asarray(
-            config.sump_nominal_level_m * 1000.0 >= config.makeup.close_level_mm
+            config.sump.nominal_level_m * 1000.0 >= config.makeup.close_level_mm
         )
         makeup_initial_position = jnp.where(
             makeup_valve_closed,
@@ -876,7 +883,7 @@ def make_h2s_scrubber_benchmark(
         true_level = state.sump.volume_m3
         makeup_valve_closed = hysteresis_state(
             state.makeup_valve_closed,
-            config.sump_geometry.level_m(state.sump.volume_m3) * 1000.0,
+            config.sump.geometry.level_m(state.sump.volume_m3) * 1000.0,
             config.makeup.reopen_level_mm,
             config.makeup.close_level_mm,
         )
@@ -1060,7 +1067,7 @@ def make_h2s_scrubber_benchmark(
             state.sump_temperature_c,
             dynamic.sump,
             dt,
-            config.sump_substeps,
+            config.sump.substeps,
             config.sulfate_fraction,
             dynamic.liquid.hypochlorite_decay,
             FreeChlorineDemandParams(
@@ -1208,7 +1215,7 @@ def make_h2s_scrubber_benchmark(
             [
                 plant.caustic_loop.sensor.reading / ph_scale,  # sensed pH (normalised)
                 plant.bleach_loop.sensor.reading / orp_scale,  # sensed ORP (normalised)
-                config.sump_geometry.level_m(plant.sump.volume_m3) / level_scale,  # sump level (normalised)
+                config.sump.geometry.level_m(plant.sump.volume_m3) / level_scale,  # sump level (normalised)
                 inlet_h2s / h2s_scale,  # inlet H₂S
                 outlet_h2s / h2s_scale,  # outlet H₂S
                 gas_flow / flow_scale,  # gas flow

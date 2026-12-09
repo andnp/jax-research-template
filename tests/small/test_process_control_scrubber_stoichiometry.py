@@ -42,13 +42,13 @@ def _sulfide_load(mol_per_h: float) -> jax.Array:
 
 def _below_crest(free_chlorine: float, sulfate_fraction: float = CONFIG.sulfate_fraction) -> HoldupState:
     """A closed sump under the overflow crest, so every mol stays in the inventory."""
-    volume = CONFIG.sump_geometry.volume_m3(CONFIG.sump_overflow_crest_m - 0.1)
+    volume = CONFIG.sump.geometry.volume_m3(CONFIG.sump.overflow_crest_m - 0.1)
     sump = initial_sump(
-        CONFIG.sump_geometry.volume_m3(CONFIG.sump_nominal_level_m),
+        CONFIG.sump.geometry.volume_m3(CONFIG.sump.nominal_level_m),
         sulfate_fraction,
         free_chlorine,
-        CONFIG.sump_initial_chloride_mol_per_m3,
-        CONFIG.sump_initial_excess_base_mol_per_m3,
+        CONFIG.sump.initial_chloride_mol_per_m3,
+        CONFIG.sump.initial_excess_base_mol_per_m3,
     )
     return replace(sump, volume_m3=jnp.asarray(volume))
 

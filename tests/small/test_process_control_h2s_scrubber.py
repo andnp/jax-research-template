@@ -125,16 +125,14 @@ class TestReset:
     def test_reset_sump_at_nominal_volume(self, scrubber_benchmark: tuple[_H2SResetFn, _H2SStepFn], rng: jax.Array, config: H2SScrubberConfig) -> None:
         reset_fn, _ = scrubber_benchmark
         state, _ = reset_fn(rng)
-        assert jnp.isclose(state.sump.volume_m3, config.sump_geometry.volume_m3(config.sump_nominal_level_m))
+        assert jnp.isclose(state.sump.volume_m3, config.sump.geometry.volume_m3(config.sump.nominal_level_m))
 
 
 class TestStep:
     def test_makeup_valve_hysteresis_uses_explicit_level_geometry(self, rng: jax.Array) -> None:
         """Close and reopen the makeup valve at documented levels when geometry is configured."""
         config = H2SScrubberConfig(
-            sump_geometry=PrismaticGeometry(area_m2=10.0),
-            sump_level_max_m=1.5,
-            sump_nominal_level_m=0.5,
+            sump=replace(H2SScrubberConfig.sump, geometry=PrismaticGeometry(area_m2=10.0), level_max_m=1.5, nominal_level_m=0.5),
             caustic=replace(H2SScrubberConfig.caustic, sensor_noise=0.0, sensor_drift_std_per_sqrt_h=0.0),
             bleach=replace(H2SScrubberConfig.bleach, sensor_noise=0.0, sensor_drift_std_per_sqrt_h=0.0),
             makeup=replace(H2SScrubberConfig.makeup, sensor_noise=0.0, sensor_drift_std_per_sqrt_h=0.0),
@@ -729,23 +727,23 @@ class TestReward:
         """Report no discharge well below the crest and, above it, no more than the initial weir flow."""
         config = H2SScrubberConfig()
         weir = RectangularWeir(
-            config.sump_overflow_crest_m,
-            pi * config.sump_overflow_pipe_diameter_m,
-            config.sump_overflow_discharge_coefficient,
+            config.sump.overflow_crest_m,
+            pi * config.sump.overflow_pipe_diameter_m,
+            config.sump.overflow_discharge_coefficient,
         )
         reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
         state, _ = reset_fn(rng)
 
         def discharged(level_m: float) -> float:
-            volume = config.sump_geometry.volume_m3(level_m)
+            volume = config.sump.geometry.volume_m3(level_m)
             start = replace(state, sump=replace(state.sump, volume_m3=jnp.asarray(volume)))
             _, _, _, _, info = step_fn(start, jnp.zeros(3), rng)
             return float(info["sump_volume_overflow"])
 
-        above_level = config.sump_overflow_crest_m + 0.02
+        above_level = config.sump.overflow_crest_m + 0.02
         initial_weir_volume = float(weir.flow_m3_per_h(jnp.asarray(above_level))) * config.dt
 
-        assert discharged(config.sump_overflow_crest_m - 0.1) == 0.0
+        assert discharged(config.sump.overflow_crest_m - 0.1) == 0.0
         assert 0.0 < discharged(above_level) <= initial_weir_volume
 
     def test_outlet_limit_above_inlet_waives_efficiency_penalty(self, rng: jax.Array) -> None:
@@ -961,7 +959,7 @@ class TestStability:
         Sulfate and chloride wash out to zero under excess sulfide, the regime where float32 roundoff once failed the step.
         """
         config = H2SScrubberConfig(
-            sump_initial_temperature_c=14.6,
+            sump=replace(H2SScrubberConfig.sump, initial_temperature_c=14.6),
             liquid=replace(H2SScrubberConfig.liquid, caustic_mass_fraction=0.357),
             caustic=replace(H2SScrubberConfig.caustic, controller=replace(H2SScrubberConfig.caustic.controller, ff=11.6)),
             sulfate_fraction=0.22,
