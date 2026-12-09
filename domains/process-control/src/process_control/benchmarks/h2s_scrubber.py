@@ -299,13 +299,15 @@ class H2SScrubberConfig:
     orp_slope_factor: float = 1.0
 
     # ── Contactor ─────────────────────────────────────────────────
-    contactor_ntu_ref: float = 3.0
-    contactor_nominal_gas_flow: float = 500.0  # m³/h at which the contactor has contactor_ntu_ref transfer units
-    contactor_gas_flow_exponent: float = -0.3
-    contactor_liquid_flow_exponent: float = 0.3
-    contactor_liquid_resistance: float = 0.5
-    contactor_co2_liquid_film_m_per_s: float = 1e-4
-    contactor_co2_transfer_m3_per_h: float = 720.0
+    contactor: ContactorParams = ContactorParams(
+        ntu_ref=3.0,
+        nominal_gas_flow=500.0,  # m³/h at which the contactor has ntu_ref transfer units
+        gas_flow_exponent=-0.3,
+        liquid_flow_exponent=0.3,
+        liquid_resistance=0.5,
+        co2_liquid_film_m_per_s=1e-4,
+        co2_transfer_m3_per_h=720.0,
+    )
     recirc_flow: float = 118.0  # m³/h, fixed recirculation rate
 
     # ── Gas source ────────────────────────────────────────────────
@@ -664,16 +666,6 @@ def scrubber_liquid_params(config: H2SScrubberConfig) -> ScrubberLiquidParams:
 
 def scrubber_dynamic_params(config: H2SScrubberConfig) -> H2SDynamicParams:
     """The calibratable parameters a scrubber configuration sets, as the traced pytree `reset`/`step` accept."""
-    contactor_params = ContactorParams(
-        ntu_ref=config.contactor_ntu_ref,
-        nominal_gas_flow=config.contactor_nominal_gas_flow,
-        gas_flow_exponent=config.contactor_gas_flow_exponent,
-        liquid_flow_exponent=config.contactor_liquid_flow_exponent,
-        liquid_resistance=config.contactor_liquid_resistance,
-        co2_liquid_film_m_per_s=config.contactor_co2_liquid_film_m_per_s,
-        co2_transfer_m3_per_h=config.contactor_co2_transfer_m3_per_h,
-    )
-
     caustic_params = DosingSystemParams(
         sensor_noise_std=0.0,
         sensor_t90=0.0,
@@ -707,7 +699,7 @@ def scrubber_dynamic_params(config: H2SScrubberConfig) -> H2SDynamicParams:
     return H2SDynamicParams(
         sump=scrubber_sump_params(config),
         liquid=scrubber_liquid_params(config),
-        contactor=contactor_params,
+        contactor=config.contactor,
         caustic=caustic_params,
         bleach=bleach_params,
         makeup=makeup_params,

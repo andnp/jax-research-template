@@ -34,6 +34,7 @@ from process_control.controllers.loop_mode import LoopModeCodes
 from process_control.scenarios import gas_source
 from process_control.scenarios.gas_source import GasSourceTrajectory
 from process_control.sensors.redundant import SensorSelection
+from process_control.units.h2s_scrubber.contactor import ContactorParams
 from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA
 from process_control.units.h2s_scrubber.sump import sump_concentrations
 from process_control.units.hydraulics import PrismaticGeometry, RectangularWeir
@@ -458,7 +459,7 @@ def test_contactor_transfer_units_are_referred_to_the_configured_nominal_gas_flo
     efficiencies = []
     for gas_flow in (500.0, 52_000.0):
         gas = GasSourceTrajectory(jnp.array([gas_flow]), jnp.array([12.0]), jnp.array([15.0]))
-        config = H2SScrubberConfig(contactor_nominal_gas_flow=gas_flow)
+        config = H2SScrubberConfig(contactor=ContactorParams(nominal_gas_flow=gas_flow))
         reset_fn, step_fn = make_h2s_scrubber_benchmark(config, gas_trajectory=gas)
         state, _ = reset_fn(jax.random.key(0))
         efficiencies.append(float(step_fn(state, jnp.array([9.8, 700.0, 20.0]), jax.random.key(1))[4]["true_removal_efficiency"]))
@@ -470,7 +471,7 @@ def test_contactor_ntu_scale_multiplies_the_configured_transfer_units() -> None:
     """A replayed packing condition acts as the same multiple of the configured NTU; more transfer units clean the gas more."""
     config = H2SScrubberConfig()
     outlet = []
-    for scaled_config, scale in ((config, 1.0), (config, 2.0), (replace(config, contactor_ntu_ref=2.0 * config.contactor_ntu_ref), 1.0)):
+    for scaled_config, scale in ((config, 1.0), (config, 2.0), (replace(config, contactor=replace(config.contactor, ntu_ref=2.0 * config.contactor.ntu_ref)), 1.0)):
         operation = replace(constant_operation(scaled_config), contactor_ntu_scale=jnp.array([scale]))
         reset_fn, step_fn = make_h2s_scrubber_benchmark(scaled_config, operation=operation)
         state, _ = reset_fn(jax.random.key(0))
@@ -564,7 +565,7 @@ def test_traced_makeup_alkalinity_scale_matches_scaling_the_makeup() -> None:
 def test_acidic_oxidant_starved_sump_strips_sulfide_without_failing() -> None:
     """Analyzers reading high drive a plant-scale sump acidic and starve it of bleach; it strips H2S yet keeps integrating."""
     gas = GasSourceTrajectory(jnp.array([52_000.0]), jnp.array([50.0]), jnp.array([15.0]))
-    config = H2SScrubberConfig(contactor_nominal_gas_flow=52_000.0, caustic_kp=17.4, caustic_ki=7.3)
+    config = H2SScrubberConfig(contactor=ContactorParams(nominal_gas_flow=52_000.0), caustic_kp=17.4, caustic_ki=7.3)
     reset_fn, step_fn = make_h2s_scrubber_benchmark(config, gas_trajectory=gas)
     state, _ = reset_fn(jax.random.key(0))
     reads_high = {
@@ -604,7 +605,7 @@ def test_synthetic_gas_temperature_is_independent_of_sump_temperature() -> None:
 def test_replayed_gas_temperature_sets_the_sump_temperature_at_plant_scale() -> None:
     """A plant-scale gas stream carries several sump heat capacities per hour, so the liquor follows the inlet temperature within an hour."""
     gas = GasSourceTrajectory(jnp.array([52_000.0]), jnp.array([12.0]), jnp.array([5.0]))
-    reset_fn, step_fn = make_h2s_scrubber_benchmark(H2SScrubberConfig(contactor_nominal_gas_flow=52_000.0), gas_trajectory=gas)
+    reset_fn, step_fn = make_h2s_scrubber_benchmark(H2SScrubberConfig(contactor=ContactorParams(nominal_gas_flow=52_000.0)), gas_trajectory=gas)
     state, _ = reset_fn(jax.random.key(0))
 
     _, _, _, infos = _rollout_infos(step_fn, state, lambda _: jnp.array([9.8, 700.0, 20.0]), jax.random.key(1), 12)
@@ -620,7 +621,7 @@ def test_h2s_analyzer_ranges_clip_values_and_derive_efficiency() -> None:
         h2s_ppm=jnp.array([150.0]),
         temperature=jnp.array([15.0]),
     )
-    config = H2SScrubberConfig(contactor_ntu_ref=0.01)
+    config = H2SScrubberConfig(contactor=ContactorParams(ntu_ref=0.01))
     reset_fn, step_fn = make_h2s_scrubber_benchmark(config, gas_trajectory=trajectory)
     state, _ = reset_fn(jax.random.key(0))
 
@@ -778,7 +779,7 @@ class TestReward:
         limit = 15.0
         # Weak contactor so removal sits below the lowered target.
         objective = replace(ARC0879C_OBJECTIVE, outlet_h2s_limit_ppm=limit)
-        config = H2SScrubberConfig(objective=objective, contactor_ntu_ref=0.5)
+        config = H2SScrubberConfig(objective=objective, contactor=ContactorParams(ntu_ref=0.5))
         reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
         state, _ = reset_fn(rng)
         _, _, _, _, info = step_fn(state, jnp.zeros(3), rng)
@@ -962,8 +963,7 @@ class TestStability:
             caustic_mass_fraction=0.357,
             caustic_ff=11.6,
             sulfate_fraction=0.22,
-            contactor_ntu_ref=5.2,
-            contactor_co2_transfer_m3_per_h=600.0,
+            contactor=ContactorParams(ntu_ref=5.2, co2_transfer_m3_per_h=600.0),
             inlet_co2_ppm=4150.0,
             bleach_ff=0.0,
             bleach_pump_max=0.0,
