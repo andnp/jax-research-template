@@ -1,7 +1,7 @@
 import jax.numpy as jnp
 import pytest
 from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA
-from process_control.units.sulfide_oxidation import oxidation
+from process_control.units.h2s_scrubber.sulfide_oxidation import oxidation
 
 
 def test_sulfide_oxidation_keeps_the_sulfate_branch_stoichiometry() -> None:
