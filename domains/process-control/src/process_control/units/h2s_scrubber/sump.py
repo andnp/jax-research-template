@@ -8,7 +8,6 @@ from typing import NamedTuple
 import jax
 import jax.numpy as jnp
 from jax.typing import ArrayLike
-
 from process_control.chemistry.thermo import GAS_CONSTANT_J_PER_MOL_K
 from process_control.fields import CONTEXT_TEMPERATURE, Phase, PrescribedContext
 from process_control.flowsheet import advance_unit
@@ -19,10 +18,11 @@ from process_control.units.gas_liquid_contactor import ContactorParams, Contacto
 from process_control.units.holdup import HoldupParams, HoldupTolerance, VariableHoldup, holdup_policy, load_signal
 from process_control.units.hydraulics import LevelGeometry, RectangularWeir
 from process_control.units.h2s_scrubber.hypochlorite_decay import HypochloriteDecay, HypochloriteDecayParams
-from process_control.units.h2s_scrubber.column import relaxation_average
 from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA
 from process_control.units.h2s_scrubber.sulfide_oxidation import oxidation
 from process_control.units.h2s_scrubber.thiosulfate_oxidation import ThiosulfateOxidation, ThiosulfateOxidationParams
+from process_control.units.holdup import HoldupParams, HoldupTolerance, VariableHoldup, holdup_policy, load_signal
+from process_control.units.hydraulics import LevelGeometry, RectangularWeir
 
 SCRUBBER_PRESSURE_PA = 101325.0
 _AIR_KG_PER_MOL = 0.02897

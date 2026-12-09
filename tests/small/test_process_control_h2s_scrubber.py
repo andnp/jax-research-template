@@ -35,7 +35,8 @@ from process_control.scenarios import gas_source
 from process_control.scenarios.gas_source import GasSourceTrajectory
 from process_control.sensors.redundant import SensorSelection
 from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA
-from process_control.units.scrubber_sump import sump_concentrations
+from process_control.units.h2s_scrubber.sump import sump_concentrations
+from process_control.units.hydraulics import PrismaticGeometry, RectangularWeir
 
 _H2SResetFn = Callable[[jax.Array], tuple[H2SScrubberState, jax.Array]]
 _H2SStepFn = Callable[

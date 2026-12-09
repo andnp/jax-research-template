@@ -84,7 +84,7 @@ from process_control.units.h2s_scrubber.liquor import (
     hypochlorite_stock,
     liquor_readings,
 )
-from process_control.units.scrubber_sump import (
+from process_control.units.h2s_scrubber.sump import (
     absorbed_gas_load,
     advance_sump,
     heat_balance,
