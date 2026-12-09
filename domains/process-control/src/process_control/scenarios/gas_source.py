@@ -121,8 +121,8 @@ def step(
     h2s_channel = ChannelParams(
         mean=params.mean_h2s_ppm,
         amplitude=params.h2s_amplitude,
-        min_value=params.min_h2s_ppm,
-        max_value=params.max_h2s_ppm,
+        min_value=-jnp.inf,
+        max_value=jnp.inf,
         noise_std=params.h2s_noise_std,
         drift_scale=params.h2s_drift_scale,
         drift_clip=params.h2s_amplitude,
@@ -137,6 +137,7 @@ def step(
     if params.load_shift_step is not None:
         load_multiplier = jnp.where(step_count >= params.load_shift_step, params.load_shift_multiplier, 1.0)
         h2s_ppm *= load_multiplier
+    h2s_ppm = jnp.clip(h2s_ppm, params.min_h2s_ppm, params.max_h2s_ppm)
 
     new_state = GasSourceState(
         gas_flow_drift=new_flow_drift,

@@ -687,6 +687,19 @@ def test_load_shift_multiplies_mass_load_without_changing_flow() -> None:
     assert jnp.allclose(flow_shifted * ppm_shifted, 2.0 * flow_nominal * ppm_nominal)
 
 
+def test_shifted_h2s_ppm_never_exceeds_the_range_maximum() -> None:
+    """Clip the load-shifted H₂S ppm to its range, so a shift cannot push the gas above the analyzer maximum."""
+    params = replace(gas_source.GasSourceParams(), load_shift_step=0, load_shift_multiplier=4.0)
+    state = gas_source.reset(jax.random.PRNGKey(0))
+    ppm_values = []
+    for step in range(params.steps_per_day):
+        state, _, ppm = gas_source.step(state, jnp.array(step), params, jax.random.PRNGKey(step + 1))
+        ppm_values.append(float(ppm))
+
+    assert max(ppm_values) == params.max_h2s_ppm
+    assert all(value <= params.max_h2s_ppm for value in ppm_values)
+
+
 class TestReward:
     def test_named_objective_profiles_keep_targets_and_provenance_distinct(self) -> None:
         """Expose each documented target as a named profile with its evidence note."""
