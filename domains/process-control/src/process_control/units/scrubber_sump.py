@@ -19,7 +19,7 @@ from process_control.units.gas_liquid_contactor import ContactorParams, Contacto
 from process_control.units.holdup import HoldupParams, HoldupTolerance, VariableHoldup, holdup_policy, load_signal
 from process_control.units.hydraulics import LevelGeometry, RectangularWeir
 from process_control.units.h2s_scrubber.hypochlorite_decay import HypochloriteDecay, HypochloriteDecayParams
-from process_control.units.scrubber_column import relaxation_average
+from process_control.units.h2s_scrubber.column import relaxation_average
 from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA
 from process_control.units.h2s_scrubber.sulfide_oxidation import oxidation
 from process_control.units.h2s_scrubber.thiosulfate_oxidation import ThiosulfateOxidation, ThiosulfateOxidationParams

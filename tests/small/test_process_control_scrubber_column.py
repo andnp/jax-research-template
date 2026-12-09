@@ -2,7 +2,8 @@ import jax.numpy as jnp
 from process_control.fields import Phase
 from process_control.streams import Stream
 from process_control.units.gas_liquid_contactor import ContactorParams, GasInlet
-from process_control.units.scrubber_column import process_column, relaxation_average
+from process_control.units.h2s_scrubber.column import process_column, relaxation_average
+from process_control.units.h2s_scrubber.contactor import ContactorParams, GasInlet
 from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA
 
 

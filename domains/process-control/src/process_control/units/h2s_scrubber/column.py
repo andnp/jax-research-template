@@ -4,7 +4,6 @@ from typing import NamedTuple
 
 import jax
 import jax.numpy as jnp
-
 from process_control.chemistry.aqueous import WATER_AUTOIONIZATION
 from process_control.chemistry.speciation import hydroxide_mol_per_m3
 from process_control.streams import Stream
