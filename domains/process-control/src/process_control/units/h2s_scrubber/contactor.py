@@ -43,7 +43,6 @@ from dataclasses import dataclass
 
 import jax
 import jax.numpy as jnp
-
 from process_control._jax_dataclass import jax_dataclass
 from process_control.chemistry.aqueous import DEFAULT_REGISTRY
 from process_control.chemistry.reactive_absorption import (

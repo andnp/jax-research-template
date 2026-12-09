@@ -6,7 +6,7 @@ import jax.numpy as jnp
 import pytest
 from process_control.chemistry.aqueous import DEFAULT_REGISTRY
 from process_control.chemistry.speciation import fractions
-from process_control.units.gas_liquid_contactor import (
+from process_control.units.h2s_scrubber.contactor import (
     ContactorParams,
     ContactorResult,
     GasInlet,

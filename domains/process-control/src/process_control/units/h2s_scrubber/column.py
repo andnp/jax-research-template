@@ -8,7 +8,7 @@ from process_control.chemistry.aqueous import WATER_AUTOIONIZATION
 from process_control.chemistry.speciation import hydroxide_mol_per_m3
 from process_control.streams import Stream
 from process_control.streams import mix as mix_streams
-from process_control.units.gas_liquid_contactor import ContactorParams, ContactorResult, GasInlet, compute_removal
+from process_control.units.h2s_scrubber.contactor import ContactorParams, ContactorResult, GasInlet, compute_removal
 from process_control.units.h2s_scrubber.liquor import LIQUID_BASIS, LIQUID_SCHEMA, form, speciate
 from process_control.units.h2s_scrubber.sulfide_oxidation import oxidation
 
