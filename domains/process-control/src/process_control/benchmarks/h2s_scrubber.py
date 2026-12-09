@@ -60,6 +60,7 @@ from process_control.benchmarks.h2s_scrubber_objective import (
     H2SObjectiveProfile,
     H2SScenario,
 )
+from process_control.benchmarks.h2s_scrubber_observation import observe
 from process_control.benchmarks.h2s_scrubber_operation import MakeupWater, ScrubberOperation, constant_operation
 from process_control.chemistry.redox import ElectrodeCalibration
 from process_control.control_slots.evaluation import ControlSlotsState, Drive, initial_state, latch_open_actions, step_controls
@@ -72,7 +73,6 @@ from process_control.fields import Phase
 from process_control.integration_records import AdvanceStatus, unless_failed
 from process_control.inventory import HoldupState
 from process_control.lag_chain import advance_lag_chain
-from process_control.scenarios.diurnal_phase import diurnal_phase
 from process_control.scenarios.gas_source import (
     GasSourceParams,
     GasSourceState,
@@ -499,13 +499,6 @@ def make_h2s_scrubber_benchmark(
 
     default_dynamic = scrubber_dynamic_params(config)
 
-    # Observation normalization constants
-    ph_scale = jnp.array(config.caustic.setpoint.high - config.caustic.setpoint.low)
-    orp_scale = jnp.array(config.bleach.setpoint.high - config.bleach.setpoint.low)
-    level_scale = jnp.array(config.sump.level_max_m)
-    h2s_scale = jnp.array(config.gas_source.mean_h2s_ppm * 2.0)
-    flow_scale = jnp.array(config.gas_source.mean_gas_flow)
-    steps_per_day = jnp.array(config.steps_per_day, dtype=jnp.float32)
     ph_sensor_params, orp_sensor_params = analyzer_sensors(config)
     if config.caustic.drive is None or config.bleach.drive is None or config.makeup.drive is None:
         raise ValueError("every H2S dosing handle must declare a drive")
@@ -592,7 +585,7 @@ def make_h2s_scrubber_benchmark(
             makeup_valve_closed=makeup_valve_closed,
         )
 
-        obs = _build_obs(plant, jnp.array(0.0), jnp.array(0.0), jnp.array(0.0), jnp.array(1.0))
+        obs = observe(config, plant, jnp.array(0.0), jnp.array(0.0), jnp.array(0.0), jnp.array(1.0))
         return plant, obs
 
     def step(
@@ -854,7 +847,8 @@ def make_h2s_scrubber_benchmark(
         )
 
         # ── 6. Observation ────────────────────────────────────────
-        obs = _build_obs(
+        obs = observe(
+            config,
             H2SScrubberState(
                 step_count=state.step_count + 1,
                 controls=next_controls,
@@ -962,30 +956,5 @@ def make_h2s_scrubber_benchmark(
                 info[name] = value
 
         return new_state, obs, reward_terms.reward, done, info
-
-    def _build_obs(
-        plant: H2SScrubberState,
-        inlet_h2s: jax.Array,
-        outlet_h2s: jax.Array,
-        gas_flow: jax.Array,
-        removal_eff: jax.Array,
-    ) -> jax.Array:
-        day_frac = diurnal_phase(plant.step_count, config.steps_per_day, steps_per_day)
-        return jnp.array(
-            [
-                plant.caustic_loop.sensor.reading / ph_scale,  # sensed pH (normalised)
-                plant.bleach_loop.sensor.reading / orp_scale,  # sensed ORP (normalised)
-                config.sump.geometry.level_m(plant.sump.volume_m3) / level_scale,  # sump level (normalised)
-                inlet_h2s / h2s_scale,  # inlet H₂S
-                outlet_h2s / h2s_scale,  # outlet H₂S
-                gas_flow / flow_scale,  # gas flow
-                removal_eff,  # removal efficiency (0–1)
-                plant.caustic_loop.actuator_output / config.caustic.controller.output_max,
-                plant.bleach_loop.actuator_output / config.bleach.controller.output_max,
-                plant.makeup_loop.sensor.reading / config.makeup.flow_max_l_per_min,
-                plant.sump_temperature_c / 50.0,  # temperature (normalised)
-                day_frac,  # diurnal phase
-            ]
-        )
 
     return reset, step
