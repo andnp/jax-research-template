@@ -79,12 +79,8 @@ from process_control.units.h2s_scrubber.contactor import (
     GasInlet,
 )
 from process_control.units.h2s_scrubber.hypochlorite_decay import HypochloriteDecayParams
-from process_control.units.h2s_scrubber.liquor import (
-    LIQUID_SCHEMA,
-    caustic_stock,
-    hypochlorite_stock,
-    liquor_readings,
-)
+from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA, liquor_readings
+from process_control.units.h2s_scrubber.stocks import caustic_stock, hypochlorite_stock
 from process_control.units.h2s_scrubber.sump import (
     absorbed_gas_load,
     advance_sump,

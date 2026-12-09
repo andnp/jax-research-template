@@ -8,7 +8,6 @@ from process_control.chemistry.basis import FamilyTotal, Retained, make_aqueous_
 from process_control.chemistry.network import row_component_basis
 from process_control.chemistry.redox import HYPOCHLOROUS_CHLORIDE, SULFATE_SULFIDE, ElectrodeCalibration, electrode_potential_mv
 from process_control.chemistry.speciation import DEFAULT_CONTROLS, SolveControls, evaluate_constants, solve_ideal_charge_balance
-from process_control.chemistry.stocks import StockChannels, caustic_from_mass_fraction, hypochlorite_from_assay
 from process_control.components import ComponentSchema
 
 LIQUID_BASIS = make_aqueous_basis(
@@ -32,42 +31,9 @@ LIQUID_SCHEMA = ComponentSchema(
     tss_factor=(0.0,) * len(LIQUID_BASIS.rows),
     bases=tuple(row_component_basis(LIQUID_BASIS, row) for row in LIQUID_BASIS.rows),
 )
-STOCK_CHANNELS = StockChannels(
-    sodium="sodium", chloride="chloride", chlorate="chlorate", free_chlorine="free_chlorine", carbonate="total_carbonate"
-)
 
 # Keeps the Nernst logarithm finite where a couple's species is exactly absent.
 _REDOX_FLOOR_MOL_PER_M3 = 1e-9
-_STANDARD_PRESSURE_PA = 101325.0
-
-
-def caustic_stock(mass_fraction: ArrayLike, density_kg_per_l: ArrayLike, temperature_k: ArrayLike):
-    """Sodium hydroxide dosing stock."""
-    return caustic_from_mass_fraction(
-        channels=STOCK_CHANNELS,
-        mass_fraction=mass_fraction,
-        density_kg_per_l=density_kg_per_l,
-        temperature_k=temperature_k,
-        pressure_pa=_STANDARD_PRESSURE_PA,
-        source="configured caustic strength",
-        date="nominal",
-    )
-
-
-def hypochlorite_stock(
-    available_cl2_g_per_l: ArrayLike, density_kg_per_l: ArrayLike, temperature_k: ArrayLike, excess_naoh_g_per_l: ArrayLike = 0.0
-):
-    """Sodium hypochlorite dosing stock from its available-chlorine assay."""
-    return hypochlorite_from_assay(
-        channels=STOCK_CHANNELS,
-        available_cl2_g_per_l=available_cl2_g_per_l,
-        density_kg_per_l=density_kg_per_l,
-        temperature_k=temperature_k,
-        pressure_pa=_STANDARD_PRESSURE_PA,
-        source="configured hypochlorite assay",
-        date="nominal",
-        excess_naoh_g_per_l=excess_naoh_g_per_l,
-    )
 
 
 def speciate(concentrations: jax.Array, temperature_k: ArrayLike, controls: SolveControls = DEFAULT_CONTROLS):
