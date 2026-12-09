@@ -426,15 +426,8 @@ def scrubber_dynamic_params(config: H2SScrubberConfig) -> H2SDynamicParams:
     )
 
 
-def make_h2s_scrubber_benchmark(
-    config: H2SScrubberConfig,
-    gas_trajectory: GasSourceTrajectory | None = None,
-    operation: ScrubberOperation | None = None,
-    makeup_water: MakeupWater | None = None,
-) -> tuple[
-    Callable[..., tuple[H2SScrubberState, jax.Array]],
-    Callable[..., tuple[H2SScrubberState, jax.Array, jax.Array, jax.Array, dict[str, jax.Array]]],
-]:
+def validate_config(config: H2SScrubberConfig) -> None:
+    """Reject non-finite, out-of-range or inconsistent H2S scrubber settings."""
     if not isfinite(config.dt) or not isfinite(config.supervisory_period_hours):
         raise ValueError("process and supervisory periods must be finite")
     if config.dt <= 0.0 or config.supervisory_period_hours <= 0.0:
@@ -461,18 +454,30 @@ def make_h2s_scrubber_benchmark(
         raise ValueError("chemical pump curves must define A and B flow rates")
     if any(not isfinite(rate) or rate <= 0.0 for rate in pump_rates):
         raise ValueError("chemical pump flow rates must be finite and positive")
-    inlet_analyzer = AnalyzerRange(
-        config.analyzers.inlet_min_ppm, config.analyzers.inlet_max_ppm, config.analyzers.end_tolerance, config.analyzers.censors_low
-    )
-    outlet_analyzer = AnalyzerRange(
-        config.analyzers.outlet_min_ppm, config.analyzers.outlet_max_ppm, config.analyzers.end_tolerance, config.analyzers.censors_low
-    )
     if (
         not isfinite(config.makeup.reopen_level_mm)
         or not isfinite(config.makeup.close_level_mm)
         or config.makeup.reopen_level_mm >= config.makeup.close_level_mm
     ):
         raise ValueError("makeup valve level thresholds must be finite and increasing")
+
+
+def make_h2s_scrubber_benchmark(
+    config: H2SScrubberConfig,
+    gas_trajectory: GasSourceTrajectory | None = None,
+    operation: ScrubberOperation | None = None,
+    makeup_water: MakeupWater | None = None,
+) -> tuple[
+    Callable[..., tuple[H2SScrubberState, jax.Array]],
+    Callable[..., tuple[H2SScrubberState, jax.Array, jax.Array, jax.Array, dict[str, jax.Array]]],
+]:
+    validate_config(config)
+    inlet_analyzer = AnalyzerRange(
+        config.analyzers.inlet_min_ppm, config.analyzers.inlet_max_ppm, config.analyzers.end_tolerance, config.analyzers.censors_low
+    )
+    outlet_analyzer = AnalyzerRange(
+        config.analyzers.outlet_min_ppm, config.analyzers.outlet_max_ppm, config.analyzers.end_tolerance, config.analyzers.censors_low
+    )
 
     scenario = H2S_SCENARIO_CONTRACTS[config.scenario]
     plant_operation = constant_operation(config) if operation is None else operation
