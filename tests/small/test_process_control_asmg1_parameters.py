@@ -29,7 +29,7 @@ def test_untuned_values_match_guo_table_4_2():
     assert (params.y_aob, params.y_nob, params.eta_y_aob) == (0.18, 0.06, 0.83)
     assert (params.k_s2, params.k_s3, params.k_s4) == (20.0, 20.0, 20.0)
     assert (params.k_i3_no_h, params.k_i4_no_h) == (0.5, 0.3)
-    assert (params.k_ifa1, params.k_ifna1, params.k_ifa2, params.k_ifna2) == (1.0, 0.1, 0.1, 0.1)
+    assert (params.k_ifa1, params.k_ifna1) == (1.0, 0.1)
     assert (params.k_oa1, params.k_oa2) == (0.6, 1.2)
     assert params.eta_yh == 0.9
     assert (params.k_fa_aobden, params.k_no_aobden) == (0.0027, 1.0)

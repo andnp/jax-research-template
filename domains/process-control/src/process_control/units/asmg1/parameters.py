@@ -65,8 +65,6 @@ class ASMG1Params:
     eta_y_aob: float = 0.83
     k_ifa1: float = 1.0
     k_ifna1: float = 0.1
-    k_ifa2: float = 0.1
-    k_ifna2: float = 0.1
     k_oa1: float = 0.6
     k_oa2: float = 1.2
     k_fna_aobden: float = 0.0006

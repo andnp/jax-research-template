@@ -37,11 +37,11 @@ def nitrifier_rates(reads: jax.Array, temperature_c: jax.Array, params: ASMG1Par
         * monod(s_o, params.k_oa1)
         * x_aob
     )
-    # Guo (2014), Appendix E, p. 190: the FNA-substrate Andrews constant is K_IFNA,2.
+    # Hiatt & Grady (2008) R10 names K_I10,FNA and K_I10,FA; Guo & Vanrolleghem (2014), Table 3, calibrates them.
     p11 = (
         mu_nob
-        * andrews(s_fna, params.k_fna, params.k_ifna2)
-        * noncompetitive_inhibition(s_fa, params.k_ifa2)
+        * andrews(s_fna, params.k_fna, params.k_i10_fna)
+        * noncompetitive_inhibition(s_fa, params.k_i10_fa)
         * monod(s_o, params.k_oa2)
         * x_nob
     )
