@@ -42,7 +42,7 @@ from process_control.actuators.dosing_system import DosingSystemParams, DosingSy
 from process_control.actuators.dosing_system import actuate as dosing_actuate
 from process_control.actuators.dosing_system import reset as dosing_reset
 from process_control.actuators.dosing_system import sense as dosing_sense
-from process_control.benchmarks.h2s_scrubber_cost import H2SOperatingCosts
+from process_control.benchmarks.h2s_scrubber_cost import H2SOperatingCosts, h2s_reward
 from process_control.benchmarks.h2s_scrubber_drives import (
     BLEACH_ML_PER_MIN_PER_RPM,
     CAUSTIC_ML_PER_MIN_PER_RPM,
@@ -481,10 +481,6 @@ def make_h2s_scrubber_benchmark(
     inlet_co2_ppm = jnp.array(config.inlet_co2_ppm)
     makeup_quality = MakeupWater(jnp.array([config.makeup_alkalinity_mol_per_m3])) if makeup_water is None else makeup_water
     recirc_flow = jnp.array(config.recirc_flow)
-    target_eff = jnp.array(config.objective.target_efficiency)
-    outlet_limit = jnp.array(config.objective.outlet_h2s_limit_ppm)
-    eff_penalty_w = jnp.array(config.objective.efficiency_penalty_weight)
-    cost_w = jnp.array(config.costs.weight)
     caustic_pump_model = CalibratedFlowActuator(
         names=PUMP_DEVICE_NAMES,
         command_knots=jnp.array([[0.0, config.caustic.controller.output_max], [0.0, config.caustic.controller.output_max]]),
@@ -532,11 +528,6 @@ def make_h2s_scrubber_benchmark(
     )
 
     default_dynamic = scrubber_dynamic_params(config)
-
-    # Cost per pump unit per step
-    caustic_cost = jnp.array(config.costs.caustic_per_rpm_h)
-    bleach_cost = jnp.array(config.costs.bleach_per_rpm_h)
-    makeup_cost = jnp.array(config.costs.makeup_per_l_per_min_h)
 
     # Observation normalization constants
     ph_scale = jnp.array(config.caustic.setpoint.high - config.caustic.setpoint.low)
@@ -932,18 +923,16 @@ def make_h2s_scrubber_benchmark(
         )
 
         # ── 7. Reward ─────────────────────────────────────────────
-        # Outlet below the limit is the same as efficiency above 1 - limit/inlet, so either meets the OR goal.
-        effective_target = jnp.minimum(
-            target_eff,
-            1.0 - outlet_limit / jnp.maximum(measured_inlet_h2s, outlet_limit),
+        reward_terms = h2s_reward(
+            config.objective,
+            config.costs,
+            measured_inlet_h2s,
+            measured_removal_efficiency,
+            caustic_pump,
+            bleach_pump,
+            sensed_makeup_flow,
+            dt,
         )
-        # Efficiency penalty (soft constraint)
-        eff_deficit = jnp.maximum(effective_target - measured_removal_efficiency, 0.0)
-        eff_penalty = eff_penalty_w * eff_deficit
-
-        opex_rate = caustic_cost * caustic_pump + bleach_cost * bleach_pump + makeup_cost * sensed_makeup_flow
-        opex_cost = opex_rate * dt
-        reward = -(eff_penalty + cost_w * opex_cost)
 
         # ── 8. New state ──────────────────────────────────────────
         advanced = H2SScrubberState(
@@ -1004,10 +993,10 @@ def make_h2s_scrubber_benchmark(
             "makeup_setpoint": makeup_flow_sp,
             "sump_volume_overflow": sump_overflow,
             "integration_status": sump.status,
-            "opex_rate": opex_rate,
-            "opex_cost": opex_cost,
-            "eff_penalty": eff_penalty,
-            "effective_target_efficiency": effective_target,
+            "opex_rate": reward_terms.opex_rate,
+            "opex_cost": reward_terms.opex_cost,
+            "eff_penalty": reward_terms.eff_penalty,
+            "effective_target_efficiency": reward_terms.effective_target,
         }
         for name, value in (
             ("caustic_pi", caustic_pi),
@@ -1017,7 +1006,7 @@ def make_h2s_scrubber_benchmark(
             if value is not None:
                 info[name] = value
 
-        return new_state, obs, reward, done, info
+        return new_state, obs, reward_terms.reward, done, info
 
     def _build_obs(
         plant: H2SScrubberState,
