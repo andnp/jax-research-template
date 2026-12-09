@@ -309,12 +309,14 @@ class H2SScrubberConfig:
     recirc_flow: float = 118.0  # m³/h, fixed recirculation rate
 
     # ── Gas source ────────────────────────────────────────────────
-    mean_gas_flow: float = 500.0
-    gas_flow_amplitude: float = 100.0
-    min_gas_flow: float = 200.0
-    max_gas_flow: float = 800.0
-    mean_h2s_ppm: float = 50.0
-    h2s_amplitude: float = 20.0
+    gas_source: GasSourceParams = GasSourceParams(
+        mean_gas_flow=500.0,
+        gas_flow_amplitude=100.0,
+        min_gas_flow=200.0,
+        max_gas_flow=800.0,
+        mean_h2s_ppm=50.0,
+        h2s_amplitude=20.0,
+    )
     synthetic_gas_temperature_c: float = 25.0
     # Ambient-air CO2 (~420 ppmv, NOAA global mean, https://gml.noaa.gov/ccgg/trends/global.html) as a
     # first-principles placeholder for the inlet gas; to be fitted, since process air can carry far more.
@@ -826,13 +828,8 @@ def make_h2s_scrubber_benchmark(
     )
 
     # Build sub-module params
-    gas_params = GasSourceParams(
-        mean_gas_flow=config.mean_gas_flow,
-        gas_flow_amplitude=config.gas_flow_amplitude,
-        min_gas_flow=config.min_gas_flow,
-        max_gas_flow=config.max_gas_flow,
-        mean_h2s_ppm=config.mean_h2s_ppm,
-        h2s_amplitude=config.h2s_amplitude,
+    gas_params = replace(
+        config.gas_source,
         steps_per_day=config.steps_per_day,
         load_shift_step=scenario.load_shift_step,
         load_shift_multiplier=scenario.load_shift_multiplier,
@@ -849,8 +846,8 @@ def make_h2s_scrubber_benchmark(
     ph_scale = jnp.array(config.ph_sp_max - config.ph_sp_min)
     orp_scale = jnp.array(config.orp_sp_max - config.orp_sp_min)
     level_scale = jnp.array(config.sump_level_max_m)
-    h2s_scale = jnp.array(config.mean_h2s_ppm * 2.0)
-    flow_scale = jnp.array(config.mean_gas_flow)
+    h2s_scale = jnp.array(config.gas_source.mean_h2s_ppm * 2.0)
+    flow_scale = jnp.array(config.gas_source.mean_gas_flow)
     steps_per_day = jnp.array(config.steps_per_day, dtype=jnp.float32)
     ph_sensor_params = SensorParams(
         sensor_class=SensorClass(t90=config.caustic_sensor_t90, order=1),

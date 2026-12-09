@@ -32,7 +32,7 @@ from process_control.benchmarks.h2s_scrubber import (
 from process_control.control_slots.sources import Open
 from process_control.controllers.loop_mode import LoopModeCodes
 from process_control.scenarios import gas_source
-from process_control.scenarios.gas_source import GasSourceTrajectory
+from process_control.scenarios.gas_source import GasSourceParams, GasSourceTrajectory
 from process_control.sensors.redundant import SensorSelection
 from process_control.units.h2s_scrubber.contactor import ContactorParams
 from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA
@@ -443,7 +443,9 @@ def test_gas_trajectory_replay_replaces_generated_influent() -> None:
 
 def test_synthetic_gas_flow_follows_the_configured_limits() -> None:
     """A plant-scale mean gas flow is generated within its own limits instead of the bench-scale defaults."""
-    config = H2SScrubberConfig(mean_gas_flow=52_000.0, gas_flow_amplitude=5_000.0, min_gas_flow=40_000.0, max_gas_flow=60_000.0)
+    config = H2SScrubberConfig(
+        gas_source=GasSourceParams(mean_gas_flow=52_000.0, gas_flow_amplitude=5_000.0, min_gas_flow=40_000.0, max_gas_flow=60_000.0)
+    )
     reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
     state, _ = reset_fn(jax.random.key(0))
 
