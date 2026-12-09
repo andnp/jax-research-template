@@ -26,7 +26,7 @@ Observation space (12D):
 Reward: minimize OPEX subject to compliance, meaning outlet H₂S < outlet_h2s_limit_ppm
 or removal efficiency ≥ target_efficiency. The penalty hinges on the effective target
 min(target_efficiency, 1 - limit/inlet), which encodes that OR.
-  reward = -efficiency_penalty - cost_weight × OPEX_rate × dt
+  reward = -efficiency_penalty - costs.weight × OPEX_rate × dt
 """
 
 from collections.abc import Callable
@@ -264,6 +264,16 @@ class H2SAnalyzers:
 
 
 @dataclass(frozen=True)
+class H2SOperatingCosts:
+    """The reward's OPEX weight and the hourly cost of each dosing pump's speed and the makeup flow."""
+
+    weight: float = 0.12  # Preserves the prior tradeoff for 5-minute steps after integrating $/h.
+    caustic_per_rpm_h: float = 0.4536  # $/h per rpm.
+    bleach_per_rpm_h: float = 1.355  # $/h per rpm (1.632 L/h per rpm × $0.83/L)
+    makeup_per_l_per_min_h: float = 0.084  # $/h per L/min (plant OPEX tag coefficient)
+
+
+@dataclass(frozen=True)
 class H2SScrubberConfig:
     dt: float = 1.0 / 12.0  # hours (5-min steps)
     supervisory_period_hours: float = 0.5
@@ -406,10 +416,7 @@ class H2SScrubberConfig:
     steps_per_day: int = 288
 
     # ── Reward ────────────────────────────────────────────────────
-    cost_weight: float = 0.12  # Preserves the prior tradeoff for 5-minute steps after integrating $/h.
-    caustic_unit_cost: float = 0.4536  # $/h per rpm.
-    bleach_unit_cost: float = 1.355  # $/h per rpm (1.632 L/h per rpm × $0.83/L)
-    makeup_unit_cost: float = 0.084  # $/h per L/min (plant OPEX tag coefficient)
+    costs: H2SOperatingCosts = H2SOperatingCosts()
 
     def __post_init__(self) -> None:
         if self.caustic.drive is None:
@@ -675,7 +682,7 @@ def make_h2s_scrubber_benchmark(
     target_eff = jnp.array(config.objective.target_efficiency)
     outlet_limit = jnp.array(config.objective.outlet_h2s_limit_ppm)
     eff_penalty_w = jnp.array(config.objective.efficiency_penalty_weight)
-    cost_w = jnp.array(config.cost_weight)
+    cost_w = jnp.array(config.costs.weight)
     caustic_pump_model = CalibratedFlowActuator(
         names=_PUMP_DEVICE_NAMES,
         command_knots=jnp.array([[0.0, config.caustic.controller.output_max], [0.0, config.caustic.controller.output_max]]),
@@ -725,9 +732,9 @@ def make_h2s_scrubber_benchmark(
     default_dynamic = scrubber_dynamic_params(config)
 
     # Cost per pump unit per step
-    caustic_cost = jnp.array(config.caustic_unit_cost)
-    bleach_cost = jnp.array(config.bleach_unit_cost)
-    makeup_cost = jnp.array(config.makeup_unit_cost)
+    caustic_cost = jnp.array(config.costs.caustic_per_rpm_h)
+    bleach_cost = jnp.array(config.costs.bleach_per_rpm_h)
+    makeup_cost = jnp.array(config.costs.makeup_per_l_per_min_h)
 
     # Observation normalization constants
     ph_scale = jnp.array(config.caustic.setpoint.high - config.caustic.setpoint.low)

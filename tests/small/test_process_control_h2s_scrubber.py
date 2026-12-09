@@ -695,7 +695,7 @@ class TestReward:
 
     def test_efficiency_penalty_is_linear_one_sided_hinge(self, rng: jax.Array) -> None:
         """Penalize each unit of deficit linearly, but never reward compliance."""
-        assert H2SScrubberConfig().caustic_unit_cost == pytest.approx(0.4536)
+        assert H2SScrubberConfig().costs.caustic_per_rpm_h == pytest.approx(0.4536)
         objective = replace(ARC0879C_OBJECTIVE, outlet_h2s_limit_ppm=0.0)
         config = H2SScrubberConfig(objective=objective)
         reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
@@ -705,11 +705,11 @@ class TestReward:
         expected = -100.0 * max(
             config.objective.target_efficiency - float(info["removal_efficiency"]), 0.0
         )
-        expected -= config.cost_weight * float(info["opex_cost"])
+        expected -= config.costs.weight * float(info["opex_cost"])
         expected_opex = (
-            config.caustic_unit_cost * info["caustic_pump"]
-            + config.bleach_unit_cost * info["bleach_pump"]
-            + config.makeup_unit_cost * info["sensed_makeup_flow"]
+            config.costs.caustic_per_rpm_h * info["caustic_pump"]
+            + config.costs.bleach_per_rpm_h * info["bleach_pump"]
+            + config.costs.makeup_per_l_per_min_h * info["sensed_makeup_flow"]
         )
         assert jnp.isclose(info["opex_rate"], expected_opex)
         assert jnp.isclose(info["opex_cost"], info["opex_rate"] * config.dt)
@@ -721,7 +721,7 @@ class TestReward:
         compliant_reset, compliant_step = make_h2s_scrubber_benchmark(compliant_config)
         compliant_state, _ = compliant_reset(rng)
         _, _, compliant_reward, _, compliant_info = compliant_step(compliant_state, jnp.zeros(3), rng)
-        assert jnp.isclose(compliant_reward, -compliant_config.cost_weight * compliant_info["opex_cost"])
+        assert jnp.isclose(compliant_reward, -compliant_config.costs.weight * compliant_info["opex_cost"])
 
     def test_overflow_diagnostic_reports_liquid_spilled_above_the_crest(self, rng: jax.Array) -> None:
         """Report no discharge well below the crest and, above it, no more than the initial weir flow."""
