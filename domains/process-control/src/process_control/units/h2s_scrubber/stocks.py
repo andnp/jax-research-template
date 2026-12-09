@@ -2,13 +2,11 @@
 
 from jax.typing import ArrayLike
 from process_control.chemistry.stocks import StockChannels, caustic_from_mass_fraction, hypochlorite_from_assay
+from process_control.chemistry.thermo import STANDARD_PRESSURE_PA
 
 STOCK_CHANNELS = StockChannels(
     sodium="sodium", chloride="chloride", chlorate="chlorate", free_chlorine="free_chlorine", carbonate="total_carbonate"
 )
-
-_STANDARD_PRESSURE_PA = 101325.0
-
 
 def caustic_stock(mass_fraction: ArrayLike, density_kg_per_l: ArrayLike, temperature_k: ArrayLike):
     """Sodium hydroxide dosing stock."""
@@ -17,7 +15,7 @@ def caustic_stock(mass_fraction: ArrayLike, density_kg_per_l: ArrayLike, tempera
         mass_fraction=mass_fraction,
         density_kg_per_l=density_kg_per_l,
         temperature_k=temperature_k,
-        pressure_pa=_STANDARD_PRESSURE_PA,
+        pressure_pa=STANDARD_PRESSURE_PA,
         source="configured caustic strength",
         date="nominal",
     )
@@ -32,7 +30,7 @@ def hypochlorite_stock(
         available_cl2_g_per_l=available_cl2_g_per_l,
         density_kg_per_l=density_kg_per_l,
         temperature_k=temperature_k,
-        pressure_pa=_STANDARD_PRESSURE_PA,
+        pressure_pa=STANDARD_PRESSURE_PA,
         source="configured hypochlorite assay",
         date="nominal",
         excess_naoh_g_per_l=excess_naoh_g_per_l,

@@ -8,7 +8,7 @@ from typing import NamedTuple
 import jax
 import jax.numpy as jnp
 from jax.typing import ArrayLike
-from process_control.chemistry.thermo import GAS_CONSTANT_J_PER_MOL_K
+from process_control.chemistry.thermo import GAS_CONSTANT_J_PER_MOL_K, STANDARD_PRESSURE_PA
 from process_control.fields import CONTEXT_TEMPERATURE, Phase, PrescribedContext
 from process_control.flowsheet import advance_unit
 from process_control.inventory import HoldupState, reconstruct
@@ -23,7 +23,6 @@ from process_control.units.h2s_scrubber.thiosulfate_oxidation import Thiosulfate
 from process_control.units.holdup import HoldupParams, HoldupTolerance, VariableHoldup, holdup_policy, load_signal
 from process_control.units.hydraulics import LevelGeometry, RectangularWeir
 
-SCRUBBER_PRESSURE_PA = 101325.0
 _AIR_KG_PER_MOL = 0.02897
 _WATER_G_PER_M3 = 1e6
 _AIR_CP_J_PER_KG_K = 1006.0
@@ -66,7 +65,7 @@ def sump_unit(sulfate_fraction: float):
         sources=(HypochloriteDecay(), FreeChlorineDemand(), ThiosulfateOxidation()),
         chart=oxidation(sulfate_fraction),
         loads=("absorbed",),
-        context=PrescribedContext(pressure_pa=SCRUBBER_PRESSURE_PA),
+        context=PrescribedContext(pressure_pa=STANDARD_PRESSURE_PA),
     )
     # Float32 inventories of tens of mol cannot locate the oxidant/sulfide crossing to the default 1e-9 mol.
     return unit, holdup_policy(unit, HoldupTolerance(time_h=1e-6, amount=1e-5))
@@ -206,7 +205,7 @@ def heat_balance(
 ) -> tuple[jax.Array, jax.Array]:
     heat_flow = (
         gas_flow
-        * SCRUBBER_PRESSURE_PA
+        * STANDARD_PRESSURE_PA
         * _AIR_KG_PER_MOL
         / (GAS_CONSTANT_J_PER_MOL_K * (gas_temperature_c + 273.15))
         * _AIR_CP_J_PER_KG_K

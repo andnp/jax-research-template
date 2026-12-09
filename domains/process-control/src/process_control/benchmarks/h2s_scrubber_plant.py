@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, NamedTuple
 import jax
 import jax.numpy as jnp
 
+from process_control.chemistry.thermo import STANDARD_PRESSURE_PA
 from process_control.fields import Phase
 from process_control.integration_records import AdvanceResult
 from process_control.inventory import HoldupState
@@ -27,9 +28,6 @@ from process_control.units.h2s_scrubber.sump import (
 
 if TYPE_CHECKING:
     from process_control.benchmarks.h2s_scrubber import H2SDynamicParams, H2SScrubberConfig
-
-_PRESSURE_PA = 101325.0
-
 
 class PlantStep(NamedTuple):
     column: ScrubberColumnResult
@@ -58,7 +56,7 @@ def advance_plant(
     dt: jax.Array,
 ) -> PlantStep:
     liquid_temperature_k = sump_temperature_c + 273.15
-    pressure_pa = jnp.array(_PRESSURE_PA)
+    pressure_pa = jnp.array(STANDARD_PRESSURE_PA)
     caustic_stream = caustic_stock(
         dynamic.liquid.caustic_mass_fraction, dynamic.liquid.caustic_density_kg_per_l, liquid_temperature_k
     ).feed_stream(LIQUID_SCHEMA, caustic_flow)

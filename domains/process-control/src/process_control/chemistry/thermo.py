@@ -8,6 +8,9 @@ import jax.numpy as jnp
 # CODATA 2018 molar gas constant, J/(mol K): https://physics.nist.gov/cgi-bin/cuu/Value?r
 GAS_CONSTANT_J_PER_MOL_K = 8.314462618
 
+# Standard atmosphere (CGPM 1954, Resolution 4).
+STANDARD_PRESSURE_PA = 101325.0
+
 _LN10 = math.log(10.0)
 
 

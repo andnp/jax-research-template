@@ -53,7 +53,7 @@ from process_control.chemistry.reactive_absorption import (
 )
 from process_control.chemistry.solubility import equilibrium_partial_pressure, henry_hcp
 from process_control.chemistry.speciation import fractions
-from process_control.chemistry.thermo import GAS_CONSTANT_J_PER_MOL_K
+from process_control.chemistry.thermo import GAS_CONSTANT_J_PER_MOL_K, STANDARD_PRESSURE_PA
 from process_control.gas_transfer.kremser import kremser_fraction
 
 _H2S_KA1 = DEFAULT_REGISTRY.get_family("sulfide").log_ka[0]
@@ -74,7 +74,7 @@ class ContactorParams:
     liquid_resistance: float | jax.Array = 0.5  # liquid-to-gas film resistance ratio without reaction
     oxidant_enhancement_conc: float | jax.Array = 3.0  # mg/L – oxidant doubling the liquid-film rate
     alkalinity_enhancement_conc: float | jax.Array = 2.0  # meq/L – alkalinity doubling the liquid-film rate
-    pressure_pa: float | jax.Array = 101325.0  # Pa – column pressure
+    pressure_pa: float | jax.Array = STANDARD_PRESSURE_PA  # Pa – column pressure
     # CO2 uptake is liquid-film controlled. First-principles placeholders, to be fitted: kL ~ 1e-4 m/s
     # is typical of random packing, and kL a V ~ 720 m3/h takes a ~ 100 m2/m3 over ~20 m3 of packing.
     co2_liquid_film_m_per_s: float | jax.Array = 1e-4
