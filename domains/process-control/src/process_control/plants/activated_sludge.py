@@ -166,6 +166,6 @@ def settled_state[P](layout: ActivatedSludgeLayout[P], reactors: jax.Array, laye
     """
     schema = layout.biology.schema
     feed = reactors[-1]
-    fractions = jnp.where(schema.particulate_mask, feed / schema.tss(feed), 0.0)
+    fractions = jnp.where(schema.particulate_mask, feed / jnp.maximum(schema.tss(feed), 1e-12), 0.0)
     settler = jnp.where(schema.particulate_mask, layer_tss[:, None] * fractions, feed)
     return {**dict(zip(layout.reactors, reactors, strict=True)), "settler": settler}
