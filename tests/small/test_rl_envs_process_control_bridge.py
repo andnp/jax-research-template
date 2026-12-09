@@ -86,7 +86,7 @@ class _OrpOffsetDraw:
 
     def params(self, config: H2SScrubberConfig, run: jax.Array, excursion: jax.Array):
         base = scrubber_dynamic_params(config)
-        electrode = ElectrodeCalibration(config.orp_offset_mv + run + excursion[0], config.orp_slope_factor)
+        electrode = ElectrodeCalibration(config.electrode.offset_mv + run + excursion[0], config.electrode.slope_factor)
         return replace(base, liquid=replace(base.liquid, electrode=electrode))
 
 

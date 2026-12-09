@@ -295,8 +295,7 @@ class H2SScrubberConfig:
     # ── ORP electrode ─────────────────────────────────────────────
     # Placeholder to be fitted: an Ag/AgCl reference sits about -197 mV from SHE, and a Pt electrode's
     # mixed potential in chlorinated liquor reads further below the ideal HOCl/Cl- couple.
-    orp_offset_mv: float = -400.0
-    orp_slope_factor: float = 1.0
+    electrode: ElectrodeCalibration = ElectrodeCalibration(-400.0, 1.0)
 
     # ── Contactor ─────────────────────────────────────────────────
     contactor: ContactorParams = ContactorParams(
@@ -654,7 +653,7 @@ def scrubber_liquid_params(config: H2SScrubberConfig) -> ScrubberLiquidParams:
         hypochlorite_available_cl2_g_per_l=config.hypochlorite_available_cl2_g_per_l,
         hypochlorite_density_kg_per_l=config.hypochlorite_density_kg_per_l,
         hypochlorite_excess_naoh_g_per_l=config.hypochlorite_excess_naoh_g_per_l,
-        electrode=ElectrodeCalibration(config.orp_offset_mv, config.orp_slope_factor),
+        electrode=config.electrode,
         hypochlorite_decay=HypochloriteDecayParams(config.hypochlorite_decay_per_h, config.hypochlorite_decay_activation_k),
         gas_oxidant_demand_mmol_per_m3=config.gas_oxidant_demand_mmol_per_m3,
         gas_oxidant_half_saturation_mol_per_m3=config.gas_oxidant_half_saturation_mol_per_m3,

@@ -28,7 +28,7 @@ class OrpOffsetRandomization:
         base = scrubber_dynamic_params(config)
         if self.spread == 0.0 and self.gain == 0.0:
             return base
-        electrode = ElectrodeCalibration(config.orp_offset_mv + run + self.gain * excursion[0], config.orp_slope_factor)
+        electrode = ElectrodeCalibration(config.electrode.offset_mv + run + self.gain * excursion[0], config.electrode.slope_factor)
         return replace(base, liquid=replace(base.liquid, electrode=electrode))
 
 
