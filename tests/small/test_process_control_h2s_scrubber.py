@@ -630,9 +630,9 @@ def test_h2s_analyzer_ranges_clip_values_and_derive_efficiency() -> None:
     _, _, _, _, info = step_fn(state, jnp.zeros(3), jax.random.key(1))
 
     assert info["true_inlet_h2s_ppm"] == 150.0
-    assert info["inlet_h2s_ppm"] == config.inlet_h2s_analyzer_max_ppm
-    assert info["true_outlet_h2s_ppm"] > config.outlet_h2s_analyzer_max_ppm
-    assert info["outlet_h2s_ppm"] == config.outlet_h2s_analyzer_max_ppm
+    assert info["inlet_h2s_ppm"] == config.analyzers.inlet_max_ppm
+    assert info["true_outlet_h2s_ppm"] > config.analyzers.outlet_max_ppm
+    assert info["outlet_h2s_ppm"] == config.analyzers.outlet_max_ppm
     assert info["outlet_h2s_censored"]
     assert info["removal_efficiency_censored"]
     assert jnp.isclose(
@@ -644,7 +644,7 @@ def test_h2s_analyzer_ranges_clip_values_and_derive_efficiency() -> None:
 def test_h2s_analyzer_ranges_must_be_finite_and_increasing() -> None:
     """Reject invalid configured H₂S analyzer ranges at construction."""
     with pytest.raises(ValueError, match="finite and increasing"):
-        make_h2s_scrubber_benchmark(H2SScrubberConfig(outlet_h2s_analyzer_max_ppm=0.0))
+        make_h2s_scrubber_benchmark(H2SScrubberConfig(analyzers=replace(H2SScrubberConfig.analyzers, outlet_max_ppm=0.0)))
 
 
 def test_load_shift_scenario_is_selected_at_construction() -> None:
@@ -910,7 +910,7 @@ class TestAnalyzerSelection:
         """Route the chosen redundant pH reading to the dosing controller."""
         config = H2SScrubberConfig(
             caustic=replace(H2SScrubberConfig.caustic, sensor_noise=0.0, sensor_t90=float("inf"), sensor_drift_std_per_sqrt_h=0.0),
-            ph_analyzer_selection=selection,
+            analyzers=replace(H2SScrubberConfig.analyzers, ph_selection=selection),
         )
         reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
         state, _ = reset_fn(rng)
@@ -1099,7 +1099,7 @@ class TestJIT:
 def test_h2s_readings_at_a_zero_floor_are_censored_only_when_configured(censors_low: bool) -> None:
     """Clean gas reads zero at both analyzers; it bounds the truth only if the floor is configured as a clip."""
     trajectory = GasSourceTrajectory(gas_flow=jnp.array([500.0]), h2s_ppm=jnp.array([0.0]), temperature=jnp.array([15.0]))
-    config = H2SScrubberConfig(h2s_analyzer_censors_low=censors_low)
+    config = H2SScrubberConfig(analyzers=replace(H2SScrubberConfig.analyzers, censors_low=censors_low))
     reset_fn, step_fn = make_h2s_scrubber_benchmark(config, gas_trajectory=trajectory)
     state, _ = reset_fn(jax.random.key(0))
 

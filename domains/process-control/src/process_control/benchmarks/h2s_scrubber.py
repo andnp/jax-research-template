@@ -250,20 +250,27 @@ class SumpConfig:
 
 
 @dataclass(frozen=True)
+class H2SAnalyzers:
+    """Inlet and outlet H₂S analyzer ranges, their end tolerance and low censoring, and the redundant pH and ORP selections."""
+
+    inlet_min_ppm: float = 0.0
+    inlet_max_ppm: float = 100.0
+    outlet_min_ppm: float = 0.0
+    outlet_max_ppm: float = 30.0  # AI0879B 0–30,000 ppb
+    end_tolerance: float = 0.0
+    censors_low: bool = True
+    ph_selection: SensorSelection = SensorSelection.AVERAGE
+    orp_selection: SensorSelection = SensorSelection.AVERAGE
+
+
+@dataclass(frozen=True)
 class H2SScrubberConfig:
     dt: float = 1.0 / 12.0  # hours (5-min steps)
     supervisory_period_hours: float = 0.5
     scenario: H2SScenario = H2SScenario.NOMINAL
     objective: H2SObjectiveProfile = ARC0879C_OBJECTIVE
-    inlet_h2s_analyzer_min_ppm: float = 0.0
-    inlet_h2s_analyzer_max_ppm: float = 100.0
-    outlet_h2s_analyzer_min_ppm: float = 0.0
-    outlet_h2s_analyzer_max_ppm: float = 30.0  # AI0879B 0–30,000 ppb
-    h2s_analyzer_end_tolerance: float = 0.0
-    h2s_analyzer_censors_low: bool = True
+    analyzers: H2SAnalyzers = H2SAnalyzers()
     loop_modes: LoopModeCodes = LoopModeCodes(remote=32, local=16)
-    ph_analyzer_selection: SensorSelection = SensorSelection.AVERAGE
-    orp_analyzer_selection: SensorSelection = SensorSelection.AVERAGE
 
     # ── Caustic dosing loop (pH control) ──────────────────────────
     caustic: MeteringPumpLoop = MeteringPumpLoop(
@@ -645,10 +652,10 @@ def make_h2s_scrubber_benchmark(
     if any(not isfinite(rate) or rate <= 0.0 for rate in pump_rates):
         raise ValueError("chemical pump flow rates must be finite and positive")
     inlet_analyzer = AnalyzerRange(
-        config.inlet_h2s_analyzer_min_ppm, config.inlet_h2s_analyzer_max_ppm, config.h2s_analyzer_end_tolerance, config.h2s_analyzer_censors_low
+        config.analyzers.inlet_min_ppm, config.analyzers.inlet_max_ppm, config.analyzers.end_tolerance, config.analyzers.censors_low
     )
     outlet_analyzer = AnalyzerRange(
-        config.outlet_h2s_analyzer_min_ppm, config.outlet_h2s_analyzer_max_ppm, config.h2s_analyzer_end_tolerance, config.h2s_analyzer_censors_low
+        config.analyzers.outlet_min_ppm, config.analyzers.outlet_max_ppm, config.analyzers.end_tolerance, config.analyzers.censors_low
     )
     if (
         not isfinite(config.makeup.reopen_level_mm)
@@ -878,8 +885,8 @@ def make_h2s_scrubber_benchmark(
         new_ph_b, ph_b = sensor_step(state.ph_analyzer_b, true_ph, ph_sensor_params, dt)
         new_orp_a, orp_a = sensor_step(state.orp_analyzer_a, true_orp, orp_sensor_params, dt)
         new_orp_b, orp_b = sensor_step(state.orp_analyzer_b, true_orp, orp_sensor_params, dt)
-        sensed_ph = select_redundant_measurement(jnp.stack((ph_a, ph_b)), config.ph_analyzer_selection)
-        sensed_orp = select_redundant_measurement(jnp.stack((orp_a, orp_b)), config.orp_analyzer_selection)
+        sensed_ph = select_redundant_measurement(jnp.stack((ph_a, ph_b)), config.analyzers.ph_selection)
+        sensed_orp = select_redundant_measurement(jnp.stack((orp_a, orp_b)), config.analyzers.orp_selection)
         true_level = state.sump.volume_m3
         makeup_valve_closed = hysteresis_state(
             state.makeup_valve_closed,
