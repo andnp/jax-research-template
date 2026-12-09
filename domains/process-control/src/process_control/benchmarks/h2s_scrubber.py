@@ -37,7 +37,6 @@ import jax
 import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
-from process_control.actuators.calibrated_flow import CalibratedFlowActuator
 from process_control.actuators.dosing_system import DosingSystemParams, DosingSystemState
 from process_control.actuators.dosing_system import actuate as dosing_actuate
 from process_control.actuators.dosing_system import reset as dosing_reset
@@ -50,7 +49,9 @@ from process_control.benchmarks.h2s_scrubber_drives import (
     MakeupValveLoop,
     MeteringPumpLoop,
     SetpointRange,
+    analyzer_sensors,
     get_action_space,
+    pump_models,
     supervisory_dosing,
 )
 from process_control.benchmarks.h2s_scrubber_objective import (
@@ -83,7 +84,7 @@ from process_control.scenarios.gas_source import step as gas_step
 from process_control.scheduling import held_sample
 from process_control.sensors.analyzer_range import AnalyzerRange
 from process_control.sensors.redundant import SensorSelection, select_redundant_measurement
-from process_control.sensors.response_time import SensorClass, SensorParams, SensorState
+from process_control.sensors.response_time import SensorState
 from process_control.sensors.response_time import reset as sensor_reset
 from process_control.sensors.response_time import step as sensor_step
 from process_control.streams import Stream
@@ -481,43 +482,7 @@ def make_h2s_scrubber_benchmark(
     inlet_co2_ppm = jnp.array(config.inlet_co2_ppm)
     makeup_quality = MakeupWater(jnp.array([config.makeup_alkalinity_mol_per_m3])) if makeup_water is None else makeup_water
     recirc_flow = jnp.array(config.recirc_flow)
-    caustic_pump_model = CalibratedFlowActuator(
-        names=PUMP_DEVICE_NAMES,
-        command_knots=jnp.array([[0.0, config.caustic.controller.output_max], [0.0, config.caustic.controller.output_max]]),
-        flow_knots=jnp.array(
-            [
-                [0.0, config.caustic.controller.output_max * rate]
-                for rate in config.caustic.flow_l_per_h_per_rpm
-            ]
-        ),
-        min_command=jnp.array([config.caustic.controller.output_min, config.caustic.controller.output_min]),
-        max_command=jnp.array([config.caustic.controller.output_max, config.caustic.controller.output_max]),
-        command_unit="rpm",
-        flow_unit="L/h",
-    )
-    bleach_pump_model = CalibratedFlowActuator(
-        names=PUMP_DEVICE_NAMES,
-        command_knots=jnp.array([[0.0, config.bleach.controller.output_max], [0.0, config.bleach.controller.output_max]]),
-        flow_knots=jnp.array(
-            [
-                [0.0, config.bleach.controller.output_max * rate]
-                for rate in config.bleach.flow_l_per_h_per_rpm
-            ]
-        ),
-        min_command=jnp.array([config.bleach.controller.output_min, config.bleach.controller.output_min]),
-        max_command=jnp.array([config.bleach.controller.output_max, config.bleach.controller.output_max]),
-        command_unit="rpm",
-        flow_unit="L/h",
-    )
-    makeup_valve_model = CalibratedFlowActuator(
-        names=("makeup",),
-        command_knots=jnp.array([config.makeup.position_knots_pct]),
-        flow_knots=jnp.array([config.makeup.flow_knots_l_per_min]),
-        min_command=jnp.array([config.makeup.controller.output_min]),
-        max_command=jnp.array([config.makeup.controller.output_max]),
-        command_unit="%",
-        flow_unit="L/min",
-    )
+    caustic_pump_model, bleach_pump_model, makeup_valve_model = pump_models(config)
 
     # Build sub-module params
     gas_params = replace(
@@ -536,22 +501,7 @@ def make_h2s_scrubber_benchmark(
     h2s_scale = jnp.array(config.gas_source.mean_h2s_ppm * 2.0)
     flow_scale = jnp.array(config.gas_source.mean_gas_flow)
     steps_per_day = jnp.array(config.steps_per_day, dtype=jnp.float32)
-    ph_sensor_params = SensorParams(
-        sensor_class=SensorClass(t90=config.caustic.sensor_t90, order=1),
-        low=-jnp.inf,
-        high=jnp.inf,
-        noise_std=config.caustic.sensor_noise,
-        drift_std_per_sqrt_h=config.caustic.sensor_drift_std_per_sqrt_h,
-        noise_period=config.dt,
-    )
-    orp_sensor_params = SensorParams(
-        sensor_class=SensorClass(t90=config.bleach.sensor_t90, order=1),
-        low=-jnp.inf,
-        high=jnp.inf,
-        noise_std=config.bleach.sensor_noise,
-        drift_std_per_sqrt_h=config.bleach.sensor_drift_std_per_sqrt_h,
-        noise_period=config.dt,
-    )
+    ph_sensor_params, orp_sensor_params = analyzer_sensors(config)
     if config.caustic.drive is None or config.bleach.drive is None or config.makeup.drive is None:
         raise ValueError("every H2S dosing handle must declare a drive")
     drives = {

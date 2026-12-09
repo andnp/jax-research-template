@@ -5,11 +5,15 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Literal
 
+import jax.numpy as jnp
+
+from process_control.actuators.calibrated_flow import CalibratedFlowActuator
 from process_control.control_slots.action_space import ActionSpace
 from process_control.control_slots.evaluation import Drive
 from process_control.control_slots.loop import Loop, PIControllerAdapter
 from process_control.control_slots.sources import Fixed, Open
 from process_control.controllers.pi_controller import PIControllerParams
+from process_control.sensors.response_time import SensorClass, SensorParams
 
 if TYPE_CHECKING:
     from process_control.benchmarks.h2s_scrubber import H2SScrubberConfig
@@ -115,3 +119,68 @@ def feedforward_dosing(config: H2SScrubberConfig, loop: DosingLoopName, residual
     controller = PIControllerAdapter(spec.controller, initial_output=spec.controller.ff)
     period = _supervisory_period(config)
     return Loop(controller, _MEASUREMENTS[loop], Fixed(spec.setpoint.default), config.loop_modes, replace(residual, period=period))
+
+
+def pump_models(
+    config: H2SScrubberConfig,
+) -> tuple[CalibratedFlowActuator, CalibratedFlowActuator, CalibratedFlowActuator]:
+    """Caustic, bleach and makeup valve flow models mapping each command to its delivered flow."""
+    caustic_pump_model = CalibratedFlowActuator(
+        names=PUMP_DEVICE_NAMES,
+        command_knots=jnp.array([[0.0, config.caustic.controller.output_max], [0.0, config.caustic.controller.output_max]]),
+        flow_knots=jnp.array(
+            [
+                [0.0, config.caustic.controller.output_max * rate]
+                for rate in config.caustic.flow_l_per_h_per_rpm
+            ]
+        ),
+        min_command=jnp.array([config.caustic.controller.output_min, config.caustic.controller.output_min]),
+        max_command=jnp.array([config.caustic.controller.output_max, config.caustic.controller.output_max]),
+        command_unit="rpm",
+        flow_unit="L/h",
+    )
+    bleach_pump_model = CalibratedFlowActuator(
+        names=PUMP_DEVICE_NAMES,
+        command_knots=jnp.array([[0.0, config.bleach.controller.output_max], [0.0, config.bleach.controller.output_max]]),
+        flow_knots=jnp.array(
+            [
+                [0.0, config.bleach.controller.output_max * rate]
+                for rate in config.bleach.flow_l_per_h_per_rpm
+            ]
+        ),
+        min_command=jnp.array([config.bleach.controller.output_min, config.bleach.controller.output_min]),
+        max_command=jnp.array([config.bleach.controller.output_max, config.bleach.controller.output_max]),
+        command_unit="rpm",
+        flow_unit="L/h",
+    )
+    makeup_valve_model = CalibratedFlowActuator(
+        names=("makeup",),
+        command_knots=jnp.array([config.makeup.position_knots_pct]),
+        flow_knots=jnp.array([config.makeup.flow_knots_l_per_min]),
+        min_command=jnp.array([config.makeup.controller.output_min]),
+        max_command=jnp.array([config.makeup.controller.output_max]),
+        command_unit="%",
+        flow_unit="L/min",
+    )
+    return caustic_pump_model, bleach_pump_model, makeup_valve_model
+
+
+def analyzer_sensors(config: H2SScrubberConfig) -> tuple[SensorParams, SensorParams]:
+    """pH and ORP analyzer sensor models, sampled every process step."""
+    ph_sensor_params = SensorParams(
+        sensor_class=SensorClass(t90=config.caustic.sensor_t90, order=1),
+        low=-jnp.inf,
+        high=jnp.inf,
+        noise_std=config.caustic.sensor_noise,
+        drift_std_per_sqrt_h=config.caustic.sensor_drift_std_per_sqrt_h,
+        noise_period=config.dt,
+    )
+    orp_sensor_params = SensorParams(
+        sensor_class=SensorClass(t90=config.bleach.sensor_t90, order=1),
+        low=-jnp.inf,
+        high=jnp.inf,
+        noise_std=config.bleach.sensor_noise,
+        drift_std_per_sqrt_h=config.bleach.sensor_drift_std_per_sqrt_h,
+        noise_period=config.dt,
+    )
+    return ph_sensor_params, orp_sensor_params
