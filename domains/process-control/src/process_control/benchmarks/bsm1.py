@@ -44,7 +44,6 @@ from process_control.control_slots.evaluation import ControlSlotsState, latch_op
 from process_control.control_slots.loop import Loop, PIControllerAdapter
 from process_control.control_slots.modulator import Modulator
 from process_control.control_slots.sources import Fixed, Open, Schedule, Setpoint, Source, evaluate_setpoint, evaluate_source
-from process_control.controllers import pi_controller
 from process_control.controllers.loop_mode import LoopModeCodes
 from process_control.controllers.pi_controller import BSM1_NITRATE_CONTROLLER, BSM1_OXYGEN_CONTROLLER, PIControllerState
 from process_control.economics.bsm1_energy import aeration_energy, mixing_energy, pumping_energy
@@ -636,12 +635,8 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
             )
             if not isinstance(drive.controller, PIControllerAdapter):
                 raise TypeError(f"BSM1 only supports PI loops, got {type(drive.controller).__name__} for {name!r}")
-            controllers[name] = pi_controller.track_output(
-                PIControllerState(integral=jnp.zeros(())),
-                controller_sensors[name].reading,
-                setpoints[name],
-                handles[name],
-                drive.controller.params,
+            controllers[name] = drive.controller.tracked_state(
+                controller_sensors[name].reading, setpoints[name], handles[name]
             )
         readings = jnp.stack([measure(plant_now) for measure in observation_measures])
         observation_sensors = {

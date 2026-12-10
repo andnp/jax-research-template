@@ -47,7 +47,10 @@ class PIControllerAdapter:
         state = pi_controller.reset(key)
         if self.initial_output is None:
             return state
-        return track_output(state, jnp.array(0.0), jnp.array(0.0), jnp.asarray(self.initial_output), self.params)
+        return self.tracked_state(jnp.array(0.0), jnp.array(0.0), jnp.asarray(self.initial_output))
+
+    def tracked_state(self, measurement: jax.Array, setpoint: jax.Array, output: jax.Array) -> PIControllerState:
+        return track_output(PIControllerState(integral=jnp.zeros(())), measurement, setpoint, output, self.params)
 
     def step_with_diagnostics(
         self,
