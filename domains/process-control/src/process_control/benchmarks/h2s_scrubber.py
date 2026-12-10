@@ -87,8 +87,8 @@ from process_control.sensors.redundant import SensorSelection, select_redundant_
 from process_control.sensors.response_time import SensorState
 from process_control.sensors.response_time import reset as sensor_reset
 from process_control.sensors.response_time import step as sensor_step
+from process_control.units.h2s_scrubber.bulk_chlorine_decay import BulkChlorineDecayParams
 from process_control.units.h2s_scrubber.contactor import ContactorParams
-from process_control.units.h2s_scrubber.hypochlorite_decay import HypochloriteDecayParams
 from process_control.units.h2s_scrubber.orp import liquor_readings
 from process_control.units.h2s_scrubber.sulfide_oxidation import sulfate_yield
 from process_control.units.h2s_scrubber.sump import (
@@ -113,7 +113,7 @@ class ScrubberLiquidParams:
     hypochlorite_density_kg_per_l: float | jax.Array
     hypochlorite_excess_naoh_g_per_l: float | jax.Array
     electrode: ElectrodeCalibration
-    hypochlorite_decay: HypochloriteDecayParams
+    bulk_chlorine_decay: BulkChlorineDecayParams
     gas_oxidant_demand_mmol_per_m3: float | jax.Array
     gas_oxidant_half_saturation_mol_per_m3: float | jax.Array
     thiosulfate_oxidation: ThiosulfateOxidationParams
@@ -258,8 +258,8 @@ class H2SScrubberConfig:
         # about 197 mV lower than against SHE, and a Pt electrode's
         # mixed potential in chlorinated liquor reads further below the ideal HOCl/Cl- couple.
         electrode=ElectrodeCalibration(-400.0, 1.0),
-        # Free chlorine's first-order self-decomposition in the sump at 20 C, and its activation temperature Ea/R.
-        hypochlorite_decay=HypochloriteDecayParams(0.0, 0.0),
+        # First-order loss of free chlorine to the liquor's reductants at 20 C (Powell et al. 2000), and its activation temperature Ea/R.
+        bulk_chlorine_decay=BulkChlorineDecayParams(0.0, 0.0),
         # Free chlorine consumed by co-absorbed reductants other than H2S, per m3 of gas treated, in an oxidising liquor, and
         # the sump's free chlorine at which that demand halves.
         gas_oxidant_demand_mmol_per_m3=0.0,

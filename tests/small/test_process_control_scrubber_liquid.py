@@ -4,8 +4,8 @@ import jax
 import jax.numpy as jnp
 import pytest
 from process_control.chemistry.redox import ElectrodeCalibration
+from process_control.units.h2s_scrubber.bulk_chlorine_decay import BulkChlorineDecay, BulkChlorineDecayParams
 from process_control.units.h2s_scrubber.chlorine_demand import FreeChlorineDemand, FreeChlorineDemandParams
-from process_control.units.h2s_scrubber.hypochlorite_decay import HypochloriteDecay, HypochloriteDecayParams
 from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA
 from process_control.units.h2s_scrubber.orp import orp_mv
 from process_control.units.h2s_scrubber.speciation import speciate
@@ -85,14 +85,14 @@ class TestPhAndOrp:
         assert (readings[1] - readings[0]) / (phs[1] - phs[0]) == pytest.approx(-59.16, abs=0.5)
 
 
-class TestHypochloriteDecay:
-    def _rates(self, params: HypochloriteDecayParams, temperature_k: float):
+class TestBulkChlorineDecay:
+    def _rates(self, params: BulkChlorineDecayParams, temperature_k: float):
         liquor = _liquor(sodium=40.0, chloride=30.0, free_chlorine=8.0)
-        return _named(HypochloriteDecay().add_to(jnp.zeros_like(liquor), liquor, params.signals(), jnp.asarray(temperature_k)))
+        return _named(BulkChlorineDecay().add_to(jnp.zeros_like(liquor), liquor, params.signals(), jnp.asarray(temperature_k)))
 
     def test_free_chlorine_decays_first_order_into_chloride(self):
         """At 20 C the loss is k times the free chlorine, all of it reappearing as chloride; sodium is untouched."""
-        rates = self._rates(HypochloriteDecayParams(rate_per_h=0.05, activation_temperature_k=9_000.0), 293.15)
+        rates = self._rates(BulkChlorineDecayParams(rate_per_h=0.05, activation_temperature_k=9_000.0), 293.15)
         assert rates["free_chlorine"] == pytest.approx(-0.4)
         assert rates["chloride"] == pytest.approx(0.4)
         assert rates["sodium"] == 0.0
@@ -100,13 +100,13 @@ class TestHypochloriteDecay:
     @pytest.mark.parametrize(("activation_k", "expected_ratio"), [(0.0, 1.0), (9_000.0, 2.753)])
     def test_activation_temperature_sets_the_warming_speedup(self, activation_k: float, expected_ratio: float):
         """Ten kelvin of warming multiplies the rate by exp(Ea/R (1/293.15 - 1/303.15)), or leaves it with no activation."""
-        params = HypochloriteDecayParams(rate_per_h=0.05, activation_temperature_k=activation_k)
+        params = BulkChlorineDecayParams(rate_per_h=0.05, activation_temperature_k=activation_k)
         ratio = self._rates(params, 303.15)["free_chlorine"] / self._rates(params, 293.15)["free_chlorine"]
         assert ratio == pytest.approx(expected_ratio, rel=1e-3)
 
     def test_no_rate_leaves_the_liquor_unchanged(self):
         """The default parameters carry no decay."""
-        assert all(v == 0.0 for v in self._rates(HypochloriteDecayParams(), 293.15).values())
+        assert all(v == 0.0 for v in self._rates(BulkChlorineDecayParams(), 293.15).values())
 
 
 class TestFreeChlorineDemand:

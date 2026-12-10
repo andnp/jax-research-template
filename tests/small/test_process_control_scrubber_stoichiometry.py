@@ -14,8 +14,8 @@ from process_control.benchmarks.h2s_scrubber import (
 from process_control.fields import Phase
 from process_control.inventory import HoldupState
 from process_control.streams import Stream
+from process_control.units.h2s_scrubber.bulk_chlorine_decay import BulkChlorineDecayParams
 from process_control.units.h2s_scrubber.chlorine_demand import FreeChlorineDemandParams
-from process_control.units.h2s_scrubber.hypochlorite_decay import HypochloriteDecayParams
 from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA
 from process_control.units.h2s_scrubber.orp import liquor_readings
 from process_control.units.h2s_scrubber.speciation import speciate
@@ -153,11 +153,11 @@ class TestCausticDemand:
         assert self._steady_caustic_rpm(2000.0) > self._steady_caustic_rpm(0.0)
 
 
-class TestHypochloriteDecay:
+class TestBulkChlorineDecay:
     def test_sealed_sump_loses_free_chlorine_exponentially_into_chloride(self):
         """With no flows or load, 0.1 per hour at 20 C leaves exp(-0.2) of the free chlorine after two hours, the rest as chloride."""
         before = _below_crest(free_chlorine=10.0)
-        decay = HypochloriteDecayParams(rate_per_h=0.1, activation_temperature_k=9_000.0)
+        decay = BulkChlorineDecayParams(rate_per_h=0.1, activation_temperature_k=9_000.0)
         no_load = jnp.zeros(len(LIQUID_SCHEMA.names))
         result = advance_sump(before, _no_flow(), no_load, jnp.array(20.0), scrubber_sump_params(CONFIG), jnp.asarray(2.0), 10, CONFIG.sulfate_fraction, decay)
         start, end = _amounts(before), _amounts(result.state)

@@ -13,10 +13,10 @@ from process_control.fields import CONTEXT_TEMPERATURE, Phase, PrescribedContext
 from process_control.flowsheet import advance_unit
 from process_control.inventory import HoldupState, reconstruct
 from process_control.streams import Stream
+from process_control.units.h2s_scrubber.bulk_chlorine_decay import BulkChlorineDecay, BulkChlorineDecayParams
 from process_control.units.h2s_scrubber.chlorine_demand import FreeChlorineDemand, FreeChlorineDemandParams
 from process_control.units.h2s_scrubber.column import relaxation_average
 from process_control.units.h2s_scrubber.contactor import ContactorParams, ContactorResult, co2_absorption_mol_per_h
-from process_control.units.h2s_scrubber.hypochlorite_decay import HypochloriteDecay, HypochloriteDecayParams
 from process_control.units.h2s_scrubber.hypochlorite_self_decomposition import HypochloriteSelfDecomposition
 from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA
 from process_control.units.h2s_scrubber.sulfide_oxidation import oxidation
@@ -33,7 +33,7 @@ _SULFIDE = LIQUID_SCHEMA.index("total_sulfide")
 _THIOSULFATE = LIQUID_SCHEMA.index("thiosulfate")
 _CARBONATE = LIQUID_SCHEMA.index("total_carbonate")
 _SODIUM = LIQUID_SCHEMA.index("sodium")
-_NO_DECAY = HypochloriteDecayParams()
+_NO_DECAY = BulkChlorineDecayParams()
 _NO_DEMAND = FreeChlorineDemandParams()
 _NO_THIOSULFATE_OXIDATION = ThiosulfateOxidationParams()
 
@@ -63,7 +63,7 @@ def sump_unit(sulfate_fraction: float):
         ("makeup", "caustic", "bleach", "evaporation"),
         (),
         "overflow",
-        sources=(HypochloriteDecay(), HypochloriteSelfDecomposition(), FreeChlorineDemand(), ThiosulfateOxidation()),
+        sources=(BulkChlorineDecay(), HypochloriteSelfDecomposition(), FreeChlorineDemand(), ThiosulfateOxidation()),
         chart=oxidation(sulfate_fraction),
         loads=("absorbed",),
         context=PrescribedContext(pressure_pa=STANDARD_PRESSURE_PA),
@@ -176,7 +176,7 @@ def advance_sump(
     dt: jax.Array,
     substeps: int,
     sulfate_fraction: float,
-    decay: HypochloriteDecayParams = _NO_DECAY,
+    decay: BulkChlorineDecayParams = _NO_DECAY,
     demand: FreeChlorineDemandParams = _NO_DEMAND,
     thiosulfate: ThiosulfateOxidationParams = _NO_THIOSULFATE_OXIDATION,
 ):

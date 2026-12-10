@@ -113,7 +113,7 @@ def advance_plant(
         dt,
         config.sump.substeps,
         config.sulfate_fraction,
-        dynamic.liquid.hypochlorite_decay,
+        dynamic.liquid.bulk_chlorine_decay,
         FreeChlorineDemandParams(
             gas_flow * dynamic.liquid.gas_oxidant_demand_mmol_per_m3 / 1000.0 / sump_state.volume_m3,
             dynamic.liquid.gas_oxidant_half_saturation_mol_per_m3,

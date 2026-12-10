@@ -1,4 +1,5 @@
-"""Hypochlorite self-decomposition follows Gordon, Adam & Bubnis (1995), AWWA Research Foundation."""
+"""First-order bulk chlorine decay by reactions with the liquor's reductants, k_b·C with an Arrhenius temperature factor,
+after Powell et al. (2000), Water Research 34(1):117, doi:10.1016/S0043-1354(99)00097-4 (eqs 1 and 3)."""
 
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -10,35 +11,37 @@ from process_control.components import ComponentSchema
 from process_control.temperature.arrhenius import arrhenius
 from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA
 
-HYPOCHLORITE_DECAY_RATE = "hypochlorite_decay_per_h"
-HYPOCHLORITE_DECAY_ACTIVATION = "hypochlorite_decay_activation_k"
+BULK_CHLORINE_DECAY_RATE = "bulk_chlorine_decay_per_h"
+BULK_CHLORINE_DECAY_ACTIVATION = "bulk_chlorine_decay_activation_k"
 _DECAY_REFERENCE_K = 293.15
 _FREE_CHLORINE_ROW = LIQUID_SCHEMA.index("free_chlorine")
 _CHLORIDE_ROW = LIQUID_SCHEMA.index("chloride")
 
 
 @jax_dataclass
-class HypochloriteDecayParams:
+class BulkChlorineDecayParams:
     """First-order free-chlorine decay rate at 20 C and its Arrhenius activation temperature (Ea/R)."""
 
     rate_per_h: float | jax.Array = 0.0
     activation_temperature_k: float | jax.Array = 0.0
 
     def signals(self):
-        return {HYPOCHLORITE_DECAY_RATE: jnp.asarray(self.rate_per_h), HYPOCHLORITE_DECAY_ACTIVATION: jnp.asarray(self.activation_temperature_k)}
+        return {BULK_CHLORINE_DECAY_RATE: jnp.asarray(self.rate_per_h), BULK_CHLORINE_DECAY_ACTIVATION: jnp.asarray(self.activation_temperature_k)}
 
 
 @dataclass(frozen=True)
-class HypochloriteDecay:
-    """Self-decomposition of free chlorine to chloride and oxygen, 2 OCl- -> 2 Cl- + O2."""
+class BulkChlorineDecay:
+    """Free chlorine lost to the liquor's reductants, leaving chloride; the rate is first order in chlorine."""
 
     schema: ComponentSchema = LIQUID_SCHEMA
-    signals: tuple[str, ...] = (HYPOCHLORITE_DECAY_RATE, HYPOCHLORITE_DECAY_ACTIVATION)
+    signals: tuple[str, ...] = (BULK_CHLORINE_DECAY_RATE, BULK_CHLORINE_DECAY_ACTIVATION)
 
     def add_to(self, total: jax.Array, state: jax.Array, signals: Mapping[str, jax.Array], temperature_k: jax.Array):
+        # Powell et al. (2000) Table 1 and Fig. 1 give k_b from 0.01 to 0.74 1/h, with fitted E/R from 4,660 to 9,560 K (mean 7,300 K).
+        # Reductants are in excess, so the loss is pseudo-first order in chlorine (Powell eq. 10 discussion).
         rate = arrhenius(
-            signals[HYPOCHLORITE_DECAY_RATE],
-            signals[HYPOCHLORITE_DECAY_ACTIVATION],
+            signals[BULK_CHLORINE_DECAY_RATE],
+            signals[BULK_CHLORINE_DECAY_ACTIVATION],
             temperature_k,
             _DECAY_REFERENCE_K,
         ) * jnp.maximum(state[..., _FREE_CHLORINE_ROW], 0.0)
