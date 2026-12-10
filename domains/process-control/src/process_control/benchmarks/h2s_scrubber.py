@@ -551,7 +551,7 @@ def make_h2s_scrubber_benchmark(
             config.sump.initial_excess_base_mol_per_m3,
         )
         sump_temperature = jnp.array(config.sump.initial_temperature_c)
-        init_ph, init_orp = liquor_readings(
+        init_ph, init_orp, _ = liquor_readings(
             sump_concentrations(sump_state, config.sulfate_fraction), sump_temperature, dynamic.liquid.electrode
         )
         caustic_state = dosing_reset(init_ph, dynamic.caustic_controller.ff, k3)
@@ -652,7 +652,7 @@ def make_h2s_scrubber_benchmark(
 
         # ── 3. Dosing loops: process true PVs from sump ──────────
         liquor = sump_concentrations(state.sump, config.sulfate_fraction)
-        true_ph, true_orp = liquor_readings(liquor, state.sump_temperature_c, dynamic.liquid.electrode)
+        true_ph, true_orp, sump_converged = liquor_readings(liquor, state.sump_temperature_c, dynamic.liquid.electrode)
         new_ph_a, ph_a = sensor_step(state.ph_analyzer_a, true_ph, ph_sensor_params, dt)
         new_ph_b, ph_b = sensor_step(state.ph_analyzer_b, true_ph, ph_sensor_params, dt)
         new_orp_a, orp_a = sensor_step(state.orp_analyzer_a, true_orp, orp_sensor_params, dt)
@@ -887,6 +887,7 @@ def make_h2s_scrubber_benchmark(
             "orp_pv": sensed_orp,
             "true_level": true_level,
             "contactor_ph": column.ph,
+            "speciation_converged": sump_converged & column.converged,
             "absorbed_co2_mol_per_h": absorbed.co2_mol_per_h,
             "contactor_oxidant": column.oxidant,
             "contactor_alkalinity": column.alkalinity,

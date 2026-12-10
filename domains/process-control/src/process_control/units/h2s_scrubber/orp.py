@@ -14,7 +14,7 @@ _REDOX_FLOOR_MOL_PER_M3 = 1e-9
 def liquor_readings(concentrations: jax.Array, temperature_c: jax.Array, calibration: ElectrodeCalibration):
     temperature_k = temperature_c + 273.15
     result = speciate(concentrations, temperature_k)
-    return result.ph, orp_mv(concentrations, result.ph, result.forms_mol_per_m3, temperature_k, calibration)
+    return result.ph, orp_mv(concentrations, result.ph, result.forms_mol_per_m3, temperature_k, calibration), result.converged
 
 
 def orp_mv(concentrations: jax.Array, ph: jax.Array, speciation_forms: jax.Array, temperature_k: ArrayLike, calibration: ElectrodeCalibration):

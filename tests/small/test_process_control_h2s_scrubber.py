@@ -1106,6 +1106,17 @@ def test_dosing_drives_match_the_legacy_output_trace() -> None:
         assert actual == expected[mode]
 
 
+class TestSpeciationConvergence:
+    def test_default_step_reports_speciation_converged(self, config: H2SScrubberConfig, rng: jax.Array) -> None:
+        """A default step reports converged speciation for both the sump reading and the column."""
+        reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
+        state, _ = reset_fn(rng)
+
+        _, _, _, _, info = step_fn(state, jnp.zeros(3), rng)
+
+        assert bool(info["speciation_converged"])
+
+
 class TestJIT:
     def test_jit_step(self, rng: jax.Array) -> None:
         """Step function should be JIT-compilable."""

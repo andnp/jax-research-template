@@ -28,6 +28,7 @@ class ScrubberColumnResult(NamedTuple):
     alkalinity: jax.Array
     dissolved_co2: jax.Array
     removal: ContactorResult
+    converged: jax.Array
 
 
 def process_column(
@@ -58,7 +59,7 @@ def process_column(
         params=params,
     )
     dissolved_co2 = form(speciation.forms_mol_per_m3, "CO2_star")
-    return ScrubberColumnResult(stream, liquor, ph, hydroxide, oxidant, alkalinity, dissolved_co2, removal)
+    return ScrubberColumnResult(stream, liquor, ph, hydroxide, oxidant, alkalinity, dissolved_co2, removal, speciation.converged)
 
 
 def relaxation_average(relaxation: jax.Array) -> jax.Array:

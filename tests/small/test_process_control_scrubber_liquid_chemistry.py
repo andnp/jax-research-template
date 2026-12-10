@@ -34,7 +34,7 @@ def test_caustic_stock_and_charge_balance_keep_the_known_ph() -> None:
 def test_liquor_readings_return_ph_and_calibrated_orp() -> None:
     """The joint reading reports alkaline pH and a finite calibrated redox potential."""
     concentrations = caustic_stock(40.0 / 1_515_000.0, 1.515, 298.15).components(LIQUID_SCHEMA)
-    ph, orp = liquor_readings(concentrations, jnp.asarray(25.0), ElectrodeCalibration(-400.0, 1.0))
+    ph, orp, _ = liquor_readings(concentrations, jnp.asarray(25.0), ElectrodeCalibration(-400.0, 1.0))
 
     assert jnp.allclose(ph, 11.0, atol=0.01)
     assert bool(jnp.isfinite(orp))
