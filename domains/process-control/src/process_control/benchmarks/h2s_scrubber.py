@@ -90,6 +90,7 @@ from process_control.sensors.response_time import step as sensor_step
 from process_control.units.h2s_scrubber.contactor import ContactorParams
 from process_control.units.h2s_scrubber.hypochlorite_decay import HypochloriteDecayParams
 from process_control.units.h2s_scrubber.orp import liquor_readings
+from process_control.units.h2s_scrubber.sulfide_oxidation import sulfate_yield
 from process_control.units.h2s_scrubber.sump import (
     initial_sump,
     sump_concentrations,
@@ -243,7 +244,8 @@ class H2SScrubberConfig:
 
     # ── Dosing stocks ─────────────────────────────────────────────
     # Share of absorbed sulfide hypochlorite takes to sulfate; the rest stops at elemental sulfur.
-    sulfate_fraction: float = 1.0
+    # Choppin & Faulkenberry (1937) Table V at the default pH setpoint; about 0.17, against 1.0 (all sulfate) before.
+    sulfate_fraction: float = sulfate_yield(9.8)
     liquid: ScrubberLiquidParams = ScrubberLiquidParams(
         # 50 % NaOH at 1.515 kg/L (https://www.laboratorynotes.com/molarity-of-50-percent-sodium-hydroxide-naoh/).
         caustic_mass_fraction=0.5,
