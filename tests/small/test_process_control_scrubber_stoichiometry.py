@@ -19,6 +19,7 @@ from process_control.units.h2s_scrubber.hypochlorite_decay import HypochloriteDe
 from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA
 from process_control.units.h2s_scrubber.orp import liquor_readings
 from process_control.units.h2s_scrubber.speciation import speciate
+from process_control.units.h2s_scrubber.sulfide_oxidation import sulfate_yield
 from process_control.units.h2s_scrubber.sump import absorbed_load, advance_sump, initial_sump, sump_concentrations
 from process_control.units.h2s_scrubber.thiosulfate_oxidation import ThiosulfateOxidationParams
 
@@ -100,6 +101,17 @@ class TestSulfideOxidation:
         _, orp_before, _ = liquor_readings(sump_concentrations(before, CONFIG.sulfate_fraction), TEMPERATURE_C, liquid.electrode)
         _, orp_after, _ = liquor_readings(sump_concentrations(after, CONFIG.sulfate_fraction), TEMPERATURE_C, liquid.electrode)
         assert float(orp_after) < float(orp_before) - 300.0
+
+
+class TestSulfateYield:
+    def test_mid_ph_yield_matches_the_paper_equivalents(self):
+        """At pH 10 and 12.5 the paper's 1.50 and 1.86 NaOCl per Na2S give sulfate shares of 0.5/3 and 0.86/3."""
+        assert sulfate_yield(10.0) == pytest.approx(0.5 / 3)
+        assert sulfate_yield(12.5) == pytest.approx(0.86 / 3)
+
+    def test_strongly_acidic_yield_is_at_most_one(self):
+        """At pH 1 the paper's four equivalents per sulfide mean all sulfate, never more."""
+        assert sulfate_yield(1.0) == 1.0
 
 
 class TestChargeBalance:
