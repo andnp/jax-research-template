@@ -452,6 +452,14 @@ def validate_config(config: H2SScrubberConfig) -> None:
         raise ValueError("makeup valve level thresholds must be finite and increasing")
 
 
+def loop_controller_params(dynamic: H2SDynamicParams, running: ScrubberOperation) -> dict[str, PIControllerParams]:
+    return {
+        "caustic": replace(dynamic.caustic_controller, setpoint_weight=running.caustic_setpoint_weight),
+        "bleach": dynamic.bleach_controller,
+        "makeup": dynamic.makeup_controller,
+    }
+
+
 def make_h2s_scrubber_benchmark(
     config: H2SScrubberConfig,
     gas_trajectory: GasSourceTrajectory | None = None,
@@ -501,11 +509,7 @@ def make_h2s_scrubber_benchmark(
     if len(action_space.names) != 3:
         raise ValueError("each H2S dosing handle must declare exactly one open action")
     def runtime_drives(dynamic: H2SDynamicParams, running: ScrubberOperation) -> dict[str, Drive]:
-        params = {
-            "caustic": replace(dynamic.caustic_controller, setpoint_weight=running.caustic_setpoint_weight),
-            "bleach": dynamic.bleach_controller,
-            "makeup": dynamic.makeup_controller,
-        }
+        params = loop_controller_params(dynamic, running)
         result: dict[str, Drive] = {}
         for name, drive in drives.items():
             if not isinstance(drive, Loop):
@@ -702,11 +706,8 @@ def make_h2s_scrubber_benchmark(
         bleach_command = jnp.where(bleach_manual, bleach_manual_output, raw_commands["bleach"])
         makeup_command = jnp.where(makeup_manual, makeup_manual_output, raw_commands["makeup"])
 
-        controller_params = {
-            "caustic": replace(dynamic.caustic_controller, setpoint_weight=running.caustic_setpoint_weight),
-            "bleach": dynamic.bleach_controller,
-            "makeup": dynamic.makeup_controller,
-        }
+        controller_params = loop_controller_params(dynamic, running)
+
         def controller_record(
             name: str,
             drive: Drive,
