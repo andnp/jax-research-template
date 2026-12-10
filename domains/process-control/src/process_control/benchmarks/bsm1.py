@@ -829,7 +829,7 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
     def step(state: BSM1State, action: jax.Array, rng_key: jax.Array):
         require_float64()
         clipped = jnp.clip(jnp.asarray(action, dtype=jnp.float64), action_low, action_high)
-        actions = {name: clipped[index] for index, name in enumerate(space.names)}
+        actions = space.decode(clipped)
 
         interval_keys = jax.random.split(rng_key, config.intervals_per_step)
         slot_loop_states: dict[str, object] = dict(state.controllers)
