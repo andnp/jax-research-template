@@ -22,7 +22,7 @@ NTU follows the two-resistance form 1/K_OG = 1/k_G + H/(k_L·E):
   - oxidant (bleach) and alkalinity (caustic) — reaction enhancement E of
     the liquid film, which shrinks the liquid-side resistance
   - back-pressure y* — set by the sump's pH, dissolved sulfide and the
-    gas temperature, so caustic and bleach act through sump chemistry
+    liquid temperature, so caustic and bleach act through sump chemistry
 
 References:
   - NaOH/H₂S scrubbing reactions and the pH-dependent NaHS/Na₂S product
@@ -107,12 +107,13 @@ def compute_removal(
     recirc_flow: jax.Array,
     ph: jax.Array,
     sulfide: jax.Array,
+    liquid_temperature_c: jax.Array,
     params: ContactorParams,
 ) -> ContactorResult:
     """Compute H₂S removal for current conditions.
 
     Inputs are the inlet gas and the sump state: oxidant (mg/L), alkalinity
-    (meq/L), recirculation (m³/h), pH and dissolved sulfide (mg/L).
+    (meq/L), recirculation (m³/h), pH, dissolved sulfide (mg/L) and liquid temperature (°C).
     """
     enhancement = 1.0 + oxidant / params.oxidant_enhancement_conc + alkalinity / params.alkalinity_enhancement_conc
     gas_ratio = jnp.maximum(gas_inlet.gas_flow / params.nominal_gas_flow, 0.01)
@@ -127,8 +128,8 @@ def compute_removal(
 
     # mg/h of H₂S per (ppmv × m³/h) by the ideal gas law at the inlet temperature (0 °C molar volume 22.414 L/mol).
     density_mg_per_h = _H2S_MOLAR_MASS / 22.414 * 273.15 / (gas_inlet.temperature + 273.15)
-    # Film at the gas temperature; equilibrium is linear in dissolved sulfide at the liquid's pH.
-    slope = h2s_equilibrium_ppmv(jnp.ones_like(ph), ph, gas_inlet.temperature, params.pressure_pa)
+    # Equilibrium is at the liquid temperature; it is linear in dissolved sulfide at the liquid's pH.
+    slope = h2s_equilibrium_ppmv(jnp.ones_like(ph), ph, liquid_temperature_c, params.pressure_pa)
     # Free oxidant consumes absorbed sulfide in the liquid film, so only an oxidant-free liquid builds back-pressure down the column.
     capacity_ratio = slope * gas_inlet.gas_flow * density_mg_per_h / (1000.0 * jnp.maximum(recirc_flow, 1e-9))
     stripping_factor = jnp.where(oxidant > 0.0, 0.0, capacity_ratio)
@@ -168,24 +169,27 @@ def co2_absorption_mol_per_h(
     co2_ppm: jax.Array,
     hydroxide_mol_per_m3: jax.Array,
     dissolved_co2_mol_per_m3: jax.Array,
-    temperature_c: jax.Array,
+    liquid_temperature_c: jax.Array,
+    gas_temperature_c: jax.Array,
     params: ContactorParams,
 ) -> jax.Array:
     """CO2 absorbed (mol/h) by liquid-film transfer enhanced by reaction with OH-.
 
-    The well-mixed liquid's CO2(aq) sets a back-pressure y* by Henry's law, and the gas closes
-    1 - exp(-NTU) of its gap to y*, with NTU = kL a V E Hcp R T / G; a liquid above y_in strips CO2.
+    The well-mixed liquid's CO2(aq) sets a back-pressure y* by Henry's law at the liquid temperature,
+    and the gas closes 1 - exp(-NTU) of its gap to y*, with NTU = kL a V E Hcp R T_gas / G; a liquid
+    above y_in strips CO2. The gas flow G is converted to moles at the gas temperature.
     """
-    temperature_k = temperature_c + 273.15
+    liquid_temperature_k = liquid_temperature_c + 273.15
+    gas_temperature_k = gas_temperature_c + 273.15
     hatta = hatta_number(
-        co2_hydroxide_rate_constant_m3_per_mol_s(temperature_k),
+        co2_hydroxide_rate_constant_m3_per_mol_s(liquid_temperature_k),
         hydroxide_mol_per_m3,
-        co2_diffusivity_m2_per_s(temperature_k),
+        co2_diffusivity_m2_per_s(liquid_temperature_k),
         params.co2_liquid_film_m_per_s,
     )
-    hcp = henry_hcp(_CO2_HENRY, temperature_k).value
+    hcp = henry_hcp(_CO2_HENRY, liquid_temperature_k).value
     gas = jnp.maximum(gas_flow_m3_per_h, 1e-9)
-    ntu = params.co2_transfer_m3_per_h * enhancement_factor(hatta) * hcp * GAS_CONSTANT_J_PER_MOL_K * temperature_k / gas
+    ntu = params.co2_transfer_m3_per_h * enhancement_factor(hatta) * hcp * GAS_CONSTANT_J_PER_MOL_K * gas_temperature_k / gas
     back_pressure_ppm = equilibrium_partial_pressure(hcp, dissolved_co2_mol_per_m3) / params.pressure_pa * 1e6
-    gas_mol_per_h = gas_flow_m3_per_h * params.pressure_pa / (GAS_CONSTANT_J_PER_MOL_K * temperature_k)
+    gas_mol_per_h = gas_flow_m3_per_h * params.pressure_pa / (GAS_CONSTANT_J_PER_MOL_K * gas_temperature_k)
     return gas_mol_per_h * (co2_ppm - back_pressure_ppm) * 1e-6 * -jnp.expm1(-ntu)

@@ -98,6 +98,7 @@ def advance_plant(
         contactor_hydroxide,
         dissolved_co2,
         contactor_liquor[LIQUID_SCHEMA.index("total_carbonate")],
+        sump_temperature_c,
         gas_temperature,
         dynamic.contactor,
         sump_state.volume_m3,

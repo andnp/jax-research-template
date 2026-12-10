@@ -96,6 +96,7 @@ def absorbed_gas_load(
     hydroxide_mol_per_m3: jax.Array,
     dissolved_co2_mol_per_m3: jax.Array,
     carbonate_mol_per_m3: jax.Array,
+    liquid_temperature_c: jax.Array,
     gas_temperature_c: jax.Array,
     params: ContactorParams,
     sump_volume_m3: jax.Array,
@@ -104,10 +105,10 @@ def absorbed_gas_load(
 ) -> ScrubberAbsorbedLoad:
     sulfide_load = contactor.sulfide_load * relaxation_average(contactor.equilibration_flow / sump_volume_m3 * dt)
     co2_inputs = (gas_flow, co2_ppm, hydroxide_mol_per_m3)
-    unbacked_co2 = co2_absorption_mol_per_h(*co2_inputs, jnp.zeros(()), gas_temperature_c, params)
-    backed_co2 = co2_absorption_mol_per_h(*co2_inputs, dissolved_co2_mol_per_m3, gas_temperature_c, params)
+    unbacked_co2 = co2_absorption_mol_per_h(*co2_inputs, jnp.zeros(()), liquid_temperature_c, gas_temperature_c, params)
+    backed_co2 = co2_absorption_mol_per_h(*co2_inputs, dissolved_co2_mol_per_m3, liquid_temperature_c, gas_temperature_c, params)
     cancelled_per_co2 = unbacked_co2 - co2_absorption_mol_per_h(
-        *co2_inputs, jnp.ones(()), gas_temperature_c, params
+        *co2_inputs, jnp.ones(()), liquid_temperature_c, gas_temperature_c, params
     )
     co2_equilibration_flow = cancelled_per_co2 * dissolved_co2_mol_per_m3 / jnp.maximum(carbonate_mol_per_m3, 1e-12)
     absorbed_co2 = backed_co2 * relaxation_average(co2_equilibration_flow / sump_volume_m3 * dt)

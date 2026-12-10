@@ -32,6 +32,7 @@ def _removal(
     recirc_flow: float = 50.0,
     ph: float = 9.8,
     sulfide: float = 1.0,
+    liquid_temperature: float = 25.0,
 ) -> ContactorResult:
     return compute_removal(
         gas,
@@ -40,6 +41,7 @@ def _removal(
         recirc_flow=jnp.array(recirc_flow),
         ph=jnp.array(ph),
         sulfide=jnp.array(sulfide),
+        liquid_temperature_c=jnp.array(liquid_temperature),
         params=params,
     )
 
@@ -218,17 +220,37 @@ def test_h2s_equilibrium_is_zero_without_dissolved_sulfide():
     assert float(result) == 0.0
 
 
+def test_colder_liquid_raises_back_pressure_and_lowers_removal(params: ContactorParams, nominal_gas: GasInlet):
+    """Colder liquid holds more H2S(aq) at the same pH, so an oxidant-free, sulfide-laden liquor at the same gas temperature strips less."""
+    warm = _removal(nominal_gas, params, oxidant=0.0, alkalinity=0.0, ph=9.0, sulfide=20.0, liquid_temperature=25.0)
+    cold = _removal(nominal_gas, params, oxidant=0.0, alkalinity=0.0, ph=9.0, sulfide=20.0, liquid_temperature=3.0)
+    assert float(cold.removal_efficiency) < float(warm.removal_efficiency)
+
+
+def test_gas_temperature_alone_leaves_h2s_equilibrium_unchanged():
+    """With ample transfer units the outlet reaches the liquid's equilibrium, so it must not move when only the gas temperature changes."""
+    deep_column = ContactorParams(ntu_ref=1e3)
+    equilibrium = h2s_equilibrium_ppmv(jnp.array(1.0), jnp.array(9.8), jnp.array(25.0), deep_column.pressure_pa)
+    for gas_temperature in (5.0, 40.0):
+        gas = GasInlet(gas_flow=jnp.array(500.0), h2s_ppm=jnp.array(50.0), temperature=jnp.array(gas_temperature))
+        result = _removal(gas, deep_column, oxidant=0.0, alkalinity=0.0, ph=9.8, sulfide=1.0, liquid_temperature=25.0)
+        assert float(result.outlet_h2s_ppm) == pytest.approx(float(equilibrium), rel=1e-3)
+
+
 class TestCo2Absorption:
     def test_hydroxide_enhances_uptake_without_exceeding_the_inlet_supply(self):
         """More OH- absorbs more CO2, but never more than the gas brings in."""
         params = ContactorParams()
         inlet = 500.0 * 101325.0 / (8.314462618 * 298.15) * 420e-6
-        uptakes = [float(co2_absorption_mol_per_h(jnp.array(500.0), jnp.array(420.0), jnp.array(oh), jnp.array(0.0), jnp.array(25.0), params)) for oh in (0.01, 1.0, 100.0)]
+        uptakes = [
+            float(co2_absorption_mol_per_h(jnp.array(500.0), jnp.array(420.0), jnp.array(oh), jnp.array(0.0), jnp.array(25.0), jnp.array(25.0), params))
+            for oh in (0.01, 1.0, 100.0)
+        ]
         assert uptakes[0] < uptakes[1] < uptakes[2] <= inlet
 
     def test_no_inlet_co2_absorbs_nothing(self):
         """Uptake scales with the inlet CO2."""
-        assert float(co2_absorption_mol_per_h(jnp.array(500.0), jnp.array(0.0), jnp.array(1.0), jnp.array(0.0), jnp.array(25.0), ContactorParams())) == 0.0
+        assert float(co2_absorption_mol_per_h(jnp.array(500.0), jnp.array(0.0), jnp.array(1.0), jnp.array(0.0), jnp.array(25.0), jnp.array(25.0), ContactorParams())) == 0.0
 
     def test_dissolved_co2_back_pressure_slows_then_reverses_uptake(self):
         """Liquid CO2(aq) exerts a Henry's-law back-pressure: none at zero, no transfer at equilibrium, stripping above it."""
@@ -237,7 +259,7 @@ class TestCo2Absorption:
         equilibrium = 420e-6 * 101325.0 * hcp
 
         def uptake(dissolved: float):
-            return float(co2_absorption_mol_per_h(jnp.array(500.0), jnp.array(420.0), jnp.array(1.0), jnp.array(dissolved), jnp.array(25.0), params))
+            return float(co2_absorption_mol_per_h(jnp.array(500.0), jnp.array(420.0), jnp.array(1.0), jnp.array(dissolved), jnp.array(25.0), jnp.array(25.0), params))
 
         assert uptake(0.0) > uptake(0.5 * equilibrium) > 0.0
         assert uptake(4.0 * equilibrium) < 0.0

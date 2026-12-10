@@ -56,6 +56,7 @@ def process_column(
         recirc_flow=stream.flow,
         ph=ph,
         sulfide=liquor[_SULFIDE] * 34.08,
+        liquid_temperature_c=temperature_k - 273.15,
         params=params,
     )
     dissolved_co2 = form(speciation.forms_mol_per_m3, "CO2_star")
