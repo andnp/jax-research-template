@@ -184,7 +184,7 @@ class H2SScrubberConfig:
         max_ramp=inf,  # rpm per hour
         sensor_noise=0.05,
         sensor_t90=1.1806753322569987,  # old a=0.85 every 1/12 h: T90 = -ln10*(1/12)h/ln(0.85)
-        sensor_drift_std_per_sqrt_h=0.0034641016151377543,  # old sigma=0.001/step at dt=1/12 h: sigma/sqrt(dt)
+        sensor_drift_std_per_sqrt_h=0.0,  # no drift: the pH probe is recalibrated, and a random walk would reach ~0.3 pH in a year
         selector_mode=32,
     )
 
@@ -207,7 +207,7 @@ class H2SScrubberConfig:
         max_ramp=inf,  # rpm per hour
         sensor_noise=5.0,  # mV
         sensor_t90=0.859904263209681,  # old a=0.8 every 1/12 h: T90 = -ln10*(1/12)h/ln(0.8)
-        sensor_drift_std_per_sqrt_h=1.7320508075688772,  # old sigma=0.5/step at dt=1/12 h: sigma/sqrt(dt)
+        sensor_drift_std_per_sqrt_h=0.0,  # no drift: the ORP probe is recalibrated, and a random walk would reach ~160 mV in a year
         selector_mode=32,
     )
     # Dosed hypochlorite reaches the mixed liquor through a first-order lag per step (dosing line, injection and
@@ -232,7 +232,7 @@ class H2SScrubberConfig:
         max_ramp=50.0,  # valve position percent per hour
         sensor_noise=0.02,  # L/min
         sensor_t90=0.5379746863177401,  # old a=0.7 every 1/12 h: T90 = -ln10*(1/12)h/ln(0.7)
-        sensor_drift_std_per_sqrt_h=0.0017320508075688772,  # old sigma=0.0005/step at dt=1/12 h: sigma/sqrt(dt)
+        sensor_drift_std_per_sqrt_h=0.0,  # no drift: the flow meter is recalibrated, and a random walk would reach ~0.16 L/min in a year
         selector_mode=32,
     )
 
