@@ -73,6 +73,23 @@ class SensorParams:
             raise ValueError(f"noise period must be positive, got {self.noise_period}")
 
 
+def first_order_sensor(
+    t90: float | jax.Array,
+    noise_std: float | jax.Array,
+    drift_std_per_sqrt_h: float | jax.Array = 0.0,
+    noise_period: float = _MINUTE,
+) -> SensorParams:
+    """A first-order lag sensor with an unbounded measuring range."""
+    return SensorParams(
+        SensorClass(t90=t90, order=1),
+        low=-jnp.inf,
+        high=jnp.inf,
+        noise_std=noise_std,
+        noise_period=noise_period,
+        drift_std_per_sqrt_h=drift_std_per_sqrt_h,
+    )
+
+
 BSM1_OXYGEN_SENSOR = SensorParams(BSM1_CLASS_A, low=0.0, high=10.0, noise_std=0.25)
 BSM1_NITRATE_SENSOR = SensorParams(BSM1_CLASS_B0, low=0.0, high=20.0, noise_std=0.5)
 

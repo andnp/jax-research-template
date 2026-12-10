@@ -13,7 +13,7 @@ from process_control.control_slots.evaluation import Drive
 from process_control.control_slots.loop import Loop, PIControllerAdapter
 from process_control.control_slots.sources import Fixed, Open
 from process_control.controllers.pi_controller import PIControllerParams
-from process_control.sensors.response_time import SensorClass, SensorParams
+from process_control.sensors.response_time import SensorParams, first_order_sensor
 
 if TYPE_CHECKING:
     from process_control.benchmarks.h2s_scrubber import H2SScrubberConfig
@@ -167,18 +167,14 @@ def pump_models(
 
 def analyzer_sensors(config: H2SScrubberConfig) -> tuple[SensorParams, SensorParams]:
     """pH and ORP analyzer sensor models, sampled every process step."""
-    ph_sensor_params = SensorParams(
-        sensor_class=SensorClass(t90=config.caustic.sensor_t90, order=1),
-        low=-jnp.inf,
-        high=jnp.inf,
+    ph_sensor_params = first_order_sensor(
+        t90=config.caustic.sensor_t90,
         noise_std=config.caustic.sensor_noise,
         drift_std_per_sqrt_h=config.caustic.sensor_drift_std_per_sqrt_h,
         noise_period=config.dt,
     )
-    orp_sensor_params = SensorParams(
-        sensor_class=SensorClass(t90=config.bleach.sensor_t90, order=1),
-        low=-jnp.inf,
-        high=jnp.inf,
+    orp_sensor_params = first_order_sensor(
+        t90=config.bleach.sensor_t90,
         noise_std=config.bleach.sensor_noise,
         drift_std_per_sqrt_h=config.bleach.sensor_drift_std_per_sqrt_h,
         noise_period=config.dt,

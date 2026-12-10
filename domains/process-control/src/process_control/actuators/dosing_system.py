@@ -8,7 +8,7 @@ import jax.numpy as jnp
 from process_control._jax_dataclass import jax_dataclass
 from process_control.actuators.ramp_limited import RampLimitedActuatorParams, RampLimitedActuatorState
 from process_control.actuators.ramp_limited import step as ramp_limited_step
-from process_control.sensors.response_time import SensorClass, SensorParams, SensorState
+from process_control.sensors.response_time import SensorClass, SensorParams, SensorState, first_order_sensor
 from process_control.sensors.response_time import reset as sensor_reset
 from process_control.sensors.response_time import step as sensor_step
 
@@ -67,10 +67,8 @@ def sense(
     """Advance the dosing sensor, or accept a measurement supplied by the flowsheet."""
     if measured_pv is not None:
         return replace(state.sensor, reading=measured_pv, pending=measured_pv), measured_pv
-    sensor_params = SensorParams(
-        SensorClass(t90=params.sensor_t90, order=1),
-        low=-jnp.inf,
-        high=jnp.inf,
+    sensor_params = first_order_sensor(
+        t90=params.sensor_t90,
         noise_std=params.sensor_noise_std,
         drift_std_per_sqrt_h=params.sensor_drift_std_per_sqrt_h,
     )
