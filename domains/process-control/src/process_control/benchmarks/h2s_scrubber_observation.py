@@ -30,17 +30,17 @@ def observe(
     day_frac = diurnal_phase(plant.step_count, config.steps_per_day, steps_per_day)
     return jnp.array(
         [
-            plant.caustic_loop.sensor.reading / ph_scale,  # sensed pH (normalised)
-            plant.bleach_loop.sensor.reading / orp_scale,  # sensed ORP (normalised)
-            config.sump.geometry.level_m(plant.sump.volume_m3) / level_scale,  # sump level (normalised)
-            inlet_h2s / h2s_scale,  # inlet H₂S
-            outlet_h2s / h2s_scale,  # outlet H₂S
-            gas_flow / flow_scale,  # gas flow
-            removal_eff,  # removal efficiency (0–1)
-            plant.caustic_loop.actuator_output / config.caustic.controller.output_max,
-            plant.bleach_loop.actuator_output / config.bleach.controller.output_max,
-            plant.makeup_loop.sensor.reading / config.makeup.flow_max_l_per_min,
-            plant.sump_temperature_c / 50.0,  # temperature (normalised)
-            day_frac,  # diurnal phase
+            plant.caustic_loop.sensor.reading / ph_scale,  # sensed pH ÷ pH setpoint span
+            plant.bleach_loop.sensor.reading / orp_scale,  # sensed ORP ÷ ORP setpoint span
+            config.sump.geometry.level_m(plant.sump.volume_m3) / level_scale,  # sump level ÷ max sump level
+            inlet_h2s / h2s_scale,  # inlet H₂S ÷ (2 × mean inlet H₂S ppm)
+            outlet_h2s / h2s_scale,  # outlet H₂S ÷ (2 × mean inlet H₂S ppm)
+            gas_flow / flow_scale,  # gas flow ÷ mean gas flow
+            removal_eff,  # removal efficiency, already 0–1
+            plant.caustic_loop.actuator_output / config.caustic.controller.output_max,  # caustic output ÷ its max
+            plant.bleach_loop.actuator_output / config.bleach.controller.output_max,  # bleach output ÷ its max
+            plant.makeup_loop.sensor.reading / config.makeup.flow_max_l_per_min,  # sensed makeup flow ÷ makeup flow max
+            plant.sump_temperature_c / 50.0,  # sump temperature ÷ 50 °C
+            day_frac,  # fraction of the day elapsed (step ÷ steps per day)
         ]
     )

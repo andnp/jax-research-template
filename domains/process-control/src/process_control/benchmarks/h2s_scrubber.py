@@ -246,11 +246,12 @@ class H2SScrubberConfig:
         # 50 % NaOH at 1.515 kg/L (https://www.laboratorynotes.com/molarity-of-50-percent-sodium-hydroxide-naoh/).
         caustic_mass_fraction=0.5,
         caustic_density_kg_per_l=1.515,
-        # Trade-strength (12.5 %) sodium hypochlorite, about 150 g/L available Cl2 at 1.2 kg/L.
+        # 15 trade per cent (150 g/L available Cl2, weight per volume) at 1.2 kg/L, about 12.5 % by weight.
         hypochlorite_available_cl2_g_per_l=150.0,
         hypochlorite_density_kg_per_l=1.2,
         hypochlorite_excess_naoh_g_per_l=0.0,
-        # Placeholder to be fitted: an Ag/AgCl reference sits about -197 mV from SHE, and a Pt electrode's
+        # Placeholder to be fitted: an Ag/AgCl reference sits about +197 mV above SHE, so readings against it are
+        # about 197 mV lower than against SHE, and a Pt electrode's
         # mixed potential in chlorinated liquor reads further below the ideal HOCl/Cl- couple.
         electrode=ElectrodeCalibration(-400.0, 1.0),
         # Free chlorine's first-order self-decomposition in the sump at 20 C, and its activation temperature Ea/R.
