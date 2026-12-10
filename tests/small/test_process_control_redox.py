@@ -41,6 +41,12 @@ class TestElectrodeCalibration:
         reading = electrode_potential_mv(HYPOCHLOROUS_CHLORIDE, 0.01, 50.0, 9.8, T25, ElectrodeCalibration())
         assert float(reading) == pytest.approx(1000.0 * float(ideal))
 
+    def test_new_reduced_sulfur_defaults_leave_the_reading_unchanged(self):
+        """Fields added for reduced sulfur default to no effect, so a two-field calibration reads as before."""
+        ideal = float(nernst_potential_v(HYPOCHLOROUS_CHLORIDE, 0.01, 50.0, 9.8, T25))
+        reading = electrode_potential_mv(HYPOCHLOROUS_CHLORIDE, 0.01, 50.0, 9.8, T25, ElectrodeCalibration(-404.2, 1.022))
+        assert float(reading) == pytest.approx(-404.2 + 1482.0 + 1.022 * 1000.0 * (ideal - 1.482))
+
     def test_offset_shifts_and_slope_factor_scales_only_the_nernst_term(self):
         """E0 is not scaled: the reading is offset + E0 + s (E - E0)."""
         ideal = float(nernst_potential_v(HYPOCHLOROUS_CHLORIDE, 0.01, 50.0, 9.8, T25))

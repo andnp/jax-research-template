@@ -33,14 +33,21 @@ class RedoxCouple:
 
 @jax_dataclass
 class ElectrodeCalibration:
-    """Measured potential = offset + slope_factor x Nernst term, in mV.
+    """Electrode reading of the HOCl/Cl- couple in mV, a Nernst-feature observation surrogate (spec 03, section 5).
 
-    Field ORP electrodes read a mixed potential against their own reference, so the offset and
-    slope are fitted rather than derived.
+    The reading is offset_mv + 1000 E0 + slope_factor x the Nernst term, less an optional labelled
+    reduced-sulfur term. Field probes read a non-Nernstian mixed potential (Victorin, Hellström &
+    Rylander 1972, doi:10.1017/S0022172400022361), so every coefficient here is fitted, not derived.
     """
 
     offset_mv: float | jax.Array = 0.0
     slope_factor: float | jax.Array = 1.0
+    # Candidate empirical surrogate from spec 03, not a sourced poisoning law. Fitted in the plant refit; 0 disables it.
+    reduced_sulfur_mv_per_decade: float | jax.Array = 0.0
+    reduced_sulfur_scale_mol_per_m3: float | jax.Array = 1.0
+    # Numerical low-signal policy, not a physical detection limit: the couple has no finite reading at zero
+    # HOCl. Calibrate on exhausted-liquor readings.
+    low_signal_hocl_mol_per_m3: float | jax.Array = 1e-9
 
 
 # Bard, Parsons & Jordan 1985, Standard Potentials in Aqueous Solution, as tabulated at
