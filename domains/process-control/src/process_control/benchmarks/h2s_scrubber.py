@@ -148,6 +148,8 @@ class H2SAnalyzers:
     inlet_min_ppm: float = 0.0
     inlet_max_ppm: float = 100.0
     outlet_min_ppm: float = 0.0
+    # 0–30 ppm is the plant analyzer's range (AI0879B, 0–30,000 ppb), so above it the reward sees a clipped outlet and stays flat.
+    # This is the instrument's behaviour, kept deliberately.
     outlet_max_ppm: float = 30.0  # AI0879B 0–30,000 ppb
     end_tolerance: float = 0.0
     censors_low: bool = True
