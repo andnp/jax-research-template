@@ -3,12 +3,12 @@
 import jax
 import jax.numpy as jnp
 import pytest
-from process_control.chemistry.redox import ElectrodeCalibration
+from process_control.chemistry.redox import HYPOCHLOROUS_CHLORIDE, ElectrodeCalibration, electrode_potential_mv
 from process_control.units.h2s_scrubber.bulk_chlorine_decay import BulkChlorineDecay, BulkChlorineDecayParams
 from process_control.units.h2s_scrubber.chlorine_demand import FreeChlorineDemand, FreeChlorineDemandParams
 from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA
-from process_control.units.h2s_scrubber.orp import orp_mv
-from process_control.units.h2s_scrubber.speciation import speciate
+from process_control.units.h2s_scrubber.orp import liquor_readings, orp_mv
+from process_control.units.h2s_scrubber.speciation import form, speciate
 from process_control.units.h2s_scrubber.stocks import caustic_stock, hypochlorite_stock
 from process_control.units.h2s_scrubber.sulfide_oxidation import oxidation
 
@@ -63,14 +63,14 @@ class TestPhAndOrp:
         assert bool(result.converged)
         assert float(result.ph) == pytest.approx(11.0, abs=0.01)
 
-    def test_orp_falls_when_free_chlorine_gives_way_to_sulfide(self):
-        """An oxidising liquor reads far above the same liquor holding sulfide instead of chlorine."""
+    def test_exhausted_liquor_reads_the_chlorine_couple_at_its_low_signal_floor(self):
+        """Sulfide with no chlorine stays on the HOCl/Cl- couple with HOCl at the calibrated low-signal value, so the reading never switches couples."""
         calibration = ElectrodeCalibration()
-        readings = []
-        for liquor in (_liquor(sodium=50.0, chloride=40.0, free_chlorine=1.0), _liquor(sodium=50.0, chloride=40.0, total_sulfide=1.0)):
-            result = speciate(liquor, T25)
-            readings.append(float(orp_mv(liquor, result.ph, result.forms_mol_per_m3, T25, calibration)))
-        assert readings[0] > readings[1] + 300.0
+        liquor = _liquor(sodium=50.0, chloride=40.0, total_sulfide=1.0)
+        result = speciate(liquor, T25)
+        expected = electrode_potential_mv(HYPOCHLOROUS_CHLORIDE, calibration.low_signal_hocl_mol_per_m3, 40.0, result.ph, T25, calibration)
+        reading = orp_mv(liquor, result.ph, result.forms_mol_per_m3, T25, calibration)
+        assert float(reading) == pytest.approx(float(expected))
 
     def test_orp_above_the_hypochlorous_pka_falls_two_protons_per_two_electrons_per_ph(self):
         """At fixed free chlorine the reading follows the couple's own proton and the HOCl share that falls tenfold per pH."""
@@ -83,6 +83,45 @@ class TestPhAndOrp:
             readings.append(float(orp_mv(liquor, result.ph, result.forms_mol_per_m3, T25, calibration)))
         assert phs[0] > 8.5
         assert (readings[1] - readings[0]) / (phs[1] - phs[0]) == pytest.approx(-59.16, abs=0.5)
+
+    def test_oxidising_liquor_reads_the_hocl_chloride_couple_alone(self):
+        """With chlorine in excess the reading is the HOCl/Cl- electrode potential, with no sulfide branch."""
+        calibration = ElectrodeCalibration()
+        liquor = _liquor(sodium=50.0, chloride=40.0, free_chlorine=1.0)
+        result = speciate(liquor, T25)
+        expected = electrode_potential_mv(
+            HYPOCHLOROUS_CHLORIDE, form(result.forms_mol_per_m3, "HOCl"), 40.0, result.ph, T25, calibration
+        )
+        reading = orp_mv(liquor, result.ph, result.forms_mol_per_m3, T25, calibration)
+        assert float(reading) == pytest.approx(float(expected))
+
+    def test_oxidising_liquor_is_in_domain_and_exhausted_liquor_is_not(self):
+        """HOCl above the low-signal value flags the reading valid; sulfide with no chlorine leaves HOCl at zero and flags it out of domain."""
+        calibration = ElectrodeCalibration()
+        _, _, _, oxidising_in_domain = liquor_readings(_liquor(sodium=50.0, chloride=40.0, free_chlorine=1.0), jnp.asarray(25.0), calibration)
+        _, _, _, exhausted_in_domain = liquor_readings(_liquor(sodium=50.0, chloride=40.0, total_sulfide=1.0), jnp.asarray(25.0), calibration)
+        assert bool(oxidising_in_domain)
+        assert not bool(exhausted_in_domain)
+
+    def test_reduced_sulfur_lowers_the_reading_by_bs_per_decade_of_one_plus_concentration(self):
+        """Going from 0 to 9 mol/m3 sulfide is one decade of (1 + C/C_scale) at C_scale = 1, so a 20 mV/decade slope lowers the reading by 20 mV."""
+        base = _liquor(sodium=50.0, chloride=40.0, free_chlorine=1.0)
+        sulfidic = _liquor(sodium=50.0, chloride=40.0, free_chlorine=1.0, total_sulfide=9.0)
+        result = speciate(base, T25)
+        calibration = ElectrodeCalibration(reduced_sulfur_mv_per_decade=20.0, reduced_sulfur_scale_mol_per_m3=1.0)
+        clean = orp_mv(base, result.ph, result.forms_mol_per_m3, T25, calibration)
+        dirty = orp_mv(sulfidic, result.ph, result.forms_mol_per_m3, T25, calibration)
+        assert float(clean - dirty) == pytest.approx(20.0, rel=1e-6)
+
+    def test_zero_reduced_sulfur_slope_leaves_the_reading_unchanged(self):
+        """With bS = 0 the sulfide in the liquor does not move the reading."""
+        base = _liquor(sodium=50.0, chloride=40.0, free_chlorine=1.0)
+        sulfidic = _liquor(sodium=50.0, chloride=40.0, free_chlorine=1.0, total_sulfide=9.0)
+        result = speciate(base, T25)
+        calibration = ElectrodeCalibration()
+        clean = orp_mv(base, result.ph, result.forms_mol_per_m3, T25, calibration)
+        dirty = orp_mv(sulfidic, result.ph, result.forms_mol_per_m3, T25, calibration)
+        assert float(dirty) == pytest.approx(float(clean))
 
 
 class TestBulkChlorineDecay:

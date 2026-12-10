@@ -1011,7 +1011,7 @@ class TestStability:
 
         assert jnp.all(infos["integration_status"] == 0)
         assert jnp.all(jnp.isfinite(infos["true_ph"])) and jnp.all(jnp.isfinite(infos["true_orp"]))
-        assert float(infos["true_orp"][-1]) < 0.0
+        assert not bool(infos["orp_in_domain"][-1])
         assert jnp.all(sump_concentrations(state.sump, config.sulfate_fraction) >= 0.0)
 
     def test_extreme_actions_stay_bounded(self, rng: jax.Array) -> None:

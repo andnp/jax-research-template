@@ -90,7 +90,7 @@ class TestSulfideOxidation:
         assert end["elemental_sulfur"] - start["elemental_sulfur"] == pytest.approx(1.5, rel=1e-4)
 
     def test_exhausted_oxidant_lets_sulfide_accumulate_and_orp_fall(self):
-        """Past the chlorine equivalence point the excess sulfide stays dissolved and ORP drops."""
+        """Past the chlorine equivalence point the excess sulfide stays dissolved and the ORP reading leaves its HOCl/Cl- domain."""
         liquid = CONFIG.liquid
         before = _below_crest(free_chlorine=1.0, sulfate_fraction=1.0)
         free_chlorine_mol = _amounts(before, 1.0)["free_chlorine"]
@@ -98,9 +98,10 @@ class TestSulfideOxidation:
 
         assert _amounts(after, 1.0)["free_chlorine"] == pytest.approx(0.0, abs=1e-9)
         assert _amounts(after, 1.0)["total_sulfide"] == pytest.approx(0.75 * free_chlorine_mol, rel=1e-4)
-        _, orp_before, _ = liquor_readings(sump_concentrations(before, 1.0), TEMPERATURE_C, liquid.electrode)
-        _, orp_after, _ = liquor_readings(sump_concentrations(after, 1.0), TEMPERATURE_C, liquid.electrode)
-        assert float(orp_after) < float(orp_before) - 300.0
+        _, _, _, in_domain_before = liquor_readings(sump_concentrations(before, 1.0), TEMPERATURE_C, liquid.electrode)
+        _, _, _, in_domain_after = liquor_readings(sump_concentrations(after, 1.0), TEMPERATURE_C, liquid.electrode)
+        assert bool(in_domain_before)
+        assert not bool(in_domain_after)
 
 
 class TestSulfateYield:
@@ -251,15 +252,16 @@ class TestRetainedSulfurPool:
 
     def test_pool_alone_never_frees_sulfide_to_switch_the_reading(self):
         """Absorbing past the chlorine equivalence into the pool exhausts no couple: free sulfide stays absent and the reading
-        keeps the chlorine couple, unlike the free path's >300 mV fall."""
+        stays in the HOCl/Cl- domain."""
         liquid = CONFIG.liquid
         before = _below_crest(free_chlorine=1.0)
         free_chlorine_mol = _amounts(before)["free_chlorine"]
         after = _absorb_split(before, mol_per_h=free_chlorine_mol, hours=1.0, retained=1.0, rate=1.0)
         end = _amounts(after)
-        _, orp_before, _ = liquor_readings(sump_concentrations(before, CONFIG.sulfate_fraction), TEMPERATURE_C, liquid.electrode)
-        _, orp_after, _ = liquor_readings(sump_concentrations(after, CONFIG.sulfate_fraction), TEMPERATURE_C, liquid.electrode)
+        _, orp_before, _, _ = liquor_readings(sump_concentrations(before, CONFIG.sulfate_fraction), TEMPERATURE_C, liquid.electrode)
+        _, orp_after, _, in_domain_after = liquor_readings(sump_concentrations(after, CONFIG.sulfate_fraction), TEMPERATURE_C, liquid.electrode)
 
         assert end["total_sulfide"] == pytest.approx(0.0, abs=1e-9)
         assert end["free_chlorine"] > end["total_sulfide"]
         assert float(orp_after) > float(orp_before) - 300.0
+        assert bool(in_domain_after)

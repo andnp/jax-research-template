@@ -86,14 +86,3 @@ def electrode_potential_mv(
     ideal = nernst_potential_v(couple, oxidized_mol_per_m3, reduced_mol_per_m3, ph, temperature_k)
     nernst_term = ideal - couple.standard_potential_v
     return calibration.offset_mv + 1000.0 * (couple.standard_potential_v + calibration.slope_factor * nernst_term)
-
-
-# E0 = -dG/(8F) from the NBS formation energies of HS- (12.08), H2O(l) (-237.13) and SO4-- (-744.53 kJ/mol),
-# Wagman et al. 1982, https://srd.nist.gov/JPCRD/jpcrdS2Vol11.pdf
-SULFATE_SULFIDE = RedoxCouple(
-    "SO4-- + 9H+ + 8e- <=> HS- + 4H2O",
-    0.249,
-    8,
-    9,
-    ("Wagman et al. 1982 NBS tables, https://srd.nist.gov/JPCRD/jpcrdS2Vol11.pdf",),
-)
