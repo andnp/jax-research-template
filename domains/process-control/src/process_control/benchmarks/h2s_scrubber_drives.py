@@ -121,38 +121,26 @@ def feedforward_dosing(config: H2SScrubberConfig, loop: DosingLoopName, residual
     return Loop(controller, _MEASUREMENTS[loop], Fixed(spec.setpoint.default), config.loop_modes, replace(residual, period=period))
 
 
+def _metering_pump_model(loop: MeteringPumpLoop) -> CalibratedFlowActuator:
+    output_min = loop.controller.output_min
+    output_max = loop.controller.output_max
+    return CalibratedFlowActuator(
+        names=PUMP_DEVICE_NAMES,
+        command_knots=jnp.array([[0.0, output_max], [0.0, output_max]]),
+        flow_knots=jnp.array([[0.0, output_max * rate] for rate in loop.flow_l_per_h_per_rpm]),
+        min_command=jnp.array([output_min, output_min]),
+        max_command=jnp.array([output_max, output_max]),
+        command_unit="rpm",
+        flow_unit="L/h",
+    )
+
+
 def pump_models(
     config: H2SScrubberConfig,
 ) -> tuple[CalibratedFlowActuator, CalibratedFlowActuator, CalibratedFlowActuator]:
     """Caustic, bleach and makeup valve flow models mapping each command to its delivered flow."""
-    caustic_pump_model = CalibratedFlowActuator(
-        names=PUMP_DEVICE_NAMES,
-        command_knots=jnp.array([[0.0, config.caustic.controller.output_max], [0.0, config.caustic.controller.output_max]]),
-        flow_knots=jnp.array(
-            [
-                [0.0, config.caustic.controller.output_max * rate]
-                for rate in config.caustic.flow_l_per_h_per_rpm
-            ]
-        ),
-        min_command=jnp.array([config.caustic.controller.output_min, config.caustic.controller.output_min]),
-        max_command=jnp.array([config.caustic.controller.output_max, config.caustic.controller.output_max]),
-        command_unit="rpm",
-        flow_unit="L/h",
-    )
-    bleach_pump_model = CalibratedFlowActuator(
-        names=PUMP_DEVICE_NAMES,
-        command_knots=jnp.array([[0.0, config.bleach.controller.output_max], [0.0, config.bleach.controller.output_max]]),
-        flow_knots=jnp.array(
-            [
-                [0.0, config.bleach.controller.output_max * rate]
-                for rate in config.bleach.flow_l_per_h_per_rpm
-            ]
-        ),
-        min_command=jnp.array([config.bleach.controller.output_min, config.bleach.controller.output_min]),
-        max_command=jnp.array([config.bleach.controller.output_max, config.bleach.controller.output_max]),
-        command_unit="rpm",
-        flow_unit="L/h",
-    )
+    caustic_pump_model = _metering_pump_model(config.caustic)
+    bleach_pump_model = _metering_pump_model(config.bleach)
     makeup_valve_model = CalibratedFlowActuator(
         names=("makeup",),
         command_knots=jnp.array([config.makeup.position_knots_pct]),
