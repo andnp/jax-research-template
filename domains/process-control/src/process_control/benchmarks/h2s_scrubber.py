@@ -371,36 +371,33 @@ def scrubber_sump_params(config: H2SScrubberConfig) -> HoldupParams:
     )
 
 
+def _dosing_system_params(
+    loop: MeteringPumpLoop | MakeupValveLoop,
+    *,
+    sensor_noise_std: float,
+    sensor_t90: float,
+    sensor_drift_std_per_sqrt_h: float,
+) -> DosingSystemParams:
+    return DosingSystemParams(
+        sensor_noise_std=sensor_noise_std,
+        sensor_t90=sensor_t90,
+        sensor_drift_std_per_sqrt_h=sensor_drift_std_per_sqrt_h,
+        output_min=loop.controller.output_min,
+        output_max=loop.controller.output_max,
+        max_ramp_up=loop.max_ramp,
+        max_ramp_down=loop.max_ramp,
+    )
+
+
 def scrubber_dynamic_params(config: H2SScrubberConfig) -> H2SDynamicParams:
     """The calibratable parameters a scrubber configuration sets, as the traced pytree `reset`/`step` accept."""
-    caustic_params = DosingSystemParams(
-        sensor_noise_std=0.0,
-        sensor_t90=0.0,
-        sensor_drift_std_per_sqrt_h=0.0,
-        output_min=config.caustic.controller.output_min,
-        output_max=config.caustic.controller.output_max,
-        max_ramp_up=config.caustic.max_ramp,
-        max_ramp_down=config.caustic.max_ramp,
-    )
-
-    bleach_params = DosingSystemParams(
-        sensor_noise_std=0.0,
-        sensor_t90=0.0,
-        sensor_drift_std_per_sqrt_h=0.0,
-        output_min=config.bleach.controller.output_min,
-        output_max=config.bleach.controller.output_max,
-        max_ramp_up=config.bleach.max_ramp,
-        max_ramp_down=config.bleach.max_ramp,
-    )
-
-    makeup_params = DosingSystemParams(
+    caustic_params = _dosing_system_params(config.caustic, sensor_noise_std=0.0, sensor_t90=0.0, sensor_drift_std_per_sqrt_h=0.0)
+    bleach_params = _dosing_system_params(config.bleach, sensor_noise_std=0.0, sensor_t90=0.0, sensor_drift_std_per_sqrt_h=0.0)
+    makeup_params = _dosing_system_params(
+        config.makeup,
         sensor_noise_std=config.makeup.sensor_noise,
         sensor_t90=config.makeup.sensor_t90,
         sensor_drift_std_per_sqrt_h=config.makeup.sensor_drift_std_per_sqrt_h,
-        output_min=config.makeup.controller.output_min,
-        output_max=config.makeup.controller.output_max,
-        max_ramp_up=config.makeup.max_ramp,
-        max_ramp_down=config.makeup.max_ramp,
     )
 
     return H2SDynamicParams(
