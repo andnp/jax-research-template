@@ -17,6 +17,7 @@ from process_control.units.h2s_scrubber.chlorine_demand import FreeChlorineDeman
 from process_control.units.h2s_scrubber.column import relaxation_average
 from process_control.units.h2s_scrubber.contactor import ContactorParams, ContactorResult, co2_absorption_mol_per_h
 from process_control.units.h2s_scrubber.hypochlorite_decay import HypochloriteDecay, HypochloriteDecayParams
+from process_control.units.h2s_scrubber.hypochlorite_self_decomposition import HypochloriteSelfDecomposition
 from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA
 from process_control.units.h2s_scrubber.sulfide_oxidation import oxidation
 from process_control.units.h2s_scrubber.thiosulfate_oxidation import ThiosulfateOxidation, ThiosulfateOxidationParams
@@ -62,7 +63,7 @@ def sump_unit(sulfate_fraction: float):
         ("makeup", "caustic", "bleach", "evaporation"),
         (),
         "overflow",
-        sources=(HypochloriteDecay(), FreeChlorineDemand(), ThiosulfateOxidation()),
+        sources=(HypochloriteDecay(), HypochloriteSelfDecomposition(), FreeChlorineDemand(), ThiosulfateOxidation()),
         chart=oxidation(sulfate_fraction),
         loads=("absorbed",),
         context=PrescribedContext(pressure_pa=STANDARD_PRESSURE_PA),
