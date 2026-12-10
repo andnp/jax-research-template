@@ -18,6 +18,7 @@ import jax
 import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
+from process_control.fluids.water_viscosity import water_viscosity
 
 
 @dataclass(frozen=True)
@@ -95,17 +96,6 @@ def reset(params: MembraneParams, rng_key: jax.Array):
     )
 
 
-def _water_viscosity(temp_c: jax.Array | float) -> jax.Array:
-    """Water dynamic viscosity (Pa·s) from temperature (°C).
-
-    Standard exponential (Vogel-type) fit; matches tabulated values to
-    within ~0.5% over 0-100°C (e.g. 1.002 mPa·s at 20°C, 0.890 mPa·s at
-    25°C) — NIST WebBook, https://webbook.nist.gov/cgi/cbook.cgi?ID=C7732185&Mask=FFFF&Units=SI
-    """
-    temp_k = temp_c + 273.15
-    return 2.414e-5 * 10.0 ** (247.8 / (temp_k - 140.0))
-
-
 def compute_tmp(
     flux: jax.Array,
     state: MembraneState,
@@ -117,7 +107,7 @@ def compute_tmp(
 
 
 def _tmp_from_resistance(flux: jax.Array, resistance: jax.Array, water_temp_c: float) -> jax.Array:
-    return flux * _water_viscosity(water_temp_c) * resistance
+    return flux * water_viscosity(water_temp_c) * resistance
 
 
 def relative_permeability(state: MembraneState, params: MembraneParams) -> jax.Array:
