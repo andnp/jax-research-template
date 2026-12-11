@@ -352,31 +352,55 @@ def test_gas_temperature_alone_leaves_h2s_equilibrium_unchanged():
 
 
 class TestCo2Absorption:
+    @staticmethod
+    def _uptake(
+        oh: float, params: ContactorParams, dissolved: float = 0.0, co2_ppm: float = 420.0, gas: float = 500.0, recirc: float = 1.8
+    ) -> float:
+        return float(
+            co2_absorption_mol_per_h(
+                jnp.array(gas),
+                jnp.array(recirc),
+                jnp.array(co2_ppm),
+                jnp.array(oh),
+                jnp.array(dissolved),
+                jnp.array(25.0),
+                jnp.array(25.0),
+                params,
+            )
+        )
+
     def test_hydroxide_enhances_uptake_without_exceeding_the_inlet_supply(self):
         """More OH- absorbs more CO2, but never more than the gas brings in."""
-        params = ContactorParams()
+        params = ContactorParams(column_area_m2=0.0992)
         inlet = 500.0 * 101325.0 / (8.314462618 * 298.15) * 420e-6
-        uptakes = [
-            float(co2_absorption_mol_per_h(jnp.array(500.0), jnp.array(420.0), jnp.array(oh), jnp.array(0.0), jnp.array(25.0), jnp.array(25.0), params))
-            for oh in (0.01, 1.0, 100.0)
-        ]
+        uptakes = [self._uptake(oh, params) for oh in (0.01, 1.0, 100.0)]
         assert uptakes[0] < uptakes[1] < uptakes[2] <= inlet
 
     def test_no_inlet_co2_absorbs_nothing(self):
         """Uptake scales with the inlet CO2."""
-        assert float(co2_absorption_mol_per_h(jnp.array(500.0), jnp.array(0.0), jnp.array(1.0), jnp.array(0.0), jnp.array(25.0), jnp.array(25.0), ContactorParams())) == 0.0
+        assert self._uptake(1.0, ContactorParams(column_area_m2=0.0992), co2_ppm=0.0) == 0.0
+
+    @pytest.mark.parametrize(("gas", "recirc"), [(500.0, 0.0), (0.0, 1.8)])
+    def test_no_counter_current_flow_absorbs_nothing(self, gas: float, recirc: float):
+        """With the fan or the recirculation pump stopped no CO2 crosses the films."""
+        assert self._uptake(1.0, ContactorParams(column_area_m2=0.0992), gas=gas, recirc=recirc) == 0.0
 
     def test_dissolved_co2_back_pressure_slows_then_reverses_uptake(self):
         """Liquid CO2(aq) exerts a Henry's-law back-pressure: none at zero, no transfer at equilibrium, stripping above it."""
-        params = ContactorParams()
+        params = ContactorParams(column_area_m2=0.0992)
         hcp = 3.3e-4  # mol/(m3 Pa) near 25 C, so 420 ppmv balances about 0.014 mol/m3
         equilibrium = 420e-6 * 101325.0 * hcp
 
-        def uptake(dissolved: float):
-            return float(co2_absorption_mol_per_h(jnp.array(500.0), jnp.array(420.0), jnp.array(1.0), jnp.array(dissolved), jnp.array(25.0), jnp.array(25.0), params))
+        assert self._uptake(1.0, params) > self._uptake(1.0, params, dissolved=0.5 * equilibrium) > 0.0
+        assert self._uptake(1.0, params, dissolved=4.0 * equilibrium) < 0.0
 
-        assert uptake(0.0) > uptake(0.5 * equilibrium) > 0.0
-        assert uptake(4.0 * equilibrium) < 0.0
+    def test_low_hydroxide_uptake_is_film_limited_and_rises_with_transfer_multiplier(self):
+        """At low OH- the liquid film sets the rate, so more transfer units absorb more, still within the inlet supply."""
+        params = ContactorParams(column_area_m2=0.0992)
+        inlet = 500.0 * 101325.0 / (8.314462618 * 298.15) * 420e-6
+        base = self._uptake(0.01, params)
+        doubled = self._uptake(0.01, replace(params, transfer_multiplier=2.0))
+        assert base < doubled <= inlet
 
 
 def test_h2s_equilibrium_uses_the_shared_neutral_fraction():

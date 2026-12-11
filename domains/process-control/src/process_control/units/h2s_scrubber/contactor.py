@@ -55,16 +55,22 @@ from process_control.chemistry.reactive_absorption import (
 from process_control.chemistry.solubility import equilibrium_partial_pressure, henry_hcp
 from process_control.chemistry.speciation import fractions
 from process_control.chemistry.thermo import GAS_CONSTANT_J_PER_MOL_K, STANDARD_PRESSURE_PA
-from process_control.fluids.gas_diffusivity_fuller import AIR_DIFFUSION_VOLUME, H2S_DIFFUSION_VOLUME, fuller_diffusivity_m2_per_s
+from process_control.fluids.gas_diffusivity_fuller import (
+    AIR_DIFFUSION_VOLUME,
+    CO2_DIFFUSION_VOLUME,
+    H2S_DIFFUSION_VOLUME,
+    fuller_diffusivity_m2_per_s,
+)
 from process_control.fluids.liquid_diffusivity_tamimi import h2s_liquid_diffusivity_m2_per_s
 from process_control.gas_transfer.billet_schultes_1999 import PLASTIC_PALL_50, Packing
 from process_control.gas_transfer.kremser import kremser_fraction
-from process_control.gas_transfer.packed_column import column_films
+from process_control.gas_transfer.packed_column import ColumnFilms, column_films
 from process_control.gas_transfer.two_film_interface import interface_concentration
 from process_control.units.h2s_scrubber.film_enhancement import FilmLiquor, h2s_film_enhancement
 
 _H2S_KA1 = DEFAULT_REGISTRY.get_family("sulfide").log_ka[0]
 _H2S_MOLAR_MASS = DEFAULT_REGISTRY.get_species("H2S").molar_mass_g_per_mol
+_CO2_MOLAR_MASS = DEFAULT_REGISTRY.get_species("CO2").molar_mass_g_per_mol
 _H2S_HENRY = DEFAULT_REGISTRY.get_henry("H2S")
 _CO2_HENRY = DEFAULT_REGISTRY.get_henry("CO2")
 # Dry air, g/mol (CIPM-2007, as in fluids/air_density.py).
@@ -84,10 +90,6 @@ class ContactorParams:
     # Plant transfer multiplier η on NTU: maldistribution and the lumped-stage approximation, fitted per plant.
     transfer_multiplier: float | jax.Array = 1.0
     pressure_pa: float | jax.Array = STANDARD_PRESSURE_PA  # Pa – column pressure
-    # CO2 uptake is liquid-film controlled. First-principles placeholders, to be fitted: kL ~ 1e-4 m/s
-    # is typical of random packing, and kL a V ~ 720 m3/h takes a ~ 100 m2/m3 over ~20 m3 of packing.
-    co2_liquid_film_m_per_s: float | jax.Array = 1e-4
-    co2_transfer_m3_per_h: float | jax.Array = 720.0
 
 
 @dataclass(frozen=True)
@@ -145,7 +147,7 @@ def compute_removal(
 
     film_gas = replace(gas_inlet, gas_flow=jnp.where(flowing, gas_inlet.gas_flow, 1.0))
     ntu = jnp.where(
-        flowing, _transfer_units(film_gas, liquor, liquid_flow, liquid_temperature_k, gas_temperature_k, y_in, params), 0.0
+        flowing, _transfer_units(film_gas, liquor, liquid_flow, liquid_temperature_k, y_in, params), 0.0
     )
     fraction = kremser_fraction(ntu, stripping_factor)
     outlet_h2s = y_in - fraction * (y_in - slope * sulfide)
@@ -165,28 +167,19 @@ def _transfer_units(
     liquor: ContactorLiquor,
     recirc_flow: jax.Array,
     liquid_temperature_k: jax.Array,
-    gas_temperature_k: jax.Array,
     y_in: jax.Array,
     params: ContactorParams,
 ) -> jax.Array:
     liquid_temperature_c = liquid_temperature_k - _KELVIN_OFFSET
-    films = column_films(
+    films = _solute_films(
         gas_inlet.gas_flow,
         recirc_flow,
-        params.column_area_m2,
-        params.packing,
         liquid_temperature_c,
         gas_inlet.temperature,
-        params.pressure_pa,
+        params,
         h2s_liquid_diffusivity_m2_per_s(liquid_temperature_c),
-        fuller_diffusivity_m2_per_s(
-            gas_temperature_k,
-            params.pressure_pa / STANDARD_PRESSURE_PA,
-            _H2S_MOLAR_MASS,
-            _AIR_MOLAR_MASS,
-            H2S_DIFFUSION_VOLUME,
-            AIR_DIFFUSION_VOLUME,
-        ),
+        _H2S_MOLAR_MASS,
+        H2S_DIFFUSION_VOLUME,
     )
     # Dimensionless gas/liquid ratio of molecular H₂S at equilibrium: C_G = m·C_L.
     m = 1.0 / (henry_hcp(_H2S_HENRY, liquid_temperature_k).value * GAS_CONSTANT_J_PER_MOL_K * liquid_temperature_k)
@@ -201,8 +194,44 @@ def _transfer_units(
         films.liquid_film_m_per_s,
         lambda c_star: h2s_film_enhancement(c_star, liquor.film, films.liquid_film_m_per_s, liquid_temperature_k),
     )
+    return _ntu_from_films(films, m, interface.enhancement, params)
+
+
+def _solute_films(
+    gas_flow_m3_per_h: jax.Array,
+    recirc_flow_m3_per_h: jax.Array,
+    liquid_temperature_c: jax.Array,
+    gas_temperature_c: jax.Array,
+    params: ContactorParams,
+    liquid_diffusivity_m2_per_s: jax.Array,
+    molar_mass_g_per_mol: float,
+    diffusion_volume: float,
+) -> ColumnFilms:
+    gas_temperature_k = gas_temperature_c + _KELVIN_OFFSET
+    return column_films(
+        gas_flow_m3_per_h,
+        recirc_flow_m3_per_h,
+        params.column_area_m2,
+        params.packing,
+        liquid_temperature_c,
+        gas_temperature_c,
+        params.pressure_pa,
+        liquid_diffusivity_m2_per_s,
+        fuller_diffusivity_m2_per_s(
+            gas_temperature_k,
+            params.pressure_pa / STANDARD_PRESSURE_PA,
+            molar_mass_g_per_mol,
+            _AIR_MOLAR_MASS,
+            diffusion_volume,
+            AIR_DIFFUSION_VOLUME,
+        ),
+    )
+
+
+def _ntu_from_films(films: ColumnFilms, m: jax.Array, enhancement: jax.Array, params: ContactorParams) -> jax.Array:
+    """NTU = η·Z/HTU_OG with the two-resistance HTU_OG = u_V/(β_V a) + m·u_V/(E·β_L a)."""
     htu = films.gas_velocity_m_per_s / films.gas_side_beta_a_per_s + m * films.gas_velocity_m_per_s / (
-        interface.enhancement * films.liquid_side_beta_a_per_s
+        enhancement * films.liquid_side_beta_a_per_s
     )
     return params.transfer_multiplier * params.packed_height_m / htu
 
@@ -226,6 +255,7 @@ def h2s_equilibrium_ppmv(
 
 def co2_absorption_mol_per_h(
     gas_flow_m3_per_h: jax.Array,
+    recirc_flow_m3_per_h: jax.Array,
     co2_ppm: jax.Array,
     hydroxide_mol_per_m3: jax.Array,
     dissolved_co2_mol_per_m3: jax.Array,
@@ -233,23 +263,37 @@ def co2_absorption_mol_per_h(
     gas_temperature_c: jax.Array,
     params: ContactorParams,
 ) -> jax.Array:
-    """CO2 absorbed (mol/h) by liquid-film transfer enhanced by reaction with OH-.
+    """CO2 absorbed (mol/h) across the column's two-film transfer, enhanced by reaction with OH-.
 
     The well-mixed liquid's CO2(aq) sets a back-pressure y* by Henry's law at the liquid temperature,
-    and the gas closes 1 - exp(-NTU) of its gap to y*, with NTU = kL a V E Hcp R T_gas / G; a liquid
-    above y_in strips CO2. The gas flow G is converted to moles at the gas temperature.
+    and the gas closes 1 - exp(-NTU) of its gap to y*; a liquid above y_in strips CO2. The HTU is the
+    H2S two-resistance form on the same column films, with CO2's diffusivities and the enhancement
+    E from the OH- Hatta number at the column's liquid-film coefficient. The gas flow is converted to
+    moles at the gas temperature.
     """
-    liquid_temperature_k = liquid_temperature_c + 273.15
-    gas_temperature_k = gas_temperature_c + 273.15
+    liquid_temperature_k = liquid_temperature_c + _KELVIN_OFFSET
+    gas_temperature_k = gas_temperature_c + _KELVIN_OFFSET
+    liquid_diffusivity = co2_diffusivity_m2_per_s(liquid_temperature_k)
+    flowing = (gas_flow_m3_per_h > 0.0) & (recirc_flow_m3_per_h > 0.0)
+    films = _solute_films(
+        jnp.where(flowing, gas_flow_m3_per_h, 1.0),
+        jnp.where(flowing, recirc_flow_m3_per_h, 1.0),
+        liquid_temperature_c,
+        gas_temperature_c,
+        params,
+        liquid_diffusivity,
+        _CO2_MOLAR_MASS,
+        CO2_DIFFUSION_VOLUME,
+    )
     hatta = hatta_number(
         co2_hydroxide_rate_constant_m3_per_mol_s(liquid_temperature_k),
         hydroxide_mol_per_m3,
-        co2_diffusivity_m2_per_s(liquid_temperature_k),
-        params.co2_liquid_film_m_per_s,
+        liquid_diffusivity,
+        films.liquid_film_m_per_s,
     )
     hcp = henry_hcp(_CO2_HENRY, liquid_temperature_k).value
-    gas = jnp.maximum(gas_flow_m3_per_h, 1e-9)
-    ntu = params.co2_transfer_m3_per_h * enhancement_factor(hatta) * hcp * GAS_CONSTANT_J_PER_MOL_K * gas_temperature_k / gas
+    m = 1.0 / (hcp * GAS_CONSTANT_J_PER_MOL_K * liquid_temperature_k)
+    ntu = jnp.where(flowing, _ntu_from_films(films, m, enhancement_factor(hatta), params), 0.0)
     back_pressure_ppm = equilibrium_partial_pressure(hcp, dissolved_co2_mol_per_m3) / params.pressure_pa * 1e6
     gas_mol_per_h = gas_flow_m3_per_h * params.pressure_pa / (GAS_CONSTANT_J_PER_MOL_K * gas_temperature_k)
     return gas_mol_per_h * (co2_ppm - back_pressure_ppm) * 1e-6 * -jnp.expm1(-ntu)

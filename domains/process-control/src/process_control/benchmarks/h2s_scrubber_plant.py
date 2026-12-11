@@ -69,6 +69,8 @@ def advance_plant(
     recirculation_stream = Stream(recirc_flow, liquor, liquid_temperature_k, pressure_pa, LIQUID_SCHEMA, Phase.LIQUID)
     # Dosing is injected on the recirculation pump discharge, so the column sees the reacted mixture.
     gas_inlet = GasInlet(gas_flow=gas_flow, h2s_ppm=h2s_ppm, temperature=gas_temperature)
+    # The packing condition acts on the one bed, so it scales H2S and CO2 transfer alike.
+    contactor = replace(dynamic.contactor, transfer_multiplier=dynamic.contactor.transfer_multiplier * contactor_ntu_scale)
     column = process_column(
         recirculation_stream,
         caustic_stream,
@@ -77,7 +79,7 @@ def advance_plant(
         liquid_temperature_k,
         pressure_pa,
         config.sulfate_fraction,
-        replace(dynamic.contactor, transfer_multiplier=dynamic.contactor.transfer_multiplier * contactor_ntu_scale),
+        contactor,
     )
     contactor_liquor = column.liquor
     contactor_hydroxide = column.hydroxide
@@ -94,13 +96,14 @@ def advance_plant(
     absorbed = absorbed_gas_load(
         contactor_result,
         gas_flow,
+        column.stream.flow,
         inlet_co2_ppm,
         contactor_hydroxide,
         dissolved_co2,
         contactor_liquor[LIQUID_SCHEMA.index("total_carbonate")],
         sump_temperature_c,
         gas_temperature,
-        dynamic.contactor,
+        contactor,
         sump_state.volume_m3,
         dt,
         dynamic.liquid.sulfide_retained_fraction,

@@ -9,8 +9,9 @@ import jax
 
 _Scalar = jax.Array | float
 
-# Table 7.2-1 (the source cited above): atomic increments S 17.0 and H 1.98, so H2S = 17.0 + 2 × 1.98; air 20.1.
+# Table 7.2-1 (the source cited above): atomic increments S 17.0 and H 1.98, so H2S = 17.0 + 2 × 1.98; CO2 26.9; air 20.1.
 H2S_DIFFUSION_VOLUME = 17.0 + 2 * 1.98
+CO2_DIFFUSION_VOLUME = 26.9
 AIR_DIFFUSION_VOLUME = 20.1
 
 

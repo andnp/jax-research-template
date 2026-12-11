@@ -92,6 +92,7 @@ class ScrubberAbsorbedLoad(NamedTuple):
 def absorbed_gas_load(
     contactor: ContactorResult,
     gas_flow: jax.Array,
+    recirc_flow_m3_per_h: jax.Array,
     co2_ppm: jax.Array,
     hydroxide_mol_per_m3: jax.Array,
     dissolved_co2_mol_per_m3: jax.Array,
@@ -104,7 +105,7 @@ def absorbed_gas_load(
     retained_fraction: ArrayLike,
 ) -> ScrubberAbsorbedLoad:
     sulfide_load = contactor.sulfide_load * relaxation_average(contactor.equilibration_flow / sump_volume_m3 * dt)
-    co2_inputs = (gas_flow, co2_ppm, hydroxide_mol_per_m3)
+    co2_inputs = (gas_flow, recirc_flow_m3_per_h, co2_ppm, hydroxide_mol_per_m3)
     unbacked_co2 = co2_absorption_mol_per_h(*co2_inputs, jnp.zeros(()), liquid_temperature_c, gas_temperature_c, params)
     backed_co2 = co2_absorption_mol_per_h(*co2_inputs, dissolved_co2_mol_per_m3, liquid_temperature_c, gas_temperature_c, params)
     cancelled_per_co2 = unbacked_co2 - co2_absorption_mol_per_h(

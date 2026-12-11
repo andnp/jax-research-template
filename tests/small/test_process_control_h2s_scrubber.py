@@ -464,18 +464,22 @@ def test_synthetic_gas_flow_follows_the_configured_limits() -> None:
 
 
 def test_contactor_ntu_scale_multiplies_the_configured_transfer_units() -> None:
-    """A replayed packing condition acts as the same multiple of the configured NTU; more transfer units clean the gas more."""
+    """A replayed packing condition acts as the same multiple of the configured NTU for H2S and CO2; more transfer units clean the gas more."""
     config = H2SScrubberConfig()
     doubled_eta = replace(config, contactor=replace(config.contactor, transfer_multiplier=2.0 * config.contactor.transfer_multiplier))
-    outlet = []
+    outlet, co2 = [], []
     for scaled_config, scale in ((config, 1.0), (config, 2.0), (doubled_eta, 1.0)):
         operation = replace(constant_operation(scaled_config), contactor_ntu_scale=jnp.array([scale]))
         reset_fn, step_fn = make_h2s_scrubber_benchmark(scaled_config, operation=operation)
         state, _ = reset_fn(jax.random.key(0))
-        outlet.append(float(step_fn(state, jnp.array([9.8, 700.0, 20.0]), jax.random.key(1))[4]["outlet_h2s_ppm"]))
+        info = step_fn(state, jnp.array([9.8, 700.0, 20.0]), jax.random.key(1))[4]
+        outlet.append(float(info["outlet_h2s_ppm"]))
+        co2.append(float(info["absorbed_co2_mol_per_h"]))
 
     assert outlet[1] == pytest.approx(outlet[2])
+    assert co2[1] == pytest.approx(co2[2])
     assert outlet[1] < outlet[0]
+    assert co2[1] > co2[0]
 
 
 def test_replayed_caustic_setpoint_weight_overrides_the_configured_kick() -> None:
@@ -989,7 +993,7 @@ class TestStability:
             caustic=replace(H2SScrubberConfig.caustic, controller=replace(H2SScrubberConfig.caustic.controller, ff=11.6)),
             sulfate_fraction=0.22,
             # About the plant's former 5.2 transfer units at 2.7 per unit η.
-            contactor=ContactorParams(column_area_m2=6.59, transfer_multiplier=2.0, co2_transfer_m3_per_h=600.0),
+            contactor=ContactorParams(column_area_m2=6.59, transfer_multiplier=2.0),
             recirc_flow=132.0,
             inlet_co2_ppm=4150.0,
             bleach=replace(H2SScrubberConfig.bleach, controller=replace(H2SScrubberConfig.bleach.controller, ff=0.0, output_max=0.0)),
