@@ -4,28 +4,29 @@ Trans IChemE 77(A):498-504, doi:10.1205/026387699526520. Packing constants are T
 Gravity is 9.80665 m/s² (exact), https://en.wikipedia.org/wiki/Standard_gravity.
 """
 
-from dataclasses import dataclass
-
 import jax
 import jax.numpy as jnp
+from process_control._jax_dataclass import jax_dataclass
 
 GRAVITY_M_PER_S2 = 9.80665
 _Scalar = jax.Array | float
 
 
-@dataclass(frozen=True)
+@jax_dataclass
 class Packing:
-    name: str
-    specific_area_m2_per_m3: float
-    void_fraction: float
-    c_l: float
-    c_v: float
-    c_h: float
+    specific_area_m2_per_m3: float | jax.Array
+    void_fraction: float | jax.Array
+    c_l: float | jax.Array
+    c_v: float | jax.Array
+    c_h: float | jax.Array
 
 
-PLASTIC_PALL_50 = Packing("plastic Pall ring 50 mm", 111.1, 0.919, 1.239, 0.368, 0.593)
-PLASTIC_PALL_35 = Packing("plastic Pall ring 35 mm", 151.1, 0.906, 0.856, 0.380, 0.718)
-PLASTIC_PALL_25 = Packing("plastic Pall ring 25 mm", 225.0, 0.887, 0.905, 0.446, 0.528)
+# Plastic Pall ring 50 mm
+PLASTIC_PALL_50 = Packing(111.1, 0.919, 1.239, 0.368, 0.593)
+# Plastic Pall ring 35 mm
+PLASTIC_PALL_35 = Packing(151.1, 0.906, 0.856, 0.380, 0.718)
+# Plastic Pall ring 25 mm
+PLASTIC_PALL_25 = Packing(225.0, 0.887, 0.905, 0.446, 0.528)
 
 
 def hydraulic_diameter(specific_area_m2_per_m3: _Scalar, void_fraction: _Scalar):
