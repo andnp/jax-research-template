@@ -350,6 +350,7 @@ class H2SDynamicParams:
     caustic_controller: PIControllerParams
     bleach_controller: PIControllerParams
     makeup_controller: PIControllerParams
+    inlet_co2_ppm: float | jax.Array
 
 
 # ── Benchmark Factory ─────────────────────────────────────────────────
@@ -405,6 +406,7 @@ def scrubber_dynamic_params(config: H2SScrubberConfig) -> H2SDynamicParams:
         caustic_controller=config.caustic.controller,
         bleach_controller=config.bleach.controller,
         makeup_controller=config.makeup.controller,
+        inlet_co2_ppm=config.inlet_co2_ppm,
     )
 
 
@@ -474,7 +476,6 @@ def make_h2s_scrubber_benchmark(
     config.loop_modes.check(plant_operation.modes)
     dt = jnp.array(config.dt)
     bleach_mixing_time_constant = config.bleach_mixing_time_constant
-    inlet_co2_ppm = jnp.array(config.inlet_co2_ppm)
     makeup_quality = MakeupWater(jnp.array([config.makeup_alkalinity_mol_per_m3])) if makeup_water is None else makeup_water
     recirc_flow = jnp.array(config.recirc_flow)
     caustic_pump_model, bleach_pump_model, makeup_valve_model = pump_models(config)
@@ -615,7 +616,7 @@ def make_h2s_scrubber_benchmark(
             gas_temperature,
             initial_running.contactor_ntu_scale,
             initial_makeup_alkalinity,
-            inlet_co2_ppm,
+            jnp.array(dynamic.inlet_co2_ppm),
             recirc_flow,
             dt,
         ).column
@@ -789,7 +790,7 @@ def make_h2s_scrubber_benchmark(
             gas_temperature,
             running.contactor_ntu_scale,
             makeup_alkalinity,
-            inlet_co2_ppm,
+            jnp.array(dynamic.inlet_co2_ppm),
             recirc_flow,
             dt,
         )
