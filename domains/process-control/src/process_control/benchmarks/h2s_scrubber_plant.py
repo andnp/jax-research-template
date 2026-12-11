@@ -77,7 +77,7 @@ def advance_plant(
         liquid_temperature_k,
         pressure_pa,
         config.sulfate_fraction,
-        replace(dynamic.contactor, ntu_ref=dynamic.contactor.ntu_ref * contactor_ntu_scale),
+        replace(dynamic.contactor, transfer_multiplier=dynamic.contactor.transfer_multiplier * contactor_ntu_scale),
     )
     contactor_liquor = column.liquor
     contactor_hydroxide = column.hydroxide

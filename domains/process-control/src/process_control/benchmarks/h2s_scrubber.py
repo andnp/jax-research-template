@@ -274,16 +274,11 @@ class H2SScrubberConfig:
     )
 
     # ── Contactor ─────────────────────────────────────────────────
-    contactor: ContactorParams = ContactorParams(
-        ntu_ref=3.0,
-        nominal_gas_flow=500.0,  # m³/h at which the contactor has ntu_ref transfer units
-        gas_flow_exponent=-0.3,
-        liquid_flow_exponent=0.3,
-        liquid_resistance=0.5,
-        co2_liquid_film_m_per_s=1e-4,
-        co2_transfer_m3_per_h=720.0,
-    )
-    recirc_flow: float = 118.0  # m³/h, fixed recirculation rate
+    # Azizi et al. (2014) Table 2's central-case column scaled to the source's 800 m³/h maximum, which then runs at his
+    # 0.70 of flooding: 1.24 m² × 800 / 10 000. Sized at the mean, the diurnal peaks would approach flooding.
+    contactor: ContactorParams = ContactorParams(column_area_m2=0.0992)
+    # m³/h, fixed recirculation: Azizi et al. (2014) Table 2's L/G = 3 by mass at the mean 500 m³/h of air (1.20 kg/m³).
+    recirc_flow: float = 1.8
 
     # ── Gas source ────────────────────────────────────────────────
     gas_source: GasSourceParams = GasSourceParams(

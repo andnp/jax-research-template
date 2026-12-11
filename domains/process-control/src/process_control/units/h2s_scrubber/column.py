@@ -4,11 +4,19 @@ from typing import NamedTuple
 
 import jax
 import jax.numpy as jnp
+from process_control.chemistry.acid_base_enhancement import H2SLiquor
 from process_control.chemistry.aqueous import WATER_AUTOIONIZATION
 from process_control.chemistry.speciation import hydroxide_mol_per_m3
 from process_control.streams import Stream
 from process_control.streams import mix as mix_streams
-from process_control.units.h2s_scrubber.contactor import ContactorParams, ContactorResult, GasInlet, compute_removal
+from process_control.units.h2s_scrubber.contactor import (
+    ContactorLiquor,
+    ContactorParams,
+    ContactorResult,
+    GasInlet,
+    compute_removal,
+)
+from process_control.units.h2s_scrubber.film_enhancement import FilmLiquor
 from process_control.units.h2s_scrubber.liquor import LIQUID_BASIS, LIQUID_SCHEMA
 from process_control.units.h2s_scrubber.speciation import form, speciate
 from process_control.units.h2s_scrubber.sulfide_oxidation import oxidation
@@ -49,17 +57,28 @@ def process_column(
     hydroxide = hydroxide_mol_per_m3(ph, water_log_kw)
     oxidant = liquor[_FREE_CHLORINE] * _NAOCL_G_PER_MOL
     alkalinity = LIQUID_BASIS.strong_charge(liquor)
+    forms = speciation.forms_mol_per_m3
+    film = FilmLiquor(
+        acid_base=H2SLiquor(
+            h2s=form(forms, "H2S"),
+            bisulfide=form(forms, "HS-"),
+            hydroxide=hydroxide,
+            hydrogen_ion=10.0 ** (-ph) * 1000.0,
+            carbonate=form(forms, "CO3--"),
+            bicarbonate=form(forms, "HCO3-"),
+            dissolved_co2=form(forms, "CO2_star"),
+        ),
+        hypochlorous_mol_per_m3=form(forms, "HOCl"),
+        hypochlorite_mol_per_m3=form(forms, "OCl-"),
+    )
     removal = compute_removal(
         gas,
-        oxidant=oxidant,
-        alkalinity=alkalinity,
+        ContactorLiquor(ph=ph, film=film),
         recirc_flow=stream.flow,
-        ph=ph,
-        sulfide=liquor[_SULFIDE] * 34.08,
         liquid_temperature_c=temperature_k - 273.15,
         params=params,
     )
-    dissolved_co2 = form(speciation.forms_mol_per_m3, "CO2_star")
+    dissolved_co2 = form(forms, "CO2_star")
     return ScrubberColumnResult(stream, liquor, ph, hydroxide, oxidant, alkalinity, dissolved_co2, removal, speciation.converged)
 
 
