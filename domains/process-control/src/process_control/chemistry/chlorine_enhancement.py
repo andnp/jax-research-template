@@ -12,6 +12,7 @@ import jax.numpy as jnp
 from jax.typing import ArrayLike
 
 from process_control.chemistry.reactive_absorption import enhancement_factor
+from process_control.root_finding import bisect_decreasing
 
 # Vilmain reports these at 293 K only; they are held constant over temperature.
 H2S_HYPOCHLORITE_RATE_M3_PER_MOL_S = 6.75e3
@@ -80,13 +81,6 @@ def chlorine_enhancement(
         film, reagent_excess, _ = film_terms(hocl_depletion)
         return (film - 1.0) - reagent_excess
 
-    def bisect_step(_: int, bounds: tuple[jax.Array, jax.Array]):
-        lo, hi = bounds
-        mid = 0.5 * (lo + hi)
-        above_root = residual(mid) > 0.0
-        return jnp.where(above_root, mid, lo), jnp.where(above_root, hi, mid)
-
-    lo, hi = jax.lax.fori_loop(0, _BISECTION_STEPS, bisect_step, (jnp.zeros_like(c_star), jnp.ones_like(c_star)))
-    hocl_depletion = 0.5 * (lo + hi)
+    hocl_depletion = bisect_decreasing(residual, jnp.zeros_like(c_star), jnp.ones_like(c_star), _BISECTION_STEPS)
     enhancement, _, ocl_depletion = film_terms(hocl_depletion)
     return ChlorineEnhancement(enhancement, 1.0 - hocl_depletion, 1.0 - ocl_depletion)
