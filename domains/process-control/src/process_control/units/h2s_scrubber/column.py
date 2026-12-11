@@ -57,29 +57,35 @@ def process_column(
     hydroxide = hydroxide_mol_per_m3(ph, water_log_kw)
     oxidant = liquor[_FREE_CHLORINE] * _NAOCL_G_PER_MOL
     alkalinity = LIQUID_BASIS.strong_charge(liquor)
-    forms = speciation.forms_mol_per_m3
-    film = FilmLiquor(
-        acid_base=H2SLiquor(
-            h2s=form(forms, "H2S"),
-            bisulfide=form(forms, "HS-"),
-            hydroxide=hydroxide,
-            hydrogen_ion=10.0 ** (-ph) * 1000.0,
-            carbonate=form(forms, "CO3--"),
-            bicarbonate=form(forms, "HCO3-"),
-            dissolved_co2=form(forms, "CO2_star"),
-        ),
-        hypochlorous_mol_per_m3=form(forms, "HOCl"),
-        hypochlorite_mol_per_m3=form(forms, "OCl-"),
-    )
     removal = compute_removal(
         gas,
-        ContactorLiquor(ph=ph, film=film),
+        contactor_liquor(speciation.forms_mol_per_m3, ph, hydroxide),
         recirc_flow=stream.flow,
         liquid_temperature_c=temperature_k - 273.15,
         params=params,
     )
-    dissolved_co2 = form(forms, "CO2_star")
+    dissolved_co2 = form(speciation.forms_mol_per_m3, "CO2_star")
     return ScrubberColumnResult(stream, liquor, ph, hydroxide, oxidant, alkalinity, dissolved_co2, removal, speciation.converged)
+
+
+def contactor_liquor(forms_mol_per_m3: jax.Array, ph: jax.Array, hydroxide_mol_per_m3: jax.Array) -> ContactorLiquor:
+    """The speciated feed liquor the contactor's film model reads."""
+    return ContactorLiquor(
+        ph=ph,
+        film=FilmLiquor(
+            acid_base=H2SLiquor(
+                h2s=form(forms_mol_per_m3, "H2S"),
+                bisulfide=form(forms_mol_per_m3, "HS-"),
+                hydroxide=hydroxide_mol_per_m3,
+                hydrogen_ion=10.0 ** (-ph) * 1000.0,
+                carbonate=form(forms_mol_per_m3, "CO3--"),
+                bicarbonate=form(forms_mol_per_m3, "HCO3-"),
+                dissolved_co2=form(forms_mol_per_m3, "CO2_star"),
+            ),
+            hypochlorous_mol_per_m3=form(forms_mol_per_m3, "HOCl"),
+            hypochlorite_mol_per_m3=form(forms_mol_per_m3, "OCl-"),
+        ),
+    )
 
 
 def relaxation_average(relaxation: jax.Array) -> jax.Array:
