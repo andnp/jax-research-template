@@ -49,11 +49,16 @@ The column stays a lumped counter-current Kremser stage fed with the sump liquor
   on [C_L, C_G/H] with a fixed iteration count, so it is jit-able. C_G is the inlet gas. That gives
   the largest C*, and so the smallest E over the column: a conservative lumping, flagged.
 - **Diffusivities:**
-  - OH⁻ and H⁺: Nernst–Haskell, Azizi Table A.2.
-  - CO3²⁻, HCO3⁻ and H2CO3: Zeebe (2011), as transcribed in Azizi Table A.2.
+  - OH⁻ and H⁺: free ions, D = RTλ/F² (Biard & Couvert eq 47), with Azizi Table A.2's conductances and
+    viscosity temperature factor. Biard & Couvert §3.1: with an excess of salt, as in scrubber liquor, the H⁺
+    and OH⁻ crossing the film diffuse as free ions. Azizi's NaOH-electrolyte form would give about a third of
+    the OH⁻ value.
+  - CO3²⁻ and HCO3⁻: Zeebe (2011) Table 2.
+  - Dissolved CO2 (Azizi's "H2CO3"): Versteeg & van Swaaij (1988), the one CO2 diffusivity in the package.
   - ClO⁻ and ClOH: Chao (1968), as transcribed in Vilmain Table A.1: D = 10^(−5.40 − 1060/T) and
     10^(−5.72 − 945/T) m²/s.
-  - HS⁻: source pending (see below).
+  - HS⁻: equal to molecular H2S. Biard & Couvert (2013) Table 3 state that no HS⁻ conductivity or diffusivity
+    is published and use the H2S value.
 
 ## Temperature
 
@@ -69,7 +74,8 @@ and k_L a V = β_L a_Ph · A · Z. This replaces both CO2 placeholders.
 
 ## Defaults
 
-The benchmark's default column is Azizi (2014) Table 2's central case:
+`ContactorParams` defaults to Azizi (2014) Table 2's central case (A = 1.24 m² from his eq 14); the
+benchmark scales its area to its 800 m³/h maximum gas flow and its liquor to L/G = 3 at the 500 m³/h mean:
 - plastic Pall rings, 50 mm;
 - Z = 3 m;
 - gas 10 000 m³/h at U_G/U_flood = 0.70;
@@ -89,14 +95,37 @@ with η fitted.
 3. The H2S trace fixture is regenerated in the switch commit, with the change explained.
 4. The project refit (sulfate, bulk decay, ORP bS/C_scale, Z and η) follows in the project.
 
-## Missing sources
+## Findings during implementation (2026-12-10)
 
-- **Biard & Couvert (2013)**, Chem. Eng. J., the enhancement-factor overview. It holds D_HS⁻ and the
-  derivation of Table A.3.
-- **Zeebe (2011)**, Geochim. Cosmochim. Acta 75:2483. Needed to check Azizi's transcription.
-- **Chang & Rochelle (1982)**, for the sum-minus-one rule.
-
-D_HS⁻ blocks only the acid-base enhancement milestone.
+- **Sources.** Biard & Couvert (2013), Zeebe (2011) and Chang & Rochelle (1982) are now in hand.
+- **Zeebe CO2 constant.** Zeebe's Table 2 prints D0(CO2) = 14.6836e-9 m²/s. Azizi's Table A.2 copies it as
+  14.3836e-9, a typo.
+- **Sum-minus-one rule.** Chang & Rochelle's eq 12 makes it exact in film theory for noninteracting instantaneous
+  reversible reactions. They do not treat irreversible reactions, so combining acid-base and chlorine
+  enhancement this way remains our assumption.
+- **Stable enhancement forms.** Biard & Couvert eqs 16, 19 and 22 are implemented in a stable form, using bulk
+  equilibrium so that no expression divides by C* − C_A. Each equals the printed equation.
+  - Fig. 3a (OH⁻ recombination) and Fig. 2 (dissociation) are reproduced with their Table 3 diffusivities.
+  - Fig. 2's scenarios 3–4 are reproduced only with C_A* = 8.1e-8 mol/L, which is also the equilibrium value
+    for 1 mg/m³ of gas. Table 2's printed 8.1e-7 is therefore a misprint.
+  - Fig. 5 (carbonate) is not reproduced under any reading of "TAC", so it is not used as a test.
+- **Vilmain gap.** Eqs 42–45 with the printed k6 and k7 reproduce Vilmain's Table 4 interface ratios y to
+  within about 3 points, and x stays within the footnote's 0.98–1.00. E, however, comes out 20–45 % below
+  Table 4's E_theo, which came from a numerical procedure in supplementary material we do not have.
+  - Refitting k6 and k7 to E_theo reproduces E (2.4 % rms) but misses y by up to 28 points.
+  - So the printed constants are kept, and E_Cl is likely conservative.
+- **Float32 solve.** The chlorine film is solved on the depletions 1 − x and 1 − y, because float32 cannot
+  resolve x within 1e-6 of 1.
+- **Fuller diffusion volumes.** They come from the module's cited Table 7.2-1: S 17.0, H 1.98, so
+  H2S = 20.96; air 20.1. Azizi used older increments.
+- **Plant transfer multiplier.** At plant conditions (pH 9.8, 1 mol/m³ free chlorine) the model gives about
+  2.7 transfer units per unit η, against the old fitted 5.17. A refit should land η near 2.
+- **Benchmark flows.** The old flows (500 m³/h gas, 118 m³/h liquid, L/G about 200 by mass) cannot run in a
+  packed tower. The benchmark keeps its 500 m³/h gas source and takes Azizi's central-case column scaled to it:
+  sized so its 800 m³/h maximum runs at his 0.70 of flooding (A = 0.0992 m²), with L/G = 3 by mass at the
+  mean (1.8 m³/h). Sized at the mean, the diurnal peaks would approach flooding, outside Billet–Schultes' range.
+- **CO2 shares the column.** CO2 uses the same films, HTU form and η, so η and Z enter both solutes only as η·Z.
+  A plant refit therefore fixes Z and fits η alone.
 
 ## Milestones (core, one or more commits each)
 
