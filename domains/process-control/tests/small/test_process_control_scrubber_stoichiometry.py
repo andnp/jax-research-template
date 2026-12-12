@@ -19,7 +19,7 @@ from process_control.units.h2s_scrubber.chlorine_demand import FreeChlorineDeman
 from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA
 from process_control.units.h2s_scrubber.orp import liquor_readings
 from process_control.units.h2s_scrubber.speciation import speciate
-from process_control.units.h2s_scrubber.sulfide_oxidation import sulfate_yield
+from process_control.units.h2s_scrubber.sulfide_oxidation import oxidation, sulfate_yield
 from process_control.units.h2s_scrubber.sump import absorbed_load, advance_sump, initial_sump, sump_concentrations
 from process_control.units.h2s_scrubber.thiosulfate_oxidation import ThiosulfateOxidationParams
 
@@ -238,6 +238,44 @@ class TestRetainedSulfurPool:
         assert end["sodium"] == pytest.approx(start["sodium"], rel=1e-6)
         assert start["free_chlorine"] - end["free_chlorine"] == pytest.approx(4.0 * oxidised, rel=1e-3)
         assert _base(start) - _base(end) == pytest.approx(2.0 * oxidised, rel=1e-3)
+
+    def test_sump_oxidation_stops_at_thiosulfate_depletion(self):
+        """A large chlorine residual cannot make an accepted sump inventory negative.
+
+        The finite step must stop oxidation at available thiosulfate while retaining its stoichiometric balances.
+        """
+        # From projects/process-control-baselines/results/015-h2s-multiseason-calibration/domain_randomization_r1/old_b3_draw14_column_feed.json.
+        chlorine = 457.4320068359375
+        rate = 0.8868774175643921
+        volume = CONFIG.sump.geometry.volume_m3(CONFIG.sump.overflow_crest_m - 0.1)
+        chart = oxidation(CONFIG.sulfate_fraction)
+        amounts = jnp.zeros(len(LIQUID_SCHEMA.names))
+        amounts = amounts.at[INDEX["chloride"]].set(30.0 * volume)
+        amounts = amounts.at[INDEX["free_chlorine"]].set(chlorine * volume)
+        amounts = amounts.at[INDEX["thiosulfate"]].set(0.02 * volume)
+        amounts = amounts.at[INDEX["sodium"]].set((chlorine + 30.14) * volume)
+        before = HoldupState(jnp.asarray(volume), chart.coordinates(amounts))
+
+        result = advance_sump(
+            before,
+            _no_flow(),
+            jnp.zeros(len(LIQUID_SCHEMA.names)),
+            TEMPERATURE_C,
+            scrubber_sump_params(CONFIG),
+            jnp.asarray(CONFIG.dt),
+            CONFIG.sump.substeps,
+            CONFIG.sulfate_fraction,
+            thiosulfate=ThiosulfateOxidationParams(rate),
+        )
+        start, end = _amounts(before), _amounts(result.state)
+        oxidised = start["thiosulfate"] - end["thiosulfate"]
+
+        assert int(result.status) == 0
+        assert int(result.checks.retries) > 0
+        assert end["thiosulfate"] >= 0.0
+        assert _sulfur(end) == pytest.approx(_sulfur(start), rel=1e-5)
+        assert _chlorine(end) == pytest.approx(_chlorine(start), rel=1e-5)
+        assert _base(start) - _base(end) == pytest.approx(2.0 * oxidised, abs=1e-3)
 
     @pytest.mark.parametrize("retained", [0.0, 0.5, 0.9])
     def test_base_per_absorbed_sulfur_rises_toward_two_with_the_retained_share(self, retained: float):

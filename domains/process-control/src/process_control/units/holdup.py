@@ -276,7 +276,11 @@ DEFAULT_TOLERANCE = HoldupTolerance()
 HOLDUP_CHECKS = ("finite", "positive_volume", "reconstructable", "wet_volume")
 
 
-def holdup_policy(unit: VariableHoldup, tolerance: HoldupTolerance = DEFAULT_TOLERANCE) -> IntegrationPolicy[HoldupState, HoldupParams]:
+def holdup_policy(
+    unit: VariableHoldup,
+    tolerance: HoldupTolerance = DEFAULT_TOLERANCE,
+    nonnegative_channels: tuple[str, ...] = (),
+) -> IntegrationPolicy[HoldupState, HoldupParams]:
     """The holdup's wet-domain checks, boundary modes and events.
 
     Volume and coordinates must be finite, the volume positive and the chart reconstructable within its
@@ -284,15 +288,26 @@ def holdup_policy(unit: VariableHoldup, tolerance: HoldupTolerance = DEFAULT_TOL
     equality) bounds the wet domain: it is a continuation check, located by the wet-level event, which
     shuts the interlocked draws or, with none or once they are shut, ends the advance as depleted. A
     capacity law enters its boundary mode when `V_c - V` falls through zero and leaves it when the net
-    inflow turns negative. A fast chart segments trials where its signed invariant `I` changes sign.
+    inflow turns negative. Named nonnegative channels are hard stage checks, so a crossing trial is retried
+    at a shorter interval. A fast chart segments trials where its signed invariant `I` changes sign.
     """
     modes = unit.mode_ports
     volume = EventTolerance(tolerance.time_h, tolerance.volume_m3)
+    coordinate_indices = []
+    for channel in nonnegative_channels:
+        channel_index = unit.schema.names.index(channel)
+        if isinstance(unit.chart, FastReactionClosure):
+            coordinate_indices.append(unit.chart.untouched.index(channel_index))
+        elif isinstance(unit.chart, IdentityChart):
+            coordinate_indices.append(channel_index)
+        else:
+            raise ValueError(f"chart {type(unit.chart).__name__} cannot check individual inventory channels")
 
     def check(state: HoldupState, inputs: Mapping[str, jax.Array], params: HoldupParams, current: Modes) -> CheckResult:
         v = state.volume_m3
         finite = jnp.isfinite(v) & jnp.all(jnp.isfinite(state.amount_coordinates))
-        return check_result((~finite, ~(v > 0), ~unit.chart.reconstructable(state.amount_coordinates), ~(v >= params.v_min_m3)))
+        nonnegative = tuple(~(state.amount_coordinates[index] >= 0.0) for index in coordinate_indices)
+        return check_result((~finite, ~(v > 0), ~unit.chart.reconstructable(state.amount_coordinates), ~(v >= params.v_min_m3), *nonnegative))
 
     def witness(state: HoldupState, params: HoldupParams) -> HoldupState:
         return HoldupState(jnp.full_like(state.volume_m3, params.v_min_m3), jnp.zeros_like(state.amount_coordinates))
@@ -312,7 +327,8 @@ def holdup_policy(unit: VariableHoldup, tolerance: HoldupTolerance = DEFAULT_TOL
     if isinstance(unit.chart, FastReactionClosure):
         events.append(_branch_event(unit.chart, tolerance))
 
-    return IntegrationPolicy(HOLDUP_CHECKS, check, modes=modes, events=tuple(events), continuation=("wet_volume",), witness=witness)
+    checks = (*HOLDUP_CHECKS, *(f"nonnegative_{name}" for name in nonnegative_channels))
+    return IntegrationPolicy(checks, check, modes=modes, events=tuple(events), continuation=("wet_volume",), witness=witness)
 
 
 def _capacity_events(unit: VariableHoldup, tolerance: HoldupTolerance) -> list[EventSpec[HoldupState, HoldupParams]]:

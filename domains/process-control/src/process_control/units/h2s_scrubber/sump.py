@@ -69,7 +69,7 @@ def sump_unit(sulfate_fraction: float):
         context=PrescribedContext(pressure_pa=STANDARD_PRESSURE_PA),
     )
     # Float32 inventories of tens of mol cannot locate the oxidant/sulfide crossing to the default 1e-9 mol.
-    return unit, holdup_policy(unit, HoldupTolerance(time_h=1e-6, amount=1e-5))
+    return unit, holdup_policy(unit, HoldupTolerance(time_h=1e-6, amount=1e-5), ("thiosulfate",))
 
 
 def absorbed_load(sulfide_mol_per_h: ArrayLike, co2_mol_per_h: ArrayLike, retained_fraction: ArrayLike) -> jax.Array:
