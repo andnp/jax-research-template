@@ -64,7 +64,7 @@ jobs:
           path: ${{ runner.temp }}/jax-cache
           key: jax-small-${{ hashFiles('uv.lock') }}-${{ github.run_id }}
           restore-keys: jax-small-${{ hashFiles('uv.lock') }}-
-      - run: uv run pytest tests/small/ -x -q
+      - run: uv run pytest tests/small/ domains/process-control/tests/small/ -x -q
         env:
           JAX_COMPILATION_CACHE_DIR: ${{ runner.temp }}/jax-cache
           JAX_PERSISTENT_CACHE_MIN_COMPILE_TIME_SECS: "0.5"
@@ -86,7 +86,7 @@ jobs:
           path: ${{ runner.temp }}/jax-cache
           key: jax-medium-${{ hashFiles('uv.lock') }}-${{ github.run_id }}
           restore-keys: jax-medium-${{ hashFiles('uv.lock') }}-
-      - run: uv run pytest tests/medium/ -x -q
+      - run: uv run pytest tests/medium/ domains/process-control/tests/medium/ -x -q
         env:
           JAX_COMPILATION_CACHE_DIR: ${{ runner.temp }}/jax-cache
           JAX_PERSISTENT_CACHE_MIN_COMPILE_TIME_SECS: "0.5"

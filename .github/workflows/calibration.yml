@@ -8,6 +8,7 @@ on:
       - "libs/research-analysis/**"
       - "libs/research-plot/**"
       - "tests/large/**"
+      - "domains/process-control/tests/large/**"
       - "pyproject.toml"
       - "uv.lock"
       - ".github/workflows/calibration.yml"
@@ -17,6 +18,7 @@ on:
       - "libs/research-analysis/**"
       - "libs/research-plot/**"
       - "tests/large/**"
+      - "domains/process-control/tests/large/**"
       - "pyproject.toml"
       - "uv.lock"
       - ".github/workflows/calibration.yml"
@@ -33,4 +35,4 @@ jobs:
         with:
           version: "latest"
       - run: uv sync --frozen
-      - run: uv run pytest tests/large -q
+      - run: uv run pytest tests/large domains/process-control/tests/large -q
