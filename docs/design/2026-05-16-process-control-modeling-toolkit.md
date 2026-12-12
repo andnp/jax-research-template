@@ -1,5 +1,7 @@
 # Process Control Modeling Toolkit
 
+> Status: `domains/process-control/SPEC.md` supersedes this design where they conflict, particularly on benchmark/environment layer placement and first-principles priority.
+
 | Field | Value |
 |-------|-------|
 | Status | Draft |
