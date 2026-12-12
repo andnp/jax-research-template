@@ -2,6 +2,7 @@
 name = "process-control"
 version = "0.1.0"
 description = "JAX-native process control simulation environments."
+readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.13"
