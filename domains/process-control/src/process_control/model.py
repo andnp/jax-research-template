@@ -1,8 +1,12 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
-from math import isfinite
+from typing import Protocol
 
+import jax
 import numpy as np
+
+from process_control._jax_dataclass import jax_dataclass
+from process_control.integration_records import IntegrationContext
 
 
 @dataclass(frozen=True)
@@ -86,6 +90,71 @@ class Interface:
             names = tuple(spec.name for spec in specs)
             if len(set(names)) != len(names):
                 raise ValueError(f"{label} names must be unique, got {names}")
+
+
+@jax_dataclass
+class Params:
+    nodes: dict[str, object]
+    instruments: dict[str, object]
+
+
+@jax_dataclass
+class _RuntimeState:
+    plant: Mapping[str, object]
+    context: IntegrationContext
+    sensor_states: dict[str, object]
+    actuator_states: dict[str, object]
+    controller_states: dict[str, object]
+    sensors: dict[str, jax.Array]
+    step_count: jax.Array
+
+
+@jax_dataclass
+class Handle:
+    _state: _RuntimeState
+    _last_good: _RuntimeState
+
+
+@jax_dataclass
+class StepStatus:
+    integration_status: jax.Array
+    reason: jax.Array
+    event_index: jax.Array
+    completed_time_h: jax.Array
+    retries: jax.Array
+    segments: jax.Array
+    location_iterations: jax.Array
+    transitions: jax.Array
+    plant_valid: jax.Array
+    rhs_valid: jax.Array
+    sensors_valid: jax.Array
+    exogenous_valid: jax.Array
+    held_last_good: jax.Array
+
+
+@dataclass(frozen=True)
+class InspectionValue:
+    value: object
+    unit: str | None
+
+
+class Model(Protocol):
+    specs: Interface
+
+    def default_params(self): ...
+
+    def init(self, key: jax.Array, params: Params, exogenous: Mapping[str, object]) -> tuple[Handle, dict[str, jax.Array], StepStatus]: ...
+
+    def step(
+        self,
+        handle: Handle,
+        action: Mapping[str, jax.Array],
+        exogenous: Mapping[str, object],
+        key: jax.Array,
+        params: Params,
+    ) -> tuple[Handle, dict[str, jax.Array], StepStatus]: ...
+
+    def inspect(self, handle: Handle) -> Mapping[str, InspectionValue]: ...
 
 
 def _validate_name(name: str, label: str) -> None:

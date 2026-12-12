@@ -1,6 +1,8 @@
+import jax
+import jax.numpy as jnp
 import pytest
 
-from process_control.model import ActionSpec, ExogenousSpec, FieldSpec, Interface, SensorSpec
+from process_control.model import ActionSpec, ExogenousSpec, FieldSpec, Interface, Params, SensorSpec
 
 
 def test_interface_accepts_named_signal_and_stream_specs():
@@ -42,3 +44,14 @@ def test_interface_rejects_duplicate_names_within_a_category():
     duplicate = ActionSpec("outlet", (), "m3/h", 0.0, 1.0, "pump.command")
     with pytest.raises(ValueError, match="action names must be unique"):
         Interface((duplicate, duplicate), (), ())
+
+
+def test_params_are_one_named_jax_pytree():
+    """Node and instrument parameters remain dynamic leaves in one stable named tree."""
+    params = Params(nodes={"tank": {"area": jnp.array(60.0)}}, instruments={"level": {"noise": jnp.array(0.02)}})
+
+    leaves = jax.tree.leaves(params)
+
+    assert len(leaves) == 2
+    assert jnp.array_equal(leaves[0], 60.0)
+    assert jnp.array_equal(leaves[1], 0.02)
