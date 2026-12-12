@@ -6,12 +6,19 @@ import pytest
 from process_control.benchmarks.bsm1 import bsm1_recycle_control
 from process_control.benchmarks.chlorine import ChlorineBenchmarkConfig, supervisory_dosing
 from process_control.benchmarks.h2s_scrubber import H2SScrubberConfig, scrubber_dynamic_params
+from process_control.benchmarks.registry import BenchmarkEntry as LegacyBenchmarkEntry
 from process_control.chemistry.redox import ElectrodeCalibration
 from process_control.control_slots.sources import Open
 from process_control.scenarios.parameter_drift import SlowDrift, slow_drift
+from process_control_benchmarks.registry import BenchmarkEntry, Provenance, ProvenanceKind
 from rl_components.action_normalization import make_action_normalization_wrapper
 from rl_components.env_protocol import EnvProtocol
-from rl_envs.process_control_bridge import make_process_control_env
+from rl_envs.process_control_bridge import (
+    ProcessControlEnv,
+    _build_migrated_benchmark,
+    _resolve_benchmark_entry,
+    make_process_control_env,
+)
 
 
 def test_chlorine_env_exposes_native_action_bounds() -> None:
@@ -197,6 +204,114 @@ def test_chlorine_supervisory_drive_uses_its_configured_action_bounds() -> None:
 
 def test_process_control_env_conforms_to_env_protocol() -> None:
     assert isinstance(make_process_control_env("chlorine"), EnvProtocol)
+
+
+def test_bridge_resolves_each_package_registry_independently() -> None:
+    """Migrated entries win by package ownership while legacy entries remain resolvable."""
+    migrated = BenchmarkEntry(
+        "migrated",
+        "process_control_benchmarks.example",
+        "ExampleConfig",
+        "make_example",
+        "example",
+        Provenance(ProvenanceKind.SYNTHETIC, None, "declared assumptions"),
+    )
+    legacy = LegacyBenchmarkEntry("legacy", "process_control.benchmarks.example", "ExampleConfig", "make_example", "example")
+
+    migrated_result = _resolve_benchmark_entry("migrated", (migrated,), (legacy,))
+    legacy_result = _resolve_benchmark_entry("legacy", (migrated,), (legacy,))
+
+    assert migrated_result == (migrated, True)
+    assert legacy_result == (legacy, False)
+
+
+def test_bridge_rejects_duplicate_names_across_package_registries() -> None:
+    """A benchmark name cannot resolve to two different implementations."""
+    migrated = BenchmarkEntry(
+        "same",
+        "process_control_benchmarks.example",
+        "ExampleConfig",
+        "make_example",
+        "example",
+        Provenance(ProvenanceKind.SYNTHETIC, None, "declared assumptions"),
+    )
+    legacy = LegacyBenchmarkEntry("same", "process_control.benchmarks.example", "ExampleConfig", "make_example", "example")
+
+    with pytest.raises(ValueError, match="registered in both"):
+        _resolve_benchmark_entry("same", (migrated,), (legacy,))
+
+
+def test_migrated_environment_rejects_legacy_randomization() -> None:
+    """Migrated factories reject the legacy randomizer before constructing an environment.
+
+    Scenario parameter draws remain on the benchmark's EnvParams path.
+    """
+    entry = BenchmarkEntry(
+        "equalization_tank",
+        "process_control_benchmarks.equalization_tank",
+        "EqualizationTankConfig",
+        "make_equalization_environment",
+        "Flow equalization",
+        Provenance(ProvenanceKind.SYNTHETIC, None, "declared equalization assumptions"),
+    )
+    with pytest.raises(ValueError, match="EnvParams randomization"):
+        _build_migrated_benchmark(entry, {}, _OrpOffsetDraw())
+
+
+def test_migrated_time_limit_maps_to_truncation() -> None:
+    """The bridge preserves a migrated environment's time-limit truncation signal."""
+    entry = BenchmarkEntry(
+        "equalization_tank",
+        "process_control_benchmarks.equalization_tank",
+        "EqualizationTankConfig",
+        "make_equalization_environment",
+        "Flow equalization",
+        Provenance(ProvenanceKind.SYNTHETIC, None, "declared equalization assumptions"),
+    )
+    reset_fn, step_fn, action_dim, action_low, action_high, obs_dim = _build_migrated_benchmark(
+        entry,
+        {
+            "episode_intervals": 1,
+            "level_noise_std": 0.0,
+            "diurnal_amplitude": 0.0,
+            "demand_noise_std": 0.0,
+            "drift_scale": 0.0,
+        },
+        None,
+    )
+    environment = ProcessControlEnv(
+        reset_fn,
+        step_fn,
+        obs_dim,
+        action_dim,
+        action_low=action_low,
+        action_high=action_high,
+    )
+    reset = environment.reset(jax.random.key(40))
+    step = environment.step(jax.random.key(41), reset.state, jnp.asarray((75.0,)))
+
+    assert not bool(step.terminated)
+    assert bool(step.truncated)
+    assert bool(step.info["truncated"])
+    assert bool(jnp.isfinite(step.info["terminal_observation"]).all())
+
+
+def test_migrated_truncation_returns_terminal_observation_to_the_loop() -> None:
+    """The bridge returns the observation reached before the benchmark auto-reset."""
+    environment = make_process_control_env(
+        "equalization_tank",
+        episode_intervals=2,
+        level_noise_std=0.0,
+        diurnal_amplitude=0.0,
+        demand_noise_std=0.0,
+        drift_scale=0.0,
+    )
+    reset = environment.reset(jax.random.key(112))
+    first = environment.step(jax.random.key(113), reset.state, jnp.asarray((75.0,)))
+    terminal = environment.step(jax.random.key(114), first.state, jnp.asarray((75.0,)))
+
+    assert bool(terminal.truncated)
+    assert jnp.array_equal(terminal.observation, terminal.info["terminal_observation"])
 
 
 def test_spec_reports_registry_shapes_and_native_action_bounds() -> None:

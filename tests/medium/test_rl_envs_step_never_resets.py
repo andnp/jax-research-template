@@ -41,11 +41,15 @@ import jax
 import jax.numpy as jnp
 import pytest
 import rl_envs.brax as brax_module
+from rl_components.agent_protocol import AgentStep
+from rl_components.env_protocol import EnvSpec
+from rl_components.loop import run
+from rl_components.timestep import Timestep
 from rl_envs.brax import BraxAdapter, BraxConfig
 from rl_envs.frame_stack import FrameStackWrapper
 from rl_envs.gymnax_bridge import make_gymnax_env
 from rl_envs.mujoco_playground_bridge import MujocoPlaygroundAdapter
-from rl_envs.process_control_bridge import ProcessControlEnv
+from rl_envs.process_control_bridge import ProcessControlEnv, make_process_control_env
 
 RESET_OBSERVATION = -99.0
 """A value no double's ``step`` ever produces, so a fused reset is unmistakable."""
@@ -227,6 +231,50 @@ def _process_control_boundary() -> Boundary:
         reset_observation=env.reset(key).observation,
         ended=bool(step.terminated | step.truncated),
         steps_taken=int(step.state),
+    )
+
+
+@dataclass(frozen=True)
+class _BootstrapObservationAgent:
+    def init(self, key: chex.PRNGKey, spec: EnvSpec):
+        del key
+        return jnp.zeros((), dtype=jnp.int32)
+
+    def step(self, state: jax.Array, timestep: Timestep[jax.Array], step_index: jax.Array):
+        del step_index
+        return AgentStep(
+            state=state,
+            action=jnp.asarray((75.0,), dtype=jnp.float32),
+            metrics={"seen/bootstrap_observation": timestep.bootstrap_observation},
+        )
+
+
+def test_loop_bootstraps_migrated_truncation_from_terminal_observation() -> None:
+    """A migrated equalization time limit bootstraps from its terminal state, not its reset."""
+    env = make_process_control_env(
+        "equalization_tank",
+        episode_intervals=1,
+        level_noise_std=0.0,
+        diurnal_amplitude=0.0,
+        demand_noise_std=0.0,
+        drift_scale=0.0,
+    )
+
+    def rollout(key: chex.PRNGKey):
+        return run(
+            _BootstrapObservationAgent(),
+            env,
+            key,
+            steps=2,
+            gamma=0.99,
+            truncation_policy="bootstrap",
+        )
+
+    _, metrics = jax.jit(rollout)(jax.random.key(115))
+
+    assert bool(metrics["loop/truncated"][0])
+    assert jnp.array_equal(
+        metrics["seen/bootstrap_observation"][1], metrics["env/terminal_observation"][0]
     )
 
 

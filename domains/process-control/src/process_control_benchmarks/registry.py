@@ -1,3 +1,5 @@
+import importlib
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -19,6 +21,7 @@ class Provenance:
 class BenchmarkEntry:
     name: str
     module: str
+    config_cls: str
     factory: str
     description: str
     provenance: Provenance
@@ -34,3 +37,17 @@ def get_benchmark_entry(name: str) -> BenchmarkEntry:
             return entry
     available = tuple(entry.name for entry in BENCHMARK_REGISTRY)
     raise ValueError(f"Unknown migrated benchmark {name!r}. Available: {available}")
+
+
+def create_environment(
+    entry: BenchmarkEntry,
+    config_overrides: Mapping[str, object],
+) -> object:
+    module = importlib.import_module(entry.module)
+    symbols = vars(module)
+    config_factory = symbols[entry.config_cls]
+    environment_factory = symbols[entry.factory]
+    if not callable(config_factory) or not callable(environment_factory):
+        raise TypeError(f"benchmark {entry.name!r} config and environment factories must be callable")
+    config = config_factory(**config_overrides)
+    return environment_factory(config=config)

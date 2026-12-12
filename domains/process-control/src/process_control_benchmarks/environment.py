@@ -1,9 +1,9 @@
 from collections.abc import Mapping
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 import jax
-
 from process_control._jax_dataclass import jax_dataclass
+
 from process_control_benchmarks.spaces import BoundedArraySpace
 
 
@@ -22,18 +22,19 @@ class EnvParams[ModelParamsT, ScenarioParamsT]:
     constants: dict[str, jax.Array]
 
 
-class Environment[StateT, ParamsT](Protocol):
-    def default_params(self) -> ParamsT: ...
+@runtime_checkable
+class Environment(Protocol):
+    def default_params(self) -> object: ...
 
-    def reset(self, key: jax.Array, params: ParamsT) -> tuple[jax.Array, StateT]: ...
+    def reset(self, key: jax.Array, params: object) -> tuple[jax.Array, object]: ...
 
     def step(
         self,
         key: jax.Array,
-        state: StateT,
+        state: object,
         action: jax.Array,
-        params: ParamsT,
-    ) -> tuple[jax.Array, StateT, jax.Array, jax.Array, Mapping[str, jax.Array]]: ...
+        params: object,
+    ) -> tuple[jax.Array, object, jax.Array, jax.Array, Mapping[str, jax.Array]]: ...
 
     @property
     def observation_space(self) -> BoundedArraySpace: ...
