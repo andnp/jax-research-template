@@ -1,0 +1,205 @@
+# process-control — roadmap to the SDK specification
+
+| Field | Value |
+|---|---|
+| Status | Accepted |
+| Created | 2026-12-11 |
+| Spec | [SPEC.md](../SPEC.md) |
+
+Milestones that take the package from its current state to [SPEC.md](../SPEC.md). Each milestone lists its
+design decisions, concrete tasks and acceptance checks.
+
+## Decisions (2026-12-11, Andy)
+
+| Question | Decision |
+|---|---|
+| Exogenous data | An explicit input to every step. A model never generates its own disturbances: benchmarks supply synthetic streams, while system identification and state estimation supply historian streams. |
+| Model scope | Flowsheet only. A model comes from binding a `Flowsheet`; every plant, including the H₂S scrubber, is rebuilt on one before its benchmark moves. |
+| Numerics after a rebuild | Published benchmarks (BSM1, BSM1-AvN) match their published reference values within the published tolerances. H₂S passes the 015 scorecard with no Rule 2 break against r1 on the old code; otherwise the r1 response search is re-run on the rebuilt model before adoption. Synthetic benchmarks report trace differences and are accepted if their qualitative behaviour holds. |
+| Benchmarks kept | All 12, each labelled by provenance: published reference plant, identified real plant, or synthetic. |
+| Packaging | One distribution with two import packages under `src/`: `process_control` (SDK) and `process_control_benchmarks`. |
+| H₂S exogenous data | Synthetic streams fitted to the historian's statistics ship by default; the real historian replays through the polars loader. Nothing private is bundled. |
+| Project migration | A core milestone that breaks project imports is followed by a monorepo commit that bumps the core pointer and migrates the project, so the project works at every `main`. |
+| Licence | Apache-2.0. |
+
+## Design: the bound model
+
+A model is a plant as operated, at a fixed control period, exposing sensors only.
+
+```text
+bind(flowsheet, instrumentation, interface, control_period) -> Model
+
+Model
+  specs: actions, exogenous, sensors        # names, shapes, units, limits
+  default_params() -> Params                # every identified and randomizable constant
+  init(key, params, exogenous) -> Handle
+  step(handle, action, exogenous, key, params) -> (Handle, Sensors, StepStatus)
+  inspect(handle) -> named internal states  # explicit, never on the default path
+```
+
+- **Flowsheet** is the continuous plant: units, streams and the coupled ODE. It is unchanged, and units keep
+  showing their state.
+- **Instrumentation** is the sampled layer: actuators (pump curves, valve models), sensors (analyzer lag, noise,
+  range, redundancy), and the plant's own loops (PI/PID, setpoint weighting, stop and restart, loop modes). It is
+  evaluated on the control period around the flowsheet advance.
+- **Interface** declares which setpoints and manipulated inputs are actions, which external inlets and signals
+  are exogenous, and which instrument readings are sensors.
+- **Handle** is a registered pytree whose fields are private, so consumers can save, copy, `vmap` and branch it
+  without depending on its layout. Only `inspect` names its contents.
+- **StepStatus** reports solver results as data: integration status, rejected or failed substeps, and
+  non-finite flags. Sensors are never NaN; a failed step holds the last good state and says so.
+- **Params** is one pytree of every constant a benchmark, system identification or randomization may set. It is
+  traced, so changing a parameter never recompiles.
+- `step` is pure and compiles under `jit`, `vmap` and `lax.scan`. Randomness comes only from `key`.
+
+## Design: a benchmark
+
+```text
+process_control_benchmarks.<name>
+  datasheet: the plant's equipment and layout  -> Flowsheet + Instrumentation via SDK units
+  constants: identified Params overrides       (from system identification, cited to its diary)
+  scenario:  noise, drift, exogenous generators, periodic disturbances
+  reward and episode structure
+  -> Environment (gymnax-compatible)
+```
+
+The environment matches gymnax's interface without depending on it: `default_params`, `reset(key, params)`,
+`step(key, state, action, params)`, `observation_space` and `action_space`. A benchmark adds no physics. Rewards
+use only sensors and declared economic quantities.
+
+## Milestones
+
+Milestones run in order on core `main`; M0 runs in parallel in the project.
+
+### M0 — H₂S upkeep (project)
+
+1. Re-centre the domain-randomization table on r1, using the response search's near-optimal spread, and add an
+   inlet-CO₂ draw.
+2. Diagnose randomized draw 14's integration failures on the held-out winter; fix in the library if it is a solver
+   defect.
+3. Re-run the randomization envelope and the H₂S baselines on r1.
+4. Update `015-testbed-support.md` to r1, with a diary entry.
+
+Acceptance: 16 draws complete with no failed steps, or each failure is explained; baselines are recorded in their
+experiment diary.
+
+### M1 — Standalone package
+
+1. Move the package's tests from `core/tests/` into `domains/process-control/tests/{small,medium,large}`, keeping
+   core's test runs and CI discovering them.
+2. Declare NumPy; add polars as an optional `historian` extra.
+3. Add the Apache-2.0 `LICENSE` and a `NOTICE`.
+4. Add `DATA.md`, recording the source, licence and redistribution terms of every bundled dataset (BSM1 tables,
+   air-temperature series), and replace any dataset that cannot be redistributed.
+5. Add an import-boundary test: `process_control` imports only JAX, NumPy, the standard library and itself.
+6. Audit the 12 NumPy imports: none may run on a traced path.
+7. Add a package `README.md`, and mark the 2026-05-16 design doc as superseded where it conflicts with the spec.
+
+Acceptance: the package's tests pass from its own folder; Ruff, Pyrefly and the boundary test are clean.
+
+### M2 — Bound model
+
+1. Write an ADR for the bound model (the design above), reviewed before any code.
+2. Add the specs, `Params`, `Handle`, `StepStatus` and the `Model` protocol.
+3. Add the instrumentation layer from the existing `sensors/`, `actuators/` and `controllers/`.
+4. Add `bind`.
+5. Bind the equalization tank end to end as the first worked example.
+
+Acceptance (tests):
+- `step` compiles under `jit`, `vmap` and `lax.scan`, and runs are deterministic given a key.
+- Gradients flow with respect to `Params` on the example.
+- The handle's contents are reachable only through `inspect`.
+- A forced solver failure returns a status and finite sensors.
+
+### M3 — Benchmarks package
+
+1. Create `process_control_benchmarks`, with the gymnax-compatible `Environment`, the benchmark structure above,
+   provenance labels and the registry.
+2. Split `control_slots`: setpoint latching and loop modes belong to instrumentation in the SDK, while action
+   normalisation and encoding belong to the benchmarks.
+3. Point the `rl_envs` bridge at the new package.
+4. Add boundary tests: the SDK never imports the benchmarks, and neither imports `rl_envs`.
+
+Acceptance: the equalization tank runs as a benchmark through the `rl_envs` bridge.
+
+### M4 — Historian loading
+
+1. Add `process_control.historian`: a mapping from polars DataFrame tags to a model's exogenous and sensor
+   specs, resampled to the control period, with gap, shutdown and mode masks.
+2. Add replay of a model on a loaded trace.
+
+Acceptance: round trip with a synthetic DataFrame; the 015 historian loads through it with the same arrays the
+project builds today.
+
+### M5 — Rebuild the benchmarks on Flowsheet
+
+One benchmark per step, each followed by its project migration. Order: equalization tank, pH neutralization,
+chlorine, reject water, dewatering, membrane fouling, drinking-water train, anaerobic digester, combined N+P,
+BSM1, BSM1-AvN, H₂S.
+
+For each benchmark:
+1. Bind its plant with `bind`.
+2. Reduce the benchmark to its datasheet, constants and scenario.
+3. Record trace differences against the old code.
+4. Meet the acceptance rule above.
+
+The H₂S benchmark adds three tasks:
+1. Move the r1 constants and the randomization table from the project into the benchmark.
+2. Fit synthetic exogenous streams to the historian's statistics. The fitting script stays in the project; the
+   fitted constants go in the benchmark.
+3. Re-run the 015 scorecard through the historian loader.
+
+Finally, delete `process_control.benchmarks`.
+
+### M6 — System identification
+
+1. Lift the 015 machinery into `process_control.sysid`:
+   - windows, and block checks with Rule 1 tolerances;
+   - Rule 2 regressions;
+   - Sobol and cross-entropy parameter search, batched over `Params`;
+   - scorecard metrics (setpoint-move responses, cost log ratios, loop statistics, dynamics);
+   - a fidelity report.
+2. Make near-optimal sets and randomization ranges standard outputs.
+3. Rewire 015 onto it.
+
+Acceptance: 015 reproduces r1's comparison table.
+
+### M7 — State estimation
+
+1. Add an ensemble Kalman filter over a model's handle, extended with drifting `Params`:
+   - it forecasts on exogenous inputs and updates from sensors;
+   - each state declares its update transform (log space for concentrations);
+   - it reports which hidden states and parameters the sensors cannot recover.
+2. Add a project experiment (plan, then diary): simulation-to-simulation H₂S validation, with a randomized draw as
+   the plant.
+
+Acceptance: matches the exact Kalman filter on a linear-Gaussian model; the H₂S validation is recorded.
+
+### M8 — Unit library quality
+
+1. Add structured citation metadata on every unit and law.
+2. Add a test that fails on any module without a citation or a marked exception.
+3. Fill the missing citations.
+4. Review `controllers/` and `strategies/`: standard or published logic stays; benchmark-specific logic moves to
+   its benchmark.
+
+Acceptance: the citation test passes for the whole package.
+
+### M9 — Agent-facing SDK
+
+1. A catalog listing units, ports, parameters, valid ranges and citations.
+2. Errors that name the fix.
+3. Provenance records (data hash, versions, decisions).
+4. A fidelity report rendered as Markdown.
+5. A getting-started guide for building a new plant from a datasheet and a historian.
+
+Acceptance: a fresh agent builds the equalization tank from the guide alone.
+
+## Execution
+
+- **Codex agents work one milestone at a time on core `main`.** The repository forbids branches and worktrees,
+  and two agents in one checkout would collide. M0 runs in parallel because it touches only project files.
+- **Every milestone starts with a commit plan the PM approves**, and ends with a PM diff review and an
+  independent review before the next milestone starts.
+- **Commits** follow the repository rules: about 20 changed lines, conventional subjects, fixes folded into the
+  commits they fix, and every number-changing commit isolated and measured.
