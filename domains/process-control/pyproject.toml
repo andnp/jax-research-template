@@ -5,7 +5,11 @@ description = "JAX-native process control simulation environments."
 requires-python = ">=3.13"
 dependencies = [
     "jax~=0.9",
+    "numpy>=2.0",
 ]
+
+[project.optional-dependencies]
+historian = ["polars>=1.44,<2"]
 
 [build-system]
 requires = ["setuptools>=61.0"]

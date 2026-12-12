@@ -1280,10 +1280,21 @@ version = "0.1.0"
 source = { editable = "domains/process-control" }
 dependencies = [
     { name = "jax" },
+    { name = "numpy" },
+]
+
+[package.optional-dependencies]
+historian = [
+    { name = "polars" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "jax", specifier = "~=0.9" }]
+requires-dist = [
+    { name = "jax", specifier = "~=0.9" },
+    { name = "numpy", specifier = ">=2.0" },
+    { name = "polars", marker = "extra == 'historian'", specifier = ">=1.44,<2" },
+]
+provides-extras = ["historian"]
 
 [[package]]
 name = "prometheus-client"
