@@ -53,9 +53,11 @@ class InfluentProfile:
 
     def at(self, time: jax.Array) -> tuple[jax.Array, jax.Array, jax.Array]:
         """Components, flow and temperature linearly interpolated at a time, wrapping around the period."""
-        table = np.column_stack([self.components, self.flow, self.temperature])
-        knots = jnp.array(np.concatenate([[self.times[-1] - self.period], self.times, [self.times[0] + self.period]]))
-        table = jnp.array(np.vstack([table[-1], table, table[0]]))
+        table = jnp.column_stack((self.components, self.flow, self.temperature))
+        knots = jnp.concatenate(
+            (jnp.array([self.times[-1] - self.period]), self.times, jnp.array([self.times[0] + self.period]))
+        )
+        table = jnp.vstack((table[-1], table, table[0]))
 
         phase = jnp.mod(time, self.period)
         index = jnp.clip(jnp.searchsorted(knots, phase, side="right") - 1, 0, knots.size - 2)
@@ -149,7 +151,7 @@ def influent(state: TabularInfluentState, params: TabularInfluentParams) -> tupl
 
     randomization = params.randomization
     scaled = randomization.scaled_components
-    mask = np.array([scaled is None or name in scaled for name in params.schema.names])
+    mask = jnp.array([scaled is None or name in scaled for name in params.schema.names])
     components = components * jnp.where(mask, state.load_scale, 1.0)
     flow = flow * state.flow_scale * jnp.exp(state.flow_noise - 0.5 * randomization.flow_noise_std**2)
     stream = Stream(

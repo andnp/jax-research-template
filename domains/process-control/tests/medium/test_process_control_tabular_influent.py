@@ -77,6 +77,15 @@ class TestInterpolation:
         assert jnp.allclose(stream.components, jnp.array([5.0, 50.0]))
         assert jnp.allclose(temperature, 20.0)
 
+    def test_interpolation_is_bitwise_stable_under_jit(self) -> None:
+        """JIT compilation preserves the exact interpolated values across the profile wrap."""
+        times = jnp.array([0.5, 1.0, 2.0, 3.5])
+        components, flow, temperature = jax.jit(jax.vmap(RAMP.at))(times)
+
+        assert jnp.array_equal(components, jnp.array([[15.0, 150.0], [20.0, 200.0], [30.0, 300.0], [25.0, 250.0]]))
+        assert jnp.array_equal(flow, jnp.array([1.5, 2.0, 3.0, 2.5]))
+        assert jnp.array_equal(temperature, jnp.array([11.0, 12.0, 13.0, 12.0]))
+
 
 class TestEpisodeRandomization:
     def test_weights_select_the_profile(self) -> None:
