@@ -125,13 +125,10 @@ another company monorepo and later open-sourced as an RL benchmark suite.
 - A new benchmark needs little or no new library code.
 - A model runs inside a compiled training loop with no host round trips.
 
-## Known gaps against this spec (2026-12-11)
+## Known gaps against this spec (2026-12-12)
 
-- No bound model object exists yet: plants such as the H₂S scrubber return their internal results (liquor
-  composition, pH, hydroxide, dissolved CO2) to callers instead of sensors only.
+- The guarded integrator's dynamic retry/event `lax.while_loop` supports forward-mode `jax.jacfwd` but not reverse-mode `jax.grad`; M2b compares bounded-scan and custom-VJP approaches.
+
 - Benchmarks live inside the SDK package (`process_control.benchmarks`, with `control_slots`) and mix plant
   building with environment logic. They move to the benchmarks package, reduced to the three steps above.
 - No generic state estimator exists.
-- The tests live in the monorepo's shared `core/tests/` tree, not with the package.
-- NumPy is imported but not declared as a dependency; there is no licence; bundled data (BSM1 tables, air
-  temperature series) has no recorded redistribution terms.

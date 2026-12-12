@@ -24,7 +24,7 @@ design decisions, concrete tasks and acceptance checks.
 
 ## Design: the bound model
 
-A model is a plant as operated, at a fixed control period, exposing sensors only.
+A bound model is a plant plus its instrumentation, advanced once per control interval and exposing sensors only. The control interval is independent of the benchmark agent's decision period; a benchmark with multiple intervals per decision scans the model and aggregates sensors outside it.
 
 ```text
 bind(flowsheet, instrumentation, interface, control_period) -> Model
@@ -32,10 +32,15 @@ bind(flowsheet, instrumentation, interface, control_period) -> Model
 Model
   specs: actions, exogenous, sensors        # names, shapes, units, limits
   default_params() -> Params                # every identified and randomizable constant
-  init(key, params, exogenous) -> Handle
+  init(key, params, exogenous) -> (Handle, Sensors, StepStatus)
   step(handle, action, exogenous, key, params) -> (Handle, Sensors, StepStatus)
   inspect(handle) -> named internal states  # explicit, never on the default path
 ```
+
+- One `step` is one instrumentation/control interval. Controllers use the readings stored in the handle (the preceding step's end sample or the init sample), actuator dynamics advance, and the model holds that interval's exogenous streams/signals and realized manipulated values through one `Flowsheet.advance`. It then samples the new plant state and returns/stores those end-of-interval readings as the next observation; a slow instrument holds its reading until due. This is equivalent to BSM1's interior sensor-before-control order because one interval's end sample is the next interval's start reading, and matches equalization's advance-then-sample order. Agent-action decision latching and action encoding stay in the benchmark. A benchmark whose decision step spans `k` intervals scans `step` `k` times with its action held and aggregates returned sensors itself.
+- `Params` is a registered pytree with `nodes: dict[node_name, NodeParams]` and `instruments: dict[instrument_name, InstrumentParams]`; keys, structure, shapes, and dtypes are fixed per bound model. The bound model maps each traced node parameter pack into a parameterized graph view with `dataclasses.replace(node, params=...)` and `dataclasses.replace(flowsheet, nodes=...)`, preserving the compiled groups/plan. It passes that view through the existing `Flowsheet.advance`; the public Flowsheet API does not change and `build_flowsheet` is not rerun.
+- A stream-valued exogenous spec names one external inlet and declares a field spec for `flow`, `components`, `temperature_k`, and `pressure_pa`; the runtime value is a mapping of those fields. Each field declares shape, unit, low, and high, with bounds applied elementwise (scalar bounds may broadcast). Component units and ordering come from the stream's static schema. A signal-valued exogenous spec declares one signal array directly.
+- `StepStatus` carries the integration status, failed reason, completed time, retry/segment/event counters, validity flags, and `held_last_good`. `SUCCESS` with valid finite sensors commits. Every non-success status, including `DEPLETED`, returns the previous handle and finite sensors; a non-finite sensor also holds the interval even if integration status is `SUCCESS`. `DEPLETED` is a physically located terminal event but may complete only part of the control interval, so committing the plant boundary alongside full-interval instrumentation state would be inconsistent. Its status and completed time let the benchmark end the episode.
 
 - **Flowsheet** is the continuous plant: units, streams and the coupled ODE. It is unchanged, and units keep
   showing their state.
@@ -44,13 +49,10 @@ Model
   evaluated on the control period around the flowsheet advance.
 - **Interface** declares which setpoints and manipulated inputs are actions, which external inlets and signals
   are exogenous, and which instrument readings are sensors.
-- **Handle** is a registered pytree whose fields are private, so consumers can save, copy, `vmap` and branch it
-  without depending on its layout. Only `inspect` names its contents.
-- **StepStatus** reports solver results as data: integration status, rejected or failed substeps, and
-  non-finite flags. Sensors are never NaN; a failed step holds the last good state and says so.
-- **Params** is one pytree of every constant a benchmark, system identification or randomization may set. It is
-  traced, so changing a parameter never recompiles.
-- `step` is pure and compiles under `jit`, `vmap` and `lax.scan`. Randomness comes only from `key`.
+- **Handle** is a registered pytree whose fields are private by contract and contain the current accepted flowsheet, integration context, instrument/controller state, and control-interval counter, so consumers can save, copy, `vmap` and branch it without depending on its layout. Failed steps hold the current state without storing a duplicate. It contains no agent decision latch. Only `inspect` names its contents.
+- **StepStatus** reports integration results and validity as data, including whether the full interval committed or was held. Sensors are never NaN; every non-success status holds the current state and says so.
+- **Params** is the named `nodes` and `instruments` pytree of every numerical constant a benchmark, system identification or randomization may set. It is traced, so changing a value never recompiles; topology and array shapes stay static.
+- `step` is pure and compiles under `jit`, `vmap` and `lax.scan`. The init key seeds initial sensor/controller state; each random instrument folds its stable index into the interval step key. Sensors carry noise knots continuously across interval boundaries and draw only new knots from the step key. Zero-noise traces stay unchanged.
 
 ## Design: a benchmark
 
@@ -99,17 +101,28 @@ Acceptance: the package's tests pass from its own folder; Ruff, Pyrefly and the 
 
 ### M2 — Bound model
 
-1. Write an ADR for the bound model (the design above), reviewed before any code.
+1. Write and review [ADR 001: Bound process-control model](adrs/001-bound-model.md) before any code.
 2. Add the specs, `Params`, `Handle`, `StepStatus` and the `Model` protocol.
-3. Add the instrumentation layer from the existing `sensors/`, `actuators/` and `controllers/`.
+3. Add the generic instrumentation protocol and composition, plus equalization adapters for the level sensor,
+   ramp-limited outlet pump, and PI level loop with its mode. Each other plant adds its own adapters when it
+   migrates in M5.
 4. Add `bind`.
 5. Bind the equalization tank end to end as the first worked example.
 
 Acceptance (tests):
 - `step` compiles under `jit`, `vmap` and `lax.scan`, and runs are deterministic given a key.
-- Gradients flow with respect to `Params` on the example.
+- `init` reports `INVALID_INITIAL_STATE` for a failed node policy check or non-finite reset sensor reading.
+- Forward-mode gradients flow with respect to `Params` on the example; reverse-mode gradients are deferred to M2b.
 - The handle's contents are reachable only through `inspect`.
 - A forced solver failure returns a status and finite sensors.
+
+### M2b — Reverse-mode gradients
+
+Tasks:
+1. ADR 002: reverse-mode differentiation through the guarded integrator. Compare a bounded lax.scan over the retry and event budget with a custom VJP over accepted segments, measuring forward and backward cost on equalization, BSM1 and H2S.
+2. Implement the chosen option, with forward traces bit-for-bit unchanged or a measured NUMERIC CHANGE.
+
+Acceptance: jax.grad of a multi-step rollout loss with respect to Params and actions matches jacfwd and central differences on equalization and H2S, and the forward runtime change is reported.
 
 ### M3 — Benchmarks package
 
