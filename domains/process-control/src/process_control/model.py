@@ -1,11 +1,12 @@
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Protocol
 
 import jax
 import numpy as np
 
 from process_control._jax_dataclass import jax_dataclass
+from process_control.flowsheet import Flowsheet
 from process_control.integration_records import IntegrationContext
 
 
@@ -155,6 +156,13 @@ class Model(Protocol):
     ) -> tuple[Handle, dict[str, jax.Array], StepStatus]: ...
 
     def inspect(self, handle: Handle) -> Mapping[str, InspectionValue]: ...
+
+
+def _parameterized_flowsheet(flowsheet: Flowsheet, params: Params):
+    if set(params.nodes) != set(flowsheet.nodes):
+        raise ValueError(f"node params must be exactly {sorted(flowsheet.nodes)}, got {sorted(params.nodes)}")
+    nodes = {name: replace(node, params=params.nodes[name]) for name, node in flowsheet.nodes.items()}
+    return replace(flowsheet, nodes=nodes)
 
 
 def _validate_name(name: str, label: str) -> None:
