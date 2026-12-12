@@ -56,14 +56,15 @@ BSM1_CLASS_D = SensorClass(t90=0.0, order=0, sample_interval=30.0 * _MINUTE, rep
 class SensorParams:
     """A sensor class with its measuring range and noise.
 
-    As in BSM1, the noise is white Gaussian samples drawn every `noise_period` and linearly
-    interpolated in time, so the noise path depends only on the sensor's key, not on how often it is
-    read. BSM1 sets the standard deviation to 2.5 % of the range and the period to one minute.
+    The noise uses white Gaussian knots every `noise_period`, linearly interpolated in time. A
+    sensor carries its boundary value between intervals and the interval key draws only future knots,
+    so branching stays reproducible without a jump at an interval boundary. BSM1 sets the standard
+    deviation to 2.5 % of the range and the period to one minute.
     """
 
     sensor_class: SensorClass
-    low: float
-    high: float
+    low: float | jax.Array
+    high: float | jax.Array
     noise_std: float | jax.Array
     noise_period: float = _MINUTE
     drift_std_per_sqrt_h: float | jax.Array = 0.0
@@ -108,6 +109,7 @@ class SensorState:
     noise_knot: jax.Array
     noise_phase: jax.Array
     noise_key: jax.Array
+    noise_value: jax.Array
     drift_bias: jax.Array
     drift_step: jax.Array
 
@@ -123,31 +125,45 @@ def reset(value: float | jax.Array, params: SensorParams, rng_key: jax.Array) ->
         noise_knot=jnp.zeros((), dtype=jnp.int32),
         noise_phase=jnp.zeros_like(value),
         noise_key=rng_key,
+        noise_value=jnp.asarray(jax.random.normal(jax.random.fold_in(rng_key, 0)), dtype=value.dtype),
         drift_bias=jnp.zeros_like(value),
         drift_step=jnp.zeros((), dtype=jnp.int32),
     )
 
 
-def step(state: SensorState, true_value: jax.Array, params: SensorParams, dt: jax.Array) -> tuple[SensorState, jax.Array]:
+def step(
+    state: SensorState,
+    true_value: jax.Array,
+    params: SensorParams,
+    dt: jax.Array,
+    noise_key: jax.Array | None = None,
+) -> tuple[SensorState, jax.Array]:
     """Advance the sensor over dt with the true value held, returning the reported measurement."""
     sensor = params.sensor_class
-    drift_root = jax.random.fold_in(state.noise_key, 0xD21F)
+    step_key = state.noise_key if noise_key is None else noise_key
+    drift_root = jax.random.fold_in(step_key, 0xD21F)
     drift_key = jax.random.fold_in(drift_root, state.drift_step)
-    drift_bias = random_walk_step(
-        state.drift_bias, drift_key, params.drift_std_per_sqrt_h, jnp.sqrt(dt)
+    drift_bias = jnp.asarray(
+        random_walk_step(state.drift_bias, drift_key, params.drift_std_per_sqrt_h, jnp.sqrt(dt)),
+        dtype=state.drift_bias.dtype,
     )
     true_value = true_value + drift_bias
     knots_passed = jnp.floor((state.noise_phase + dt) / params.noise_period)
+    new_knot = state.noise_knot + knots_passed.astype(jnp.int32)
+    noise_value = jnp.asarray(_noise_value_at(state, params, dt, step_key), dtype=state.noise_value.dtype)
     advanced = dataclasses.replace(
         state,
-        stages=advance_lag_chain(state.stages, true_value, sensor.time_constant, dt),
-        noise_knot=state.noise_knot + knots_passed.astype(jnp.int32),
+        stages=jnp.asarray(
+            advance_lag_chain(state.stages, true_value, sensor.time_constant, dt), dtype=state.stages.dtype
+        ),
+        noise_knot=new_knot,
         noise_phase=state.noise_phase + dt - knots_passed * params.noise_period,
+        noise_value=noise_value,
         drift_bias=drift_bias,
         drift_step=state.drift_step + 1,
     )
     if not sensor.sample_interval:
-        measured = _measure(state, true_value, params, dt)
+        measured = jnp.asarray(_measure(state, true_value, params, dt, step_key), dtype=state.reading.dtype)
         return dataclasses.replace(advanced, reading=measured, pending=measured), measured
 
     # Every sample time crossed during the step counts; only the last two can still be reported.
@@ -155,9 +171,13 @@ def step(state: SensorState, true_value: jax.Array, params: SensorParams, dt: ja
     elapsed = state.since_sample + dt
     crossed = jnp.floor(elapsed / interval + 1e-6)
     last_offset = jnp.clip(crossed * interval - state.since_sample, 0.0, dt)
-    pending = jnp.where(crossed >= 1, _measure(state, true_value, params, last_offset), state.pending)
+    sample_value = jnp.asarray(_measure(state, true_value, params, last_offset, step_key), dtype=state.pending.dtype)
+    pending = jnp.where(crossed >= 1, sample_value, state.pending)
     if sensor.report_previous_sample:
-        previous = _measure(state, true_value, params, jnp.maximum(last_offset - interval, 0.0))
+        previous = jnp.asarray(
+            _measure(state, true_value, params, jnp.maximum(last_offset - interval, 0.0), step_key),
+            dtype=state.reading.dtype,
+        )
         reading = jnp.where(crossed >= 2, previous, jnp.where(crossed >= 1, state.pending, state.reading))
     else:
         reading = pending
@@ -165,18 +185,32 @@ def step(state: SensorState, true_value: jax.Array, params: SensorParams, dt: ja
     return dataclasses.replace(advanced, reading=reading, pending=pending, since_sample=since_sample), reading
 
 
-def _measure(state: SensorState, true_value: jax.Array, params: SensorParams, offset: jax.Array) -> jax.Array:
+def _measure(
+    state: SensorState, true_value: jax.Array, params: SensorParams, offset: jax.Array, noise_key: jax.Array
+) -> jax.Array:
     """What the sensor would report `offset` into the current step, before any sample-and-hold."""
     sensor = params.sensor_class
     delayed = advance_lag_chain(state.stages, true_value, sensor.time_constant, offset)[-1] if sensor.order else jnp.asarray(true_value)
-    return jnp.clip(delayed + _noise(state, params, offset), params.low, params.high)
+    return jnp.clip(delayed + _keyed_noise(state, params, offset, noise_key), params.low, params.high)
 
 
-def _noise(state: SensorState, params: SensorParams, offset: jax.Array) -> jax.Array:
+def _keyed_knot(key: jax.Array, index: jax.Array) -> jax.Array:
+    return jax.random.normal(jax.random.fold_in(key, index))
+
+
+def _keyed_noise(state: SensorState, params: SensorParams, offset: jax.Array, key: jax.Array) -> jax.Array:
+    return params.noise_std * _noise_value_at(state, params, offset, key)
+
+
+def _noise_value_at(state: SensorState, params: SensorParams, offset: jax.Array, key: jax.Array) -> jax.Array:
     position = (state.noise_phase + offset) / params.noise_period
-    knot = jnp.floor(position)
-    weight = position - knot
-    index = state.noise_knot + knot.astype(jnp.int32)
-    before = jax.random.normal(jax.random.fold_in(state.noise_key, index))
-    after = jax.random.normal(jax.random.fold_in(state.noise_key, index + 1))
-    return params.noise_std * ((1.0 - weight) * before + weight * after)
+    segment = jnp.floor(position).astype(jnp.int32)
+    segment_weight = position - segment
+    before_index = state.noise_knot + segment
+    first_span = params.noise_period - state.noise_phase
+    first_weight = offset / jnp.maximum(first_span, jnp.finfo(state.noise_phase.dtype).tiny)
+    weight = jnp.where(segment == 0, first_weight, segment_weight)
+    before = jnp.where(segment == 0, state.noise_value, _keyed_knot(key, before_index))
+    after_index = before_index + 1
+    after = _keyed_knot(key, after_index)
+    return (1.0 - weight) * before + weight * after

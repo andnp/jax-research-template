@@ -1,7 +1,6 @@
 import jax
 import jax.numpy as jnp
 import pytest
-
 from process_control.model import ActionSpec, ExogenousSpec, FieldSpec, Interface, Params, SensorSpec
 
 

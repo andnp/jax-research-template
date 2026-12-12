@@ -1,7 +1,5 @@
 import jax
 import jax.numpy as jnp
-
-from process_control.actuators.ramp_limited import RampLimitedActuatorState
 from process_control.controllers.loop_mode import LoopModeCodes
 from process_control.controllers.pi_controller import PIControllerState
 from process_control.instrumentation import (
@@ -17,7 +15,7 @@ from process_control.instrumentation import (
 def test_level_sensor_applies_lag_and_declared_range():
     """The equalization level instrument returns a finite ranged reading after sampling the plant."""
     adapter = LevelSensor()
-    params = LevelSensorParams(jnp.array(0.25), jnp.array(0.0), jnp.array(5.0), jnp.array(0.0), jnp.array(1.0))
+    params = LevelSensorParams(jnp.array(0.25), jnp.array(0.0), jnp.array(5.0), jnp.array(0.0))
     state = adapter.reset(jnp.array(1.0), jax.random.key(1), params)
 
     next_state, reading = adapter.sample(state, jnp.array(9.0), params, jnp.array(0.25))
