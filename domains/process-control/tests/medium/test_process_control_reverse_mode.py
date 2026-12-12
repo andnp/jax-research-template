@@ -4,7 +4,15 @@ from typing import Literal
 import jax
 import jax.numpy as jnp
 import pytest
+from process_control.benchmarks.h2s_scrubber import H2SScrubberConfig, scrubber_sump_params
+from process_control.fields import Phase
 from process_control.integration import advance_ode
+from process_control.inventory import HoldupState
+from process_control.streams import Stream
+from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA
+from process_control.units.h2s_scrubber.sulfide_oxidation import oxidation
+from process_control.units.h2s_scrubber.sump import advance_sump, sump_concentrations
+from process_control.units.h2s_scrubber.thiosulfate_oxidation import ThiosulfateOxidationParams
 
 
 def test_reverse_mode_differentiates_a_guarded_advance_parameter() -> None:
@@ -31,3 +39,241 @@ def test_reverse_mode_differentiates_a_guarded_advance_parameter() -> None:
     gradient = jax.grad(final_state)(jnp.asarray(0.25))
 
     assert float(gradient) == pytest.approx(duration, abs=1e-6)
+
+
+def test_rejected_nonfinite_trial_does_not_poison_reverse_gradient() -> None:
+    """The discarded full step has a singular RHS branch.
+
+    Reverse mode must follow the accepted two-half-step path and match forward mode.
+    """
+    initial = jnp.asarray((0.2,))
+
+    def derivative(state: jax.Array) -> jax.Array:
+        return jnp.where(state < 1.0, 2.0 * (0.8 - state), jnp.sqrt(1.0 - state))
+
+    def final_state(value: jax.Array) -> jax.Array:
+        return advance_ode(derivative, lambda state: state, value, 1.0, substeps=1).state[0]
+
+    primal = advance_ode(derivative, lambda state: state, initial, 1.0, substeps=1)
+    reverse = jax.grad(final_state)(initial)
+    forward = jax.jacfwd(final_state)(initial)[0]
+    epsilon = jnp.asarray(1e-3)
+    central = (final_state(initial + epsilon) - final_state(initial - epsilon)) / (2.0 * epsilon)
+
+    assert primal.checks.retries == 1
+    assert primal.status == AdvanceStatus.SUCCESS
+    assert jnp.isfinite(reverse)
+    assert jnp.allclose(reverse, forward, rtol=1e-6, atol=1e-8)
+    assert jnp.allclose(reverse, central, rtol=2e-4, atol=3e-5)
+
+
+def test_reverse_mode_replays_etdrk4_trials() -> None:
+    """The accepted-path tangent uses the same ETDRK4 trial implementation.
+
+    Reverse and forward derivatives agree for a traced linear decay rate.
+    """
+    initial = jnp.asarray((2.0,))
+
+    def final_state(rate: jax.Array) -> jax.Array:
+        def derivative(state: jax.Array) -> jax.Array:
+            return rate * state
+
+        result = advance_ode(
+            derivative,
+            lambda state: state,
+            initial,
+            0.5,
+            substeps=2,
+            integrator="etdrk4",
+        )
+        return result.state[0]
+
+    rate = jnp.asarray(-0.4)
+    reverse = jax.grad(final_state)(rate)
+    forward = jax.jacfwd(final_state)(rate)
+
+    assert jnp.isfinite(reverse)
+    assert jnp.allclose(reverse, forward, rtol=1e-6, atol=1e-8)
+    assert jnp.allclose(reverse, 0.5 * 2.0 * jnp.exp(0.5 * rate), rtol=1e-5, atol=1e-7)
+
+
+def test_reverse_gradient_survives_a_mode_transition_with_inactive_tape_slots() -> None:
+    """Inactive replay slots use the post-transition mode at the final accepted state."""
+    def invalid_before_transition(state: jax.Array) -> jax.Array:
+        return jnp.sqrt(1.5 - state[0])
+
+    def after_transition(state: jax.Array) -> jax.Array:
+        del state
+        return jnp.ones(())
+
+    def check(state: jax.Array, _: IntegrationContext):
+        return state_check(check_result((~jnp.all(jnp.isfinite(state)),)), (False,))
+
+    def stage(state: jax.Array, context: IntegrationContext) -> StageResult[jax.Array]:
+        derivative = jax.lax.cond(
+            context.modes["node.m"] == 0,
+            invalid_before_transition,
+            after_transition,
+            state,
+        )
+        return StageResult(derivative, {}, check(state, context))
+
+    def surface(
+        state: jax.Array,
+        _: None,
+        __: Mapping[str, jax.Array],
+        ___: Mapping[str, jax.Array],
+        ____: Mapping[LocalField, jax.Array],
+    ) -> jax.Array:
+        return state[0] - 1.0
+
+    def active(modes: Mapping[str, jax.Array]) -> jax.Array:
+        return modes["m"] == 0
+
+    def transition(_: Mapping[str, jax.Array]) -> Mapping[str, jax.Array]:
+        return {"m": jnp.asarray(1, dtype=jnp.int32)}
+
+    event = EventSpec(
+        "cross",
+        surface,
+        "state",
+        CrossingDirection.UP,
+        active,
+        EventTolerance(1e-9, 1e-9),
+        transition,
+        ("m",),
+    )
+    registry = EventRegistry((RegisteredEvent("node", event, ("m",)),))
+    system = GuardedSystem(
+        stage=stage,
+        check=check,
+        project=lambda state: state,
+        diagonal=full_jvp_diagonal(stage),
+        registry=registry,
+        surfaces=lambda state, _: jnp.asarray((state[0] - 1.0,)),
+    )
+    context = IntegrationContext({"node.m": jnp.asarray(0, dtype=jnp.int32)})
+
+    def final_state(initial: jax.Array) -> jax.Array:
+        return advance(system, initial, context, 2.0, substeps=2).state[0]
+
+    with jax.enable_x64(True):
+        primal = advance(system, jnp.asarray((0.5,)), context, 2.0, substeps=2)
+        reverse = jax.grad(final_state)(jnp.asarray((0.5,)))
+        forward = jax.jacfwd(final_state)(jnp.asarray((0.5,)))
+
+        assert primal.checks.transitions == 1
+        assert primal.context.modes["node.m"] == 1
+        assert primal.status == AdvanceStatus.SUCCESS
+        assert primal.state[0] > 1.5
+        assert jnp.isfinite(reverse).all()
+        assert jnp.allclose(reverse, forward, rtol=1e-6, atol=1e-8)
+
+
+@pytest.mark.parametrize("integrator", ("rk4", "etdrk4"))
+def test_zero_duration_advance_has_finite_gradients(integrator: Literal["rk4", "etdrk4"]) -> None:
+    """A zero-duration interval is the identity with the instantaneous rate as its time derivative."""
+    def derivative(state: jax.Array) -> jax.Array:
+        return 2.0 * state
+
+    def final_state(initial: jax.Array, duration: jax.Array) -> jax.Array:
+        return advance_ode(
+            derivative,
+            lambda state: state,
+            initial,
+            duration,
+            substeps=1,
+            integrator=integrator,
+        ).state[0]
+
+    initial = jnp.asarray((1.0,))
+    duration = jnp.asarray(0.0)
+    reverse = jax.grad(final_state, argnums=(0, 1))(initial, duration)
+    forward = jax.jacfwd(final_state, argnums=(0, 1))(initial, duration)
+
+    assert jnp.all(jnp.isfinite(reverse[0]))
+    assert jnp.isfinite(reverse[1])
+    assert jnp.allclose(reverse[0], forward[0], rtol=1e-6, atol=1e-8)
+    assert jnp.allclose(reverse[1], forward[1], rtol=1e-6, atol=1e-8)
+    assert jnp.allclose(reverse[0], 1.0, rtol=1e-6, atol=1e-8)
+    assert jnp.allclose(reverse[1], 2.0, rtol=1e-6, atol=1e-8)
+
+
+def test_reverse_gradients_match_forward_mode_and_finite_differences_on_m1b_retry_state() -> None:
+    """Differentiate a two-interval H2S sump rollout from the M1b retry state."""
+    with jax.enable_x64(True):
+        config = H2SScrubberConfig()
+        params = scrubber_sump_params(config)
+        volume = config.sump.geometry.volume_m3(config.sump.overflow_crest_m - 0.1)
+        chart = oxidation(config.sulfate_fraction)
+        amounts = jnp.zeros(len(LIQUID_SCHEMA.names))
+        chlorine = 457.4320068359375
+        amounts = amounts.at[LIQUID_SCHEMA.index("chloride")].set(30.0 * volume)
+        amounts = amounts.at[LIQUID_SCHEMA.index("free_chlorine")].set(chlorine * volume)
+        amounts = amounts.at[LIQUID_SCHEMA.index("thiosulfate")].set(0.02 * volume)
+        amounts = amounts.at[LIQUID_SCHEMA.index("sodium")].set((chlorine + 30.14) * volume)
+        initial = HoldupState(jnp.asarray(volume), chart.coordinates(amounts))
+        zero_stream = Stream(
+            jnp.asarray(0.0),
+            jnp.zeros(len(LIQUID_SCHEMA.names)),
+            jnp.asarray(298.15),
+            jnp.asarray(101325.0),
+            LIQUID_SCHEMA,
+            Phase.LIQUID,
+        )
+        inlets = {name: zero_stream for name in ("makeup", "caustic", "bleach", "evaporation")}
+        sulfate_index = LIQUID_SCHEMA.index("total_sulfate")
+        thiosulfate_index = LIQUID_SCHEMA.index("thiosulfate")
+        actions = jnp.asarray((0.1, 0.1))
+
+        def loss(rate: jax.Array, action_values: jax.Array) -> jax.Array:
+            def interval(state: HoldupState, action: jax.Array) -> tuple[HoldupState, jax.Array]:
+                load = jnp.zeros(len(LIQUID_SCHEMA.names)).at[sulfate_index].set(action)
+                advanced = advance_sump(
+                    state,
+                    inlets,
+                    load,
+                    jnp.asarray(25.0),
+                    params,
+                    jnp.asarray(config.dt),
+                    config.sump.substeps,
+                    config.sulfate_fraction,
+                    thiosulfate=ThiosulfateOxidationParams(rate),
+                )
+                concentration = sump_concentrations(advanced.state, config.sulfate_fraction)
+                return advanced.state, concentration[sulfate_index]
+
+            _, sulfate = jax.lax.scan(interval, initial, action_values)
+            return sulfate[-1]
+
+        rate = jnp.asarray(0.8868774175643921)
+        initial_load = jnp.zeros(len(LIQUID_SCHEMA.names))
+        first = advance_sump(
+            initial,
+            inlets,
+            initial_load,
+            jnp.asarray(25.0),
+            params,
+            jnp.asarray(config.dt),
+            config.sump.substeps,
+            config.sulfate_fraction,
+            thiosulfate=ThiosulfateOxidationParams(rate),
+        )
+        assert first.checks.retries > 0
+        assert jnp.isfinite(sump_concentrations(first.state, config.sulfate_fraction)[thiosulfate_index])
+
+        reverse = jax.grad(loss, argnums=(0, 1))(rate, actions)
+        forward = jax.jacfwd(loss, argnums=(0, 1))(rate, actions)
+        epsilon_rate = jnp.asarray(1e-3)
+        finite_rate = (loss(rate + epsilon_rate, actions) - loss(rate - epsilon_rate, actions)) / (2.0 * epsilon_rate)
+        epsilon_action = jnp.asarray(1e-3)
+        action_delta = jnp.zeros_like(actions).at[0].set(epsilon_action)
+        finite_action = (loss(rate, actions + action_delta) - loss(rate, actions - action_delta)) / (2.0 * epsilon_action)
+
+        assert jnp.allclose(reverse[0], forward[0], rtol=1e-5, atol=1e-8)
+        assert jnp.allclose(reverse[1], forward[1], rtol=1e-5, atol=1e-8)
+        assert jnp.allclose(reverse[0], finite_rate, rtol=2e-2, atol=1e-8)
+        assert jnp.allclose(reverse[1][0], finite_action, rtol=2e-2, atol=1e-8)
+        assert jnp.isfinite(reverse[0])
+        assert jnp.isfinite(reverse[1][0])
+        assert jnp.abs(reverse[1][0]) > 0.0

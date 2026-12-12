@@ -26,7 +26,7 @@ from process_control.inventory import HoldupState, IdentityChart
 from process_control.model import ActionSpec, ExogenousSpec, FieldSpec, Handle, Interface, Params, SensorSpec, bind
 from process_control.sensors.response_time import SensorState
 from process_control.streams import Stream
-from process_control.units.holdup import DRAW_INTERLOCK, HoldupParams, OverflowLaw, VariableHoldup, holdup_policy
+from process_control.units.holdup import CAPACITY_ACTIVE, DRAW_INTERLOCK, HoldupParams, OverflowLaw, VariableHoldup, holdup_policy
 
 
 def _equalization_model(
@@ -238,8 +238,71 @@ def test_bound_model_is_deterministic_and_differentiable_in_params():
     assert jnp.allclose(gradient, finite_difference, rtol=5e-3, atol=5e-6)
 
 
-def test_bound_model_holds_last_good_state_when_solver_fails():
-    """A failed interval preserves the last finite observation and marks the transactional hold."""
+def test_reverse_gradients_match_forward_mode_and_finite_differences_across_capacity_event():
+    """A three-interval rollout crosses capacity.
+
+    Later levels differentiate along the selected post-event path.
+    """
+    model = _equalization_model(initial_volume=299.0)
+    defaults = model.default_params()
+    key = jax.random.key(103)
+    inlet = _inlet()
+    actions = jnp.asarray((0.0, 150.0, 80.0))
+
+    def loss(ramp_rate: jax.Array, sensor_time: jax.Array, action_values: jax.Array) -> jax.Array:
+        pump = RampPumpParams(jnp.asarray(0.0), jnp.asarray(150.0), ramp_rate)
+        level_sensor = defaults.instruments["level"]
+        assert isinstance(level_sensor, LevelSensorParams)
+        level_sensor = replace(level_sensor, t90=sensor_time)
+        params = Params(defaults.nodes, {**defaults.instruments, "pump": pump, "level": level_sensor})
+        handle, _, _ = model.init(key, params, inlet)
+
+        def step(carry: Handle, action: jax.Array) -> tuple[Handle, jax.Array]:
+            next_handle, sensors, _ = model.step(carry, {"outlet": action}, inlet, key, params)
+            return next_handle, sensors["level"]
+
+        _, levels = jax.lax.scan(step, handle, action_values)
+        return levels[0] + levels[1] + levels[2]
+
+    params = defaults
+    handle, _, _ = model.init(key, params, inlet)
+    first, _, first_status = model.step(handle, {"outlet": actions[0]}, inlet, key, params)
+    assert first_status.integration_status == AdvanceStatus.SUCCESS
+    assert first_status.transitions > 0
+    assert model.inspect(first)[f"context.tank.{CAPACITY_ACTIVE}"].value == 1
+
+    rate = jnp.asarray(400.0)
+    sensor_time = jnp.asarray(0.25)
+    reverse = jax.grad(loss, argnums=(0, 1, 2))(rate, sensor_time, actions)
+    forward = jax.jacfwd(loss, argnums=(0, 1, 2))(rate, sensor_time, actions)
+    epsilon_rate = jnp.asarray(0.5)
+    finite_rate = (
+        loss(rate + epsilon_rate, sensor_time, actions) - loss(rate - epsilon_rate, sensor_time, actions)
+    ) / (2.0 * epsilon_rate)
+    epsilon_action = jnp.asarray(0.1)
+    action_delta = jnp.zeros_like(actions).at[2].set(epsilon_action)
+    finite_action = (
+        loss(rate, sensor_time, actions + action_delta) - loss(rate, sensor_time, actions - action_delta)
+    ) / (2.0 * epsilon_action)
+    epsilon_sensor = jnp.asarray(1e-3)
+    finite_sensor = (
+        loss(rate, sensor_time + epsilon_sensor, actions)
+        - loss(rate, sensor_time - epsilon_sensor, actions)
+    ) / (2.0 * epsilon_sensor)
+
+    assert jnp.allclose(reverse[0], forward[0], rtol=1e-5, atol=1e-7)
+    assert jnp.allclose(reverse[1], forward[1], rtol=1e-5, atol=1e-7)
+    assert jnp.allclose(reverse[2], forward[2], rtol=1e-5, atol=1e-7)
+    assert jnp.allclose(reverse[0], finite_rate, rtol=5e-3, atol=1e-6)
+    assert jnp.allclose(reverse[2][2], finite_action, rtol=5e-3, atol=1e-6)
+    assert jnp.allclose(reverse[1], finite_sensor, rtol=5e-3, atol=1e-6)
+    assert jnp.abs(reverse[0]) > 0.0
+    assert jnp.abs(reverse[2][2]) > 0.0
+    assert jnp.abs(reverse[1]) > 0.0
+
+
+def test_bound_model_holds_last_good_state_for_invalid_exogenous_input():
+    """A non-finite external flow is replaced safely and reported while the handle is held."""
     model = _equalization_model()
     params = model.default_params()
     key = jax.random.key(23)
@@ -266,6 +329,72 @@ def test_bound_model_holds_last_good_state_when_solver_fails():
     assert isinstance(failed_count, jax.Array)
     assert isinstance(initial_count, jax.Array)
     assert jnp.array_equal(failed_count, initial_count)
+
+
+def test_bound_model_holds_last_good_state_for_out_of_bounds_signal():
+    """A finite signal outside its declared range is clipped for evaluation and reported as invalid."""
+    model = _equalization_model()
+    params = model.default_params()
+    key = jax.random.key(108)
+    handle, initial_sensors, _ = model.init(key, params, _inlet())
+    invalid = _inlet()
+    invalid["temperature"] = jnp.asarray(331.0)
+
+    next_handle, sensors, status = model.step(
+        handle, {"outlet": jnp.asarray(50.0)}, invalid, key, params
+    )
+
+    assert status.held_last_good
+    assert not bool(status.exogenous_valid)
+    assert status.sensors_valid
+    assert jnp.array_equal(sensors["level"], initial_sensors["level"])
+    assert model.inspect(next_handle)["step_count"].value == 0
+
+
+def test_held_failed_capacity_step_has_finite_gradients_through_previous_state():
+    """A non-finite inlet after capacity activation holds both level and concentration gradients."""
+    model = _equalization_model(initial_volume=299.9, initial_concentration=2.0, substeps=1)
+    params = model.default_params()
+    key = jax.random.key(107)
+    inlet = _inlet()
+    handle, _, _ = model.init(key, params, inlet)
+
+    def previous_outputs(action: jax.Array) -> tuple[jax.Array, jax.Array]:
+        previous, sensors, _ = model.step(handle, {"outlet": action}, inlet, key, params)
+        tank = model.inspect(previous)["plant.tank"].value
+        if not isinstance(tank, HoldupState):
+            raise TypeError("inspected tank must be a HoldupState")
+        concentration = tank.amount_coordinates[0] / tank.volume_m3
+        return sensors["level"], concentration
+
+    def held_outputs(action: jax.Array) -> tuple[jax.Array, jax.Array]:
+        advanced, _, _ = model.step(handle, {"outlet": action}, inlet, key, params)
+        held, sensors, _ = model.step(
+            advanced, {"outlet": jnp.asarray(50.0)}, _inlet(jnp.nan), key, params
+        )
+        tank = model.inspect(held)["plant.tank"].value
+        if not isinstance(tank, HoldupState):
+            raise TypeError("inspected tank must be a HoldupState")
+        concentration = tank.amount_coordinates[0] / tank.volume_m3
+        return sensors["level"], concentration
+
+    action = jnp.asarray(10.0)
+    advanced, _, _ = model.step(handle, {"outlet": action}, inlet, key, params)
+    assert model.inspect(advanced)[f"context.tank.{CAPACITY_ACTIVE}"].value == 1
+    _, _, failed_status = model.step(
+        advanced, {"outlet": jnp.asarray(50.0)}, _inlet(jnp.nan), key, params
+    )
+    assert failed_status.held_last_good
+    assert not bool(failed_status.exogenous_valid)
+    previous_gradients = jax.jacrev(previous_outputs)(action)
+    held_gradients = jax.jacrev(held_outputs)(action)
+
+    assert all(bool(jnp.isfinite(gradient)) for gradient in held_gradients)
+    assert all(bool(jnp.abs(gradient) > 0.0) for gradient in held_gradients)
+    assert all(
+        bool(jnp.allclose(held, previous, rtol=1e-5, atol=1e-7))
+        for held, previous in zip(held_gradients, previous_gradients, strict=True)
+    )
 
 
 def test_bound_model_holds_the_last_good_state_at_depletion():
