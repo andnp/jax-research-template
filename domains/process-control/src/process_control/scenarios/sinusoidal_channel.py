@@ -16,13 +16,13 @@ from process_control.scenarios.drift import random_walk_step
 
 @dataclass(frozen=True)
 class ChannelParams:
-    mean: float
-    amplitude: float
-    min_value: float
-    max_value: float
-    noise_std: float = 0.0
-    drift_scale: float = 0.0
-    drift_clip: float = 50.0
+    mean: float | jax.Array
+    amplitude: float | jax.Array
+    min_value: float | jax.Array
+    max_value: float | jax.Array
+    noise_std: float | jax.Array = 0.0
+    drift_scale: float | jax.Array = 0.0
+    drift_clip: float | jax.Array = 50.0
 
 
 def channel_step(

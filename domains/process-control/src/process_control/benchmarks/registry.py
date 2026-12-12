@@ -37,13 +37,6 @@ BENCHMARK_REGISTRY: tuple[BenchmarkEntry, ...] = (
         "Two-stage pH neutralisation (NaOH dose per stage)",
     ),
     BenchmarkEntry(
-        "equalization_tank",
-        "process_control.benchmarks.equalization_tank",
-        "EqualizationTankBenchmarkConfig",
-        "make_equalization_tank_benchmark",
-        "Flow equalization",
-    ),
-    BenchmarkEntry(
         "bsm1",
         "process_control.benchmarks.bsm1",
         "BSM1Config",

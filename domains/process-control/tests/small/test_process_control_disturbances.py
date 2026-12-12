@@ -4,10 +4,6 @@ import jax
 import jax.numpy as jnp
 import pytest
 from process_control.benchmarks.chlorine import ChlorineBenchmarkConfig, make_chlorine_benchmark
-from process_control.benchmarks.equalization_tank import (
-    EqualizationTankBenchmarkConfig,
-    make_equalization_tank_benchmark,
-)
 from process_control.benchmarks.ph_neutralization import (
     PhNeutralizationBenchmarkConfig,
     make_ph_neutralization_benchmark,
@@ -23,6 +19,7 @@ from process_control.disturbances.types import (
 )
 from process_control.scenarios.pulse_train import PulseTrainParams
 from process_control.transport import Transport
+from process_control_benchmarks.equalization_tank import EqualizationTankConfig, make_equalization_environment
 
 
 class TestDisturbanceTypes:
@@ -201,19 +198,25 @@ class TestDisturbanceSchedule:
             level_t90=0.0,
             pump_max_ramp_rate=1_000.0,
         )
-        nominal_config = EqualizationTankBenchmarkConfig(**common)
-        disturbed_config = EqualizationTankBenchmarkConfig(
+        nominal_config = EqualizationTankConfig(**common)
+        disturbed_config = EqualizationTankConfig(
             **common,
             disturbance_events=((0, 1, 1.0, DISTURBANCE_RAIN_STORM),),
         )
-        nominal_reset, nominal_step = make_equalization_tank_benchmark(nominal_config)
-        disturbed_reset, disturbed_step = make_equalization_tank_benchmark(disturbed_config)
+        nominal_env = make_equalization_environment(nominal_config)
+        disturbed_env = make_equalization_environment(disturbed_config)
         reset_key, step_key = jax.random.split(jax.random.PRNGKey(9))
-        nominal_state, _ = nominal_reset(reset_key)
-        disturbed_state, _ = disturbed_reset(reset_key)
+        nominal_params = nominal_env.default_params()
+        disturbed_params = disturbed_env.default_params()
+        _, nominal_state = nominal_env.reset(reset_key, nominal_params)
+        _, disturbed_state = disturbed_env.reset(reset_key, disturbed_params)
 
-        _, _, _, _, nominal_info = nominal_step(nominal_state, jnp.array(75.0), step_key)
-        _, _, _, _, disturbed_info = disturbed_step(disturbed_state, jnp.array(75.0), step_key)
+        _, _, _, _, nominal_info = nominal_env.step(
+            step_key, nominal_state, jnp.array([75.0]), nominal_params
+        )
+        _, _, _, _, disturbed_info = disturbed_env.step(
+            step_key, disturbed_state, jnp.array([75.0]), disturbed_params
+        )
 
         assert disturbed_info["inlet_flow"] > nominal_info["inlet_flow"]
 

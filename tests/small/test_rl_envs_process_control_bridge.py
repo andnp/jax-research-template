@@ -14,9 +14,8 @@ from process_control_benchmarks.registry import BenchmarkEntry, Provenance, Prov
 from rl_components.action_normalization import make_action_normalization_wrapper
 from rl_components.env_protocol import EnvProtocol
 from rl_envs.process_control_bridge import (
-    ProcessControlEnv,
-    _build_migrated_benchmark,
     _resolve_benchmark_entry,
+    get_process_control_benchmark_entry,
     make_process_control_env,
 )
 
@@ -163,7 +162,10 @@ def test_chlorine_env_tracks_configured_action_bounds() -> None:
 
 def test_equalization_tank_exposes_native_action_bounds() -> None:
     spec = make_process_control_env("equalization_tank").spec()
+    entry = get_process_control_benchmark_entry("equalization_tank")
 
+    assert isinstance(entry, BenchmarkEntry)
+    assert entry.provenance.kind == ProvenanceKind.SYNTHETIC
     assert spec.action_low is not None
     assert spec.action_high is not None
     assert jnp.array_equal(spec.action_low, jnp.array([0.0], dtype=jnp.float32))
@@ -225,6 +227,14 @@ def test_bridge_resolves_each_package_registry_independently() -> None:
     assert legacy_result == (legacy, False)
 
 
+def test_bridge_metadata_lookup_uses_registry_fallback() -> None:
+    """Metadata lookup shares the bridge's migrated-first and legacy fallback resolution."""
+    entry = get_process_control_benchmark_entry("chlorine")
+
+    assert isinstance(entry, LegacyBenchmarkEntry)
+    assert entry.name == "chlorine"
+
+
 def test_bridge_rejects_duplicate_names_across_package_registries() -> None:
     """A benchmark name cannot resolve to two different implementations."""
     migrated = BenchmarkEntry(
@@ -242,50 +252,23 @@ def test_bridge_rejects_duplicate_names_across_package_registries() -> None:
 
 
 def test_migrated_environment_rejects_legacy_randomization() -> None:
-    """Migrated factories reject the legacy randomizer before constructing an environment.
+    """Migrated environments reject the legacy randomizer at the public bridge.
 
-    Scenario parameter draws remain on the benchmark's EnvParams path.
+    EnvParams scenario draws remain the single randomization path for equalization.
     """
-    entry = BenchmarkEntry(
-        "equalization_tank",
-        "process_control_benchmarks.equalization_tank",
-        "EqualizationTankConfig",
-        "make_equalization_environment",
-        "Flow equalization",
-        Provenance(ProvenanceKind.SYNTHETIC, None, "declared equalization assumptions"),
-    )
     with pytest.raises(ValueError, match="EnvParams randomization"):
-        _build_migrated_benchmark(entry, {}, _OrpOffsetDraw())
+        make_process_control_env("equalization_tank", _OrpOffsetDraw())
 
 
 def test_migrated_time_limit_maps_to_truncation() -> None:
     """The bridge preserves a migrated environment's time-limit truncation signal."""
-    entry = BenchmarkEntry(
+    environment = make_process_control_env(
         "equalization_tank",
-        "process_control_benchmarks.equalization_tank",
-        "EqualizationTankConfig",
-        "make_equalization_environment",
-        "Flow equalization",
-        Provenance(ProvenanceKind.SYNTHETIC, None, "declared equalization assumptions"),
-    )
-    reset_fn, step_fn, action_dim, action_low, action_high, obs_dim = _build_migrated_benchmark(
-        entry,
-        {
-            "episode_intervals": 1,
-            "level_noise_std": 0.0,
-            "diurnal_amplitude": 0.0,
-            "demand_noise_std": 0.0,
-            "drift_scale": 0.0,
-        },
-        None,
-    )
-    environment = ProcessControlEnv(
-        reset_fn,
-        step_fn,
-        obs_dim,
-        action_dim,
-        action_low=action_low,
-        action_high=action_high,
+        episode_intervals=1,
+        level_noise_std=0.0,
+        diurnal_amplitude=0.0,
+        demand_noise_std=0.0,
+        drift_scale=0.0,
     )
     reset = environment.reset(jax.random.key(40))
     step = environment.step(jax.random.key(41), reset.state, jnp.asarray((75.0,)))

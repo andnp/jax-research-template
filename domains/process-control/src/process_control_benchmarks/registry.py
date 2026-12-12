@@ -28,7 +28,16 @@ class BenchmarkEntry:
     requires_x64: bool = False
 
 
-BENCHMARK_REGISTRY: tuple[BenchmarkEntry, ...] = ()
+BENCHMARK_REGISTRY: tuple[BenchmarkEntry, ...] = (
+    BenchmarkEntry(
+        "equalization_tank",
+        "process_control_benchmarks.equalization_tank",
+        "EqualizationTankConfig",
+        "make_equalization_environment",
+        "Flow equalization",
+        Provenance(ProvenanceKind.SYNTHETIC, None, "Declared equalization tank benchmark assumptions"),
+    ),
+)
 
 
 def get_benchmark_entry(name: str) -> BenchmarkEntry:

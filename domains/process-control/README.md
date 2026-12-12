@@ -14,17 +14,18 @@ Install the optional historian dependencies with `python -m pip install '.[histo
 
 ## Build and step a benchmark
 
-This 10-line example builds the equalization-tank benchmark and advances it once:
+This example builds the equalization-tank benchmark and advances it once:
 
 ```python
 import jax
 import jax.numpy as jnp
-from process_control.benchmarks.equalization_tank import EqualizationTankBenchmarkConfig, make_equalization_tank_benchmark
-reset, step = make_equalization_tank_benchmark(EqualizationTankBenchmarkConfig())
+from process_control_benchmarks.equalization_tank import EqualizationTankConfig, make_equalization_environment
+environment = make_equalization_environment(EqualizationTankConfig())
+params = environment.default_params()
 key = jax.random.key(0)
-state, observation = reset(key)
-action = jnp.array(75.0)
-state, observation, reward, done, info = step(state, action, jax.random.key(1))
+observation, state = environment.reset(key, params)
+action = jnp.array([75.0])
+observation, state, reward, done, info = environment.step(jax.random.key(1), state, action, params)
 print(observation, reward, done)
 print(info["true_level"])
 ```

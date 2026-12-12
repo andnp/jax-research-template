@@ -39,3 +39,13 @@ def test_process_control_scenario_reaches_the_environment_id() -> None:
 
     assert nominal.spec().id.endswith(":nominal")
     assert shifted.spec().id.endswith(":load_shift")
+
+
+def test_migrated_scenario_label_does_not_become_a_config_override() -> None:
+    """A migrated benchmark keeps the bridge scenario label separate from its config fields.
+
+    Equalization does not define a scenario config field; the label remains environment metadata.
+    """
+    environment, _ = ProcessControlConfig("equalization_tank", scenario="nominal").build()
+
+    assert environment.spec().id == "process_control:equalization_tank:nominal"

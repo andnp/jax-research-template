@@ -1,8 +1,8 @@
 import ast
 from pathlib import Path
 
+from process_control.benchmarks.registry import BENCHMARK_REGISTRY as LEGACY_BENCHMARK_REGISTRY
 from process_control_benchmarks.registry import BENCHMARK_REGISTRY, Provenance, ProvenanceKind
-
 
 PACKAGE_ROOT = Path(__file__).parents[2] / "src"
 
@@ -15,6 +15,17 @@ def test_migrated_registry_is_unique_and_points_inside_its_package() -> None:
     assert all(entry.module.startswith("process_control_benchmarks.") for entry in BENCHMARK_REGISTRY)
     assert all(entry.factory and entry.description for entry in BENCHMARK_REGISTRY)
     assert all(entry.provenance.constants_source for entry in BENCHMARK_REGISTRY)
+
+
+def test_equalization_has_one_synthetic_registry_owner() -> None:
+    """Equalization resolves only to the migrated benchmark with declared synthetic provenance."""
+    migrated = tuple(entry for entry in BENCHMARK_REGISTRY if entry.name == "equalization_tank")
+    legacy = tuple(entry for entry in LEGACY_BENCHMARK_REGISTRY if entry.name == "equalization_tank")
+
+    assert len(migrated) == 1
+    assert not legacy
+    assert migrated[0].provenance.kind == ProvenanceKind.SYNTHETIC
+    assert migrated[0].provenance.citation is None
 
 
 def test_provenance_kinds_are_explicit() -> None:

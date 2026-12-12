@@ -13,14 +13,14 @@ from process_control.transport import BulkProperties, Composition, Hydraulics, T
 
 @dataclass(frozen=True)
 class DiurnalSourceParams:
-    mean_flow: float
-    diurnal_amplitude: float
-    min_flow: float
-    max_flow: float
-    demand_offset: float
-    flow_demand_coefficient: float
-    demand_noise_std: float
-    drift_scale: float
+    mean_flow: float | jax.Array
+    diurnal_amplitude: float | jax.Array
+    min_flow: float | jax.Array
+    max_flow: float | jax.Array
+    demand_offset: float | jax.Array
+    flow_demand_coefficient: float | jax.Array
+    demand_noise_std: float | jax.Array
+    drift_scale: float | jax.Array
     steps_per_day: int
     base_ammonia: float = 0.3
     base_organics: float = 2.0
