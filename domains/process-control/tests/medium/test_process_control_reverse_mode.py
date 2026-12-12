@@ -5,14 +5,31 @@ import jax
 import jax.numpy as jnp
 import pytest
 from process_control.benchmarks.h2s_scrubber import H2SScrubberConfig, scrubber_sump_params
-from process_control.fields import Phase
-from process_control.integration import advance_ode
+from process_control.event_registry import EventRegistry, RegisteredEvent
+from process_control.events import CrossingDirection, EventSpec, EventTolerance
+from process_control.fields import LocalField, Phase
+from process_control.flowsheet import Node, Port, build_flowsheet
+from process_control.integration import (
+    DEFAULT_BUDGET,
+    GuardedSystem,
+    StageResult,
+    _advance_impl,
+    _replay_accepted_path,
+    advance,
+    advance_ode,
+    full_jvp_diagonal,
+    state_check,
+)
+from process_control.integration_records import AdvanceStatus, IntegrationContext, check_result
 from process_control.inventory import HoldupState
 from process_control.streams import Stream
+from process_control.units.h2s_scrubber.bulk_chlorine_decay import BulkChlorineDecayParams
+from process_control.units.h2s_scrubber.chlorine_demand import FreeChlorineDemandParams
 from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA
 from process_control.units.h2s_scrubber.sulfide_oxidation import oxidation
-from process_control.units.h2s_scrubber.sump import advance_sump, sump_concentrations
+from process_control.units.h2s_scrubber.sump import advance_sump, sump_concentrations, sump_unit
 from process_control.units.h2s_scrubber.thiosulfate_oxidation import ThiosulfateOxidationParams
+from process_control.units.holdup import load_signal
 
 
 def test_reverse_mode_differentiates_a_guarded_advance_parameter() -> None:
@@ -277,3 +294,93 @@ def test_reverse_gradients_match_forward_mode_and_finite_differences_on_m1b_retr
         assert jnp.isfinite(reverse[0])
         assert jnp.isfinite(reverse[1][0])
         assert jnp.abs(reverse[1][0]) > 0.0
+
+
+def test_accepted_path_replay_matches_m1b_retry_primal() -> None:
+    """Compare the M1b retry replay with the while-primal result.
+
+    Decisions stay exact; state and quadrature values allow 1e-12 relative error, with zero absolute
+    tolerance, to accommodate ulp differences from separately compiled replay.
+    """
+    with jax.enable_x64(True):
+        config = H2SScrubberConfig()
+        params = scrubber_sump_params(config)
+        volume = config.sump.geometry.volume_m3(config.sump.overflow_crest_m - 0.1)
+        chart = oxidation(config.sulfate_fraction)
+        chlorine = 457.4320068359375
+        amounts = jnp.zeros(len(LIQUID_SCHEMA.names))
+        amounts = amounts.at[LIQUID_SCHEMA.index("chloride")].set(30.0 * volume)
+        amounts = amounts.at[LIQUID_SCHEMA.index("free_chlorine")].set(chlorine * volume)
+        amounts = amounts.at[LIQUID_SCHEMA.index("thiosulfate")].set(0.02 * volume)
+        amounts = amounts.at[LIQUID_SCHEMA.index("sodium")].set((chlorine + 30.14) * volume)
+        state = {"sump": HoldupState(jnp.asarray(volume), chart.coordinates(amounts))}
+        unit, policy = sump_unit(config.sulfate_fraction)
+        plant = build_flowsheet(
+            {"sump": Node(unit, params, policy=policy)},
+            [],
+            {name: Port("sump", name) for name in unit.inlet_ports},
+            {name: Port("sump", name) for name in unit.outlet_ports},
+        )
+        zero_stream = Stream(
+            jnp.asarray(0.0),
+            jnp.zeros(len(LIQUID_SCHEMA.names)),
+            jnp.asarray(298.15),
+            jnp.asarray(101325.0),
+            LIQUID_SCHEMA,
+            Phase.LIQUID,
+        )
+        inlets = {name: zero_stream for name in unit.inlet_ports}
+        inputs = {
+            "temperature_k": jnp.asarray(298.15),
+            load_signal("absorbed"): jnp.zeros(len(LIQUID_SCHEMA.names)),
+            **BulkChlorineDecayParams().signals(),
+            **FreeChlorineDemandParams().signals(),
+            **ThiosulfateOxidationParams(jnp.asarray(0.8868774175643921)).signals(),
+        }
+        context = plant.initial_context({})
+        system = plant._guarded_system(inlets, inputs)
+        duration = jnp.asarray(config.dt)
+        substeps = config.sump.substeps
+        primal, tape = _advance_impl(
+            system, state, context, duration, substeps, DEFAULT_BUDGET, "rk4"
+        )
+        replay_state, replay_quadratures, replay_completed = _replay_accepted_path(
+            system, state, context, duration, tape, primal.quadratures, primal.status,
+            substeps, "rk4", None,
+        )
+
+        assert jnp.array_equal(primal.checks.retries, 30)
+        assert jnp.array_equal(primal.checks.segments, 60)
+        assert jnp.array_equal(primal.checks.transitions, 0)
+        assert jnp.array_equal(primal.checks.event_index, -1)
+        assert jnp.array_equal(primal.status, AdvanceStatus.SUCCESS)
+        assert jnp.array_equal(tape.status, primal.status)
+        assert all(
+            bool(jnp.allclose(left, right, rtol=1e-12, atol=0.0))
+            for left, right in zip(jax.tree.leaves(primal.state), jax.tree.leaves(replay_state), strict=True)
+        )
+        assert jnp.array_equal(
+            jnp.sum(tape.active, dtype=jnp.int32),
+            primal.checks.segments - primal.checks.retries,
+        )
+        state_relative_differences = [
+            jnp.where(
+                expected == 0.0,
+                jnp.where(actual == expected, 0.0, jnp.inf),
+                jnp.abs(actual - expected) / jnp.abs(expected),
+            )
+            for expected_leaf, actual_leaf in zip(
+                jax.tree.leaves(primal.state), jax.tree.leaves(replay_state), strict=True
+            )
+            for expected, actual in zip(expected_leaf.reshape(-1), actual_leaf.reshape(-1), strict=True)
+        ]
+        max_relative_difference = float(jnp.max(jnp.stack(state_relative_differences)))
+        print(f"M1b replay max_rel={max_relative_difference:.9g}")
+        assert max_relative_difference <= 1e-12
+        assert all(
+            bool(jnp.allclose(left, right, rtol=1e-12, atol=0.0))
+            for left, right in zip(
+                jax.tree.leaves(primal.quadratures), jax.tree.leaves(replay_quadratures), strict=True
+            )
+        )
+        assert jnp.array_equal(primal.completed_time_h, replay_completed)

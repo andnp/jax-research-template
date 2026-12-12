@@ -6,7 +6,7 @@ import jax.numpy as jnp
 from process_control.benchmarks.equalization_tank import EqualizationTankBenchmarkConfig, make_equalization_tank_benchmark
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.controllers.loop_mode import LoopModeCodes
-from process_control.fields import PrescribedContext
+from process_control.fields import Phase, PrescribedContext
 from process_control.flowsheet import FlowsheetReport, Node, Port, build_flowsheet
 from process_control.instrumentation import (
     ActuatorBinding,
@@ -21,6 +21,7 @@ from process_control.instrumentation import (
     RampPumpParams,
     SensorBinding,
 )
+from process_control.integration import _advance_impl, _replay_accepted_path, advance_ode
 from process_control.integration_records import AdvanceStatus
 from process_control.inventory import HoldupState, IdentityChart
 from process_control.model import ActionSpec, ExogenousSpec, FieldSpec, Handle, Interface, Params, SensorSpec, bind
@@ -206,6 +207,248 @@ def test_bound_model_runs_under_jit_vmap_and_scan():
     assert isinstance(final, jax.Array)
     assert final.shape == (2,)
     assert "plant.tank" in model.inspect(next_handle)
+
+
+def test_batched_equalization_primal_matches_serial_lanes_bit_for_bit():
+    """Compare serial and batched current-primal execution.
+
+    All 64 environment results must match bit for bit.
+    """
+    model = _equalization_model()
+    params = model.default_params()
+    inlet = _inlet()
+    handles, _, _ = model.init(jax.random.key(109), params, inlet)
+
+    def duplicate(value: jax.Array) -> jax.Array:
+        return jnp.broadcast_to(value, (64, *value.shape))
+
+    batched_handles = jax.tree.map(duplicate, handles)
+    actions = jnp.full((64,), 75.0)
+    keys = jax.random.split(jax.random.key(110), 64)
+
+    def step(handle: Handle, action: jax.Array, key: jax.Array):
+        return model.step(handle, {"outlet": action}, inlet, key, params)
+
+    def repeat(
+        values: Handle, commands: jax.Array, step_keys: jax.Array
+    ):
+        def one(args: tuple[Handle, jax.Array, jax.Array]):
+            return step(args[0], args[1], args[2])
+
+        return jax.lax.map(one, (values, commands, step_keys))
+
+    serial = jax.jit(repeat)(batched_handles, actions, keys)
+    parallel = jax.jit(jax.vmap(step))(batched_handles, actions, keys)
+
+    assert all(
+        jnp.array_equal(serial_leaf, parallel_leaf)
+        for serial_leaf, parallel_leaf in zip(
+            jax.tree.leaves(serial), jax.tree.leaves(parallel), strict=True
+        )
+    )
+
+
+def test_batched_equalization_reverse_mode_matches_per_lane_gradients():
+    """Different lanes take different retry and event paths.
+
+    The batched gradient equals the sum of lane gradients, including a held lane.
+    """
+    lane_models = (
+        _equalization_model(initial_volume=299.9, control_period=1.0, substeps=16, pump_ramp_rate=1000.0),
+        _equalization_model(initial_volume=250.0, control_period=1.0, substeps=16, pump_ramp_rate=1000.0),
+        _equalization_model(
+            initial_volume=2.0, minimum_volume=1.0, control_period=1.0, substeps=16,
+            pump_ramp_rate=1000.0,
+        ),
+        _equalization_model(
+            initial_volume=1.2, minimum_volume=1.0, control_period=1.0, substeps=16,
+            pump_ramp_rate=1000.0,
+        ),
+    )
+    model = lane_models[0]
+    params = model.default_params()
+    lane_handles = tuple(
+        lane_model.init(jax.random.key(index), lane_model.default_params(), _inlet())[0]
+        for index, lane_model in enumerate(lane_models)
+    )
+    def stack_arrays(*values: jax.Array) -> jax.Array:
+        return jnp.stack(values)
+
+    handles = jax.tree.map(stack_arrays, *lane_handles)
+    actions = jnp.asarray((0.0, 75.0, 150.0, 150.0))
+    keys = jax.random.split(jax.random.key(88), len(lane_models))
+    lane_count = len(lane_models)
+    inlet = {
+        "inlet": {
+            "flow": jnp.full((lane_count,), 75.0),
+            "components": jnp.full((lane_count, 1), 1.0),
+            "temperature_k": jnp.full((lane_count,), 293.15),
+            "pressure_pa": jnp.full((lane_count,), 101_325.0),
+        },
+        "temperature": jnp.full((lane_count,), 293.15),
+    }
+
+    def lane_level(
+        rate: jax.Array,
+        handle: Handle,
+        action: jax.Array,
+        key: jax.Array,
+        exogenous: Mapping[str, object],
+    ) -> jax.Array:
+        pump = RampPumpParams(jnp.asarray(0.0), jnp.asarray(150.0), rate)
+        changed = Params(params.nodes, {**params.instruments, "pump": pump})
+        _, sensors, _ = model.step(handle, {"outlet": action}, exogenous, key, changed)
+        return sensors["level"]
+
+    def batched_loss(rate: jax.Array) -> jax.Array:
+        levels = jax.vmap(lane_level, in_axes=(None, 0, 0, 0, 0))(
+            rate, handles, actions, keys, inlet
+        )
+        return jnp.sum(levels)
+
+    def lane_step(
+        handle: Handle,
+        action: jax.Array,
+        key: jax.Array,
+        exogenous: Mapping[str, object],
+    ):
+        return model.step(handle, {"outlet": action}, exogenous, key, params)
+
+    _, _, statuses = jax.vmap(lane_step)(handles, actions, keys, inlet)
+    rate = jnp.asarray(1000.0)
+    batched_gradient = jax.grad(batched_loss)(rate)
+    lane_gradients = jax.vmap(
+        jax.grad(lane_level, argnums=0), in_axes=(None, 0, 0, 0, 0)
+    )(rate, handles, actions, keys, inlet)
+
+    assert len(set(int(value) for value in statuses.retries)) > 1
+    assert jnp.any(statuses.transitions > 0)
+    assert jnp.any(statuses.held_last_good)
+    assert jnp.all(jnp.isfinite(lane_gradients))
+    assert jnp.isfinite(batched_gradient)
+    assert jnp.allclose(batched_gradient, jnp.sum(lane_gradients), rtol=1e-5, atol=1e-7)
+
+
+def test_etdrk4_reverse_mode_transposes_batched_states_and_params():
+    """Reverse-mode gradients transpose through batched ETDRK4 states and rates.
+
+    Differentiating a vmapped rollout must match vmapping the single-lane gradients.
+    """
+    def final_state(rate: jax.Array, initial: jax.Array) -> jax.Array:
+        def derivative(state: jax.Array) -> jax.Array:
+            return rate * state
+
+        return advance_ode(
+            derivative,
+            lambda state: state,
+            initial,
+            0.5,
+            substeps=2,
+            integrator="etdrk4",
+        ).state[0]
+
+    rates = jnp.asarray((-0.4, -0.3, -0.2, -0.1))
+    states = jnp.asarray(((2.0,), (1.5,), (1.0,), (0.5,)))
+    shared_rate = jnp.asarray(-0.4)
+    shared_state = jnp.asarray((2.0,))
+
+    def state_loss(batch: jax.Array) -> jax.Array:
+        return jnp.sum(jax.vmap(final_state, in_axes=(None, 0))(shared_rate, batch))
+
+    def rate_loss(batch: jax.Array) -> jax.Array:
+        return jnp.sum(jax.vmap(final_state, in_axes=(0, None))(batch, shared_state))
+
+    state_gradient = jax.grad(state_loss)(states)
+    state_reference = jax.vmap(jax.grad(final_state, argnums=1), in_axes=(None, 0))(
+        shared_rate, states
+    )
+    rate_gradient = jax.grad(rate_loss)(rates)
+    rate_reference = jax.vmap(jax.grad(final_state, argnums=0), in_axes=(0, None))(
+        rates, shared_state
+    )
+
+    assert jnp.all(jnp.isfinite(state_gradient))
+    assert jnp.all(jnp.isfinite(rate_gradient))
+    assert jnp.allclose(state_gradient, state_reference, rtol=1e-6, atol=1e-8)
+    assert jnp.allclose(rate_gradient, rate_reference, rtol=1e-6, atol=1e-8)
+    assert jnp.all(jnp.abs(state_gradient) > 0.0)
+    assert jnp.all(jnp.abs(rate_gradient) > 0.0)
+
+
+def test_accepted_path_replay_matches_equalization_event_primals():
+    """Compare equalization replay states and decisions at both holdup boundaries.
+
+    Decisions are exact. Replayed states and quadratures allow 1e-12 relative error with zero
+    absolute tolerance because separately compiled stages can differ by a few floating-point ulps.
+    """
+    cases = (
+        ("capacity", 299.0, 1e-3, 75.0, 0.0, 0.25, 4, 1, 0, 0),
+        ("minimum", 2.0, 1.0, 0.0, 150.0, 1.0, 16, 1, 2, 3),
+    )
+    for (
+        label, initial_volume, minimum_volume, inlet_flow, outlet_flow,
+        interval, substeps, transitions, event_index, retries,
+    ) in cases:
+        model = _equalization_model(
+            initial_volume=initial_volume,
+            minimum_volume=minimum_volume,
+            control_period=interval,
+            substeps=substeps,
+            pump_ramp_rate=1000.0,
+        )
+        params = model.default_params()
+        unit = model.flowsheet.nodes["tank"].unit
+        schema = unit.inlet_ports["inlet"].schema
+        inlet = Stream(
+            jnp.asarray(inlet_flow), jnp.asarray((1.0,)), jnp.asarray(293.15),
+            jnp.asarray(101_325.0), schema, Phase.LIQUID,
+        )
+        inlets = {"inlet": inlet}
+        inputs = {"q_outlet": jnp.asarray(outlet_flow), "temperature": jnp.asarray(293.15)}
+        system = model.flowsheet._guarded_system(inlets, inputs)
+        state = model.initial_state(params)
+        context = model.flowsheet.initial_context(model.initial_modes)
+        primal, tape = _advance_impl(
+            system, state, context, jnp.asarray(interval), substeps, model.budget, "rk4"
+        )
+        replay_state, replay_quadratures, replay_completed = _replay_accepted_path(
+            system, state, context, jnp.asarray(interval), tape, primal.quadratures,
+            primal.status, substeps, "rk4", None,
+        )
+
+        assert jnp.array_equal(primal.status, AdvanceStatus.SUCCESS)
+        assert jnp.array_equal(tape.status, primal.status)
+        assert jnp.array_equal(primal.checks.transitions, transitions)
+        assert jnp.array_equal(primal.checks.event_index, event_index)
+        assert jnp.array_equal(
+            jnp.sum(tape.active, dtype=jnp.int32),
+            primal.checks.segments - primal.checks.retries,
+        )
+        assert jnp.array_equal(primal.checks.retries, retries)
+        state_pairs = tuple(zip(jax.tree.leaves(primal.state), jax.tree.leaves(replay_state), strict=True))
+        relative_differences = [
+            jnp.where(
+                expected == 0.0,
+                jnp.where(actual == expected, 0.0, jnp.inf),
+                jnp.abs(actual - expected) / jnp.abs(expected),
+            )
+            for expected_leaf, actual_leaf in state_pairs
+            for expected, actual in zip(expected_leaf.reshape(-1), actual_leaf.reshape(-1), strict=True)
+        ]
+        max_relative_difference = float(jnp.max(jnp.stack(relative_differences)))
+        print(f"equalization {label} replay max_rel={max_relative_difference:.9g}")
+        assert max_relative_difference <= 1e-12
+        assert all(
+            bool(jnp.allclose(left, right, rtol=1e-12, atol=0.0))
+            for left, right in state_pairs
+        )
+        assert all(
+            bool(jnp.allclose(left, right, rtol=1e-12, atol=0.0))
+            for left, right in zip(
+                jax.tree.leaves(primal.quadratures), jax.tree.leaves(replay_quadratures), strict=True
+            )
+        )
+        assert jnp.array_equal(primal.completed_time_h, replay_completed)
 
 
 def test_bound_model_is_deterministic_and_differentiable_in_params():
