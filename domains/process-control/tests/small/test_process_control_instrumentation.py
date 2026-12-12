@@ -18,7 +18,7 @@ def test_level_sensor_applies_lag_and_declared_range():
     params = LevelSensorParams(jnp.array(0.25), jnp.array(0.0), jnp.array(5.0), jnp.array(0.0))
     state = adapter.reset(jnp.array(1.0), jax.random.key(1), params)
 
-    next_state, reading = adapter.sample(state, jnp.array(9.0), params, jnp.array(0.25))
+    next_state, reading = adapter.sample(state, jnp.array(9.0), params, jnp.array(0.25), jax.random.key(2))
 
     assert jnp.isfinite(reading)
     assert reading <= params.high
