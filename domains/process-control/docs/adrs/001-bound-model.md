@@ -34,7 +34,7 @@ The bound object exposes `specs` (the ordered action, exogenous, and sensor decl
 - A sensor binding targets one named instrument reading. Internal streams and unit states are not implicitly observations.
 - Specs declare physical shape, units, and legal limits. `bind` verifies names, route targets, stream schema, shape, and unit compatibility before tracing. A bad declaration raises a build-time `ValueError` naming the unresolved name or incompatible field and the required correction. Runtime values are arrays; traced failures are represented in status rather than Python exceptions.
 
-`low`/`high` on interface specs describe consumer-facing legal bounds, elementwise for arrays. Any parameterized equipment or instrument limits remain traced `Params` leaves; the static spec is not a second mutable source of physical truth. Action clipping and actuator saturation are explicit instrumentation behavior and can be inspected, while exogenous values retain their physical stream/signal meaning.
+`low`/`high` on interface specs describe consumer-facing legal bounds, elementwise for arrays. Any parameterized equipment or instrument limits remain traced `Params` leaves; the static spec is not a second mutable source of physical truth. Action clipping and actuator saturation are explicit instrumentation behavior and can be inspected, while exogenous values retain their physical stream/signal meaning. Exogenous spec bounds are validity bounds: a non-finite or out-of-bound value holds the step and sets `StepStatus.exogenous_valid` false (see ADR 002).
 
 ### Parameters and static structure
 
@@ -58,7 +58,7 @@ M2's instrumentation layer is the canonical composition of a generic instrument 
 
 ### Differentiation decision
 
-Reverse-mode differentiation through the guarded integrator is decided in [ADR 002](002-reverse-mode-gradients.md).
+The guarded integrator supports forward-mode `jax.jacfwd` and reverse-mode `jax.grad`. Its primal retains the pending-driven retry `while_loop` and records accepted segments; a custom JVP replays those segments through the shared trial functions to form tangents. Gradients are local to the selected retry, event, mode, and status path. See [ADR 002](002-reverse-mode-gradients.md) for the decision and measured costs.
 
 `control_slots/` remains a transitional benchmark-facing composition, not the bound-model interface. M2 supplies only the generic instrumentation protocol and equalization adapters; each other plant adds its own sensor, actuator, and controller adapters with its M5 migration. Action decision latching (`steps_until_decision` and held open-action values), action-space vector encoding/decoding, normalized action handling, reward/episode logic, and benchmark-specific observation aggregation belong on the benchmark side and move to `process_control_benchmarks` in M3. A benchmark with `k` control intervals per agent decision uses `lax.scan` over `Model.step`, passes the same held action each time, supplies interval exogenous inputs, and aggregates the returned sensors itself. Only instrument-owned sample periods (for example a five-minute analyzer sampled during one-minute control intervals) are held inside instrumentation. Benchmark step functions stop duplicating sensor, controller, actuator, and plant advancement as each plant migrates; they retain scenario generation, constants/provenance, and reward/episode behavior. The existing benchmarks are not migrated in M2.
 

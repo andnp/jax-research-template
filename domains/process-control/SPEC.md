@@ -127,8 +127,8 @@ another company monorepo and later open-sourced as an RL benchmark suite.
 
 ## Known gaps against this spec (2026-12-12)
 
-- The guarded integrator's dynamic retry/event `lax.while_loop` supports forward-mode `jax.jacfwd` but not reverse-mode `jax.grad`; M2b compares bounded-scan and custom-VJP approaches.
-
 - Benchmarks live inside the SDK package (`process_control.benchmarks`, with `control_slots`) and mix plant
   building with environment logic. They move to the benchmarks package, reduced to the three steps above.
 - No generic state estimator exists.
+- Reverse-over-reverse `jax.grad(jax.grad(loss))` is unsupported through the guarded integrator's dynamic
+  `while_loop`; forward-over-reverse `jax.hessian(loss)` is supported. See ADR 002.

@@ -4,7 +4,7 @@ Every continuous model advances through `advance`. A trial runs four guarded sta
 whole system with modes frozen; the driver alone decides acceptance, halves rejected durations, locates
 mode-changing events, commits stage quadratures only with the accepted segment, and applies the
 projection once per nominal substep. Work is bounded so the advance stages under `jit` and batches under
-`vmap`; its pending-driven retry loop does not support reverse-mode differentiation.
+`vmap`. Reverse-mode differentiation follows the fixed retry and event path.
 """
 
 from collections.abc import Callable, Mapping
@@ -96,6 +96,15 @@ class AdvanceBudget:
 
 DEFAULT_BUDGET = AdvanceBudget()
 Integrator = Literal["rk4", "etdrk4"]
+
+
+@jax_dataclass
+class _ReplayTape:
+    contexts: IntegrationContext
+    durations: jax.Array
+    active: jax.Array
+    project_after: jax.Array
+    status: jax.Array
 
 
 def state_check(result: CheckResult, continuation: tuple[bool, ...]) -> StateCheck:
@@ -243,15 +252,15 @@ def _trial[S](
     return etdrk4_trial(system, state, context, h, diagonal, coefficients)
 
 
-def advance[S](
+def _advance_impl[S](
     system: GuardedSystem[S],
     state: S,
     context: IntegrationContext,
     dt: jax.Array | float,
     substeps: int,
-    budget: AdvanceBudget = DEFAULT_BUDGET,
-    integrator: Integrator = "rk4",
-) -> AdvanceResult[S]:
+    budget: AdvanceBudget,
+    integrator: Integrator,
+) -> tuple[AdvanceResult[S], _ReplayTape]:
     """Advance over `dt` in `substeps` nominal substeps, each `dt / substeps` unless a guard or an event splits it.
 
     The result holds the last accepted state, the accepted duration (exactly `dt` on success), the
@@ -265,6 +274,18 @@ def advance[S](
     nominal_diagonal = system.diagonal(state, context) if integrator == "etdrk4" else None
     nominal_coefficients = _etd_coefficients(sub_dt, nominal_diagonal) if nominal_diagonal is not None else None
     zero = jnp.zeros((), jnp.int32)
+    capacity = substeps * (budget.attempts + budget.events + 1)
+
+    def broadcast_context(value: jax.Array) -> jax.Array:
+        return jnp.broadcast_to(value, (capacity, *value.shape))
+
+    tape = _ReplayTape(
+        contexts=jax.tree.map(broadcast_context, context),
+        durations=jnp.zeros((capacity,), sub_dt.dtype),
+        active=jnp.zeros((capacity,), bool),
+        project_after=jnp.zeros((capacity,), bool),
+        status=jnp.zeros((), jnp.int32),
+    )
 
     initial = system.check(state, context)
     start = _Progress(
@@ -281,16 +302,20 @@ def advance[S](
         segments=zero,
         location_iterations=zero,
         transitions=zero,
+        tape=tape,
+        tape_index=zero,
     )
 
     end = jax.lax.fori_loop(
         0,
         substeps,
-        _nominal_substep(system, sub_dt, budget, integrator, nominal_diagonal, nominal_coefficients),
+        _nominal_substep(
+            system, sub_dt, budget, integrator, nominal_diagonal, nominal_coefficients
+        ),
         start,
     )
     succeeded = end.status == AdvanceStatus.SUCCESS
-    return AdvanceResult(
+    result = AdvanceResult(
         state=end.state,
         completed_time_h=jnp.where(succeeded, dt, end.completed),
         status=end.status,
@@ -298,6 +323,217 @@ def advance[S](
         context=end.context,
         checks=AdvanceChecks(end.reason, end.event_index, end.retries, end.segments, end.location_iterations, end.transitions),
     )
+    return result, replace(
+        _carry_replay_context(end.tape, end.tape_index, end.context), status=end.status
+    )
+
+
+def advance[S](
+    system: GuardedSystem[S],
+    state: S,
+    context: IntegrationContext,
+    dt: jax.Array | float,
+    substeps: int,
+    budget: AdvanceBudget = DEFAULT_BUDGET,
+    integrator: Integrator = "rk4",
+) -> AdvanceResult[S]:
+    """Advance with the pending-driven primal and replay accepted segments for reverse-mode tangents."""
+    duration = jnp.asarray(dt)
+    capacity = substeps * (budget.attempts + budget.events + 1)
+    tape_template = _empty_replay_tape(context, duration, capacity)
+    sub_dt = duration / substeps
+    diagonal = system.diagonal(state, context) if integrator == "etdrk4" else None
+    coefficients = _etd_coefficients(sub_dt, diagonal) if diagonal is not None else None
+    quadratures_template = _zero_quadratures(
+        system, state, context, sub_dt, integrator, diagonal, coefficients
+    )
+
+    def while_driver(
+        current: S, modes: IntegrationContext, interval: jax.Array
+    ) -> tuple[AdvanceResult[S], _ReplayTape]:
+        return _advance_impl(system, current, modes, interval, substeps, budget, integrator)
+
+    def replay_driver(
+        current: S,
+        modes: IntegrationContext,
+        interval: jax.Array,
+        tape: _ReplayTape,
+        quadratures: Mapping[str, Mapping[str, jax.Array]],
+        status: jax.Array,
+    ) -> tuple[S, Mapping[str, Mapping[str, jax.Array]], jax.Array]:
+        return _replay_accepted_path(
+            system, current, modes, interval, tape, quadratures, status,
+            substeps, integrator, diagonal,
+        )
+
+    while_fn, while_closed = jax.closure_convert(while_driver, state, context, duration)
+    replay_fn, replay_closed = jax.closure_convert(
+        replay_driver,
+        state,
+        context,
+        duration,
+        tape_template,
+        quadratures_template,
+        jnp.zeros((), jnp.int32),
+    )
+
+    @jax.custom_jvp
+    def differentiated_advance(
+        current: S,
+        modes: IntegrationContext,
+        interval: jax.Array,
+        while_values: tuple[jax.Array, ...],
+        replay_values: tuple[jax.Array, ...],
+    ) -> AdvanceResult[S]:
+        result, _ = while_fn(current, modes, interval, *while_values)
+        return result
+
+    @differentiated_advance.defjvp
+    def differentiated_advance_jvp(
+        primals: tuple[S, IntegrationContext, jax.Array, tuple[jax.Array, ...], tuple[jax.Array, ...]],
+        tangents: tuple[S, IntegrationContext, jax.Array, tuple[jax.Array, ...], tuple[jax.Array, ...]],
+    ) -> tuple[AdvanceResult[S], AdvanceResult[S]]:
+        current, modes, interval, while_values, replay_values = primals
+        current_dot, modes_dot, interval_dot, _, replay_values_dot = tangents
+        primal, tape = while_fn(current, modes, interval, *while_values)
+
+        def replay_with_closures(
+            current_value: S,
+            mode_values: IntegrationContext,
+            interval_value: jax.Array,
+            path_value: _ReplayTape,
+            quadrature_values: Mapping[str, Mapping[str, jax.Array]],
+            status_value: jax.Array,
+            closed_values: tuple[jax.Array, ...],
+        ) -> tuple[S, Mapping[str, Mapping[str, jax.Array]], jax.Array]:
+            return replay_fn(
+                current_value, mode_values, interval_value, path_value,
+                quadrature_values, status_value, *closed_values,
+            )
+
+        _, replay_tangent = jax.jvp(
+            replay_with_closures,
+            (
+                current, modes, interval, tape, primal.quadratures, primal.status,
+                replay_values,
+            ),
+            (
+                current_dot, modes_dot, interval_dot, _zero_tangent_tree(tape),
+                _zero_tangent_tree(primal.quadratures), _zero_tangent_tree(primal.status),
+                replay_values_dot,
+            ),
+        )
+        state_dot, quadratures_dot, completed_dot = replay_tangent
+        tangent = AdvanceResult(
+            state=state_dot,
+            completed_time_h=completed_dot,
+            status=_zero_tangent_tree(primal.status),
+            quadratures=quadratures_dot,
+            context=_zero_tangent_tree(primal.context),
+            checks=_zero_tangent_tree(primal.checks),
+        )
+        return primal, tangent
+
+    return differentiated_advance(
+        state, context, duration, tuple(while_closed), tuple(replay_closed)
+    )
+
+
+def _empty_replay_tape(
+    context: IntegrationContext,
+    duration: jax.Array,
+    capacity: int,
+) -> _ReplayTape:
+    def broadcast_context(value: jax.Array) -> jax.Array:
+        return jnp.broadcast_to(value, (capacity, *value.shape))
+
+    return _ReplayTape(
+        contexts=jax.tree.map(broadcast_context, context),
+        durations=jnp.zeros((capacity,), duration.dtype),
+        active=jnp.zeros((capacity,), bool),
+        project_after=jnp.zeros((capacity,), bool),
+        status=jnp.zeros((), jnp.int32),
+    )
+
+
+def _carry_replay_context(
+    tape: _ReplayTape,
+    active_slots: jax.Array,
+    context: IntegrationContext,
+) -> _ReplayTape:
+    inactive = jnp.arange(tape.durations.shape[0]) >= active_slots
+
+    def carry(array: jax.Array, value: jax.Array) -> jax.Array:
+        mask = inactive.reshape((inactive.shape[0],) + (1,) * (array.ndim - 1))
+        return jnp.where(mask, jnp.broadcast_to(value, array.shape), array)
+
+    return replace(tape, contexts=jax.tree.map(carry, tape.contexts, context))
+
+
+def _zero_tangent_tree[T](tree: T) -> T:
+    def zero(value: jax.Array) -> jax.Array:
+        dtype = value.dtype if jnp.issubdtype(value.dtype, jnp.inexact) else jax.dtypes.float0
+        return jnp.zeros(value.shape, dtype)
+
+    return jax.tree.map(zero, tree)
+
+
+def _replay_accepted_path[S](
+    system: GuardedSystem[S],
+    state: S,
+    context: IntegrationContext,
+    interval: jax.Array,
+    tape: _ReplayTape,
+    quadratures_template: Mapping[str, Mapping[str, jax.Array]],
+    status: jax.Array,
+    substeps: int,
+    integrator: Integrator,
+    diagonal: jax.Array | None,
+) -> tuple[S, Mapping[str, Mapping[str, jax.Array]], jax.Array]:
+    del context
+    initial_quadratures = jax.tree.map(jnp.zeros_like, quadratures_template)
+    initial_completed = jnp.zeros_like(interval)
+
+    def replay(
+        carry: tuple[S, Mapping[str, Mapping[str, jax.Array]], jax.Array],
+        item: tuple[IntegrationContext, jax.Array, jax.Array, jax.Array],
+    ) -> tuple[tuple[S, Mapping[str, Mapping[str, jax.Array]], jax.Array], None]:
+        current, quadratures, completed = carry
+        modes, duration, active, project_after = item
+        nominal_duration = interval / substeps
+        nonzero_nominal = nominal_duration != 0.0
+        safe_nominal = jnp.where(nonzero_nominal, nominal_duration, jnp.ones_like(nominal_duration))
+        fraction = jnp.where(nonzero_nominal, duration / safe_nominal, jnp.ones_like(duration))
+        path_fraction = jax.lax.stop_gradient(fraction)
+        differentiated_duration = path_fraction * nominal_duration
+        step = jnp.where(
+            active,
+            jax.lax.stop_gradient(duration)
+            + (differentiated_duration - jax.lax.stop_gradient(differentiated_duration)),
+            jnp.zeros_like(duration),
+        )
+
+        origin = current
+        trial = _trial(system, origin, modes, step, integrator, diagonal)
+        advanced = _tree_where(active, trial.state, origin)
+        ledgers = _commit(quadratures, trial.increments, active)
+        projected = system.project(advanced)
+        if system.observe_projection is not None:
+            observed = system.observe_projection(advanced, projected)
+            projection = jax.tree.map(jnp.add, ledgers[PROJECTION], observed)
+            ledgers = {**ledgers, PROJECTION: _tree_where(active & project_after, projection, ledgers[PROJECTION])}
+        advanced = _tree_where(active & project_after, projected, advanced)
+        completed = completed + step
+        return (advanced, ledgers, completed), None
+
+    final, _ = jax.lax.scan(
+        replay,
+        (state, initial_quadratures, initial_completed),
+        (tape.contexts, tape.durations, tape.active, tape.project_after),
+    )
+    current, quadratures, completed = final
+    completed = jnp.where(status == AdvanceStatus.SUCCESS, interval, completed)
+    return current, quadratures, completed
 
 
 def advance_ode[S](
@@ -340,6 +576,8 @@ class _Progress[S]:
     segments: jax.Array
     location_iterations: jax.Array
     transitions: jax.Array
+    tape: _ReplayTape
+    tape_index: jax.Array
 
 
 @jax_dataclass
@@ -359,6 +597,8 @@ class _Segment[S]:
     segments: jax.Array
     location_iterations: jax.Array
     transitions: jax.Array
+    tape: _ReplayTape
+    tape_index: jax.Array
 
 
 def _keep[T](value: T) -> T:
@@ -380,20 +620,25 @@ def _nominal_substep[S](
     and rounds it, and the ordinary path must reproduce the unguarded RK4 bit for bit.
     """
 
+    def attempt(current: _Segment[S]) -> _Segment[S]:
+        active = ~current.done & (current.status == AdvanceStatus.SUCCESS)
+        attempted = _attempt(
+            system, budget, integrator, nominal_diagonal, nominal_coefficients, sub_dt
+        )(current)
+        return _tree_where(active, attempted, current)
+
     def segments(segment: _Segment[S]) -> _Segment[S]:
         def pending(carry: tuple[jax.Array, _Segment[S]]) -> jax.Array:
             index, current = carry
             return (index < budget.attempts) & ~current.done & (current.status == AdvanceStatus.SUCCESS)
 
-        def attempt(carry: tuple[jax.Array, _Segment[S]]) -> tuple[jax.Array, _Segment[S]]:
+        def while_attempt(carry: tuple[jax.Array, _Segment[S]]) -> tuple[jax.Array, _Segment[S]]:
             index, current = carry
-            pending = ~current.done & (current.status == AdvanceStatus.SUCCESS)
-            attempted = _attempt(
-                system, budget, integrator, nominal_diagonal, nominal_coefficients, sub_dt
-            )(current)
-            return index + 1, _tree_where(pending, attempted, current)
+            return index + 1, attempt(current)
 
-        _, result = jax.lax.while_loop(pending, attempt, (jnp.zeros((), jnp.int32), segment))
+        _, result = jax.lax.while_loop(
+            pending, while_attempt, (jnp.zeros((), jnp.int32), segment)
+        )
         return result
 
     def run(_: int, progress: _Progress[S]) -> _Progress[S]:
@@ -414,6 +659,8 @@ def _nominal_substep[S](
             segments=progress.segments,
             location_iterations=progress.location_iterations,
             transitions=progress.transitions,
+            tape=progress.tape,
+            tape_index=progress.tape_index,
         )
         if system.registry.events:
             end = segments(start)
@@ -447,6 +694,7 @@ def _nominal_substep[S](
 
         finished = status == AdvanceStatus.SUCCESS
         accepted = finished & ~projection_failed
+        tape = _mark_projection(end.tape, end.tape_index, accepted)
         advanced = _Progress(
             state=_tree_where(accepted, projected, end.state),
             context=end.context,
@@ -459,6 +707,8 @@ def _nominal_substep[S](
             segments=end.segments,
             location_iterations=end.location_iterations,
             transitions=end.transitions,
+            tape=tape,
+            tape_index=end.tape_index,
         )
         return _tree_where(active, advanced, progress)
 
@@ -520,6 +770,9 @@ def _attempt[S](
 
 def _commit_or_reject[S](segment: _Segment[S], trial: TrialResult[S], h: jax.Array, acceptable: jax.Array) -> _Segment[S]:
     remaining = segment.remaining - h
+    tape, tape_index = _record_accepted_segment(
+        segment.tape, segment.tape_index, segment.context, h, acceptable
+    )
     return replace(
         segment,
         state=_tree_where(acceptable, trial.state, segment.state),
@@ -531,7 +784,32 @@ def _commit_or_reject[S](segment: _Segment[S], trial: TrialResult[S], h: jax.Arr
         status=jnp.where(trial.origin_failed, AdvanceStatus.INVALID_STAGE, segment.status).astype(jnp.int32),
         reason=jnp.where(acceptable, segment.reason, trial.check.reason).astype(jnp.int32),
         retries=segment.retries + (~acceptable).astype(jnp.int32),
+        tape=tape,
+        tape_index=tape_index,
     )
+
+
+def _record_accepted_segment(
+    tape: _ReplayTape,
+    index: jax.Array,
+    context: IntegrationContext,
+    duration: jax.Array,
+    accepted: jax.Array,
+) -> tuple[_ReplayTape, jax.Array]:
+    def record(array: jax.Array, value: jax.Array) -> jax.Array:
+        previous = array[index]
+        return array.at[index].set(jnp.where(accepted, value, previous))
+
+    contexts = jax.tree.map(record, tape.contexts, context)
+    durations = record(tape.durations, duration)
+    active = tape.active.at[index].set(tape.active[index] | accepted)
+    return replace(tape, contexts=contexts, durations=durations, active=active), index + accepted.astype(jnp.int32)
+
+
+def _mark_projection(tape: _ReplayTape, index: jax.Array, projected: jax.Array) -> _ReplayTape:
+    last = jnp.maximum(index - 1, 0)
+    mark = tape.project_after.at[last].set(tape.project_after[last] | projected)
+    return replace(tape, project_after=mark)
 
 
 def _commit(
@@ -600,6 +878,9 @@ def _locate_and_split[S](
     h_event = jnp.where(upper_ok, upper_h, lower_h)
     accepted = selection.any & chosen_ok
     remaining = segment.remaining - h_event
+    tape, tape_index = _record_accepted_segment(
+        segment.tape, segment.tape_index, segment.context, h_event, accepted
+    )
 
     split = replace(
         segment,
@@ -611,6 +892,8 @@ def _locate_and_split[S](
         status=jnp.where(accepted, segment.status, AdvanceStatus.EVENT_LOCATION_FAILED).astype(jnp.int32),
         reason=jnp.where(chosen_ok, segment.reason, chosen.check.reason).astype(jnp.int32),
         location_iterations=segment.location_iterations + sum((bracket.iterations for bracket in brackets), jnp.zeros((), jnp.int32)),
+        tape=tape,
+        tape_index=tape_index,
     )
     applied = _apply_events(registry, budget, split, selection.simultaneous & accepted, selection.index)
     return replace(applied, done=accepted & (remaining <= 0) & (applied.status == AdvanceStatus.SUCCESS))
