@@ -64,7 +64,7 @@ def list_unsatisfied_run_batches(
         "FROM Runs r "
         "INNER JOIN HyperparamConfigs hc ON hc.id = r.hyper_id "
         "LEFT JOIN (" + _CLAIMED_RUNS_SQL + ") claimed ON claimed.run_id = r.id "
-        "WHERE r.experiment_id = ? AND claimed.run_id IS NULL "
+        "WHERE r.experiment_id = ? AND r.retired = 0 AND claimed.run_id IS NULL "
         "ORDER BY r.hyper_id, r.seed, r.id",
         (experiment_id,),
     ).fetchall()

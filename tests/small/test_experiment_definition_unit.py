@@ -356,12 +356,27 @@ class TestSyncedRunIdentity:
         assert wanted == run_ids
         assert wanted_again == wanted
 
-    def test_a_narrowed_definition_leaves_its_dropped_runs_as_orphans(self, tmp_path: Path) -> None:
-        """Dropping a swept value does not remove its rows, so they stay plannable forever.
+    def test_a_narrowed_definition_plans_only_the_runs_it_declares(self, tmp_path: Path) -> None:
+        """Dropping a swept value retires its runs, so planning skips them; restoring it plans them again."""
+        db_path = tmp_path / "experiments.sqlite"
+        self._experiment("Retired", [1e-3, 1e-4]).sync(db_path)
 
-        This is the leak ``prune`` exists to close: the ``Runs`` UNIQUE identity has no
-        notion of a row the definition has stopped wanting.
-        """
+        narrowed = self._experiment("Retired", [1e-3]).sync(db_path)
+        with DatabaseManager(db_path) as database:
+            database.initialize()
+            experiment_row = database.get_experiment("Retired")
+            assert experiment_row is not None
+            planned = {run_id for batch in database.list_unsatisfied_run_batches(experiment_row.id) for run_id in batch.run_ids}
+        assert planned == narrowed
+
+        restored = self._experiment("Retired", [1e-3, 1e-4]).sync(db_path)
+        with DatabaseManager(db_path) as database:
+            planned = {run_id for batch in database.list_unsatisfied_run_batches(experiment_row.id) for run_id in batch.run_ids}
+        assert len(restored) == 4
+        assert planned == restored
+
+    def test_a_narrowed_definition_leaves_its_dropped_runs_as_orphans(self, tmp_path: Path) -> None:
+        """Dropping a swept value does not remove its rows; ``prune`` deletes the never-executed ones."""
         db_path = tmp_path / "experiments.sqlite"
         self._experiment("Narrowed", [1e-3, 1e-4]).sync(db_path)
 

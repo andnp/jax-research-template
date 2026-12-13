@@ -403,7 +403,7 @@ class DatabaseManager:
         only: Mapping[str, str] | None = None,
         group: str | None = None,
     ) -> list[RunBatch]:
-        """Group unsatisfied runs by static vmap zone for batch planning.
+        """Group unsatisfied runs by static vmap zone for batch planning; retired runs are never planned.
 
         ``only`` narrows the runs considered, per the planning service matcher. A batch keeps only
         its selected runs rather than being skipped when the selection is partial: a batch
