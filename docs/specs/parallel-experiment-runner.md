@@ -121,9 +121,10 @@ the second term being the growth still to come from running workers. The reserve
 `--memory-reserve GB` overrides it. A worker's **projection** is the largest peak RSS any completed worker of this
 sweep has reported (from telemetry), else `--worker-memory GB` (default 4). This is a heuristic, not a bound.
 
-If a worker does not fit and others are running, the supervisor waits for one to finish. If none is running and it
-still does not fit, the supervisor exits with an error naming the projection and the available memory, rather than
-waiting forever.
+If a worker does not fit, the supervisor waits, whether for one of its own workers to finish or for other jobs to free
+memory; it logs once when it is waiting on other jobs alone. Only when none of its workers is running and the projection
+exceeds total memory above the reserve, which waiting cannot fix, does it exit with an error naming the projection and
+the machine's memory.
 
 ### 4.4 Compile cache
 
@@ -182,7 +183,7 @@ research experiment run SPEC --spec NAME
   - a worker that SIGKILLs itself mid-batch: the supervisor exits nonzero, that execution and its unstarted batches
     are FAILED, and a relaunch completes its runs;
   - SIGTERM with groups not yet admitted leaves no `PENDING` execution for them;
-  - an admission that can never fit exits without planning anything.
+  - an admission larger than the machine can hold exits without planning anything.
 - **performance (targeted, not a PR gate):** `NPROC` caps a real critic update under concurrent load, measured as
   CPU time over wall time per worker.
 

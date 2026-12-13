@@ -55,20 +55,25 @@ class TestWorkerThreads:
 
 class TestAdmission:
     def test_admits_when_projection_fits_above_reserve(self) -> None:
-        assert admit_worker(10, 2, 8, []) is Admission.ADMIT
-        assert admit_worker(10, 2, 9, [RunningWorker(4, 4)]) is Admission.WAIT
+        assert admit_worker(MemInfo(10, 10), 2, 8, []) is Admission.ADMIT
+        assert admit_worker(MemInfo(10, 10), 2, 9, [RunningWorker(4, 4)]) is Admission.WAIT
 
     def test_running_workers_remaining_growth_is_counted(self) -> None:
         running = [RunningWorker(projection_bytes=4, rss_bytes=1)]
-        assert admit_worker(10, 0, 7, running) is Admission.ADMIT
-        assert admit_worker(10, 0, 8, running) is Admission.WAIT
+        assert admit_worker(MemInfo(10, 10), 0, 7, running) is Admission.ADMIT
+        assert admit_worker(MemInfo(10, 10), 0, 8, running) is Admission.WAIT
 
     def test_worker_above_its_projection_contributes_no_growth(self) -> None:
         running = [RunningWorker(projection_bytes=4, rss_bytes=9)]
-        assert admit_worker(10, 0, 10, running) is Admission.ADMIT
+        assert admit_worker(MemInfo(10, 10), 0, 10, running) is Admission.ADMIT
 
-    def test_nothing_running_and_no_fit_is_impossible(self) -> None:
-        assert admit_worker(10, 2, 9, []) is Admission.IMPOSSIBLE
+    def test_memory_other_jobs_hold_is_waited_for(self) -> None:
+        """With none of its own workers running, a short machine still frees memory as other jobs end."""
+        assert admit_worker(MemInfo(5, 20), 2, 9, []) is Admission.WAIT
+
+    def test_a_projection_the_machine_cannot_hold_is_impossible(self) -> None:
+        """Once its own workers have finished, waiting cannot help a worker larger than the machine allows."""
+        assert admit_worker(MemInfo(10, 10), 2, 9, []) is Admission.IMPOSSIBLE
 
 
 class TestWorkerProjection:

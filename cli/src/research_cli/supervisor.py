@@ -139,6 +139,7 @@ class _Supervisor:
         self._experiment_id = experiment_id
         self._running: list[_Worker] = []
         self._failed = 0
+        self._waiting_on_others = False
         self._projection = self._read_projection()
 
     def run(self, groups: list[PendingGroup]) -> int:
@@ -171,15 +172,21 @@ class _Supervisor:
         )
         if threads is None:
             return None
-        available = _read_meminfo().available_bytes
+        memory = _read_meminfo()
         running = [RunningWorker(self._projection, _rss_bytes(worker)) for worker in self._running]
-        admission = admit_worker(available, reserve, self._projection, running)
+        admission = admit_worker(memory, reserve, self._projection, running)
         if admission is Admission.IMPOSSIBLE:
             _log(
-                f"error: a worker is projected to need {self._projection / GIB:.2f} GiB but only "
-                f"{available / GIB:.2f} GiB is available with {reserve / GIB:.2f} GiB reserved",
+                f"error: a worker is projected to need {self._projection / GIB:.2f} GiB but the machine has only "
+                f"{memory.total_bytes / GIB:.2f} GiB with {reserve / GIB:.2f} GiB reserved",
                 err=True,
             )
+        if admission is Admission.WAIT and not self._running and not self._waiting_on_others:
+            _log(
+                f"supervisor: waiting for memory other jobs hold: {self._projection / GIB:.2f} GiB projected, "
+                f"{memory.available_bytes / GIB:.2f} GiB available with {reserve / GIB:.2f} GiB reserved"
+            )
+        self._waiting_on_others = admission is Admission.WAIT and not self._running
         if admission is Admission.ADMIT:
             worker = self._start(waiting.popleft(), threads)
             if worker is not None:

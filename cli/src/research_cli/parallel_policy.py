@@ -40,16 +40,22 @@ class Admission(StrEnum):
 
 
 def admit_worker(
-    mem_available: int,
+    memory: "MemInfo",
     reserve: int,
     projection: int,
     running: Sequence[RunningWorker],
 ) -> Admission:
-    """Admit when available memory minus the reserve covers the new projection plus running workers' remaining growth."""
+    """Admit when available memory minus the reserve covers the new projection plus running workers' remaining growth.
+
+    Otherwise wait, since memory other jobs hold is freed in time. Only with none of its own workers
+    left to finish is a projection the whole machine cannot hold above the reserve impossible.
+    """
     growth = sum(max(0, worker.projection_bytes - worker.rss_bytes) for worker in running)
-    if mem_available - reserve >= projection + growth:
+    if memory.available_bytes - reserve >= projection + growth:
         return Admission.ADMIT
-    return Admission.WAIT if running else Admission.IMPOSSIBLE
+    if not running and memory.total_bytes - reserve < projection:
+        return Admission.IMPOSSIBLE
+    return Admission.WAIT
 
 
 def worker_projection(reported_peaks: Sequence[int], default: int) -> int:
