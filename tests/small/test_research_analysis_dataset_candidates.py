@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from experiment_definition.db import DatabaseManager
+from experiment_definition.experiment import Experiment
 from research_analysis.dataset.candidates import RunState, fetch_run_candidates
 from research_analysis.dataset.types import ComponentVersionProvenance, VersionSelection
 from research_analysis.dataset.versions import resolve_run_version, select_version_sets
@@ -49,3 +50,31 @@ def test_fetch_and_select_use_named_run_candidate_fields(tmp_path: Path) -> None
 
         selected_sets, _ = select_version_sets([version], VersionSelection.latest_completed(), DiagnosticAccumulator())
         assert version.version_set in selected_sets
+
+
+def test_a_retired_run_counts_only_once_it_has_a_result(tmp_path: Path) -> None:
+    """A run a narrowed definition dropped is never planned, so without a result it is not pending.
+
+    A retired run that completed keeps its result, so an earlier cohort stays reproducible.
+    """
+    db_path = tmp_path / "experiments.sqlite"
+    for learning_rates in ([0.1, 0.01, 0.001], [0.1]):
+        experiment_definition = Experiment("retired")
+        experiment_definition.add_parameter("lr", learning_rates)
+        experiment_definition.add_parameter("seed", [0])
+        experiment_definition.sync(db_path)
+
+    with DatabaseManager(db_path) as database:
+        experiment = database.get_experiment("retired")
+        assert experiment is not None
+        retired = sorted(database.list_retired_run_ids(experiment.id))
+        execution_id = database.add_execution()
+        database.link_execution_run(execution_id, retired[0])
+        database.update_execution_status(execution_id, "COMPLETED")
+
+        states = {candidate.run.id: candidate.state for candidate in fetch_run_candidates(database, experiment)}
+
+    assert len(retired) == 2
+    assert retired[1] not in states
+    assert states[retired[0]] is RunState.COMPLETED
+    assert list(states.values()).count(RunState.PENDING) == 1

@@ -73,10 +73,14 @@ def _completed_run(database: DatabaseManager, run: RunRow) -> CompletedRun | Non
 
 
 def fetch_run_candidates(database: DatabaseManager, experiment: ExperimentRow) -> list[RunCandidate]:
+    """Every run of the experiment, except retired runs without a result: they will never run, so are not pending."""
     statuses = database.list_run_execution_statuses(experiment.id)
+    retired = database.list_retired_run_ids(experiment.id)
     candidates: list[RunCandidate] = []
     for run in database.list_runs(experiment.id):
         state = run_state(statuses.get(run.id, frozenset()))
+        if run.id in retired and state is not RunState.COMPLETED:
+            continue
         completed = _completed_run(database, run) if state is RunState.COMPLETED else None
         candidates.append(RunCandidate(run=run, state=state, completed=completed))
     return candidates

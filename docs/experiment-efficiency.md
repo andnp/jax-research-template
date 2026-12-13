@@ -115,8 +115,9 @@ the old rows behind. Every sync marks those rows **retired**: `plan`, `run` and 
 never execute a retired run, and `status` counts them apart from pending runs. Putting the
 value back un-retires its rows, results included.
 
-Analysis does not look at the flag. It still reads retired runs' results, so a historical
-cohort stays reproducible with `VersionSelection.exact(...)`.
+Analysis still reads retired runs that completed, so a historical cohort stays reproducible
+with `VersionSelection.exact(...)`. Retired runs without a result are left out: they will
+never run, so they are not pending.
 
 Retirement matters most after `invalidate`. Invalidating an arm whose hyperparameters also
 changed would otherwise re-plan its old configurations alongside the new ones.
