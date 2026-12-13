@@ -78,7 +78,6 @@ class GACConfig:
         total_timesteps: Total environment steps per training run.
         learning_starts: Steps of random exploration before training begins.
         train_frequency: Number of environment steps between training updates.
-        tau: Target network polyak averaging coefficient.
         num_samples: Number of action proposals per state for actor update.
         actor_percentile: Fraction of top-ranked proposals used for actor training.
         uniform_weight: Fraction of proposals that are uniform random (vs. actor-sampled).
@@ -100,7 +99,6 @@ class GACConfig:
     total_timesteps: int = 200_000
     learning_starts: int = traced(1_000)
     train_frequency: int = traced(1)
-    tau: float = 0.005
     num_samples: int = 32
     actor_percentile: float = 0.1
     uniform_weight: float = 0.2
