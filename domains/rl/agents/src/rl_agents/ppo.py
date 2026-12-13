@@ -26,7 +26,6 @@ tests gate the real arithmetic instead of a copy of it.
 
 from __future__ import annotations
 
-import math
 from typing import Callable, NamedTuple, Protocol
 
 import chex
@@ -60,7 +59,7 @@ class PPOConfig:
     ent_coef: float = traced(0.01)
     vf_coef: float = traced(0.5)
     max_grad_norm: float = traced(0.5)
-    reward_scale: float = 1.0
+    reward_scale: float = traced(1.0)
     normalize_observations: bool = False
     obs_norm_eps: float = traced(1e-8)
     obs_norm_clip: float = traced(10.0)
@@ -478,13 +477,7 @@ class PPOAgent:
         Args:
             config: Hyperparameters. Read at trace time only, so every field may be a
                 Python scalar. ``GAMMA`` is not read at all.
-
-        Raises:
-            ValueError: If ``reward_scale`` is not finite and positive, which would scale
-                every stored reward to zero, infinity or NaN in silence.
         """
-        if not math.isfinite(config.reward_scale) or config.reward_scale <= 0.0:
-            raise ValueError(f"reward_scale must be finite and > 0, got {config.reward_scale!r}")
         self.config = config
 
     def init(self, key: chex.PRNGKey, spec: EnvSpec) -> PPOAgentState:

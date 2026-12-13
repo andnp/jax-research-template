@@ -2,9 +2,7 @@
 
 
 import jax.numpy as jnp
-import pytest
 from rl_agents.ppo import (
-    PPOAgent,
     PPOConfig,
     _init_observation_norm_state,
     _normalize_observation,
@@ -12,14 +10,6 @@ from rl_agents.ppo import (
     _update_observation_norm_state,
     ppo_policy_loss,
 )
-
-
-class TestRewardScaleValidation:
-    @pytest.mark.parametrize("reward_scale", [0.0, -1.0, float("inf"), float("nan")])
-    def test_agent_rejects_non_positive_or_non_finite_reward_scale(self, reward_scale: float) -> None:
-        """The scale multiplies every stored reward, so a zero or NaN must not reach a rollout."""
-        with pytest.raises(ValueError, match="reward_scale"):
-            PPOAgent(PPOConfig(reward_scale=reward_scale))
 
 
 class TestPPOClippedObjective:

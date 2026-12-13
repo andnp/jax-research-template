@@ -40,7 +40,7 @@ _EXPECTED_TRACED = [
     ),
     pytest.param(
         PPOConfig,
-        {"clip_eps", "ent_coef", "gae_lambda", "learning_rate", "max_grad_norm", "obs_norm_clip", "obs_norm_eps", "vf_coef"},
+        {"clip_eps", "ent_coef", "gae_lambda", "learning_rate", "max_grad_norm", "obs_norm_clip", "obs_norm_eps", "reward_scale", "vf_coef"},
         id="ppo",
     ),
     pytest.param(SACConfig, {"alpha", "learning_rate", "learning_starts", "tau", "train_frequency"}, id="sac"),
