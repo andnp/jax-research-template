@@ -1,11 +1,19 @@
 """Declarations for mapping historian columns onto process-control specs."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from math import isfinite
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+import jax.numpy as jnp
+import numpy as np
+
 from process_control.model import ActionSpec, ExogenousSpec, FieldSpec, Interface, SensorSpec
-from process_control.sysid.resampling import ResamplingMethod
+from process_control.sysid.resampling import (
+    ResamplingMethod,
+    ResamplingPolicy,
+    canonicalize,
+)
+from process_control.sysid.trace import SignalRole, SignalSeries, SignalSpec, UniformTrace
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,12 +44,21 @@ class TagBinding:
             raise ValueError("historian scale and offset must be finite")
         if self.aggregation not in (
             ResamplingMethod.MEAN,
-            ResamplingMethod.LAST,
             ResamplingMethod.BUCKET_LAST,
         ):
-            raise ValueError("historian aggregation must be mean or last")
+            raise ValueError("historian aggregation must be MEAN or BUCKET_LAST")
         if self.element_index is not None and any(index < 0 for index in self.element_index):
             raise ValueError("historian element_index must be non-negative")
+
+
+@dataclass(frozen=True, slots=True)
+class _ResolvedBinding:
+    binding: TagBinding
+    category: str | None = None
+    spec: ActionSpec | ExogenousSpec | SensorSpec | None = None
+    spec_name: str | None = None
+    field_name: str | None = None
+    field: FieldSpec | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,6 +140,128 @@ class HistorianMap:
         missing = sorted(required - writers)
         if missing:
             raise ValueError(f"historian mapping is missing required exogenous targets: {missing}")
+        incomplete = {
+            target: sorted(keys - writers)
+            for target, keys in expected_targets.items()
+            if keys - writers
+        }
+        if incomplete:
+            raise ValueError(f"historian mappings are missing target components: {incomplete}")
+        return tuple(resolved)
+
+
+def load_historian(
+    frame: object,
+    mapping: HistorianMap,
+    interface: Interface,
+) -> UniformTrace:
+    """Resample a Polars frame onto the map's UTC grid and retain its masks."""
+    try:
+        import polars as pl
+    except ImportError as error:
+        raise ImportError(
+            "historian loading requires the optional process-control historian extra"
+        ) from error
+
+    if not isinstance(frame, pl.DataFrame):
+        raise TypeError("frame must be a Polars DataFrame")
+    resolved_bindings = mapping._resolve_bindings(interface)
+    required_columns = {
+        mapping.time_column,
+        *(resolved.binding.column for resolved in resolved_bindings),
+    }
+    missing = sorted(required_columns - set(frame.columns))
+    if missing:
+        raise ValueError(f"historian columns are missing; add {missing}")
+    if frame.height == 0:
+        raise ValueError("historian frame must contain at least one row")
+    time_series = frame.get_column(mapping.time_column)
+    if time_series.null_count():
+        raise ValueError("historian timestamps must not be null")
+    time_dtype = time_series.dtype
+    if not isinstance(time_dtype, pl.Datetime):
+        raise ValueError("historian time column must contain datetimes")
+    time_expression = pl.col(mapping.time_column).dt
+    if time_dtype.time_zone is None:
+        if mapping.source_timezone is None:
+            raise ValueError("naive historian timestamps require an explicit source_timezone")
+        time_expression = time_expression.replace_time_zone(
+            mapping.source_timezone,
+            ambiguous="raise",
+            non_existent="raise",
+        ).dt
+    time_expression = time_expression.convert_time_zone("UTC").cast(pl.Datetime("ns")).cast(pl.Int64)
+    try:
+        times_ns = frame.select(time_expression.alias("time_ns")).to_series().to_numpy()
+    except pl.exceptions.PolarsError as error:
+        raise ValueError("historian timestamps are ambiguous or nonexistent in source_timezone") from error
+    times_ns = np.asarray(times_ns, dtype=np.int64)
+    period_ns = round(mapping.sample_period * 1_000_000_000)
+    grid_start = int(times_ns.min()) // period_ns * period_ns
+    grid_end = int(times_ns.max()) // period_ns * period_ns
+    grid_ns = np.arange(grid_start, grid_end + period_ns, period_ns, dtype=np.int64)
+    origin_ns = grid_ns[0]
+    grid = jnp.asarray((grid_ns - origin_ns).astype(np.float64) / 1_000_000_000)
+    ordered_rows = np.argsort(times_ns, kind="stable")
+    bin_indices = ((times_ns[ordered_rows] - grid_start) // period_ns).astype(np.int32)
+    relative_times = jnp.asarray(
+        (times_ns[ordered_rows] - origin_ns).astype(np.float64) / 1_000_000_000
+    )
+
+    ordered_bindings = tuple(resolved_bindings)
+    source_values = frame.select(
+        [
+            pl.col(resolved.binding.column).cast(pl.Float64).fill_null(float("nan"))
+            for resolved in ordered_bindings
+        ]
+    ).to_numpy()[ordered_rows]
+    source_valid = np.isfinite(source_values)
+    empty_columns = np.flatnonzero(~source_valid.any(axis=0))
+    if empty_columns.size:
+        raise ValueError(
+            f"historian column {ordered_bindings[int(empty_columns[0])].binding.column!r} has no observation"
+        )
+    values_matrix = jnp.asarray(source_values)
+    valid_matrix = jnp.asarray(source_valid)
+    signals: list[SignalSeries] = []
+    policies: dict[str, ResamplingPolicy] = {}
+    for index, resolved in enumerate(ordered_bindings):
+        binding = resolved.binding
+        role = _binding_role(resolved)
+        signal = SignalSeries(
+            relative_times,
+            values_matrix[:, index],
+            SignalSpec(binding.column, role, binding.source_unit, binding.target, binding.mode),
+            valid_matrix[:, index],
+            allow_duplicate_times=True,
+        )
+        signals.append(signal)
+        policies[binding.column] = ResamplingPolicy(binding.aggregation)
+
+    trace = canonicalize(
+        tuple(signals),
+        grid,
+        mapping.sample_period,
+        policies,
+        bin_indices=jnp.asarray(bin_indices),
+        time_ns=grid_ns,
+    )
+    channels = trace.channels
+    for resolved in resolved_bindings:
+        binding = resolved.binding
+        channels[binding.column] = channels[binding.column] * binding.scale + binding.offset
+    exogenous, sensors, actions = _target_values(resolved_bindings, channels)
+    arrays = replace(
+        trace.arrays,
+        controls=_replace_channel_values(trace, channels, SignalRole.CONTROL),
+        disturbances=_replace_channel_values(trace, channels, SignalRole.DISTURBANCE),
+        measurements=_replace_channel_values(trace, channels, SignalRole.MEASUREMENT),
+        actuators=_replace_channel_values(trace, channels, SignalRole.ACTUATOR),
+        exogenous=exogenous,
+        sensors=sensors,
+        actions=actions,
+    )
+    return replace(trace, arrays=arrays, time_ns=grid_ns)
 
 
 def _resolve_target(
@@ -194,3 +333,104 @@ def _exogenous_fields(spec: ExogenousSpec) -> tuple[tuple[str | None, FieldSpec]
     if spec.shape is not None:
         return ((None, _signal_field(spec)),)
     return tuple((name, field) for name, field in (spec.fields or {}).items())
+
+
+def _signal_field(spec: ExogenousSpec) -> FieldSpec:
+    if spec.shape is None:
+        raise ValueError("stream exogenous specs do not have a signal field")
+    return FieldSpec(spec.shape, spec.unit or "", spec.low, spec.high)
+
+
+def _binding_role(binding: _ResolvedBinding) -> SignalRole:
+    if binding.category is None:
+        return SignalRole.MEASUREMENT
+    return {
+        "action": SignalRole.ACTUATOR,
+        "exogenous": SignalRole.DISTURBANCE,
+        "sensor": SignalRole.MEASUREMENT,
+    }[binding.category]
+
+
+def _field_bounds(field: FieldSpec, element_index: tuple[int, ...] | None) -> tuple[float, float]:
+    low = jnp.broadcast_to(jnp.asarray(field.low), field.shape).reshape(-1)
+    high = jnp.broadcast_to(jnp.asarray(field.high), field.shape).reshape(-1)
+    index = 0 if element_index is None else _flat_index(field.shape, element_index)
+    return float(low[index]), float(high[index])
+
+
+def _flat_index(shape: tuple[int, ...], index: tuple[int, ...]) -> int:
+    flat = 0
+    for size, component in zip(shape, index, strict=True):
+        flat = flat * size + component
+    return flat
+
+
+def _replace_channel_values(
+    trace: UniformTrace,
+    channels: dict[str, jnp.ndarray],
+    role: SignalRole,
+) -> jnp.ndarray:
+    values = {
+        SignalRole.CONTROL: trace.arrays.controls,
+        SignalRole.DISTURBANCE: trace.arrays.disturbances,
+        SignalRole.MEASUREMENT: trace.arrays.measurements,
+        SignalRole.ACTUATOR: trace.arrays.actuators,
+    }[role]
+    columns = tuple(column for column in trace.schema.signals if column.spec.role is role)
+    if not columns:
+        return values
+    return jnp.stack([channels[column.spec.name] for column in columns], axis=1)
+
+
+def _target_values(
+    bindings: tuple[_ResolvedBinding, ...],
+    channels: dict[str, jnp.ndarray],
+) -> tuple[dict[str, object], dict[str, jnp.ndarray], dict[str, jnp.ndarray]]:
+    collected: dict[str, dict[tuple[int, ...] | None, jnp.ndarray]] = {}
+    categories: dict[str, tuple[str, str, str | None, tuple[int, ...]]] = {}
+    for resolved in bindings:
+        binding = resolved.binding
+        if resolved.category is None or resolved.spec_name is None or binding.target is None:
+            continue
+        field = resolved.field
+        if field is None:
+            continue
+        category = resolved.category
+        spec_name = resolved.spec_name
+        field_name = resolved.field_name
+        key = f"{category}.{spec_name}" + (f".{field_name}" if field_name else "")
+        collected.setdefault(key, {})[binding.element_index] = channels[binding.column]
+        categories[key] = (category, spec_name, field_name, field.shape)
+
+    def assembled(key: str, shape: tuple[int, ...]) -> jnp.ndarray:
+        parts = collected[key]
+        if not shape:
+            return next(iter(parts.values()))
+        flat = [parts[index] for index in _index_tuples(shape)]
+        return jnp.stack(flat, axis=1).reshape((flat[0].shape[0], *shape))
+
+    exogenous_signals: dict[str, jnp.ndarray] = {}
+    exogenous_streams: dict[str, dict[str, jnp.ndarray]] = {}
+    sensors: dict[str, jnp.ndarray] = {}
+    actions: dict[str, jnp.ndarray] = {}
+    for key, (category, spec_name, field_name, shape) in categories.items():
+        value = assembled(key, shape)
+        if category == "exogenous":
+            if field_name is not None:
+                exogenous_streams.setdefault(spec_name, {})[field_name] = value
+            else:
+                exogenous_signals[spec_name] = value
+        elif category == "sensor":
+            sensors[spec_name] = value
+        else:
+            actions[spec_name] = value
+    return exogenous_signals | exogenous_streams, sensors, actions
+
+
+def _index_tuples(shape: tuple[int, ...]) -> tuple[tuple[int, ...], ...]:
+    if len(shape) == 1:
+        return tuple((index,) for index in range(shape[0]))
+    indices: list[tuple[int, ...]] = [()]
+    for size in shape:
+        indices = [prefix + (index,) for prefix in indices for index in range(size)]
+    return tuple(indices)

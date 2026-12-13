@@ -143,6 +143,9 @@ def canonicalize(
         segment_id=segment_id,
         in_bounds=jnp.ones_like(valid),
         masks={},
+        exogenous={},
+        sensors={},
+        actions={},
     )
     return UniformTrace(arrays=arrays, schema=schema, sample_period=sample_period, time_ns=time_ns)
 
@@ -229,18 +232,15 @@ def _mean(
     grid: jax.Array,
     sample_period: float,
 ) -> tuple[jax.Array, jax.Array, jax.Array]:
-    starts = jnp.searchsorted(signal.time, grid, side="left")
-    ends = jnp.searchsorted(signal.time, grid + sample_period, side="left")
-    valid_values = jnp.where(signal.validity, signal.values, 0.0)
-    cumulative_values = jnp.concatenate((jnp.zeros(1), jnp.cumsum(valid_values)))
-    cumulative_counts = jnp.concatenate(
-        (jnp.zeros(1, dtype=jnp.int32), jnp.cumsum(signal.validity, dtype=jnp.int32))
+    bins = _float_bin_indices(signal.time, grid, sample_period)
+    values, valid, count = _aggregate_bins(
+        signal.values[:, None],
+        signal.validity[:, None],
+        bins,
+        grid.shape[0],
+        ResamplingMethod.MEAN,
     )
-    counts = cumulative_counts[ends] - cumulative_counts[starts]
-    sums = cumulative_values[ends] - cumulative_values[starts]
-    valid = counts > 0
-    values = jnp.where(valid, sums / jnp.maximum(counts, 1), jnp.nan)
-    return values, valid, counts
+    return values[:, 0], valid[:, 0], count[:, 0]
 
 
 def _bucket_last(

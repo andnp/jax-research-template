@@ -7,6 +7,7 @@ from typing import NamedTuple
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 
 from process_control._jax_dataclass import jax_dataclass
 
@@ -97,6 +98,7 @@ class SignalSeries:
     values: jax.Array
     spec: SignalSpec
     valid: jax.Array | None = None
+    allow_duplicate_times: bool = False
 
     def __post_init__(self) -> None:
         time = jnp.asarray(self.time)
@@ -109,8 +111,10 @@ class SignalSeries:
             raise ValueError("signal series must not be empty")
         if not bool(jnp.all(jnp.isfinite(time))):
             raise ValueError("signal timestamps must be finite")
-        if not bool(jnp.all(jnp.diff(time) > 0.0)):
-            raise ValueError("signal timestamps must be strictly increasing")
+        ordered = jnp.diff(time) >= 0.0 if self.allow_duplicate_times else jnp.diff(time) > 0.0
+        if not bool(jnp.all(ordered)):
+            qualifier = "nondecreasing" if self.allow_duplicate_times else "strictly increasing"
+            raise ValueError(f"signal timestamps must be {qualifier}")
         valid = jnp.isfinite(values) if self.valid is None else jnp.asarray(self.valid)
         if valid.shape != values.shape or valid.dtype != jnp.bool_:
             raise ValueError("signal validity must be a boolean vector matching values")
@@ -140,6 +144,9 @@ class UniformTraceArrays:
     segment_id: jax.Array
     in_bounds: jax.Array
     masks: dict[str, jax.Array]
+    exogenous: dict[str, object]
+    sensors: dict[str, jax.Array]
+    actions: dict[str, jax.Array]
 
 
 @dataclass(frozen=True, slots=True)
@@ -149,6 +156,7 @@ class UniformTrace:
     arrays: UniformTraceArrays
     schema: TraceSchema
     sample_period: float
+    time_ns: np.ndarray | None = None
 
     def __post_init__(self) -> None:
         arrays = self.arrays
@@ -156,6 +164,15 @@ class UniformTrace:
             raise ValueError("sample_period must be finite and positive")
         if arrays.time.ndim != 1 or arrays.time.shape[0] == 0:
             raise ValueError("uniform trace time must be a non-empty vector")
+        if self.time_ns is not None:
+            period_ns = round(self.sample_period * 1_000_000_000)
+            if (
+                len(self.time_ns) != arrays.time.shape[0]
+                or self.time_ns.dtype.kind not in "iu"
+                or self.sample_period * 1_000_000_000 != period_ns
+                or not np.all(np.diff(self.time_ns) == period_ns)
+            ):
+                raise ValueError("UTC timestamp metadata must match the fixed-step trace")
         if not bool(jnp.all(jnp.isfinite(arrays.time))):
             raise ValueError("uniform trace timestamps must be finite")
         if self.time_ns is None and not bool(

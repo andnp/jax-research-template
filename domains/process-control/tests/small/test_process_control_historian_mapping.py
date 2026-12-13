@@ -35,7 +35,7 @@ def test_mapping_validates_scalar_stream_fields_and_vector_elements() -> None:
             TagBinding("c1", "mol/s", "exogenous.inlet.components", "mol/m3", element_index=(1,)),
             TagBinding("temp", "K", "exogenous.inlet.temperature_k", "K"),
             TagBinding("pressure", "Pa", "exogenous.inlet.pressure_pa", "Pa"),
-            TagBinding("pump", "L/s", "action.pump", "m3/h", aggregation=ResamplingMethod.LAST),
+            TagBinding("pump", "L/s", "action.pump", "m3/h", aggregation=ResamplingMethod.BUCKET_LAST),
             TagBinding("level", "cm", "sensor.level", "m"),
         ),
     )
@@ -159,6 +159,18 @@ def test_channel_only_mapping_validates_without_interface() -> None:
     historian = HistorianMap("time", 300.0, (TagBinding("fan_speed", "rpm", mode=True),))
 
     historian.validate()
+
+
+def test_historian_uses_bucket_aggregation_methods() -> None:
+    """Accept bucket aggregation names and reject causal sample-hold.
+
+    Historian buckets aggregate samples independently from sysid resampling.
+    """
+    TagBinding("flow", "m3/h", aggregation=ResamplingMethod.MEAN)
+    TagBinding("flow", "m3/h", aggregation=ResamplingMethod.BUCKET_LAST)
+
+    with pytest.raises(ValueError, match="MEAN or BUCKET_LAST"):
+        TagBinding("flow", "m3/h", aggregation=ResamplingMethod.LAST)
 
 
 def test_mapping_rejects_incomplete_recorded_sensor_vectors() -> None:
