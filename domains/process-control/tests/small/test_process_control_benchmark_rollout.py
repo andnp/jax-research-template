@@ -2,7 +2,7 @@ import jax
 import jax.numpy as jnp
 from process_control.integration_records import AdvanceStatus
 from process_control.model import StepStatus
-from process_control_benchmarks.episode import EpisodeCause, episode_cause
+from process_control_benchmarks.episode import EpisodeCause, auto_reset, episode_cause, initial_status, status_info
 from process_control_benchmarks.observations import normalize_observation
 from process_control_benchmarks.rollout import (
     IntervalCarry,
@@ -28,8 +28,35 @@ def test_interval_key_folds_in_the_interval_index() -> None:
     """Give adjacent simulated intervals distinct reproducible random streams."""
     root = jax.random.key(4)
 
-    assert jnp.array_equal(interval_key(root, 0), interval_key(root, 0))
-    assert not jnp.array_equal(interval_key(root, 0), interval_key(root, 1))
+    assert jnp.array_equal(interval_key(root, jnp.asarray(0)), interval_key(root, jnp.asarray(0)))
+    assert not jnp.array_equal(interval_key(root, jnp.asarray(0)), interval_key(root, jnp.asarray(1)))
+
+
+def test_shared_status_helpers_keep_the_initial_and_terminal_contract() -> None:
+    """
+    Shared status helpers report the initial success and classify a time limit.
+    """
+    status = initial_status()
+    info = status_info(status, jnp.asarray(True))
+
+    assert status.integration_status == AdvanceStatus.SUCCESS
+    assert bool(status.plant_valid & status.sensors_valid & status.exogenous_valid)
+    assert int(info["terminal_cause"]) == EpisodeCause.TIME_LIMIT
+    assert set(info) == {
+        "integration_status",
+        "reason",
+        "event_index",
+        "completed_time_h",
+        "retries",
+        "segments",
+        "location_iterations",
+        "transitions",
+        "held_last_good",
+        "plant_valid",
+        "sensors_valid",
+        "exogenous_valid",
+        "terminal_cause",
+    }
 
 
 def test_normalize_observation_maps_sensor_bounds_to_feature_bounds() -> None:
@@ -89,7 +116,7 @@ def test_scan_intervals_stops_after_a_held_failure() -> None:
     """Stop interval transitions after failure and retain the last successful reward."""
     initial = IntervalCarry(jnp.asarray(0), jnp.asarray(0), jnp.asarray(0.0), jnp.asarray(True), _status(), jnp.asarray(0.0), jnp.asarray(0.0))
 
-    def transition(carry, index):
+    def transition(carry: IntervalCarry[jax.Array, jax.Array, jax.Array], index: jax.Array):
         failed = index == 1
         status = _status(
             jnp.where(failed, AdvanceStatus.DEPLETED, AdvanceStatus.SUCCESS),
@@ -118,6 +145,22 @@ def test_episode_cause_prioritizes_held_failure_over_time_limit() -> None:
     """Describe a held failure as truncation even on the time-limit boundary."""
     assert episode_cause(_status(), jnp.asarray(True)) == EpisodeCause.TIME_LIMIT
     assert episode_cause(_status(AdvanceStatus.DEPLETED, True), jnp.asarray(True)) == EpisodeCause.HELD_FAILURE
+
+
+def test_auto_reset_selects_reset_output_only_after_done() -> None:
+    """Return the reset observation and state on done, preserving active episodes otherwise."""
+    step_observation = jnp.asarray((1.0,))
+    step_state = jnp.asarray(2)
+    reset_observation = jnp.asarray((3.0,))
+    reset_state = jnp.asarray(4)
+
+    active = auto_reset(jnp.asarray(False), step_observation, step_state, reset_observation, reset_state)
+    finished = auto_reset(jnp.asarray(True), step_observation, step_state, reset_observation, reset_state)
+
+    assert jnp.array_equal(active[0], step_observation)
+    assert active[1] == step_state
+    assert jnp.array_equal(finished[0], reset_observation)
+    assert finished[1] == reset_state
 
 
 def _status(code: AdvanceStatus | jax.Array = AdvanceStatus.SUCCESS, held: bool | jax.Array = False) -> StepStatus:

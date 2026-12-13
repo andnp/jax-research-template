@@ -45,7 +45,7 @@ from process_control.streams import Stream
 from process_control.units.holdup import DRAW_INTERLOCK, HoldupParams, OverflowLaw, VariableHoldup, holdup_policy
 
 from process_control_benchmarks.environment import EnvParams, EnvState
-from process_control_benchmarks.episode import episode_cause
+from process_control_benchmarks.episode import auto_reset, initial_status, status_info
 from process_control_benchmarks.observations import normalize_observation
 from process_control_benchmarks.rollout import (
     IntervalCarry,
@@ -242,7 +242,7 @@ class EqualizationTankEnvironment:
             parameter_draw=parameter_draw,
             parameter_drift=parameter_drift,
             previous_outlet_flow=jnp.asarray(0.0),
-            initial_status=_empty_status(),
+            initial_status=initial_status(),
             last_observation=jnp.zeros((4,), dtype=self.observation_space.dtype),
             last_metrics=EqualizationMetrics.zeros(self.observation_space.dtype),
         )
@@ -411,13 +411,7 @@ class EqualizationTankEnvironment:
         )
         info = _step_info(model_status, metrics, observation, truncated, time_limit)
         reset_observation, reset_state = self.reset(reset_key, params)
-        def reset_on_done(_: None) -> tuple[jax.Array, EnvState[Handle, EqualizationScenarioState]]:
-            return reset_observation, reset_state
-
-        def preserve_step(_: None) -> tuple[jax.Array, EnvState[Handle, EqualizationScenarioState]]:
-            return observation, next_state
-
-        observation, next_state = jax.lax.cond(done, reset_on_done, preserve_step, operand=None)
+        observation, next_state = auto_reset(done, observation, next_state, reset_observation, reset_state)
         return observation, next_state, reward, done, info
 
 
@@ -711,23 +705,6 @@ def _inlet_flow_high(config: EqualizationTankConfig) -> float:
     return max(2.0 * config.max_flow, config.pump_max_flow)
 
 
-def _empty_status() -> StepStatus:
-    return StepStatus(
-        integration_status=jnp.asarray(0, dtype=jnp.int32),
-        reason=jnp.asarray(0, dtype=jnp.int32),
-        event_index=jnp.asarray(-1, dtype=jnp.int32),
-        completed_time_h=jnp.asarray(0.0),
-        retries=jnp.asarray(0, dtype=jnp.int32),
-        segments=jnp.asarray(0, dtype=jnp.int32),
-        location_iterations=jnp.asarray(0, dtype=jnp.int32),
-        transitions=jnp.asarray(0, dtype=jnp.int32),
-        plant_valid=jnp.asarray(True),
-        sensors_valid=jnp.asarray(True),
-        exogenous_valid=jnp.asarray(True),
-        held_last_good=jnp.asarray(False),
-    )
-
-
 def _make_metrics(
     sensors: Mapping[str, jax.Array],
     true_level: jax.Array,
@@ -764,19 +741,7 @@ def _step_info(
 ) -> dict[str, jax.Array]:
     return {
         "terminal_observation": terminal_observation,
-        "integration_status": status.integration_status,
-        "reason": status.reason,
-        "event_index": status.event_index,
-        "completed_time_h": status.completed_time_h,
-        "retries": status.retries,
-        "segments": status.segments,
-        "location_iterations": status.location_iterations,
-        "transitions": status.transitions,
-        "held_last_good": status.held_last_good,
-        "plant_valid": status.plant_valid,
-        "sensors_valid": status.sensors_valid,
-        "exogenous_valid": status.exogenous_valid,
-        "terminal_cause": episode_cause(status, time_limit),
+        **status_info(status, time_limit),
         "truncated": truncated,
         "measured_level": metrics.measured_level,
         "inlet_flow": metrics.inlet_flow,
