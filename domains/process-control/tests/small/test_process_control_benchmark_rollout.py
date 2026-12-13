@@ -2,6 +2,7 @@ import jax
 import jax.numpy as jnp
 from process_control.integration_records import AdvanceStatus
 from process_control.model import StepStatus
+from process_control_benchmarks.episode import EpisodeCause, episode_cause
 from process_control_benchmarks.observations import normalize_observation
 from process_control_benchmarks.rollout import (
     IntervalCarry,
@@ -111,6 +112,12 @@ def test_scan_intervals_stops_after_a_held_failure() -> None:
     assert result.observation == 1.0
     assert result.metrics == 1.0
     assert result.status.integration_status == AdvanceStatus.DEPLETED
+
+
+def test_episode_cause_prioritizes_held_failure_over_time_limit() -> None:
+    """Describe a held failure as truncation even on the time-limit boundary."""
+    assert episode_cause(_status(), jnp.asarray(True)) == EpisodeCause.TIME_LIMIT
+    assert episode_cause(_status(AdvanceStatus.DEPLETED, True), jnp.asarray(True)) == EpisodeCause.HELD_FAILURE
 
 
 def _status(code: AdvanceStatus | jax.Array = AdvanceStatus.SUCCESS, held: bool | jax.Array = False) -> StepStatus:

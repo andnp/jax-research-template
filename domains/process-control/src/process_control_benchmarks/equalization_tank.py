@@ -45,6 +45,7 @@ from process_control.streams import Stream
 from process_control.units.holdup import DRAW_INTERLOCK, HoldupParams, OverflowLaw, VariableHoldup, holdup_policy
 
 from process_control_benchmarks.environment import EnvParams, EnvState
+from process_control_benchmarks.episode import episode_cause
 from process_control_benchmarks.observations import normalize_observation
 from process_control_benchmarks.rollout import (
     IntervalCarry,
@@ -775,11 +776,7 @@ def _step_info(
         "plant_valid": status.plant_valid,
         "sensors_valid": status.sensors_valid,
         "exogenous_valid": status.exogenous_valid,
-        "terminal_cause": jnp.where(
-            status.held_last_good | (status.integration_status != AdvanceStatus.SUCCESS),
-            2,
-            jnp.where(time_limit, 1, 0),
-        ),
+        "terminal_cause": episode_cause(status, time_limit),
         "truncated": truncated,
         "measured_level": metrics.measured_level,
         "inlet_flow": metrics.inlet_flow,
