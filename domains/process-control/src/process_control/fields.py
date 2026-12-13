@@ -100,6 +100,10 @@ class PrescribedContext:
     temperature_signal: str = CONTEXT_TEMPERATURE
     temperature_offset_k: float = 0.0
 
+    @property
+    def input_signals(self) -> tuple[str, ...]:
+        return (self.temperature_signal,)
+
     def group(self, outlets: Sequence[str]) -> EvaluationGroup:
         context = (StreamField.TEMPERATURE, StreamField.PRESSURE)
         return EvaluationGroup(
@@ -112,6 +116,26 @@ class PrescribedContext:
     def evaluate(self, outlets: Sequence[str], inputs: Mapping[str, jax.Array]) -> GroupResult:
         temperature_k = inputs[self.temperature_signal] + self.temperature_offset_k
         return GroupResult((temperature_k, jnp.asarray(self.pressure_pa)) * len(outlets))
+
+
+@dataclass(frozen=True)
+class ConstantContext:
+    """Isothermal, constant-pressure outlet boundary with fixed temperature and pressure."""
+
+    temperature_k: float
+    pressure_pa: float
+
+    @property
+    def input_signals(self) -> tuple[str, ...]:
+        return ()
+
+    def group(self, outlets: Sequence[str]) -> EvaluationGroup:
+        context = (StreamField.TEMPERATURE, StreamField.PRESSURE)
+        return EvaluationGroup(outputs=tuple(LocalField(port, field) for port in outlets for field in context), name="context", reads=())
+
+    def evaluate(self, outlets: Sequence[str], inputs: Mapping[str, jax.Array]) -> GroupResult:
+        del inputs
+        return GroupResult((jnp.asarray(self.temperature_k), jnp.asarray(self.pressure_pa)) * len(outlets))
 
 
 def validate_groups(

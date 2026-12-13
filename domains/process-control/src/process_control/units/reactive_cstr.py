@@ -1,13 +1,13 @@
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 import jax
 import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
 from process_control.components import ComponentSchema
-from process_control.fields import EvaluationGroup, GroupResult, LocalField, Phase, PortSpec, PrescribedContext, StreamField
+from process_control.fields import ConstantContext, EvaluationGroup, GroupResult, LocalField, Phase, PortSpec, PrescribedContext, StreamField
 from process_control.kinetics import ZERO_CELSIUS
 from process_control.streams import Stream
 
@@ -37,6 +37,12 @@ class Source(Protocol):
     ) -> jax.Array: ...
 
 
+@runtime_checkable
+class ParameterizedSource(Source, Protocol):
+    @property
+    def parameter_names(self) -> tuple[str, ...]: ...
+
+
 def unchanged(state: jax.Array):
     return state
 
@@ -47,10 +53,11 @@ def nonnegative(state: jax.Array):
 
 @jax_dataclass
 class ReactiveCSTRParams:
-    """Reactor volume (m³) and the temperature (°C) used when the reactor reads no temperature input."""
+    """Reactor volume, fallback temperature, and mutable named parameters read by bound sources."""
 
     volume: float
     temperature: float = 15.0
+    source_params: Mapping[str, jax.Array] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -69,12 +76,20 @@ class ReactiveCSTR:
     sources: tuple[Source, ...] = ()
     temperature_input: bool = True
     projection: Callable[[jax.Array], jax.Array] = unchanged
-    context: PrescribedContext = field(kw_only=True)
+    context: PrescribedContext | ConstantContext = field(kw_only=True)
 
     def __post_init__(self) -> None:
         for source in self.sources:
             if source.schema != self.schema:
                 raise ValueError(f"a source bound to {source.schema.names} cannot act on a reactor carrying {self.schema.names}")
+        source_parameters = tuple(
+            name for source in self.sources if isinstance(source, ParameterizedSource) for name in source.parameter_names
+        )
+        if len(source_parameters) != len(set(source_parameters)):
+            raise ValueError(f"source parameter names must be unique, got {source_parameters}")
+        source_signals = {name for source in self.sources for name in source.signals}
+        if source_signals & set(source_parameters):
+            raise ValueError("source parameter names must not overlap routed input signals")
 
     @property
     def inlet_ports(self) -> Mapping[str, PortSpec]:
@@ -96,7 +111,7 @@ class ReactiveCSTR:
     def input_ports(self) -> tuple[str, ...]:
         signals = tuple(dict.fromkeys(signal for source in self.sources for signal in source.signals))
         temperature = ("temperature",) if self.temperature_input else ()
-        return tuple(dict.fromkeys((*signals, *temperature, self.context.temperature_signal)))
+        return tuple(dict.fromkeys((*signals, *temperature, *self.context.input_signals)))
 
     @property
     def stateful(self) -> bool:
