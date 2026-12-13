@@ -1,5 +1,6 @@
 """Declarations for mapping historian columns onto process-control specs."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from math import isfinite
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -151,10 +152,39 @@ class HistorianMap:
         return tuple(resolved)
 
 
+@dataclass(frozen=True, slots=True)
+class MaskPredicate:
+    """One threshold, membership, or boolean operation over named channels."""
+
+    name: str
+    operation: str
+    channel: str | None = None
+    threshold: float | None = None
+    values: tuple[float, ...] = ()
+    operands: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not self.name:
+            raise ValueError("predicate name must not be empty")
+        if self.operation in {"gt", "ge", "lt", "le"} and (
+            self.channel is None or self.threshold is None or not isfinite(self.threshold)
+        ):
+            raise ValueError("threshold predicates need a channel and finite threshold")
+        if self.operation in {"in", "not_in"} and self.channel is None:
+            raise ValueError("membership predicates need a channel")
+        if self.operation in {"and", "or"} and not self.operands:
+            raise ValueError("boolean predicates need at least one operand")
+        if self.operation == "not" and len(self.operands) != 1:
+            raise ValueError("not predicates need exactly one operand")
+        if self.operation not in {"gt", "ge", "lt", "le", "in", "not_in", "and", "or", "not"}:
+            raise ValueError(f"predicate operation {self.operation!r} is unsupported")
+
+
 def load_historian(
     frame: object,
     mapping: HistorianMap,
     interface: Interface,
+    predicates: tuple[MaskPredicate, ...] = (),
 ) -> UniformTrace:
     """Resample a Polars frame onto the map's UTC grid and retain its masks."""
     try:
@@ -271,6 +301,8 @@ def load_historian(
     )
     filled = fill_gaps(replace(trace, arrays=converted_arrays)).channels
     exogenous, sensors, actions = _target_values(resolved_bindings, filled)
+    scaled_trace = replace(trace, arrays=converted_arrays)
+    masks.update(evaluate_masks(predicates, channels, scaled_trace.modes, masks))
     arrays = replace(
         trace.arrays,
         controls=_replace_channel_values(trace, filled, SignalRole.CONTROL),
@@ -467,3 +499,51 @@ def _index_tuples(shape: tuple[int, ...]) -> tuple[tuple[int, ...], ...]:
     for size in shape:
         indices = [prefix + (index,) for prefix in indices for index in range(size)]
     return tuple(indices)
+
+
+def evaluate_masks(
+    predicates: tuple[MaskPredicate, ...],
+    channels: Mapping[str, jnp.ndarray],
+    modes: Mapping[str, jnp.ndarray],
+    source_masks: Mapping[str, jnp.ndarray],
+) -> dict[str, jnp.ndarray]:
+    """Evaluate named masks from channels, integer modes, and existing masks."""
+    masks: dict[str, jnp.ndarray] = {}
+    for predicate in predicates:
+        if predicate.operation in {"gt", "ge", "lt", "le", "in", "not_in"}:
+            if predicate.channel not in channels:
+                raise ValueError(f"predicate {predicate.name!r} refers to an unknown channel")
+            raw_values = channels[predicate.channel]
+            values = raw_values
+            if predicate.operation == "gt":
+                result = values > predicate.threshold
+            elif predicate.operation == "ge":
+                result = values >= predicate.threshold
+            elif predicate.operation == "lt":
+                result = values < predicate.threshold
+            elif predicate.operation == "le":
+                result = values <= predicate.threshold
+            else:
+                values = modes.get(predicate.channel, values)
+                result = jnp.isin(values, jnp.asarray(predicate.values))
+                if predicate.operation == "not_in":
+                    result = ~result
+            result = result & jnp.isfinite(raw_values)
+            observed = source_masks.get(f"observed:{predicate.channel}")
+            if observed is not None:
+                result = result & observed
+        else:
+            operands = [masks.get(name, source_masks.get(name)) for name in predicate.operands]
+            if any(operand is None for operand in operands):
+                raise ValueError(f"predicate {predicate.name!r} refers to an unknown mask")
+            resolved = [operand for operand in operands if operand is not None]
+            if predicate.operation == "not":
+                result = ~resolved[0]
+            elif predicate.operation == "and":
+                result = jnp.all(jnp.stack(resolved), axis=0)
+            else:
+                result = jnp.any(jnp.stack(resolved), axis=0)
+        if predicate.name in source_masks or predicate.name in masks:
+            raise ValueError(f"predicate name {predicate.name!r} is already in use")
+        masks[predicate.name] = jnp.asarray(result, dtype=jnp.bool_)
+    return masks
