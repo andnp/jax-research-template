@@ -2,9 +2,8 @@ from dataclasses import replace
 
 import jax
 import jax.numpy as jnp
+from process_control.instrumentation import ResponseAnalyzerInstrument, ResponseAnalyzerParams
 from process_control_benchmarks.ph_neutralization.instruments import (
-    CarbonatePHInstrument,
-    PHInstrumentParams,
     PumpInstrumentParams,
     MeteringPumpInstrument,
     _ph_analyzer,
@@ -53,8 +52,8 @@ def test_ph_adapter_reset_applies_range_and_noise_uses_the_sample_key() -> None:
     """
     Reset clips a pH reading to range and sampled noise is reproducible from its key.
     """
-    adapter = CarbonatePHInstrument(order=0, noise_period=0.25)
-    params = PHInstrumentParams(jnp.asarray(0.0), jnp.asarray(0.0), jnp.asarray(14.0), jnp.asarray(0.5))
+    adapter = ResponseAnalyzerInstrument(order=0, noise_period_h=0.25)
+    params = ResponseAnalyzerParams(jnp.asarray(0.0), jnp.asarray(0.0), jnp.asarray(14.0), jnp.asarray(0.5), jnp.asarray(0.0))
     first_state = adapter.reset(jnp.asarray(7.0), jax.random.key(1), params)
     assert adapter.reading(first_state) == 7.0
     _, ranged = adapter.sample(
@@ -84,8 +83,8 @@ def test_ph_reset_clips_out_of_range_truth() -> None:
     """
     Sensor reset applies the same measuring range as later samples.
     """
-    adapter = CarbonatePHInstrument()
-    params = PHInstrumentParams(jnp.asarray(0.0), jnp.asarray(0.0), jnp.asarray(14.0), jnp.asarray(0.0))
+    adapter = ResponseAnalyzerInstrument()
+    params = ResponseAnalyzerParams(jnp.asarray(0.0), jnp.asarray(0.0), jnp.asarray(14.0), jnp.asarray(0.0), jnp.asarray(0.0))
 
     state = adapter.reset(jnp.asarray(15.0), jax.random.PRNGKey(9), params)
 

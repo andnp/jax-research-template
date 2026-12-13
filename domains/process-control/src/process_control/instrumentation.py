@@ -12,9 +12,11 @@ from process_control.controllers.pi_controller import PIControllerParams, PICont
 from process_control.controllers.pi_controller import reset as pi_reset
 from process_control.controllers.pi_controller import step as pi_step
 from process_control.flowsheet import FlowsheetReport
+from process_control.sensors import flow_sensor
 from process_control.sensors.response_time import SensorClass, SensorParams, SensorState
 from process_control.sensors.response_time import reset as sensor_reset
 from process_control.sensors.response_time import step as sensor_step
+from process_control.streams import Stream
 
 
 class SensorInstrument[S, P](Protocol):
@@ -39,6 +41,129 @@ class ControllerInstrument[S, P](Protocol):
     def reset(self, key: jax.Array, params: P) -> S: ...
 
     def update(self, state: S, measurement: jax.Array, setpoint: jax.Array, params: P, dt: jax.Array) -> tuple[S, jax.Array]: ...
+
+
+@jax_dataclass
+class FlowMeterParams:
+    low: jax.Array
+    high: jax.Array
+    noise_std: jax.Array
+    bias: jax.Array
+    dropout_probability: jax.Array
+
+
+@dataclass(frozen=True)
+class FlowMeterInstrument:
+    def reset(self, initial: jax.Array, key: jax.Array, params: FlowMeterParams) -> flow_sensor.FlowSensorState:
+        del key
+        return flow_sensor.FlowSensorState(held_value=jax.numpy.clip(initial, params.low, params.high))
+
+    def reading(self, state: flow_sensor.FlowSensorState) -> jax.Array:
+        return state.held_value
+
+    def sample(
+        self,
+        state: flow_sensor.FlowSensorState,
+        value: jax.Array,
+        params: FlowMeterParams,
+        dt: jax.Array,
+        key: jax.Array,
+    ) -> tuple[flow_sensor.FlowSensorState, jax.Array]:
+        del dt
+        primitive_params = flow_sensor.FlowSensorParams(params.noise_std, params.bias, params.dropout_probability)
+        next_state, reading = flow_sensor.step(state, value, primitive_params, key)
+        reading = jax.numpy.clip(reading, params.low, params.high)
+        return flow_sensor.FlowSensorState(held_value=reading), reading
+
+
+@jax_dataclass
+class ResponseAnalyzerParams:
+    t90: jax.Array
+    low: jax.Array
+    high: jax.Array
+    noise_std: jax.Array
+    drift_std_per_sqrt_h: jax.Array
+
+
+@dataclass(frozen=True)
+class ResponseAnalyzerInstrument:
+    order: int = 1
+    noise_period_h: float = 1.0 / 60.0
+
+    def _sensor_params(self, params: ResponseAnalyzerParams) -> SensorParams:
+        return SensorParams(
+            SensorClass(t90=params.t90, order=self.order),
+            params.low,
+            params.high,
+            params.noise_std,
+            noise_period=self.noise_period_h,
+            drift_std_per_sqrt_h=params.drift_std_per_sqrt_h,
+        )
+
+    def reset(self, initial: jax.Array, key: jax.Array, params: ResponseAnalyzerParams) -> SensorState:
+        return sensor_reset(jax.numpy.clip(initial, params.low, params.high), self._sensor_params(params), key)
+
+    def reading(self, state: SensorState) -> jax.Array:
+        return state.reading
+
+    def sample(
+        self,
+        state: SensorState,
+        value: jax.Array,
+        params: ResponseAnalyzerParams,
+        dt: jax.Array,
+        key: jax.Array,
+    ) -> tuple[SensorState, jax.Array]:
+        return sensor_step(state, value, self._sensor_params(params), dt, key)
+
+
+@dataclass(frozen=True)
+class PassthroughInstrument:
+    def reset(self, initial: jax.Array, key: jax.Array, params: None) -> jax.Array:
+        del key, params
+        return initial
+
+    def reading(self, state: jax.Array) -> jax.Array:
+        return state
+
+    def sample(
+        self, state: jax.Array, value: jax.Array, params: None, dt: jax.Array, key: jax.Array
+    ) -> tuple[jax.Array, jax.Array]:
+        del state, params, dt, key
+        return value, value
+
+
+def inlet_flow_read(
+    name: str = "influent",
+) -> Callable[[Mapping[str, object], Mapping[str, object], Mapping[str, jax.Array], FlowsheetReport], jax.Array]:
+    def read(
+        plant: Mapping[str, object],
+        inlets: Mapping[str, object],
+        inputs: Mapping[str, jax.Array],
+        report: FlowsheetReport,
+    ) -> jax.Array:
+        del plant, inputs, report
+        stream = inlets[name]
+        if not isinstance(stream, Stream):
+            raise TypeError(f"inlet {name!r} must be a stream")
+        return stream.flow
+
+    return read
+
+
+def input_signal_read(
+    signal: str, scale: float = 1.0
+) -> Callable[[Mapping[str, object], Mapping[str, object], Mapping[str, jax.Array], FlowsheetReport], jax.Array]:
+    def read(
+        plant: Mapping[str, object],
+        inlets: Mapping[str, object],
+        inputs: Mapping[str, jax.Array],
+        report: FlowsheetReport,
+    ) -> jax.Array:
+        del plant, inlets, report
+        return inputs[signal] * scale
+
+    return read
 
 
 @dataclass(frozen=True)

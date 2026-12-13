@@ -8,10 +8,17 @@ from process_control.flowsheet import Node, Port, build_flowsheet
 from process_control.kinetics import ZERO_CELSIUS
 from process_control.instrumentation import (
     ActuatorBinding,
+    FlowMeterInstrument,
+    FlowMeterParams,
     InputSignalSpec,
     Instrumentation,
+    PassthroughInstrument,
+    ResponseAnalyzerInstrument,
+    ResponseAnalyzerParams,
     SensorBinding,
     actuator_output_signal,
+    inlet_flow_read,
+    input_signal_read,
 )
 from process_control.model import (
     ActionSpec,
@@ -34,15 +41,8 @@ from process_control_benchmarks.ph_neutralization.config import (
     PhNeutralizationConfig,
 )
 from process_control_benchmarks.ph_neutralization.instruments import (
-    CarbonatePHInstrument,
-    FlowInstrumentParams,
-    FlowSensorInstrument,
     MeteringPumpInstrument,
-    PHInstrumentParams,
     PumpInstrumentParams,
-    PumpOutputInstrument,
-    _dose_read,
-    _flow_read,
     _ph_analyzer,
     _ph_read,
 )
@@ -105,37 +105,37 @@ def _build_model(config: PhNeutralizationConfig) -> BoundModel:
     pump_2 = MeteringPumpInstrument(config.dt, config.dose_line_delay)
     instrumentation = Instrumentation(
         sensors={
-            "ph_1": SensorBinding(CarbonatePHInstrument(), "stage_1", "ph_1", (), "pH", _ph_read(analyzer, "stage_1")),
-            "ph_2": SensorBinding(CarbonatePHInstrument(), "stage_2", "ph_2", (), "pH", _ph_read(analyzer, "stage_2")),
+            "ph_1": SensorBinding(ResponseAnalyzerInstrument(order=2), "stage_1", "ph_1", (), "pH", _ph_read(analyzer, "stage_1")),
+            "ph_2": SensorBinding(ResponseAnalyzerInstrument(order=2), "stage_2", "ph_2", (), "pH", _ph_read(analyzer, "stage_2")),
             "ph_1_reference": SensorBinding(
-                CarbonatePHInstrument(order=0), "stage_1", "ph_1_reference", (), "pH", _ph_read(analyzer, "stage_1")
+                ResponseAnalyzerInstrument(order=0), "stage_1", "ph_1_reference", (), "pH", _ph_read(analyzer, "stage_1")
             ),
             "ph_2_reference": SensorBinding(
-                CarbonatePHInstrument(order=0), "stage_2", "ph_2_reference", (), "pH", _ph_read(analyzer, "stage_2")
+                ResponseAnalyzerInstrument(order=0), "stage_2", "ph_2_reference", (), "pH", _ph_read(analyzer, "stage_2")
             ),
             "flow": SensorBinding(
-                FlowSensorInstrument(),
+                FlowMeterInstrument(),
                 "influent.flow",
                 "flow",
                 (),
                 "m3/h",
-                _flow_read,
+                inlet_flow_read(),
             ),
             "pump_1": SensorBinding(
-                PumpOutputInstrument(),
+                PassthroughInstrument(),
                 pump_1_signal,
                 "pump_1_sensor",
                 (),
                 "mol/min",
-                _dose_read(actuator_output_signal("pump_1")),
+                input_signal_read(actuator_output_signal("pump_1"), HOURS_PER_MINUTE),
             ),
             "pump_2": SensorBinding(
-                PumpOutputInstrument(),
+                PassthroughInstrument(),
                 pump_2_signal,
                 "pump_2_sensor",
                 (),
                 "mol/min",
-                _dose_read(actuator_output_signal("pump_2")),
+                input_signal_read(actuator_output_signal("pump_2"), HOURS_PER_MINUTE),
             ),
         },
         actuators={
@@ -149,21 +149,23 @@ def _build_model(config: PhNeutralizationConfig) -> BoundModel:
             pump_2_signal: InputSignalSpec((), "mol/h"),
         },
         default_params={
-            "ph_1": PHInstrumentParams(
-                jnp.asarray(config.ph_t90_min * HOURS_PER_MINUTE), jnp.asarray(0.0), jnp.asarray(14.0), jnp.asarray(config.ph_noise_std)
+            "ph_1": ResponseAnalyzerParams(
+                jnp.asarray(config.ph_t90_min * HOURS_PER_MINUTE), jnp.asarray(0.0), jnp.asarray(14.0), jnp.asarray(config.ph_noise_std), jnp.asarray(0.0)
             ),
-            "ph_2": PHInstrumentParams(
-                jnp.asarray(config.ph_t90_min * HOURS_PER_MINUTE), jnp.asarray(0.0), jnp.asarray(14.0), jnp.asarray(config.ph_noise_std)
+            "ph_2": ResponseAnalyzerParams(
+                jnp.asarray(config.ph_t90_min * HOURS_PER_MINUTE), jnp.asarray(0.0), jnp.asarray(14.0), jnp.asarray(config.ph_noise_std), jnp.asarray(0.0)
             ),
-            "ph_1_reference": PHInstrumentParams(
-                jnp.asarray(0.0), jnp.asarray(0.0), jnp.asarray(14.0), jnp.asarray(0.0)
+            "ph_1_reference": ResponseAnalyzerParams(
+                jnp.asarray(0.0), jnp.asarray(0.0), jnp.asarray(14.0), jnp.asarray(0.0), jnp.asarray(0.0)
             ),
-            "ph_2_reference": PHInstrumentParams(
-                jnp.asarray(0.0), jnp.asarray(0.0), jnp.asarray(14.0), jnp.asarray(0.0)
+            "ph_2_reference": ResponseAnalyzerParams(
+                jnp.asarray(0.0), jnp.asarray(0.0), jnp.asarray(14.0), jnp.asarray(0.0), jnp.asarray(0.0)
             ),
-            "flow": FlowInstrumentParams(
+            "flow": FlowMeterParams(
                 jnp.asarray(0.0), jnp.asarray(flow_high),
                 jnp.asarray(config.flow_noise_std / (LITRES_PER_CUBIC_METRE * HOURS_PER_MINUTE)),
+                jnp.asarray(0.0),
+                jnp.asarray(0.0),
             ),
             "pump_1": PumpInstrumentParams(jnp.asarray(config.pump_1_max), jnp.asarray(config.turndown), jnp.asarray(config.dose_line_delay)),
             "pump_2": PumpInstrumentParams(jnp.asarray(config.pump_2_max), jnp.asarray(config.turndown), jnp.asarray(config.dose_line_delay)),

@@ -5,6 +5,7 @@ import jax
 import jax.numpy as jnp
 import pytest
 from process_control.disturbances.types import DISTURBANCE_RAIN_STORM
+from process_control.instrumentation import ResponseAnalyzerParams
 from process_control.model import Handle
 from process_control.scenarios.pulse_train import PulseTrainParams
 from process_control_benchmarks.environment import EnvState
@@ -12,7 +13,7 @@ from process_control_benchmarks.environment import EnvParams
 from process_control.model import Params
 from process_control_benchmarks.ph_neutralization.config import PhNeutralizationConfig
 from process_control_benchmarks.ph_neutralization.environment import _make_metrics, make_ph_neutralization_environment
-from process_control_benchmarks.ph_neutralization.instruments import PHInstrumentParams, PumpInstrumentParams
+from process_control_benchmarks.ph_neutralization.instruments import PumpInstrumentParams
 from process_control_benchmarks.ph_neutralization.scenario import PhMetrics, PhScenarioParams, PhScenarioState
 def _rollout(
     config: PhNeutralizationConfig,
@@ -411,8 +412,8 @@ def test_failed_sensor_step_holds_last_good_metrics_and_truncates(STEADY: PhNeut
     observation, state = environment.reset(jax.random.PRNGKey(80), params)
     instrument_params = dict(params.model_params.instruments)
     ph_params = instrument_params["ph_2"]
-    if not isinstance(ph_params, PHInstrumentParams):
-        raise TypeError("ph_2 instrument params must be PHInstrumentParams")
+    if not isinstance(ph_params, ResponseAnalyzerParams):
+        raise TypeError("ph_2 instrument params must be ResponseAnalyzerParams")
     instrument_params["ph_2"] = replace(ph_params, noise_std=jnp.asarray(jnp.nan))
     model_params = replace(params.model_params, instruments=instrument_params)
     failing_params = replace(params, model_params=model_params)

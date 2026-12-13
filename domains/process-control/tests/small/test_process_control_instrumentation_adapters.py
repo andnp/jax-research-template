@@ -1,0 +1,77 @@
+import jax
+import jax.numpy as jnp
+
+from process_control.controllers.pid_instrument import PIDLoopInstrument, PIDLoopParams
+from process_control.instrumentation import (
+    FlowMeterInstrument,
+    FlowMeterParams,
+    ResponseAnalyzerInstrument,
+    ResponseAnalyzerParams,
+)
+
+
+def test_chlorine_residual_sensor_is_repeatable_for_a_fixed_key() -> None:
+    """
+    Apply the configured response, noise, range, and drift through the SDK sensor model.
+    A fixed instrument key must reproduce the same measurement.
+    """
+    instrument = ResponseAnalyzerInstrument()
+    params = ResponseAnalyzerParams(jnp.asarray(0.25), jnp.asarray(0.0), jnp.asarray(10.0), jnp.asarray(0.2), jnp.asarray(0.0))
+    key = jax.random.PRNGKey(5)
+    state = instrument.reset(jnp.asarray(1.0), key, params)
+
+    next_a, value_a = instrument.sample(state, jnp.asarray(2.0), params, jnp.asarray(0.25), key)
+    next_b, value_b = instrument.sample(state, jnp.asarray(2.0), params, jnp.asarray(0.25), key)
+
+    assert jnp.allclose(value_a, value_b)
+    assert jnp.allclose(next_a.reading, next_b.reading)
+
+
+def test_chlorine_flow_sensor_clips_the_measured_range() -> None:
+    """
+    Keep a noisy flow measurement inside its declared physical range.
+    The held sensor state stores the same value returned to the model.
+    """
+    instrument = FlowMeterInstrument()
+    params = FlowMeterParams(jnp.asarray(0.0), jnp.asarray(100.0), jnp.asarray(0.0), jnp.asarray(0.0), jnp.asarray(0.0))
+    state = instrument.reset(jnp.asarray(75.0), jax.random.PRNGKey(0), params)
+
+    next_state, measured = instrument.sample(state, jnp.asarray(120.0), params, jnp.asarray(0.25), jax.random.PRNGKey(1))
+
+    assert measured == 100.0
+    assert next_state.held_value == measured
+
+
+def test_chlorine_controller_supports_remote_setpoint_and_manual_hold() -> None:
+    """
+    Drive the remote setpoint through PI control and hold output in manual mode.
+    The controller mode is a traced instrument parameter.
+    """
+    instrument = PIDLoopInstrument()
+    params = PIDLoopParams(
+        kp=jnp.asarray(1.0),
+        ki=jnp.asarray(0.0),
+        kd=jnp.asarray(0.0),
+        feedforward=jnp.asarray(1.0),
+        output_low=jnp.asarray(0.0),
+        output_high=jnp.asarray(8.0),
+        mode=jnp.asarray(1),
+        local_setpoint=jnp.asarray(1.0),
+    )
+    state = instrument.reset(jax.random.PRNGKey(0), params)
+    state, remote_output = instrument.update(state, jnp.asarray(1.0), jnp.asarray(2.0), params, jnp.asarray(0.25))
+    manual_params = PIDLoopParams(
+        kp=params.kp,
+        ki=params.ki,
+        kd=params.kd,
+        feedforward=params.feedforward,
+        output_low=params.output_low,
+        output_high=params.output_high,
+        mode=jnp.asarray(2),
+        local_setpoint=params.local_setpoint,
+    )
+
+    _, held_output = instrument.update(state, jnp.asarray(5.0), jnp.asarray(0.0), manual_params, jnp.asarray(0.25))
+
+    assert jnp.allclose(remote_output, jnp.asarray(2.0))
+    assert jnp.allclose(held_output, remote_output)
