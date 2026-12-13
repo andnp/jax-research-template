@@ -15,9 +15,9 @@ FEED_FLOW = LocalField("in", StreamField.FLOW)
 
 
 class Source(Protocol):
-    """Add rates per unit volume to the derivative using the current liquid volume in m³.
+    """Add rates using the inlet flow and current liquid volume in m³.
 
-    Extensive inputs such as reagent doses are divided by `volume_m3`.
+    Rates are per unit volume; extensive reagent inputs use `flow_m3_per_h` and `volume_m3`.
     """
 
     @property
@@ -32,6 +32,7 @@ class Source(Protocol):
         state: jax.Array,
         signals: Mapping[str, jax.Array],
         temperature_k: jax.Array,
+        flow_m3_per_h: jax.Array,
         volume_m3: jax.Array,
     ) -> jax.Array: ...
 
@@ -120,11 +121,16 @@ class ReactiveCSTR:
 
         sources = jnp.zeros_like(state)
         for source in self.sources:
+            parameter_names = source.parameter_names if isinstance(source, ParameterizedSource) else ()
+            source_inputs = {name: inputs[name] for name in source.signals} | {
+                name: params.source_params[name] for name in parameter_names
+            }
             sources = source.add_to(
                 sources,
                 state,
-                {signal: inputs[signal] for signal in source.signals},
+                source_inputs,
                 temperature_k,
+                feed.flow,
                 jnp.asarray(params.volume),
             )
         return feed.flow / params.volume * (feed.components - state) + sources

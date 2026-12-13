@@ -37,9 +37,9 @@ class BulkChlorineDecay:
     signals: tuple[str, ...] = (BULK_CHLORINE_DECAY_RATE, BULK_CHLORINE_DECAY_ACTIVATION)
 
     def add_to(
-        self, total: jax.Array, state: jax.Array, signals: Mapping[str, jax.Array], temperature_k: jax.Array, volume_m3: jax.Array
+        self, total: jax.Array, state: jax.Array, signals: Mapping[str, jax.Array], temperature_k: jax.Array, flow_m3_per_h: jax.Array, volume_m3: jax.Array
     ):
-        del volume_m3
+        del flow_m3_per_h, volume_m3
         # Powell et al. (2000) Table 1 and Fig. 1 give k_b from 0.01 to 0.74 1/h, with fitted E/R from 4,660 to 9,560 K (mean 7,300 K).
         # Reductants are in excess, so the loss is pseudo-first order in chlorine (Powell eq. 10 discussion).
         rate = arrhenius(

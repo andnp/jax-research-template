@@ -91,9 +91,10 @@ class ExchangeSource[P]:
         state: jax.Array,
         signals: Mapping[str, jax.Array],
         temperature_k: jax.Array,
+        flow_m3_per_h: jax.Array,
         volume_m3: jax.Array,
     ) -> jax.Array:
-        del volume_m3
+        del flow_m3_per_h, volume_m3
         return self.binding.scatter_add(total, self.model.rates(self.binding.gather(state), signals, temperature_k, self.params))
 
 

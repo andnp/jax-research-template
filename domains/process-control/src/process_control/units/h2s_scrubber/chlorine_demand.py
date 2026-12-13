@@ -36,9 +36,9 @@ class FreeChlorineDemand:
     signals: tuple[str, ...] = (FREE_CHLORINE_DEMAND, FREE_CHLORINE_DEMAND_HALF_SATURATION)
 
     def add_to(
-        self, total: jax.Array, state: jax.Array, signals: Mapping[str, jax.Array], temperature_k: jax.Array, volume_m3: jax.Array
+        self, total: jax.Array, state: jax.Array, signals: Mapping[str, jax.Array], temperature_k: jax.Array, flow_m3_per_h: jax.Array, volume_m3: jax.Array
     ):
-        del temperature_k, volume_m3
+        del temperature_k, flow_m3_per_h, volume_m3
         free_chlorine = jnp.maximum(state[..., _FREE_CHLORINE_ROW], 0.0)
         rate = signals[FREE_CHLORINE_DEMAND] * monod(free_chlorine, signals[FREE_CHLORINE_DEMAND_HALF_SATURATION])
         return total.at[..., _FREE_CHLORINE_ROW].add(-rate).at[..., _CHLORIDE_ROW].add(rate)

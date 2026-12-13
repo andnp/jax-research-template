@@ -209,6 +209,7 @@ class VariableHoldup:
                 inventory.concentrations,
                 signals,
                 inputs[CONTEXT_TEMPERATURE],
+                jnp.sum(inlet_flows),
                 state.volume_m3,
             )
 

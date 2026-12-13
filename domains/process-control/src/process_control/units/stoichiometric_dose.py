@@ -55,9 +55,10 @@ class StoichiometricDoseSource:
         state: jax.Array,
         signals: Mapping[str, jax.Array],
         temperature_k: jax.Array,
+        flow_m3_per_h: jax.Array,
         volume_m3: jax.Array,
     ):
-        del state, temperature_k
+        del state, temperature_k, flow_m3_per_h
         rate = signals[self.signal] * self.params.equivalents_per_mole / volume_m3
         return self.binding.scatter_add(total, jnp.expand_dims(rate, axis=-1))
 

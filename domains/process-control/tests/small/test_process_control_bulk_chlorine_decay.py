@@ -7,7 +7,9 @@ from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA
 
 def _rates(params: BulkChlorineDecayParams, temperature_k: float) -> jax.Array:
     state = jnp.zeros(len(LIQUID_SCHEMA.names)).at[LIQUID_SCHEMA.index("free_chlorine")].set(8.0)
-    return BulkChlorineDecay().add_to(jnp.zeros_like(state), state, params.signals(), jnp.asarray(temperature_k), jnp.asarray(1.0))
+    return BulkChlorineDecay().add_to(
+        jnp.zeros_like(state), state, params.signals(), jnp.asarray(temperature_k), jnp.asarray(0.0), jnp.asarray(1.0)
+    )
 
 
 def test_bulk_chlorine_decay_conserves_chlorine_atoms_as_chloride() -> None:

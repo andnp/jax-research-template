@@ -19,7 +19,7 @@ def _change(free_chlorine_mol_per_m3: float, sodium_mol_per_m3: float) -> jnp.nd
         .set(sodium_mol_per_m3)
     )
     return HypochloriteSelfDecomposition().add_to(
-        jnp.zeros_like(state), state, {}, jnp.asarray(REFERENCE_TEMPERATURE_K), jnp.asarray(1.0)
+        jnp.zeros_like(state), state, {}, jnp.asarray(REFERENCE_TEMPERATURE_K), jnp.asarray(0.0), jnp.asarray(1.0)
     )
 
 

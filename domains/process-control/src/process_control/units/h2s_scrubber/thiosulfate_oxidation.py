@@ -37,9 +37,9 @@ class ThiosulfateOxidation:
     signals: tuple[str, ...] = (THIOSULFATE_OXIDATION_RATE,)
 
     def add_to(
-        self, total: jax.Array, state: jax.Array, signals: Mapping[str, jax.Array], temperature_k: jax.Array, volume_m3: jax.Array
+        self, total: jax.Array, state: jax.Array, signals: Mapping[str, jax.Array], temperature_k: jax.Array, flow_m3_per_h: jax.Array, volume_m3: jax.Array
     ):
-        del temperature_k, volume_m3
+        del temperature_k, flow_m3_per_h, volume_m3
         free_chlorine = jnp.maximum(state[..., _FREE_CHLORINE_ROW], 0.0)
         rate = signals[THIOSULFATE_OXIDATION_RATE] * jnp.maximum(state[..., _THIOSULFATE_ROW], 0.0) * free_chlorine
         chlorine = _CHLORINE_PER_THIOSULFATE * rate

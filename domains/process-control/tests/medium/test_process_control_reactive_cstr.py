@@ -1,4 +1,5 @@
 import dataclasses
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 import jax
@@ -56,6 +57,28 @@ class TemperatureProbe:
 
     def rates(self, reads: jax.Array, temperature_k: jax.Array, params: None) -> jax.Array:
         return jnp.atleast_1d(temperature_k)
+
+
+@dataclass(frozen=True)
+class DeclaredSignalProbe:
+    schema: ComponentSchema
+
+    @property
+    def signals(self) -> tuple[str, ...]:
+        return ("kla",)
+
+    def add_to(
+        self,
+        total: jax.Array,
+        state: jax.Array,
+        signals: Mapping[str, jax.Array],
+        temperature_k: jax.Array,
+        flow_m3_per_h: jax.Array,
+        volume_m3: jax.Array,
+    ) -> jax.Array:
+        del state, temperature_k, flow_m3_per_h, volume_m3
+        assert set(signals) == {"kla"}
+        return total.at[0].add(signals["kla"])
 
 
 def _constant_saturation(temperature: jax.Array) -> jax.Array:
@@ -145,6 +168,20 @@ class TestTransport:
 
 
 class TestSources:
+    def test_sources_receive_only_their_declared_signals(self) -> None:
+        """A source cannot read unrelated values routed to the containing reactor."""
+        source = DeclaredSignalProbe(SIGNED_SCHEMA)
+        reactor = ReactiveCSTR(SIGNED_SCHEMA, (source,), context=CONTEXT)
+
+        derivatives = reactor.derivatives(
+            jnp.zeros(2),
+            _feed(0.0, jnp.zeros(2), SIGNED_SCHEMA),
+            {"kla": jnp.asarray(2.0), "temperature": jnp.asarray(15.0), "unrelated": jnp.asarray(9.0)},
+            INERT_PARAMS,
+        )
+
+        assert jnp.array_equal(derivatives, jnp.asarray((2.0, 0.0)))
+
     def test_reactor_without_sources_needs_no_kla(self) -> None:
         """A reactor with no oxygen exchange exposes no kLa input and only dilutes."""
         reactor = ReactiveCSTR(SIGNED_SCHEMA, context=CONTEXT)

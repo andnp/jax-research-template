@@ -241,14 +241,14 @@ class TestKineticSourceBinding:
         """Binding by name makes carrier order and unrelated channels irrelevant."""
         state = _state()
         base = KineticSource.bind(NETWORK, PARAMS, _carrier(ROWS))
-        base_total = base.add_to(jnp.zeros_like(state), state, {}, jnp.float32(T25), jnp.asarray(1.0))
+        base_total = base.add_to(jnp.zeros_like(state), state, {}, jnp.float32(T25), jnp.asarray(0.0), jnp.asarray(1.0))
 
         shuffled = ("chloride", "tracer", "sodium", "total_sulfate", "chlorate", "total_carbonate", "free_chlorine", "elemental_sulfur", "total_sulfide")
         carrier = _carrier(shuffled)
         values = {**dict(zip(ROWS, np.asarray(state), strict=True)), "tracer": 123.0}
         extended = jnp.array([values[name] for name in shuffled], dtype=jnp.float32)
         source = KineticSource.bind(NETWORK, PARAMS, carrier)
-        total = source.add_to(jnp.zeros_like(extended), extended, {}, jnp.float32(T25), jnp.asarray(1.0))
+        total = source.add_to(jnp.zeros_like(extended), extended, {}, jnp.float32(T25), jnp.asarray(0.0), jnp.asarray(1.0))
 
         for name in ROWS:
             assert float(total[shuffled.index(name)]) == pytest.approx(float(base_total[ROWS.index(name)]), rel=1e-5)

@@ -36,8 +36,8 @@ def test_molar_dose_adds_stoichiometric_equivalents_per_reactor_volume() -> None
     state = jnp.array([0.5, 3.0], dtype=jnp.float32)
     signals = {"naoh_mol_per_h": jnp.float32(2.0)}
 
-    eager = source.add_to(total, state, signals, jnp.float32(298.15), jnp.float32(2.0))
-    compiled = jax.jit(source.add_to)(total, state, signals, jnp.float32(298.15), jnp.float32(2.0))
+    eager = source.add_to(total, state, signals, jnp.float32(298.15), jnp.float32(3.0), jnp.float32(2.0))
+    compiled = jax.jit(source.add_to)(total, state, signals, jnp.float32(298.15), jnp.float32(3.0), jnp.float32(2.0))
 
     assert source.signals == ("naoh_mol_per_h",)
     assert jnp.allclose(eager, jnp.array([1.0, 0.0]))
@@ -87,6 +87,49 @@ def test_reactive_cstr_dose_uses_the_overridden_node_volume() -> None:
     assert jnp.allclose(double_volume, jnp.array((0.5, 0.0)))
 
 
+def test_reactive_cstr_source_receives_the_inlet_flow() -> None:
+    """
+    A flow-dependent source reads the same hydraulic flow as its CSTR feed.
+    This keeps dose scaling tied to the stream instead of a second signal.
+    """
+    class FlowSource:
+        schema = _schema()
+        signals: tuple[str, ...] = ()
+
+        def add_to(
+            self,
+            total: jax.Array,
+            state: jax.Array,
+            signals: Mapping[str, jax.Array],
+            temperature_k: jax.Array,
+            flow_m3_per_h: jax.Array,
+            volume_m3: jax.Array,
+        ) -> jax.Array:
+            del state, signals, temperature_k, volume_m3
+            return total.at[0].add(flow_m3_per_h)
+
+    schema = _schema()
+    reactor = ReactiveCSTR(schema, (FlowSource(),), context=PrescribedContext(pressure_pa=101_325.0))
+    zero = jnp.zeros((2,), dtype=jnp.float32)
+    feed = Stream(
+        flow=jnp.float32(2.5),
+        components=zero,
+        temperature_k=jnp.float32(298.15),
+        pressure_pa=jnp.float32(101_325.0),
+        schema=schema,
+        phase=Phase.LIQUID,
+    )
+
+    rates = reactor.derivatives(
+        zero,
+        {"in": feed},
+        {"temperature": jnp.float32(25.0)},
+        ReactiveCSTRParams(volume=3.0),
+    )
+
+    assert jnp.allclose(rates, jnp.asarray((2.5, 0.0)))
+
+
 def test_reactive_cstr_converts_temperature_for_bound_sources() -> None:
     """
     A source receives Kelvin when the CSTR context port is supplied in Celsius.
@@ -101,9 +144,10 @@ def test_reactive_cstr_converts_temperature_for_bound_sources() -> None:
             state: jax.Array,
             signals: Mapping[str, jax.Array],
             temperature_k: jax.Array,
+            flow_m3_per_h: jax.Array,
             volume_m3: jax.Array,
         ) -> jax.Array:
-            del state, signals, volume_m3
+            del state, signals, flow_m3_per_h, volume_m3
             return total.at[0].add(temperature_k)
 
     schema = _schema()
