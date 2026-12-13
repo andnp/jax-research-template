@@ -19,9 +19,13 @@ def thin_metric(x: jax.Array, *, ema: float | None = None, every: int = 1) -> ja
     if ema is not None:
         x = x.astype(jnp.promote_types(x.dtype, jnp.float32))
 
-        def step(z: jax.Array, v: jax.Array) -> tuple[jax.Array, jax.Array]:
-            z = ema * z + (1 - ema) * v
-            return z, z
+        # A run-length lax.scan with a trivial body aborts the ROCm runtime; the EMA is
+        # an affine recurrence, so compose (decay, offset) pairs in log depth instead.
+        def compose(
+            earlier: tuple[jax.Array, jax.Array], later: tuple[jax.Array, jax.Array]
+        ) -> tuple[jax.Array, jax.Array]:
+            return earlier[0] * later[0], later[0] * earlier[1] + later[1]
 
-        _, x = jax.lax.scan(step, jnp.zeros((), x.dtype), x)
+        decays = jnp.full_like(x, ema)
+        _, x = jax.lax.associative_scan(compose, (decays, (1 - ema) * x))
     return x[::every]
