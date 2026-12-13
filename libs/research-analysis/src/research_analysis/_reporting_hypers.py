@@ -19,21 +19,29 @@ from research_analysis.performance import FINAL_VALUE, PerformanceMeasure, datas
 from research_analysis.tuning import _build_hyper_matrix, hierarchical_bootstrap_ci, hierarchical_bootstrap_difference_ci
 
 
+def _dimension_columns(dataset: ExperimentDataset):
+    """Map the condition and, when declared, environment dimensions' source keys to their physical columns."""
+    dimensions = dataset.dimensions
+    columns = {dimensions.condition: "condition_name"}
+    if dimensions.environment is not None:
+        columns[dimensions.environment] = "env_name"
+    return columns
+
+
 def _load_dataset_hyperparameter_records(
     dataset: ExperimentDataset,
     hyperparameter_keys: Sequence[str],
     metric_name: str,
     measure: PerformanceMeasure,
 ) -> list[dict[str, Any]]:
-    """Return per-run scores joined to the dataset's declared sweep axes and condition.
+    """Return per-run scores joined to the dataset's declared sweep axes, condition and environment.
 
-    A requested key equal to ``dataset.dimensions.condition`` is read from the
-    physical ``condition_name`` column, since the condition dimension is never
+    A requested key naming the condition or environment dimension is read from its
+    physical ``condition_name`` or ``env_name`` column, since neither dimension is
     itself a declared ``SweepAxis``.
     """
-    run_columns = {
-        key: ("condition_name" if key == dataset.dimensions.condition else key) for key in hyperparameter_keys
-    }
+    dimension_columns = _dimension_columns(dataset)
+    run_columns = {key: dimension_columns.get(key, key) for key in hyperparameter_keys}
     missing_keys = [key for key, column in run_columns.items() if column not in dataset.runs.columns]
     if missing_keys:
         raise ValueError(f"No declared sweep axes found for {missing_keys!r}")
@@ -133,15 +141,16 @@ def best_hypers(
     shared seed so that common sampling noise cancels out.
 
     ``group_by``/``difference_between`` may also name the dataset's condition
-    dimension (e.g. an algorithm arm), in addition to declared sweep axes.
+    dimension (e.g. an algorithm arm) or environment dimension, in addition to
+    declared sweep axes.
     """
     declared_axes = {axis.name for axis in dataset.dimensions.sweep_axes}
-    groupable_axes = declared_axes | {dataset.dimensions.condition}
+    groupable_axes = declared_axes | set(_dimension_columns(dataset))
     group_keys = list(group_by or ())
     undeclared_axes = set(group_keys) - groupable_axes
     if undeclared_axes:
         raise ValueError(
-            "hyperparameter analysis requires declared typed sweep axes or the condition dimension; "
+            "hyperparameter analysis requires declared typed sweep axes or the condition or environment dimension; "
             f"undeclared keys: {sorted(undeclared_axes)}"
         )
 

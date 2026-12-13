@@ -462,6 +462,27 @@ def test_best_hypers_groups_by_the_condition_dimension(temp_experiment_setup: Ex
     assert reports[("adversarial",)].raw_mean == pytest.approx(5.0)
 
 
+def test_best_hypers_groups_by_the_environment_dimension(temp_experiment_setup: ExperimentSetup) -> None:
+    """group_by can name the environment dimension, so each environment gets its own champion."""
+    setup = temp_experiment_setup
+    for environment, best in (("cartpole", "low"), ("mountaincar", "high")):
+        for learning_rate in ("low", "high"):
+            for seed in range(3):
+                value = (2.0 if learning_rate == best else 0.0) + seed
+                _add_observation(setup, {"algorithm": "dqn", "env_source": environment, "learning_rate": learning_rate}, seed, value)
+    dataset = _load(
+        setup,
+        ExperimentDimensions(
+            condition="algorithm", environment="env_source", sweep_axes=(SweepAxis("learning_rate", SweepValueType.STRING),)
+        ),
+    )
+
+    reports = best_hypers(dataset, "metric", group_by=["algorithm", "env_source"])
+
+    assert reports[("dqn", "cartpole")].winning_config == {"learning_rate": "low"}
+    assert reports[("dqn", "mountaincar")].winning_config == {"learning_rate": "high"}
+
+
 def test_best_hypers_difference_pairs_by_seed_across_two_groups(temp_experiment_setup: ExperimentSetup) -> None:
     """The paired difference compares each arm's own champion, correlated by shared seed."""
     setup = temp_experiment_setup
