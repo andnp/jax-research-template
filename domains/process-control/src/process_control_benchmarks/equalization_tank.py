@@ -45,6 +45,7 @@ from process_control.streams import Stream
 from process_control.units.holdup import DRAW_INTERLOCK, HoldupParams, OverflowLaw, VariableHoldup, holdup_policy
 
 from process_control_benchmarks.environment import EnvParams, EnvState
+from process_control_benchmarks.observations import normalize_observation
 from process_control_benchmarks.rollout import interval_key, split_step_keys
 from process_control_benchmarks.spaces import BoundedArraySpace
 
@@ -251,7 +252,7 @@ class EqualizationTankEnvironment:
         )
         effective_params = _effective_model_params(params.model_params, scenario_state, params.scenario_params)
         handle, sensors, status = self.model.init(init_key, effective_params, _initial_exogenous(self.config, params))
-        observation = _observation(sensors, self.config, params.constants).astype(self.observation_space.dtype)
+        observation = _observation(sensors, self.config, params.constants, self.observation_space.dtype)
         inspected_tank = self.model.inspect(handle)["plant.tank"].value
         if not isinstance(inspected_tank, HoldupState):
             raise TypeError("equalization tank inspection must return HoldupState")
@@ -355,9 +356,7 @@ class EqualizationTankEnvironment:
                     interval_key(current_interval_key, 17),
                     effective_params,
                 )
-                observation = _observation(sensors, self.config, params.constants).astype(
-                    self.observation_space.dtype
-                )
+                observation = _observation(sensors, self.config, params.constants, self.observation_space.dtype)
                 inspected_tank = self.model.inspect(next_handle)["plant.tank"].value
                 if not isinstance(inspected_tank, HoldupState):
                     raise TypeError("equalization tank inspection must return HoldupState")
@@ -644,8 +643,8 @@ def _build_model(config: EqualizationTankConfig) -> BoundModel:
         ),
     )
 
-    def initial_state(params: Params) -> Mapping[str, object]:
-        del params
+    def initial_state(params: Params, inlets: Mapping[str, Stream]) -> Mapping[str, object]:
+        del params, inlets
         initial_volume = config.tank_area * (config.tank_min_level + config.tank_max_level) / 2.0
         return {"tank": unit.initial_state(initial_volume, jnp.asarray([initial_volume]))}
 
@@ -739,15 +738,17 @@ def _observation(
     sensors: Mapping[str, jax.Array],
     config: EqualizationTankConfig,
     constants: Mapping[str, jax.Array],
+    dtype: jnp.dtype,
 ) -> jax.Array:
     level = sensors["level"]
-    return jnp.stack(
-        (
-            level / config.tank_max_level,
-            sensors["outlet_flow"] / config.pump_max_flow,
-            sensors["inlet_flow"] / config.pump_max_flow,
-            (constants["target_level"] - level) / config.tank_max_level,
-        )
+    values = jnp.stack((level, sensors["outlet_flow"], sensors["inlet_flow"], constants["target_level"] - level))
+    return normalize_observation(
+        values,
+        jnp.asarray((0.0, 0.0, 0.0, -config.tank_max_level)),
+        jnp.asarray((config.tank_max_level, config.pump_max_flow, _inlet_flow_high(config), config.tank_max_level)),
+        jnp.asarray((0.0, 0.0, 0.0, -1.0)),
+        jnp.asarray((1.0, 1.0, _inlet_flow_high(config) / config.pump_max_flow, 1.0)),
+        dtype,
     )
 
 

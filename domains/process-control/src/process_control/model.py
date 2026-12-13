@@ -171,7 +171,7 @@ class BoundModel:
     specs: Interface
     control_period: float
     substeps: int
-    initial_state: Callable[[Params], Mapping[str, object]]
+    initial_state: Callable[[Params, Mapping[str, Stream]], Mapping[str, object]]
     initial_modes: Mapping[str, bool | int]
     budget: AdvanceBudget = DEFAULT_BUDGET
 
@@ -186,7 +186,7 @@ class BoundModel:
     ) -> tuple[Handle, dict[str, jax.Array], StepStatus]:
         self._validate_params(params)
         inlets, inputs, exogenous_valid = self._resolve_exogenous(exogenous)
-        plant = self.initial_state(params)
+        plant = self.initial_state(params, inlets)
         context = self.flowsheet.initial_context(self.initial_modes)
         actuator_states = {
             name: binding.adapter.reset(jnp.zeros(binding.shape), params.instruments[binding.params_name])
@@ -437,7 +437,7 @@ def bind(
     specs: Interface,
     control_period: float,
     substeps: int,
-    initial_state: Callable[[Params], Mapping[str, object]],
+    initial_state: Callable[[Params, Mapping[str, Stream]], Mapping[str, object]],
     initial_modes: Mapping[str, bool | int],
     budget: AdvanceBudget = DEFAULT_BUDGET,
 ) -> BoundModel:

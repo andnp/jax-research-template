@@ -138,8 +138,8 @@ def _equalization_model(
         ),
     )
 
-    def initial_state(params: Params) -> Mapping[str, object]:
-        del params
+    def initial_state(params: Params, inlets: Mapping[str, Stream]) -> Mapping[str, object]:
+        del params, inlets
         holdup = unit
         amounts = jnp.asarray([initial_volume * initial_concentration])
         return {"tank": holdup.initial_state(initial_volume, amounts)}
@@ -405,7 +405,7 @@ def test_accepted_path_replay_matches_equalization_event_primals():
         inlets = {"inlet": inlet}
         inputs = {"q_outlet": jnp.asarray(outlet_flow), "temperature": jnp.asarray(293.15)}
         system = model.flowsheet._guarded_system(inlets, inputs)
-        state = model.initial_state(params)
+        state = model.initial_state(params, inlets)
         context = model.flowsheet.initial_context(model.initial_modes)
         primal, tape = _advance_impl(
             system, state, context, jnp.asarray(interval), substeps, model.budget, "rk4"
