@@ -59,11 +59,10 @@ def episode_return_curve(metrics: Mapping[str, jax.Array], *, axis: int = -1) ->
     episode_return = jnp.moveaxis(metrics["loop/episode_return"], axis, 0)
     episode_end = jnp.moveaxis(metrics["loop/episode_end"], axis, 0)
 
-    def hold(previous: jax.Array, step: tuple[jax.Array, jax.Array]) -> tuple[jax.Array, jax.Array]:
-        value, ended = step
-        current = jnp.where(ended, value, previous)
-        return current, current
-
-    initial = jnp.zeros(episode_return.shape[1:], dtype=episode_return.dtype)
-    _, curve = jax.lax.scan(hold, initial, (episode_return, episode_end))
+    # A run-length lax.scan with a trivial body aborts the ROCm runtime; a cumulative
+    # max over end indices fills the same values in log depth on every backend.
+    steps = jnp.arange(episode_end.shape[0]).reshape((-1,) + (1,) * (episode_end.ndim - 1))
+    last_end = jax.lax.cummax(jnp.where(episode_end, steps, -1), axis=0)
+    held = jnp.take_along_axis(episode_return, jnp.maximum(last_end, 0), axis=0)
+    curve = jnp.where(last_end >= 0, held, jnp.zeros_like(held))
     return jnp.moveaxis(curve, 0, axis)
