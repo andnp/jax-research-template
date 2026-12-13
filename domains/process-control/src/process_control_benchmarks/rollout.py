@@ -1,4 +1,28 @@
+from typing import NamedTuple
+
 import jax
+import jax.numpy as jnp
+from process_control.integration_records import AdvanceStatus
+from process_control.model import StepStatus
+
+
+class IntervalCarry[HandleT, ScenarioStateT, MetricsT](NamedTuple):
+    handle: HandleT
+    scenario_state: ScenarioStateT
+    reward_sum: jax.Array
+    active: jax.Array
+    status: StepStatus
+    observation: jax.Array
+    metrics: MetricsT
+
+
+class IntervalProposal[HandleT, ScenarioStateT, MetricsT](NamedTuple):
+    handle: HandleT
+    scenario_state: ScenarioStateT
+    observation: jax.Array
+    reward: jax.Array
+    status: StepStatus
+    metrics: MetricsT
 
 
 def split_step_keys(key: jax.Array) -> tuple[jax.Array, jax.Array]:
@@ -8,3 +32,26 @@ def split_step_keys(key: jax.Array) -> tuple[jax.Array, jax.Array]:
 
 def interval_key(root: jax.Array, index: jax.Array) -> jax.Array:
     return jax.random.fold_in(root, index)
+
+
+def commit_interval[HandleT, ScenarioStateT, MetricsT](
+    current: IntervalCarry[HandleT, ScenarioStateT, MetricsT],
+    proposal: IntervalProposal[HandleT, ScenarioStateT, MetricsT],
+):
+    valid = (proposal.status.integration_status == AdvanceStatus.SUCCESS) & ~proposal.status.held_last_good
+
+    def commit(_: None):
+        return IntervalCarry(
+            proposal.handle,
+            proposal.scenario_state,
+            current.reward_sum + proposal.reward,
+            jnp.asarray(True),
+            proposal.status,
+            proposal.observation,
+            proposal.metrics,
+        )
+
+    def hold(_: None):
+        return current._replace(active=jnp.asarray(False), status=proposal.status)
+
+    return jax.lax.cond(valid, commit, hold, operand=None)

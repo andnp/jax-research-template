@@ -1,8 +1,15 @@
 import jax
 import jax.numpy as jnp
-
-from process_control_benchmarks.rollout import interval_key, split_step_keys
+from process_control.integration_records import AdvanceStatus
+from process_control.model import StepStatus
 from process_control_benchmarks.observations import normalize_observation
+from process_control_benchmarks.rollout import (
+    IntervalCarry,
+    IntervalProposal,
+    commit_interval,
+    interval_key,
+    split_step_keys,
+)
 
 
 def test_split_step_keys_returns_stable_distinct_keys() -> None:
@@ -36,3 +43,58 @@ def test_normalize_observation_maps_sensor_bounds_to_feature_bounds() -> None:
 
     assert result.dtype == jnp.float32
     assert jnp.allclose(result, jnp.asarray((0.5, 0.0)))
+
+
+def test_commit_interval_updates_last_good_state_and_reward() -> None:
+    """Commit a successful proposal and add its reward to the interval total."""
+    current = IntervalCarry(jnp.asarray(1), jnp.asarray(2), jnp.asarray(3.0), jnp.asarray(True), _status(), jnp.asarray(4.0), jnp.asarray(5.0))
+    proposal = IntervalProposal(jnp.asarray(6), jnp.asarray(7), jnp.asarray(8.0), jnp.asarray(9.0), _status(), jnp.asarray(10.0))
+
+    result = commit_interval(current, proposal)
+
+    assert result.handle == 6
+    assert result.scenario_state == 7
+    assert result.reward_sum == 12.0
+    assert result.active
+    assert result.observation == 8.0
+    assert result.metrics == 10.0
+
+
+def test_commit_interval_holds_last_good_values_on_failure() -> None:
+    """Reject a depleted proposal without changing state, reward, observation, or metrics."""
+    current = IntervalCarry(jnp.asarray(1), jnp.asarray(2), jnp.asarray(3.0), jnp.asarray(True), _status(), jnp.asarray(4.0), jnp.asarray(5.0))
+    proposal = IntervalProposal(
+        jnp.asarray(6),
+        jnp.asarray(7),
+        jnp.asarray(8.0),
+        jnp.asarray(9.0),
+        _status(AdvanceStatus.DEPLETED, True),
+        jnp.asarray(10.0),
+    )
+
+    result = commit_interval(current, proposal)
+
+    assert result.handle == 1
+    assert result.scenario_state == 2
+    assert result.reward_sum == 3.0
+    assert not result.active
+    assert result.observation == 4.0
+    assert result.metrics == 5.0
+    assert result.status.integration_status == AdvanceStatus.DEPLETED
+
+
+def _status(code: AdvanceStatus = AdvanceStatus.SUCCESS, held: bool = False) -> StepStatus:
+    return StepStatus(
+        integration_status=jnp.asarray(code, dtype=jnp.int32),
+        reason=jnp.asarray(0, dtype=jnp.int32),
+        event_index=jnp.asarray(-1, dtype=jnp.int32),
+        completed_time_h=jnp.asarray(0.0),
+        retries=jnp.asarray(0, dtype=jnp.int32),
+        segments=jnp.asarray(0, dtype=jnp.int32),
+        location_iterations=jnp.asarray(0, dtype=jnp.int32),
+        transitions=jnp.asarray(0, dtype=jnp.int32),
+        plant_valid=jnp.asarray(code == AdvanceStatus.SUCCESS),
+        sensors_valid=jnp.asarray(True),
+        exogenous_valid=jnp.asarray(True),
+        held_last_good=jnp.asarray(held),
+    )

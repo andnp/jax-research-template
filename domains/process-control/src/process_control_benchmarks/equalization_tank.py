@@ -46,7 +46,13 @@ from process_control.units.holdup import DRAW_INTERLOCK, HoldupParams, OverflowL
 
 from process_control_benchmarks.environment import EnvParams, EnvState
 from process_control_benchmarks.observations import normalize_observation
-from process_control_benchmarks.rollout import interval_key, split_step_keys
+from process_control_benchmarks.rollout import (
+    IntervalCarry,
+    IntervalProposal,
+    commit_interval,
+    interval_key,
+    split_step_keys,
+)
 from process_control_benchmarks.spaces import BoundedArraySpace
 
 
@@ -184,17 +190,6 @@ class EqualizationScenarioState:
     last_metrics: EqualizationMetrics
 
 
-type EqualizationIntervalCarry = tuple[
-    Handle,
-    EqualizationScenarioState,
-    jax.Array,
-    jax.Array,
-    StepStatus,
-    jax.Array,
-    EqualizationMetrics,
-]
-
-
 @dataclass(frozen=True, eq=False)
 class EqualizationTankEnvironment:
     config: EqualizationTankConfig
@@ -302,33 +297,23 @@ class EqualizationTankEnvironment:
             raise ValueError(f"equalization action must have shape (1,), got {action.shape}")
         latched_action = jnp.clip(action[0], self.config.pump_min_flow, self.config.pump_max_flow)
         interval_root_key, reset_key = split_step_keys(key)
-        initial = (
-            state.handle,
-            state.scenario_state,
-            jnp.zeros((), dtype=params.constants["target_level"].dtype),
-            (state.scenario_state.initial_status.integration_status == AdvanceStatus.SUCCESS)
+        initial = IntervalCarry(
+            handle=state.handle,
+            scenario_state=state.scenario_state,
+            reward_sum=jnp.zeros((), dtype=params.constants["target_level"].dtype),
+            active=(state.scenario_state.initial_status.integration_status == AdvanceStatus.SUCCESS)
             & ~state.scenario_state.initial_status.held_last_good,
-            state.scenario_state.initial_status,
-            state.scenario_state.last_observation,
-            state.scenario_state.last_metrics,
+            status=state.scenario_state.initial_status,
+            observation=state.scenario_state.last_observation,
+            metrics=state.scenario_state.last_metrics,
         )
 
         def interval(
-            carry: EqualizationIntervalCarry,
+            carry: IntervalCarry[Handle, EqualizationScenarioState, EqualizationMetrics],
             interval_index: jax.Array,
-        ) -> tuple[EqualizationIntervalCarry, None]:
-            handle, scenario, reward_sum, active, last_status, observation, metrics = carry
-
-            def advance(current: EqualizationIntervalCarry) -> EqualizationIntervalCarry:
-                (
-                    current_handle,
-                    current_scenario,
-                    current_reward,
-                    _,
-                    _,
-                    current_observation,
-                    current_metrics,
-                ) = current
+        ) -> tuple[IntervalCarry[Handle, EqualizationScenarioState, EqualizationMetrics], None]:
+            def advance(current: IntervalCarry[Handle, EqualizationScenarioState, EqualizationMetrics]):
+                current_scenario = current.scenario_state
                 current_interval_key = interval_key(interval_root_key, interval_index)
                 next_scenario, exogenous = _scenario_step(
                     self.config,
@@ -350,7 +335,7 @@ class EqualizationTankEnvironment:
                 )
                 next_scenario = replace(next_scenario, parameter_drift=next_parameter_drift)
                 next_handle, sensors, model_status = self.model.step(
-                    current_handle,
+                    current.handle,
                     {"outlet": latched_action},
                     exogenous,
                     interval_key(current_interval_key, 17),
@@ -402,42 +387,28 @@ class EqualizationTankEnvironment:
                     unmet_outlet_penalty,
                     self.observation_space.dtype,
                 )
-                valid = (model_status.integration_status == AdvanceStatus.SUCCESS) & ~model_status.held_last_good
-
-                def commit(_: None) -> EqualizationIntervalCarry:
-                    committed_scenario = replace(
-                        next_scenario,
-                        previous_outlet_flow=sensors["outlet_flow"],
-                        last_observation=observation,
-                        last_metrics=metrics,
-                    )
-                    return (
+                committed_scenario = replace(
+                    next_scenario,
+                    previous_outlet_flow=sensors["outlet_flow"],
+                    last_observation=observation,
+                    last_metrics=metrics,
+                )
+                return commit_interval(
+                    current,
+                    IntervalProposal(
                         next_handle,
                         committed_scenario,
-                        current_reward + reward,
-                        jnp.asarray(True),
-                        model_status,
                         observation,
-                        metrics,
-                    )
-
-                def reject(_: None) -> EqualizationIntervalCarry:
-                    return (
-                        current_handle,
-                        current_scenario,
-                        current_reward,
-                        jnp.asarray(False),
+                        reward,
                         model_status,
-                        current_observation,
-                        current_metrics,
-                    )
+                        metrics,
+                    ),
+                )
 
-                return jax.lax.cond(valid, commit, reject, operand=None)
-
-            def hold(current: EqualizationIntervalCarry) -> EqualizationIntervalCarry:
+            def hold(current: IntervalCarry[Handle, EqualizationScenarioState, EqualizationMetrics]):
                 return current
 
-            next_carry = jax.lax.cond(active, advance, hold, carry)
+            next_carry = jax.lax.cond(carry.active, advance, hold, carry)
             return next_carry, None
 
         final, _ = jax.lax.scan(interval, initial, jnp.arange(self.config.decision_intervals, dtype=jnp.int32))
