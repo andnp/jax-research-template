@@ -75,8 +75,16 @@ class PhNeutralizationConfig:
             raise ValueError("dt and both reactor volumes must be positive")
         if self.steps_per_day <= 0 or self.flow_obs_scale <= 0.0:
             raise ValueError("steps_per_day and flow_obs_scale must be positive")
+        if self.min_flow > self.max_flow or self.acid_min > self.acid_max or self.alk_min > self.alk_max:
+            raise ValueError("flow, acid, and alkalinity minima must not exceed their maxima")
         if self.pump_1_max <= 0.0 or self.pump_2_max <= 0.0 or self.turndown < 1.0:
             raise ValueError("pump capacities must be positive and turndown must be at least one")
+        if self.dose_line_delay < 0.0 or self.ph_t90_min < 0.0:
+            raise ValueError("dose line delay and pH sensor response time must be non-negative")
+        if self.ph_noise_std < 0.0 or self.flow_noise_std < 0.0:
+            raise ValueError("sensor noise standard deviations must be non-negative")
+        if self.solver_iterations <= 0 or self.solver_tolerance <= 0.0:
+            raise ValueError("solver iterations and tolerance must be positive")
         if not 0.0 <= self.band_low < self.band_high <= 14.0:
             raise ValueError("pH reward band must satisfy 0 <= low < high <= 14")
         if not 0.0 <= self.margin_low < self.margin_high <= 14.0:
