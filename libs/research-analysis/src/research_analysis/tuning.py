@@ -103,7 +103,7 @@ def hierarchical_bootstrap_ci(
     from that induced distribution to prevent confidence interval collapse.
     """
     arr = np.asarray(data, dtype=np.float64)
-    _validate_hyper_matrix(arr, confidence, min_hypers=2)
+    _validate_hyper_matrix(arr, confidence, min_hypers=1)
     _validate_positive_int(h_samples, "h_samples")
     _validate_positive_int(e_samples, "e_samples")
     _validate_positive_int(n_resamples, "n_resamples")

@@ -82,12 +82,23 @@ class TestHierarchicalBootstrapCI:
         assert not np.any(res.hyper_probs == 1.0)
 
     def test_validation_rejects_invalid_inputs(self) -> None:
-        """Reject 1D inputs and single-hyper inputs."""
+        """Reject 1D inputs and an empty hyperparameter set."""
         with pytest.raises(ValueError, match="must be 2D array"):
             hierarchical_bootstrap_ci(np.ones(10), h_samples=3, e_samples=5, rng=np.random.default_rng(0))
 
-        with pytest.raises(ValueError, match="need at least 2 hyperparameters"):
-            hierarchical_bootstrap_ci(np.ones((1, 10)), h_samples=3, e_samples=5, rng=np.random.default_rng(0))
+        with pytest.raises(ValueError, match="need at least 1 hyperparameters"):
+            hierarchical_bootstrap_ci(np.ones((0, 10)), h_samples=3, e_samples=5, rng=np.random.default_rng(0))
+
+    def test_a_single_configuration_is_a_plain_seed_bootstrap(self) -> None:
+        """With nothing to select, the estimate is the configuration's own mean with no selection spread."""
+        data = np.random.default_rng(0).normal(loc=3.0, size=(1, 30))
+
+        res = hierarchical_bootstrap_ci(data, h_samples=30, e_samples=30, n_resamples=2_000, rng=np.random.default_rng(1))
+
+        assert np.allclose(res.hyper_probs, [1.0])
+        assert res.selection_entropy == 0.0
+        assert np.isclose(res.mean, data.mean(), atol=0.05)
+        assert res.ci_low < data.mean() < res.ci_high
 
     def test_validation_rejects_non_finite_values(self) -> None:
         """A diverged run must not flow into the resampling, which would propagate NaN silently."""
