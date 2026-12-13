@@ -39,21 +39,26 @@ def student_t_ci(data: NDArray[np.floating], *, confidence: float = 0.95) -> Mea
     return MeanCI(mean=mean, ci_low=mean - half_width, ci_high=mean + half_width, confidence=confidence)
 
 
-def empirical_bernstein_ci(
-    data: NDArray[np.floating], *, lower: float, upper: float, confidence: float = 0.95
-) -> MeanCI:
-    """Finite-sample empirical Bernstein interval for the mean of data bounded in [lower, upper], pointwise over columns."""
+def _bounded_samples(data: NDArray[np.floating], lower: float, upper: float, confidence: float, name: str) -> NDArray[np.float64]:
     array = np.asarray(data, dtype=np.float64)
-    n_seeds = array.shape[0]
-    if n_seeds < 2:
-        raise ValueError(f"Need at least 2 samples for a Bernstein interval, got {n_seeds}")
+    if array.shape[0] < 2:
+        raise ValueError(f"Need at least 2 samples for {name}, got {array.shape[0]}")
     if not 0 < confidence < 1:
         raise ValueError(f"Confidence must be in (0, 1), got {confidence}")
     if not lower < upper:
         raise ValueError(f"lower must be below upper, got [{lower}, {upper}]")
-    require_finite_array(array, "empirical_bernstein_ci data")
+    require_finite_array(array, f"{name} data")
     if np.any((array < lower) | (array > upper)):
-        raise ValueError(f"empirical_bernstein_ci data must lie in [{lower}, {upper}]")
+        raise ValueError(f"{name} data must lie in [{lower}, {upper}]")
+    return array
+
+
+def empirical_bernstein_ci(
+    data: NDArray[np.floating], *, lower: float, upper: float, confidence: float = 0.95
+) -> MeanCI:
+    """Finite-sample empirical Bernstein interval for the mean of data bounded in [lower, upper], pointwise over columns."""
+    array = _bounded_samples(data, lower, upper, confidence, "empirical_bernstein_ci")
+    n_seeds = array.shape[0]
 
     # Maurer & Pontil (2009), Theorem 4, two-sided at alpha/2 per tail
     log_term = np.log(4.0 / (1.0 - confidence))
@@ -77,19 +82,10 @@ def betting_ci(
     grid_size: int = 1000,
 ) -> MeanCI:
     """Hedged-capital betting interval (Waudby-Smith & Ramdas) for the mean of data bounded in [lower, upper], pointwise over columns."""
-    array = np.asarray(data, dtype=np.float64)
-    n_seeds = array.shape[0]
-    if n_seeds < 2:
-        raise ValueError(f"Need at least 2 samples for a betting interval, got {n_seeds}")
-    if not 0 < confidence < 1:
-        raise ValueError(f"Confidence must be in (0, 1), got {confidence}")
     if grid_size < 2:
         raise ValueError(f"grid_size must be at least 2, got {grid_size}")
-    if not lower < upper:
-        raise ValueError(f"lower must be below upper, got [{lower}, {upper}]")
-    require_finite_array(array, "betting_ci data")
-    if np.any((array < lower) | (array > upper)):
-        raise ValueError(f"betting_ci data must lie in [{lower}, {upper}]")
+    array = _bounded_samples(data, lower, upper, confidence, "betting_ci")
+    n_seeds = array.shape[0]
 
     alpha = 1.0 - confidence
     x = ((array - lower) / (upper - lower)).reshape(n_seeds, -1)
