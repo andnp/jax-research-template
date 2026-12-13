@@ -45,6 +45,7 @@ from process_control.streams import Stream
 from process_control.units.holdup import DRAW_INTERLOCK, HoldupParams, OverflowLaw, VariableHoldup, holdup_policy
 
 from process_control_benchmarks.environment import EnvParams, EnvState
+from process_control_benchmarks.rollout import interval_key, split_step_keys
 from process_control_benchmarks.spaces import BoundedArraySpace
 
 
@@ -235,7 +236,7 @@ class EqualizationTankEnvironment:
         params: EnvParams[Params, EqualizationScenarioParams],
     ) -> tuple[jax.Array, EnvState[Handle, EqualizationScenarioState]]:
         schedule = _disturbance_schedule(self.config)
-        draw_key, init_key = jax.random.split(key)
+        draw_key, init_key = split_step_keys(key)
         parameter_draw = jax.random.normal(draw_key)
         parameter_drift = jnp.asarray(0.0)
         scenario_state = EqualizationScenarioState(
@@ -299,7 +300,7 @@ class EqualizationTankEnvironment:
         if action.shape != (1,):
             raise ValueError(f"equalization action must have shape (1,), got {action.shape}")
         latched_action = jnp.clip(action[0], self.config.pump_min_flow, self.config.pump_max_flow)
-        interval_root_key, reset_key = jax.random.split(key)
+        interval_root_key, reset_key = split_step_keys(key)
         initial = (
             state.handle,
             state.scenario_state,
@@ -327,11 +328,15 @@ class EqualizationTankEnvironment:
                     current_observation,
                     current_metrics,
                 ) = current
-                interval_key = jax.random.fold_in(interval_root_key, interval_index)
+                current_interval_key = interval_key(interval_root_key, interval_index)
                 next_scenario, exogenous = _scenario_step(
-                    self.config, params.scenario_params, current_scenario, state.time_index + interval_index, interval_key
+                    self.config,
+                    params.scenario_params,
+                    current_scenario,
+                    state.time_index + interval_index,
+                    current_interval_key,
                 )
-                drift_key = jax.random.fold_in(interval_key, 11)
+                drift_key = interval_key(current_interval_key, 11)
                 next_parameter_drift = _drift_step(
                     current_scenario.parameter_drift,
                     params.scenario_params,
@@ -347,7 +352,7 @@ class EqualizationTankEnvironment:
                     current_handle,
                     {"outlet": latched_action},
                     exogenous,
-                    jax.random.fold_in(interval_key, 17),
+                    interval_key(current_interval_key, 17),
                     effective_params,
                 )
                 observation = _observation(sensors, self.config, params.constants).astype(
