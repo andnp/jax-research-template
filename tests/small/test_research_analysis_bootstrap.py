@@ -1,5 +1,6 @@
 """Small tests for research_analysis.bootstrap — CI computation."""
 
+import warnings
 from typing import Literal, cast
 
 import numpy as np
@@ -7,6 +8,7 @@ import pytest
 from research_analysis.bootstrap import (
     BootstrapCI,
     ScalarBootstrapCI,
+    bca_bootstrap_ci,
     bootstrap_ci,
     bootstrap_difference_ci,
     bootstrap_scalar_ci,
@@ -14,6 +16,7 @@ from research_analysis.bootstrap import (
     expanded_percentile_confidence,
     resolve_block_size,
 )
+from scipy import stats
 
 
 def _reference_bootstrap_ci(
@@ -383,3 +386,91 @@ def test_bootstrap_rejects_an_unknown_interval_method() -> None:
             interval=cast(Literal["percentile", "expanded_percentile"], "bca"),
             rng=np.random.default_rng(0),
         )
+
+
+class TestBCABootstrapCI:
+    def test_one_dimensional_bounds_match_direct_scipy_bca(self) -> None:
+        """
+        Verify 1-D input matches a direct seeded scipy BCa call and returns scalar floats.
+        """
+        data = np.random.default_rng(0).normal(size=30)
+        result = bca_bootstrap_ci(data, n_resamples=2_000, rng=np.random.default_rng(42))
+        reference = stats.bootstrap(
+            (data,),
+            np.mean,
+            method="BCa",
+            vectorized=True,
+            axis=0,
+            n_resamples=2_000,
+            rng=np.random.default_rng(42),
+        ).confidence_interval
+
+        assert isinstance(result.mean, np.float64)
+        assert isinstance(result.ci_low, np.float64)
+        assert isinstance(result.ci_high, np.float64)
+        assert np.allclose([result.ci_low, result.ci_high], [reference.low, reference.high])
+
+    def test_two_dimensional_intervals_have_one_entry_per_column_and_bracket_the_mean(self) -> None:
+        """
+        Verify 2-D input returns per-column bounds of shape (n_steps,) that contain each column's mean.
+        """
+        data = np.random.default_rng(1).normal(size=(12, 4)) + np.arange(4)
+        result = bca_bootstrap_ci(data, n_resamples=2_000, rng=np.random.default_rng(5))
+        low = np.asarray(result.ci_low)
+        high = np.asarray(result.ci_high)
+        mean = np.asarray(result.mean)
+
+        assert low.shape == high.shape == (4,)
+        assert np.all(low <= mean)
+        assert np.all(mean <= high)
+
+    def test_right_skewed_data_gives_a_longer_upper_half_width(self) -> None:
+        """
+        Verify a lognormal sample yields an asymmetric interval whose upper half-width exceeds the lower.
+        """
+        data = np.random.default_rng(3).lognormal(0.0, 1.0, size=30)
+        result = bca_bootstrap_ci(data, n_resamples=2_000, rng=np.random.default_rng(4))
+        upper = np.asarray(result.ci_high) - np.asarray(result.mean)
+        lower = np.asarray(result.mean) - np.asarray(result.ci_low)
+
+        assert upper > lower
+
+    def test_constant_column_collapses_to_its_value_without_warnings(self) -> None:
+        """
+        Verify a constant column gets a zero-width interval at its value and no warning escapes the call.
+        """
+        rng = np.random.default_rng(6)
+        data = np.column_stack([rng.normal(size=10), np.full(10, 3.0), rng.normal(size=10)])
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            result = bca_bootstrap_ci(data, n_resamples=2_000, rng=np.random.default_rng(7))
+        low = np.asarray(result.ci_low)
+        high = np.asarray(result.ci_high)
+
+        assert low[1] == high[1] == 3.0
+        assert np.all(np.isfinite(low))
+        assert np.all(np.isfinite(high))
+        assert np.all(high[[0, 2]] > low[[0, 2]])
+
+    def test_rejects_a_single_seed(self) -> None:
+        """
+        Verify a single seed is rejected because a bootstrap needs at least two samples.
+        """
+        with pytest.raises(ValueError):
+            bca_bootstrap_ci(np.array([1.0]), rng=np.random.default_rng(0))
+
+    @pytest.mark.parametrize("confidence", [0.0, 1.0])
+    def test_rejects_confidence_outside_open_unit_interval(self, confidence: float) -> None:
+        """
+        Verify confidence levels at or beyond the (0, 1) bounds are rejected.
+        """
+        with pytest.raises(ValueError):
+            bca_bootstrap_ci(np.arange(5.0), confidence=confidence, rng=np.random.default_rng(0))
+
+    def test_rejects_non_finite_values(self) -> None:
+        """
+        Verify NaN values are rejected rather than silently dropped.
+        """
+        with pytest.raises(ValueError):
+            bca_bootstrap_ci(np.array([1.0, np.nan, 3.0]), rng=np.random.default_rng(0))
