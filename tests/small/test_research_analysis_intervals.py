@@ -1,8 +1,10 @@
-"""Small tests for research_analysis.intervals — Student t confidence intervals."""
+"""Small tests for research_analysis.intervals — non-bootstrap confidence intervals for the mean."""
+
+import warnings
 
 import numpy as np
 import pytest
-from research_analysis.intervals import empirical_bernstein_ci, student_t_ci
+from research_analysis.intervals import betting_ci, empirical_bernstein_ci, student_t_ci
 from scipy import stats
 
 
@@ -161,3 +163,102 @@ class TestEmpiricalBernsteinCI:
         """
         with pytest.raises(ValueError):
             empirical_bernstein_ci(np.array([0.5]), lower=0.0, upper=1.0)
+
+
+class TestBettingCI:
+    def test_one_dimensional_returns_scalars_containing_the_sample_mean(self) -> None:
+        """
+        Verify 1-D input returns scalar float bounds that contain the sample mean.
+        """
+        sample = np.random.default_rng(0).beta(2, 5, size=20)
+        result = betting_ci(sample, lower=0.0, upper=1.0)
+
+        assert isinstance(result.mean, np.float64)
+        assert isinstance(result.ci_low, np.float64)
+        assert isinstance(result.ci_high, np.float64)
+        assert result.ci_low <= result.mean <= result.ci_high
+
+    def test_two_dimensional_columns_match_one_dimensional_calls(self) -> None:
+        """
+        Verify 2-D input yields per-column bounds of shape (n_steps,) equal to 1-D calls on each column.
+        """
+        data = np.random.default_rng(1).beta(2, 5, size=(30, 3))
+        result = betting_ci(data, lower=0.0, upper=1.0)
+
+        assert np.asarray(result.ci_low).shape == (3,)
+        assert np.asarray(result.ci_high).shape == (3,)
+        for column in range(data.shape[1]):
+            single = betting_ci(data[:, column], lower=0.0, upper=1.0)
+            assert np.allclose(np.asarray(result.ci_low)[column], single.ci_low)
+            assert np.allclose(np.asarray(result.ci_high)[column], single.ci_high)
+
+    def test_intervals_cover_the_true_mean_in_repeated_samples(self) -> None:
+        """
+        Verify at least 95% of intervals over 300 seeded replicates of Beta(2, 5) contain the true mean 2/7.
+        """
+        samples = np.random.default_rng(3).beta(2, 5, size=(20, 300))
+        result = betting_ci(samples, lower=0.0, upper=1.0)
+        low = np.asarray(result.ci_low)
+        high = np.asarray(result.ci_high)
+        true_mean = 2.0 / 7.0
+
+        coverage = np.mean((low <= true_mean) & (true_mean <= high))
+        assert coverage >= 0.95
+
+    def test_narrower_than_empirical_bernstein_on_low_variance_data(self) -> None:
+        """
+        Verify betting gives a narrower interval than empirical Bernstein on Beta(10, 30) samples of size 100.
+        """
+        sample = np.random.default_rng(4).beta(10, 30, size=100)
+        betting = betting_ci(sample, lower=0.0, upper=1.0)
+        bernstein = empirical_bernstein_ci(sample, lower=0.0, upper=1.0)
+
+        assert betting.ci_high - betting.ci_low < bernstein.ci_high - bernstein.ci_low
+
+    def test_interval_stays_in_bounds_and_scales_with_the_data(self) -> None:
+        """
+        Verify the interval stays inside [lower, upper] and data on [0, 10] gives ten times the [0, 1] interval.
+        """
+        sample = np.random.default_rng(5).beta(2, 5, size=30)
+        unit = betting_ci(sample, lower=0.0, upper=1.0)
+        scaled = betting_ci(10.0 * sample, lower=0.0, upper=10.0)
+
+        assert np.all(np.asarray(unit.ci_low) >= 0.0)
+        assert np.all(np.asarray(unit.ci_high) <= 1.0)
+        assert np.allclose(scaled.ci_low, 10.0 * unit.ci_low)
+        assert np.allclose(scaled.ci_high, 10.0 * unit.ci_high)
+
+    def test_constant_data_gives_a_finite_interval_containing_the_value(self) -> None:
+        """
+        Verify constant samples give a finite interval containing the value, with no warning escaping the call.
+        """
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            result = betting_ci(np.full(20, 0.3), lower=0.0, upper=1.0)
+
+        assert np.isfinite(result.ci_low)
+        assert np.isfinite(result.ci_high)
+        assert result.ci_low <= 0.3 <= result.ci_high
+
+    @pytest.mark.parametrize("grid_size", [0, 1])
+    def test_rejects_a_grid_with_fewer_than_two_points(self, grid_size: int) -> None:
+        """
+        Verify a grid size below two is rejected because the candidate means need two endpoints.
+        """
+        with pytest.raises(ValueError):
+            betting_ci(np.array([0.2, 0.4, 0.6]), lower=0.0, upper=1.0, grid_size=grid_size)
+
+    @pytest.mark.parametrize(("lower", "upper"), [(1.0, 1.0), (1.0, 0.0)])
+    def test_rejects_an_empty_or_inverted_range(self, lower: float, upper: float) -> None:
+        """
+        Verify bounds with lower at or above upper are rejected.
+        """
+        with pytest.raises(ValueError):
+            betting_ci(np.array([0.2, 0.4, 0.6]), lower=lower, upper=upper)
+
+    def test_rejects_values_outside_the_declared_bounds(self) -> None:
+        """
+        Verify a sample value outside [lower, upper] is rejected rather than clipped.
+        """
+        with pytest.raises(ValueError):
+            betting_ci(np.array([0.2, 1.5, 0.4]), lower=0.0, upper=1.0)
