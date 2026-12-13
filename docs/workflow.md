@@ -161,6 +161,13 @@ To run a hyperparameter sweep instead of a single training script, define it dec
 
    To use several cores, give the run a thread budget: `uv run research experiment run sweep.py --spec my_sweep --workers 8`. The supervisor starts one worker process per pending group (runs sharing a static config), gives each an `NPROC` so the workers' threads sum to at most the budget, and starts a worker only when free memory fits it. `--max-runs N` splits each group into vmapped batches of N, so a kill loses at most one batch. Cancelling the one command stops every worker, and a worker that dies has its unfinished executions marked FAILED, so the next launch retries them. See [the spec](specs/parallel-experiment-runner.md) for the policy.
 
+   To run on an AMD GPU, overlay the ROCm plugin for the workspace's JAX version without changing the shared environment, and pass `--gpu` (which cannot be combined with `--workers`):
+   ```bash
+   ROCR_VISIBLE_DEVICES=0 XLA_FLAGS=--xla_gpu_enable_command_buffer= \
+     uv run --with "jax[rocm7-local]==0.11.1" research experiment run sweep.py --spec my_sweep --gpu
+   ```
+   `ROCR_VISIBLE_DEVICES` hides an unsupported integrated GPU. XLA command buffers (HIP graphs) abort with `Stream ID wasn't initialized` on ROCm 7.2, so the flag turns them off. Never compute a metric with a run-length `lax.scan` whose body is trivial: ROCm aborts on it with an `AqlPacket` assertion, so use `associative_scan` or a cumulative reduction. Run one GPU job at a time: concurrent jobs fail with `HIP_ERROR_NoBinaryForGpu` or autotuning errors.
+
 4. **Resume after a failure:**
    Re-running the same `run` command re-plans only the unsatisfied runs — those without a linked `COMPLETED` execution — so an interrupted sweep picks back up without repeating finished work. Check progress with:
    ```bash
