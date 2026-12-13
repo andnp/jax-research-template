@@ -607,6 +607,11 @@ class DatabaseManager:
         """Return every execution status linked to each of an experiment's runs, empty when never executed."""
         return _query.list_run_execution_statuses(self.conn, experiment_id)
 
+    def list_retired_run_ids(self, experiment_id: int) -> frozenset[int]:
+        """Return the ids of the experiment's runs its latest synced definition no longer declares."""
+        rows = self.conn.execute("SELECT id FROM Runs WHERE experiment_id = ? AND retired = 1", (experiment_id,))
+        return frozenset(int(row[0]) for row in rows)
+
     def link_execution_run(self, execution_id: int, run_id: int) -> None:
         """Record that an Execution covers a logical Run (ExecutionRuns bridge)."""
         with self.conn:

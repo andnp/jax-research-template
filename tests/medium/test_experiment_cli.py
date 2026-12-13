@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from experiment_definition.db import DatabaseManager
+from experiment_definition.experiment import Experiment
 from experiment_definition.status import RunState, run_state
 from research_cli.main import app
 from typer.testing import CliRunner
@@ -93,6 +94,20 @@ def test_experiment_status_breaks_down_by_version_pair(tmp_path: Path) -> None:
     assert "multi-version-exp: 3 runs (1 completed, 0 failed, 2 pending)" in result.output
     assert f"algo_version={old_ver_id} env_version={env_ver_id}: 2 runs (1 completed, 0 failed, 1 pending)" in result.output
     assert f"algo_version={new_ver_id} env_version={env_ver_id}: 1 runs (0 completed, 0 failed, 1 pending)" in result.output
+
+
+def test_experiment_status_counts_retired_runs_apart(tmp_path: Path) -> None:
+    """Runs a narrowed definition dropped are never planned, so they are not reported as pending."""
+    db_path = tmp_path / "test.sqlite"
+    for learning_rates in ([0.1, 0.01], [0.1]):
+        experiment = Experiment("narrowed")
+        experiment.add_parameter("lr", learning_rates)
+        experiment.add_parameter("seed", [0, 1])
+        experiment.sync(db_path)
+
+    result = runner.invoke(app, ["experiment", "status", str(db_path)])
+    assert result.exit_code == 0
+    assert "narrowed: 2 runs (0 completed, 0 failed, 2 pending); 2 retired by an earlier definition" in result.output
 
 
 def test_status_marks_the_newest_version_that_has_results(tmp_path: Path) -> None:

@@ -190,10 +190,12 @@ def status(
             exp_rows = db.list_experiments()
 
         for exp_row in exp_rows:
-            all_runs = db.list_runs(exp_row.id)
+            retired = db.list_retired_run_ids(exp_row.id)
+            all_runs = [r for r in db.list_runs(exp_row.id) if r.id not in retired]
             statuses = db.list_run_execution_statuses(exp_row.id)
             state_of = {r.id: run_state(statuses.get(r.id, frozenset())) for r in all_runs}
-            typer.echo(f"{exp_row.name}: {_describe_states(list(state_of.values()))}")
+            retired_note = f"; {len(retired)} retired by an earlier definition" if retired else ""
+            typer.echo(f"{exp_row.name}: {_describe_states(list(state_of.values()))}{retired_note}")
 
             pairs = {(r.algo_version_id, r.env_version_id) for r in all_runs}
             if len(pairs) > 1:
