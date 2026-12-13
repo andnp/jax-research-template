@@ -12,6 +12,7 @@ from process_control.sysid.resampling import (
     ResamplingMethod,
     ResamplingPolicy,
     canonicalize,
+    fill_gaps,
 )
 from process_control.sysid.trace import SignalRole, SignalSeries, SignalSpec, UniformTrace
 
@@ -247,16 +248,37 @@ def load_historian(
         time_ns=grid_ns,
     )
     channels = trace.channels
+    observed_by_name = _observed_channels(trace)
+    masks: dict[str, jnp.ndarray] = {}
+    bounds_by_name: dict[str, jnp.ndarray] = {}
     for resolved in resolved_bindings:
         binding = resolved.binding
-        channels[binding.column] = channels[binding.column] * binding.scale + binding.offset
-    exogenous, sensors, actions = _target_values(resolved_bindings, channels)
-    arrays = replace(
+        values = channels[binding.column] * binding.scale + binding.offset
+        channels[binding.column] = values
+        observed = observed_by_name[binding.column]
+        masks[f"observed:{binding.column}"] = observed
+        if resolved.field is None:
+            low, high = -jnp.inf, jnp.inf
+        else:
+            low, high = _field_bounds(resolved.field, binding.element_index)
+        bounds_by_name[binding.column] = (~observed) | ((values >= low) & (values <= high))
+    converted_arrays = replace(
         trace.arrays,
         controls=_replace_channel_values(trace, channels, SignalRole.CONTROL),
         disturbances=_replace_channel_values(trace, channels, SignalRole.DISTURBANCE),
         measurements=_replace_channel_values(trace, channels, SignalRole.MEASUREMENT),
         actuators=_replace_channel_values(trace, channels, SignalRole.ACTUATOR),
+    )
+    filled = fill_gaps(replace(trace, arrays=converted_arrays)).channels
+    exogenous, sensors, actions = _target_values(resolved_bindings, filled)
+    arrays = replace(
+        trace.arrays,
+        controls=_replace_channel_values(trace, filled, SignalRole.CONTROL),
+        disturbances=_replace_channel_values(trace, filled, SignalRole.DISTURBANCE),
+        measurements=_replace_channel_values(trace, filled, SignalRole.MEASUREMENT),
+        actuators=_replace_channel_values(trace, filled, SignalRole.ACTUATOR),
+        in_bounds=_replace_bounds(trace, bounds_by_name),
+        masks=masks,
         exogenous=exogenous,
         sensors=sensors,
         actions=actions,
@@ -365,6 +387,13 @@ def _flat_index(shape: tuple[int, ...], index: tuple[int, ...]) -> int:
     return flat
 
 
+def _observed_channels(trace: UniformTrace) -> dict[str, jnp.ndarray]:
+    return {
+        column.spec.name: trace.arrays.valid[:, column.offset]
+        for column in trace.schema.signals
+    }
+
+
 def _replace_channel_values(
     trace: UniformTrace,
     channels: dict[str, jnp.ndarray],
@@ -380,6 +409,10 @@ def _replace_channel_values(
     if not columns:
         return values
     return jnp.stack([channels[column.spec.name] for column in columns], axis=1)
+
+
+def _replace_bounds(trace: UniformTrace, bounds: dict[str, jnp.ndarray]) -> jnp.ndarray:
+    return jnp.stack([bounds[column.spec.name] for column in trace.schema.signals], axis=1)
 
 
 def _target_values(
