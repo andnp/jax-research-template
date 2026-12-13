@@ -199,6 +199,7 @@ class ReplayQAgent:
         config: ReplayQConfig,
         network_factory: QNetworkFactory,
         loss_fn: QLossFn,
+        optimizer: Callable[..., optax.GradientTransformation] = optax.adam,
     ) -> None:
         """Bind the configuration, the network and the target rule. The object is static under ``jit``.
 
@@ -208,10 +209,13 @@ class ReplayQAgent:
             network_factory: Builds the Q-network once ``init`` knows the action count
                 and the observation shape.
             loss_fn: The target rule this agent regresses towards.
+            optimizer: An optax optimizer factory taking ``learning_rate``; plain SGD
+                gives the classic linear-function-approximation update.
         """
         self.config = config
         self.network_factory = network_factory
         self.loss_fn = loss_fn
+        self.optimizer = optimizer
 
     def init(self, key: chex.PRNGKey, spec: EnvSpec) -> ReplayAgentState[ReplayQAlgorithmState, ReplayBufferState]:
         """Build parameters, optimizer, replay buffer and the zero-primed pending slots.
@@ -250,7 +254,7 @@ class ReplayQAgent:
                 train_state=TrainState.create(
                     apply_fn=network.apply,
                     params=params,
-                    tx=optax.inject_hyperparams(optax.adam)(learning_rate=jnp.asarray(self.config.learning_rate, jnp.float32)),
+                    tx=optax.inject_hyperparams(self.optimizer)(learning_rate=jnp.asarray(self.config.learning_rate, jnp.float32)),
                 ),
                 target_params=params,
                 num_actions=jnp.asarray(spec.num_actions, dtype=jnp.int32),
