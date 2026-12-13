@@ -173,9 +173,11 @@ def best_hypers(
             untuned=frozenset(),
         )
 
+    # With every swept axis grouped, each group is one configuration and its champion is itself:
+    # a sensitivity profile over a single swept axis needs exactly that.
     free_axes = sorted(declared_axes - set(group_keys))
-    if not free_axes:
-        raise ValueError("need at least one swept hyperparameter outside group_by to optimize")
+    if not free_axes and not group_keys:
+        raise ValueError("need at least one swept hyperparameter to optimize, or group_by to report")
 
     records = _load_dataset_hyperparameter_records(dataset, sorted(declared_axes | set(group_keys)), metric_name, measure)
 
@@ -245,7 +247,7 @@ def _best_hypers_group(
         raise ValueError("min_samples must be at least 3")
 
     search_records = records if higher_is_better else _negate_record_values(records)
-    hyper_matrix = _build_hyper_matrix(search_records, free_axes)
+    hyper_matrix = _build_hyper_matrix(search_records, free_axes, min_configs=1 if not free_axes else 2)
     matrix = hyper_matrix.values
     if len(hyper_matrix.seeds) < min_samples:
         raise InsufficientDataError(

@@ -305,6 +305,34 @@ def test_slice_hypers_leaves_an_unrun_pinned_value_empty(temp_experiment_setup: 
     assert report.slice_performance == [pytest.approx(10.0), None]
 
 
+def test_slice_hypers_profiles_the_only_swept_axis(temp_experiment_setup: ExperimentSetup) -> None:
+    """With one swept axis, each profile point is that configuration alone: nothing is left to select over."""
+    setup = temp_experiment_setup
+    for learning_rate, base in (("low", 1.0), ("high", 5.0)):
+        for seed in range(3):
+            _add_observation(setup, {"condition_name": "baseline", "learning_rate": learning_rate}, seed, base + seed)
+    dataset = _load(setup, ExperimentDimensions(sweep_axes=(SweepAxis("learning_rate", SweepValueType.STRING),)))
+
+    report = slice_hypers(dataset, "metric", vary="learning_rate", n_resamples=64)
+    profiles = best_hypers(dataset, "metric", group_by=["learning_rate"], n_resamples=64)
+
+    assert sorted(report.values) == ["high", "low"]
+    assert profiles[("low",)].winning_config == {}
+    assert profiles[("low",)].raw_mean == pytest.approx(2.0)
+    assert profiles[("high",)].raw_mean == pytest.approx(6.0)
+
+
+def test_best_hypers_needs_something_to_optimize_or_group(temp_experiment_setup: ExperimentSetup) -> None:
+    """Without a swept axis or a group, there is nothing to report."""
+    setup = temp_experiment_setup
+    for seed in range(3):
+        _add_observation(setup, {"condition_name": "baseline"}, seed, float(seed))
+    dataset = _load(setup, ExperimentDimensions())
+
+    with pytest.raises(ValueError, match="need at least one swept hyperparameter"):
+        best_hypers(dataset, "metric")
+
+
 def test_slice_hypers_rejects_varying_a_grouped_axis(temp_experiment_setup: ExperimentSetup) -> None:
     """vary and group_by must name disjoint axes."""
     setup = temp_experiment_setup
