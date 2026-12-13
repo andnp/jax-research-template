@@ -3,6 +3,7 @@
 import math
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import NamedTuple
 
 import jax
 import jax.numpy as jnp
@@ -26,12 +27,22 @@ class SignalSpec:
     name: str
     role: SignalRole
     unit: str
+    target: str | None = None
+    mode: bool = False
 
     def __post_init__(self) -> None:
         if not self.name:
             raise ValueError("signal name must not be empty")
         if not self.unit:
             raise ValueError("signal unit must not be empty")
+        if self.target == "":
+            raise ValueError("signal target must not be empty")
+
+
+class TraceSignal(NamedTuple):
+    spec: SignalSpec
+    offset: int
+    role_offset: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,7 +55,7 @@ class TraceSchema:
     actuators: tuple[SignalSpec, ...] = ()
 
     def __post_init__(self) -> None:
-        specs = self.controls + self.disturbances + self.measurements + self.actuators
+        specs = tuple(column.spec for column in self.signals)
         names = tuple(spec.name for spec in specs)
         if len(set(names)) != len(names):
             raise ValueError("signal names must be unique")
@@ -59,17 +70,23 @@ class TraceSchema:
                 raise ValueError(f"signal metadata role must be {role.value!r}")
 
     @property
+    def signals(self) -> tuple[TraceSignal, ...]:
+        """Return signals in matrix order with global and role-local offsets."""
+        groups = (self.controls, self.disturbances, self.measurements, self.actuators)
+        columns: list[TraceSignal] = []
+        offset = 0
+        for group in groups:
+            columns.extend(
+                TraceSignal(spec, offset + role_offset, role_offset)
+                for role_offset, spec in enumerate(group)
+            )
+            offset += len(group)
+        return tuple(columns)
+
+    @property
     def width(self) -> int:
         """Return the total number of signals in the schema."""
-        return sum(
-            len(group)
-            for group in (
-                self.controls,
-                self.disturbances,
-                self.measurements,
-                self.actuators,
-            )
-        )
+        return len(self.signals)
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,6 +138,8 @@ class UniformTraceArrays:
     valid: jax.Array
     source_count: jax.Array
     segment_id: jax.Array
+    in_bounds: jax.Array
+    masks: dict[str, jax.Array]
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,7 +158,7 @@ class UniformTrace:
             raise ValueError("uniform trace time must be a non-empty vector")
         if not bool(jnp.all(jnp.isfinite(arrays.time))):
             raise ValueError("uniform trace timestamps must be finite")
-        if not bool(
+        if self.time_ns is None and not bool(
             jnp.all(
                 jnp.isclose(
                     jnp.diff(arrays.time),
@@ -151,11 +170,14 @@ class UniformTrace:
         ):
             raise ValueError("uniform trace timestamps must use sample_period spacing")
         steps = arrays.time.shape[0]
+        widths = {role: 0 for role in SignalRole}
+        for column in self.schema.signals:
+            widths[column.spec.role] += 1
         groups = (
-            (arrays.controls, len(self.schema.controls), "controls"),
-            (arrays.disturbances, len(self.schema.disturbances), "disturbances"),
-            (arrays.measurements, len(self.schema.measurements), "measurements"),
-            (arrays.actuators, len(self.schema.actuators), "actuators"),
+            (arrays.controls, widths[SignalRole.CONTROL], "controls"),
+            (arrays.disturbances, widths[SignalRole.DISTURBANCE], "disturbances"),
+            (arrays.measurements, widths[SignalRole.MEASUREMENT], "measurements"),
+            (arrays.actuators, widths[SignalRole.ACTUATOR], "actuators"),
         )
         for values, width, name in groups:
             if values.shape != (steps, width):
@@ -164,12 +186,19 @@ class UniformTrace:
             raise ValueError("valid must have one column per schema signal")
         if arrays.valid.dtype != jnp.bool_:
             raise ValueError("valid must be a boolean matrix")
+        if arrays.in_bounds.shape != (steps, self.schema.width):
+            raise ValueError("in_bounds must have one column per schema signal")
+        if arrays.in_bounds.dtype != jnp.bool_:
+            raise ValueError("in_bounds must be a boolean matrix")
         if arrays.source_count.shape != (steps, self.schema.width):
             raise ValueError("source_count must have one column per schema signal")
         if arrays.source_count.dtype.kind not in "iu" or bool(jnp.any(arrays.source_count < 0)):
             raise ValueError("source_count must be a non-negative integer matrix")
         if arrays.segment_id.shape != (steps,) or arrays.segment_id.dtype.kind not in "iu":
             raise ValueError("segment_id must be an integer vector matching time")
+        for name, mask in arrays.masks.items():
+            if not name or mask.shape != (steps,) or mask.dtype != jnp.bool_:
+                raise ValueError("named masks must be non-empty names and boolean row vectors")
 
     @property
     def time(self) -> jax.Array:
@@ -185,3 +214,32 @@ class UniformTrace:
     def jax_payload(self) -> UniformTraceArrays:
         """Return the metadata-free pytree for JAX functions."""
         return self.arrays
+
+    @property
+    def channels(self) -> dict[str, jax.Array]:
+        """Return time-major signal columns keyed by their declared names."""
+        values = jnp.concatenate(
+            (
+                self.arrays.controls,
+                self.arrays.disturbances,
+                self.arrays.measurements,
+                self.arrays.actuators,
+            ),
+            axis=1,
+        )
+        return {
+            column.spec.name: values[:, column.offset]
+            for column in self.schema.signals
+        }
+
+    @property
+    def modes(self) -> dict[str, jax.Array]:
+        """Return declared mode channels as integer arrays, using zero for gaps."""
+        channels = self.channels
+        return {
+            column.spec.name: jnp.where(
+                jnp.isfinite(channels[column.spec.name]), jnp.rint(channels[column.spec.name]), 0
+            ).astype(jnp.int32)
+            for column in self.schema.signals
+            if column.spec.mode
+        }

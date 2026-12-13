@@ -27,32 +27,15 @@ class _TraceSignal:
     spec: SignalSpec
 
 
-def _find_signal(trace: UniformTrace, name: str) -> _TraceSignal:
-    groups = (
-        (trace.schema.controls, trace.arrays.controls, 0),
-        (trace.schema.disturbances, trace.arrays.disturbances, len(trace.schema.controls)),
-        (
-            trace.schema.measurements,
-            trace.arrays.measurements,
-            len(trace.schema.controls) + len(trace.schema.disturbances),
-        ),
-        (
-            trace.schema.actuators,
-            trace.arrays.actuators,
-            len(trace.schema.controls)
-            + len(trace.schema.disturbances)
-            + len(trace.schema.measurements),
-        ),
+def _find_signal(trace: UniformTrace, name: str, channels: dict[str, jax.Array]) -> _TraceSignal:
+    column = next((column for column in trace.schema.signals if column.spec.name == name), None)
+    if column is None:
+        raise ValueError(f"trace does not contain signal {name!r}")
+    return _TraceSignal(
+        values=channels[name],
+        valid=trace.arrays.valid[:, column.offset],
+        spec=column.spec,
     )
-    for specs, values, offset in groups:
-        for index, spec in enumerate(specs):
-            if spec.name == name:
-                return _TraceSignal(
-                    values=values[:, index],
-                    valid=trace.arrays.valid[:, offset + index],
-                    spec=spec,
-                )
-    raise ValueError(f"trace does not contain signal {name!r}")
 
 
 def prepare_trace_comparison(
@@ -77,8 +60,14 @@ def prepare_trace_comparison(
             raise ValueError("reference and candidate timestamps must match")
 
     pairs = tuple(spec.pairs)
-    reference_signals = tuple(_find_signal(reference, pair.reference) for pair in pairs)
-    candidate_signals = tuple(_find_signal(candidate, pair.candidate) for pair in pairs)
+    reference_channels = reference.channels
+    candidate_channels = candidate.channels
+    reference_signals = tuple(
+        _find_signal(reference, pair.reference, reference_channels) for pair in pairs
+    )
+    candidate_signals = tuple(
+        _find_signal(candidate, pair.candidate, candidate_channels) for pair in pairs
+    )
     for pair, reference_signal, candidate_signal in zip(
         pairs,
         reference_signals,

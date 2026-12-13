@@ -123,6 +123,8 @@ def canonicalize(
         valid=valid,
         source_count=source_count,
         segment_id=segment_id,
+        in_bounds=jnp.ones_like(valid),
+        masks={},
     )
     return UniformTrace(arrays=arrays, schema=schema, sample_period=sample_period)
 

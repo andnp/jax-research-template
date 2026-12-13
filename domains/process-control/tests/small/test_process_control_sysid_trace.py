@@ -42,6 +42,10 @@ def test_canonicalize_keeps_role_matrices_and_provenance_aligned() -> None:
 
     assert trace.schema.controls[0].name == "u"
     assert trace.schema.measurements[0].name == "y"
+    assert [(column.spec.name, column.offset, column.role_offset) for column in trace.schema.signals] == [
+        ("u", 0, 0),
+        ("y", 1, 0),
+    ]
     assert jnp.allclose(trace.arrays.controls[:, 0], jnp.array([1.0, 2.0, 3.0]))
     assert jnp.allclose(trace.arrays.measurements[:, 0], jnp.array([10.0, 20.0, 30.0]))
     assert jnp.array_equal(trace.arrays.valid, jnp.ones((3, 2), dtype=bool))
@@ -126,3 +130,18 @@ def test_uniform_trace_payload_is_jit_compatible() -> None:
     measurements = jax.jit(measurements_of)(trace.jax_payload)
 
     assert jnp.allclose(measurements[:, 0], jnp.array([1.0, 2.0]))
+
+
+def test_uniform_trace_exposes_named_channels_and_mode_codes() -> None:
+    """Keep named source channels and integer mode views aligned with trace rows."""
+    mode = SignalSeries(
+        time=jnp.arange(3.0),
+        values=jnp.array([4.0, 2.0, 0.0]),
+        spec=SignalSpec("loop_mode", SignalRole.CONTROL, "code", mode=True),
+    )
+    trace = canonicalize((mode,), jnp.arange(3.0), 1.0)
+
+    assert jnp.array_equal(trace.channels["loop_mode"], mode.values)
+    assert jnp.array_equal(trace.modes["loop_mode"], jnp.array([4, 2, 0], dtype=jnp.int32))
+    assert jnp.array_equal(trace.arrays.in_bounds, jnp.ones((3, 1), dtype=bool))
+    assert trace.arrays.masks == {}
