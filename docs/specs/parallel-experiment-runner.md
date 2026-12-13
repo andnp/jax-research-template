@@ -117,7 +117,7 @@ jobs since the sweep started is seen. A worker is admitted if
 
 `MemAvailable − reserve ≥ projection(new) + Σ_running max(0, projection(w) − current RSS(w))`,
 
-the second term being the growth still to come from running workers. The reserve is 15% of `MemTotal`;
+the second term being the growth still to come from running workers. The reserve is 4 GiB;
 `--memory-reserve GB` overrides it. A worker's **projection** is the largest peak RSS any completed worker of this
 sweep has reported (from telemetry), else `--worker-memory GB` (default 4). This is a heuristic, not a bound.
 
@@ -159,7 +159,7 @@ research experiment run SPEC --spec NAME
     [--cores-per-worker C]         # fixed c for every worker
     [--max-runs B]                 # seeds per batch (existing flag)
     [--worker-memory GB]           # projection before any worker has reported (default 4)
-    [--memory-reserve GB]          # memory kept free (default 15% of MemTotal)
+    [--memory-reserve GB]          # memory kept free (default 4)
     [--only key=value ...]         # restricts which groups the supervisor schedules
 ```
 

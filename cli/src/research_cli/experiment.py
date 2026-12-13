@@ -338,9 +338,7 @@ def run(
     worker_memory: float = typer.Option(
         4.0, "--worker-memory", help="With --workers, GiB a worker is projected to need until one has reported its peak."
     ),
-    memory_reserve: float | None = typer.Option(
-        None, "--memory-reserve", help="With --workers, GiB of memory kept free (default 15% of MemTotal)."
-    ),
+    memory_reserve: float = typer.Option(4.0, "--memory-reserve", help="With --workers, GiB of memory kept free."),
     # Unused here: the real JAX_PLATFORMS decision must happen in main.py before jax is
     # ever imported, so this is declared only so typer accepts/documents the flag.
     gpu: bool = typer.Option(False, "--gpu", help="Use the GPU backend for JAX instead of CPU."),
@@ -374,7 +372,7 @@ def run(
             cores_per_worker=cores_per_worker,
             max_runs=max_runs,
             worker_memory_bytes=int(worker_memory * GIB),
-            memory_reserve_bytes=None if memory_reserve is None else int(memory_reserve * GIB),
+            memory_reserve_bytes=int(memory_reserve * GIB),
             only_clauses=only_clauses,
         )
         raise typer.Exit(code=supervise(experiment_spec, settings))

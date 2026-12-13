@@ -42,7 +42,6 @@ SUPERVISOR_PID_ENV = "RESEARCH_SUPERVISOR_PID"
 GIB = 2**30
 
 _PR_SET_PDEATHSIG = 1
-_DEFAULT_RESERVE_FRACTION = 0.15
 _TICK_SECONDS = 1.0
 _TERMINATE_GRACE_SECONDS = 10.0
 
@@ -71,7 +70,7 @@ class SupervisorSettings:
     cores_per_worker: int | None
     max_runs: int | None
     worker_memory_bytes: int
-    memory_reserve_bytes: int | None
+    memory_reserve_bytes: int
     only_clauses: Mapping[str, str] | None
 
 
@@ -147,8 +146,6 @@ class _Supervisor:
         waiting = deque(groups)
         stop = _StopRequest()
         reserve = self._settings.memory_reserve_bytes
-        if reserve is None:
-            reserve = int(_DEFAULT_RESERVE_FRACTION * _read_meminfo().total_bytes)
 
         while (waiting or self._running) and stop.signal is None:
             admission = self._admit(waiting, reserve)
