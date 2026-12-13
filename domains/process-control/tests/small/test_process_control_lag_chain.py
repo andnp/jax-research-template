@@ -16,6 +16,15 @@ class TestLagChain:
 
         assert jnp.allclose(stages[-1], 0.9, atol=1e-5)
 
+    @pytest.mark.parametrize("order", [2, 8])
+    def test_zero_time_constant_moves_all_stages_to_the_target(self, order: int) -> None:
+        """A zero response time immediately reaches the target without producing non-finite stages."""
+        stages = advance_lag_chain(jnp.arange(order, dtype=jnp.float32), jnp.asarray(7.0), 0.0, jnp.asarray(1.0))
+
+        assert stages.shape == (order,)
+        assert jnp.all(jnp.isfinite(stages))
+        assert jnp.allclose(stages, 7.0)
+
     def test_one_long_step_equals_many_short_steps(self) -> None:
         """The update is exact, so splitting an interval does not change the result."""
         start = jnp.array([4.0, -1.0, 2.0])

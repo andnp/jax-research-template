@@ -31,9 +31,12 @@ def advance_lag_chain(stages: jax.Array, target: jax.Array, time_constant: float
         tau = jnp.asarray(time_constant)
         retained = jnp.where(tau == 0.0, 0.0, jnp.exp(-dt / tau))
         return (target + retained * (stages[0] - target))[None]
-    ratio = dt / time_constant
+    tau = jnp.asarray(time_constant, dtype=stages.dtype)
+    zero_lag = tau == 0.0
+    ratio = dt / jnp.where(zero_lag, 1.0, tau)
     gap = jnp.arange(order)[:, None] - jnp.arange(order)[None, :]
     lag = jnp.maximum(gap, 0)
     factorials = jnp.array([math.factorial(k) for k in range(order)], dtype=stages.dtype)
     transition = jnp.where(gap >= 0, jnp.exp(-ratio) * ratio**lag / factorials[lag], 0.0)
-    return target + transition @ (stages - target)
+    result = target + transition @ (stages - target)
+    return jnp.where(zero_lag, jnp.broadcast_to(target, stages.shape), result)
