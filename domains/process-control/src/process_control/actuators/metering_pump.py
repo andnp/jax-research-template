@@ -22,22 +22,23 @@ class MeteringPumpParams:
     `delay` and `dt` in the same time unit.
     """
 
-    max_output: float
-    turndown: float
-    delay: float
+    max_output: jax.Array | float
+    turndown: jax.Array | float
+    delay: jax.Array | float
     dt: float
 
     def __post_init__(self) -> None:
-        if self.turndown < 1 or self.delay < 0 or self.dt <= 0:
-            raise ValueError("turndown must be at least 1, delay non-negative and dt positive")
+        if isinstance(self.turndown, (int, float)) and isinstance(self.delay, (int, float)):
+            if self.turndown < 1 or self.delay < 0 or self.dt <= 0:
+                raise ValueError("turndown must be at least 1, delay non-negative and dt positive")
 
     @property
-    def min_output(self) -> float:
+    def min_output(self) -> jax.Array | float:
         return self.max_output / self.turndown
 
     @property
     def lag_steps(self) -> int:
-        return math.floor(self.delay / self.dt)
+        return math.floor(float(self.delay) / self.dt)
 
 
 @jax_dataclass
@@ -45,9 +46,14 @@ class MeteringPumpState:
     history: jax.Array  # pump output of the most recent lag_steps + 1 steps, newest first
 
 
-def reset(params: MeteringPumpParams, output: float | jax.Array = 0.0) -> MeteringPumpState:
+def reset(
+    params: MeteringPumpParams,
+    output: float | jax.Array = 0.0,
+    history_steps: int | None = None,
+) -> MeteringPumpState:
     """A pump that has been running at `output` for longer than its line delay."""
-    return MeteringPumpState(history=jnp.full(params.lag_steps + 1, jnp.asarray(output, dtype=float)))
+    length = params.lag_steps + 1 if history_steps is None else history_steps
+    return MeteringPumpState(history=jnp.full(length, jnp.asarray(output, dtype=float)))
 
 
 def step(state: MeteringPumpState, command: jax.Array, params: MeteringPumpParams) -> tuple[MeteringPumpState, jax.Array, jax.Array]:
@@ -58,8 +64,11 @@ def step(state: MeteringPumpState, command: jax.Array, params: MeteringPumpParam
     """
     floor = params.min_output
     output = jnp.where(command < 0.5 * floor, 0.0, jnp.clip(command, floor, params.max_output))
-    m = params.lag_steps
-    frac = params.delay / params.dt - m
-    history = jnp.concatenate([output[None], state.history])[: m + 2]
-    delivered = frac * history[m + 1] + (1.0 - frac) * history[m] if frac > 0 else history[m]
-    return MeteringPumpState(history=history[: m + 1]), output, delivered
+    delayed_steps = params.delay / params.dt
+    whole_steps = jnp.floor(delayed_steps).astype(jnp.int32)
+    fraction = delayed_steps - whole_steps
+    history = jnp.concatenate([output[None], state.history])
+    current = history[whole_steps]
+    preceding = history[jnp.minimum(whole_steps + 1, history.shape[0] - 1)]
+    delivered = fraction * preceding + (1.0 - fraction) * current
+    return MeteringPumpState(history=history[: state.history.shape[0]]), output, delivered

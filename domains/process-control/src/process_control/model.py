@@ -194,6 +194,7 @@ class BoundModel:
         }
         for name, binding in self.instrumentation.actuators.items():
             inputs[binding.signal] = binding.adapter.output(actuator_states[name])
+        sensor_inputs = inputs | _actuator_output_values(self.instrumentation, actuator_states)
         parameterized = _parameterized_flowsheet(self.flowsheet, params)
         initial_checks = parameterized._guarded_system(inlets, inputs | context.modes).check(plant, context)
         plant_valid = ~(initial_checks.hard | initial_checks.continuation)
@@ -204,7 +205,7 @@ class BoundModel:
         sensor_states: dict[str, object] = {}
         sensors: dict[str, jax.Array] = {}
         for index, (name, binding) in enumerate(self.instrumentation.sensors.items()):
-            truth = binding.read(safe_plant, inlets, inputs, initial_report)
+            truth = binding.read(safe_plant, inlets, sensor_inputs, initial_report)
             sensor_key = jax.random.fold_in(key, index)
             state = binding.adapter.reset(truth, sensor_key, params.instruments[binding.params_name])
             sensor_states[name] = state
@@ -290,6 +291,7 @@ class BoundModel:
             )
             actuator_states[name] = new_state
             inputs[binding.signal] = realized
+        sensor_inputs = inputs | _actuator_output_values(self.instrumentation, actuator_states)
 
         parameterized = _parameterized_flowsheet(self.flowsheet, params)
         advanced = parameterized.advance(
@@ -315,7 +317,7 @@ class BoundModel:
         proposed_sensors: dict[str, jax.Array] = {}
         sensor_states = dict(handle._state.sensor_states)
         for index, (name, binding) in enumerate(self.instrumentation.sensors.items()):
-            truth = binding.read(report_state, inlets, inputs, report)
+            truth = binding.read(report_state, inlets, sensor_inputs, report)
             new_sensor_state, reading = binding.adapter.sample(
                 sensor_states[name], truth, params.instruments[binding.params_name], jnp.asarray(self.control_period),
                 jax.random.fold_in(key, index),
@@ -539,6 +541,13 @@ def bind(
     if set(instrumentation.default_params) != expected_params:
         raise ValueError(f"instrument defaults must be exactly {sorted(expected_params)}, got {sorted(instrumentation.default_params)}")
     return BoundModel(flowsheet, instrumentation, specs, control_period, substeps, initial_state, initial_modes, budget)
+
+
+def _actuator_output_values(instrumentation: Instrumentation, states: Mapping[str, object]) -> dict[str, jax.Array]:
+    return {
+        f"actuator.{name}.output": binding.adapter.output(states[name])
+        for name, binding in instrumentation.actuators.items()
+    }
 
 
 def _status(
