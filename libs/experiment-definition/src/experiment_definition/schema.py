@@ -75,6 +75,7 @@ CREATE TABLE IF NOT EXISTS Runs (
     seed            INTEGER NOT NULL,
     ablation        TEXT,
     vmap_zone_json  TEXT,
+    retired         INTEGER NOT NULL DEFAULT 0,
     UNIQUE(experiment_id, algo_version_id, env_version_id, hyper_id, seed, ablation)
 );
 """

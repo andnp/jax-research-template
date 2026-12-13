@@ -67,6 +67,7 @@ def sync_to_db(
                 con.execute(ddl)
             _migrate_run_vmap_zone(con)
             _migrate_execution_owner(con)
+            _migrate_run_retired(con)
             cur = con.cursor()
 
             # ── Experiment row ────────────────────────────────────────────────
@@ -88,6 +89,7 @@ def sync_to_db(
                 state,
                 static_names=static_names,
             )
+            _definition.retire_unwanted_runs(cur, exp_id, wanted)
     finally:
         con.close()
     return frozenset(wanted)
@@ -102,6 +104,13 @@ def _migrate_run_vmap_zone(conn: sqlite3.Connection) -> None:
         "UPDATE Runs SET vmap_zone_json = "
         "(SELECT hc.vmap_zone_json FROM HyperparamConfigs hc WHERE hc.id = Runs.hyper_id)"
     )
+
+
+def _migrate_run_retired(conn: sqlite3.Connection) -> None:
+    columns = {str(row[1]) for row in conn.execute("PRAGMA table_info(Runs)")}
+    if "retired" in columns:
+        return
+    conn.execute("ALTER TABLE Runs ADD COLUMN retired INTEGER NOT NULL DEFAULT 0")
 
 
 def _migrate_execution_owner(conn: sqlite3.Connection) -> None:
@@ -238,6 +247,7 @@ class DatabaseManager:
                 self.conn.execute(ddl)
             _migrate_run_vmap_zone(self.conn)
             _migrate_execution_owner(self.conn)
+            _migrate_run_retired(self.conn)
             self.conn.commit()
         except Exception:
             self.conn.rollback()

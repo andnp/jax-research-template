@@ -133,6 +133,12 @@ def sync_runs(
     return wanted
 
 
+def retire_unwanted_runs(cur: sqlite3.Cursor, exp_id: int, wanted: set[int]) -> None:
+    """Mark the experiment's runs this definition does not declare retired, and its own not."""
+    cur.execute("UPDATE Runs SET retired = 1 WHERE experiment_id = ?", (exp_id,))
+    cur.executemany("UPDATE Runs SET retired = 0 WHERE id = ?", [(run_id,) for run_id in wanted])
+
+
 def _vmap_zone_for_hyper_config(
     hyper_config: dict[str, ParameterValue],
     static_names: Callable[[Mapping[str, ParameterValue]], Iterable[str]] | None,
