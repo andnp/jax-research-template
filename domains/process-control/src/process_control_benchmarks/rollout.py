@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from typing import NamedTuple
 
 import jax
@@ -55,3 +56,22 @@ def commit_interval[HandleT, ScenarioStateT, MetricsT](
         return current._replace(active=jnp.asarray(False), status=proposal.status)
 
     return jax.lax.cond(valid, commit, hold, operand=None)
+
+
+def scan_intervals[HandleT, ScenarioStateT, MetricsT](
+    carry: IntervalCarry[HandleT, ScenarioStateT, MetricsT],
+    indices: jax.Array,
+    transition: Callable[
+        [IntervalCarry[HandleT, ScenarioStateT, MetricsT], jax.Array],
+        IntervalProposal[HandleT, ScenarioStateT, MetricsT],
+    ],
+):
+    def interval(current, index):
+        def advance(current):
+            return commit_interval(current, transition(current, index))
+
+        next_carry = jax.lax.cond(current.active, advance, lambda current: current, current)
+        return next_carry, None
+
+    final, _ = jax.lax.scan(interval, carry, indices)
+    return final

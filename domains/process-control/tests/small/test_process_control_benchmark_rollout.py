@@ -8,6 +8,7 @@ from process_control_benchmarks.rollout import (
     IntervalProposal,
     commit_interval,
     interval_key,
+    scan_intervals,
     split_step_keys,
 )
 
@@ -83,7 +84,36 @@ def test_commit_interval_holds_last_good_values_on_failure() -> None:
     assert result.status.integration_status == AdvanceStatus.DEPLETED
 
 
-def _status(code: AdvanceStatus = AdvanceStatus.SUCCESS, held: bool = False) -> StepStatus:
+def test_scan_intervals_stops_after_a_held_failure() -> None:
+    """Stop interval transitions after failure and retain the last successful reward."""
+    initial = IntervalCarry(jnp.asarray(0), jnp.asarray(0), jnp.asarray(0.0), jnp.asarray(True), _status(), jnp.asarray(0.0), jnp.asarray(0.0))
+
+    def transition(carry, index):
+        failed = index == 1
+        status = _status(
+            jnp.where(failed, AdvanceStatus.DEPLETED, AdvanceStatus.SUCCESS),
+            failed,
+        )
+        return IntervalProposal(
+            carry.handle + 1,
+            carry.scenario_state + 1,
+            carry.observation + 1,
+            jnp.asarray(1.0),
+            status,
+            carry.metrics + 1,
+        )
+
+    result = scan_intervals(initial, jnp.arange(3), transition)
+
+    assert result.handle == 1
+    assert result.reward_sum == 1.0
+    assert not result.active
+    assert result.observation == 1.0
+    assert result.metrics == 1.0
+    assert result.status.integration_status == AdvanceStatus.DEPLETED
+
+
+def _status(code: AdvanceStatus | jax.Array = AdvanceStatus.SUCCESS, held: bool | jax.Array = False) -> StepStatus:
     return StepStatus(
         integration_status=jnp.asarray(code, dtype=jnp.int32),
         reason=jnp.asarray(0, dtype=jnp.int32),

@@ -49,8 +49,8 @@ from process_control_benchmarks.observations import normalize_observation
 from process_control_benchmarks.rollout import (
     IntervalCarry,
     IntervalProposal,
-    commit_interval,
     interval_key,
+    scan_intervals,
     split_step_keys,
 )
 from process_control_benchmarks.spaces import BoundedArraySpace
@@ -308,110 +308,93 @@ class EqualizationTankEnvironment:
             metrics=state.scenario_state.last_metrics,
         )
 
-        def interval(
+        def transition(
             carry: IntervalCarry[Handle, EqualizationScenarioState, EqualizationMetrics],
             interval_index: jax.Array,
-        ) -> tuple[IntervalCarry[Handle, EqualizationScenarioState, EqualizationMetrics], None]:
-            def advance(current: IntervalCarry[Handle, EqualizationScenarioState, EqualizationMetrics]):
-                current_scenario = current.scenario_state
-                current_interval_key = interval_key(interval_root_key, interval_index)
-                next_scenario, exogenous = _scenario_step(
-                    self.config,
-                    params.scenario_params,
-                    current_scenario,
-                    state.time_index + interval_index,
-                    current_interval_key,
-                )
-                drift_key = interval_key(current_interval_key, 11)
-                next_parameter_drift = _drift_step(
-                    current_scenario.parameter_drift,
-                    params.scenario_params,
-                    drift_key,
-                )
-                effective_params = _effective_model_params(
-                    params.model_params,
-                    replace(current_scenario, parameter_drift=next_parameter_drift),
-                    params.scenario_params,
-                )
-                next_scenario = replace(next_scenario, parameter_drift=next_parameter_drift)
-                next_handle, sensors, model_status = self.model.step(
-                    current.handle,
-                    {"outlet": latched_action},
-                    exogenous,
-                    interval_key(current_interval_key, 17),
-                    effective_params,
-                )
-                observation = _observation(sensors, self.config, params.constants, self.observation_space.dtype)
-                inspected_tank = self.model.inspect(next_handle)["plant.tank"].value
-                if not isinstance(inspected_tank, HoldupState):
-                    raise TypeError("equalization tank inspection must return HoldupState")
-                true_level = inspected_tank.volume_m3 / self.config.tank_area
-                outlet_flow = sensors["outlet_flow"]
-                requested_outlet = sensors["outlet_command"]
-                unmet_outlet_flow = jnp.maximum(requested_outlet - outlet_flow, 0.0)
-                level_fraction = (sensors["level"] - self.config.tank_min_level) / (
-                    self.config.tank_max_level - self.config.tank_min_level
-                )
-                level_band_excursion = jnp.maximum(params.constants["level_band_low"] - level_fraction, 0.0) + jnp.maximum(
-                    level_fraction - params.constants["level_band_high"], 0.0
-                )
-                flow_rate_penalty = params.constants["flow_rate_weight"] * (
-                    (outlet_flow - current_scenario.previous_outlet_flow)
-                    / (self.config.pump_max_ramp_rate * self.config.dt)
-                ) ** 2
-                flow_deviation_penalty = params.constants["flow_deviation_weight"] * (
-                    (outlet_flow - params.constants["mean_flow"]) / params.constants["mean_flow"]
-                ) ** 2
-                level_band_penalty = params.constants["level_band_weight"] * level_band_excursion**2
-                overflow_penalty = params.constants["overflow_penalty"] * (
-                    sensors["overflow_flow"] / self.config.pump_max_flow
-                ) ** 2
-                unmet_outlet_penalty = params.constants["unmet_outlet_penalty"] * (
-                    unmet_outlet_flow / self.config.pump_max_flow
-                ) ** 2
-                reward = -(
-                    flow_rate_penalty
-                    + flow_deviation_penalty
-                    + level_band_penalty
-                    + overflow_penalty
-                    + unmet_outlet_penalty
-                )
-                metrics = _make_metrics(
-                    sensors,
-                    true_level,
-                    unmet_outlet_flow,
-                    flow_rate_penalty,
-                    flow_deviation_penalty,
-                    level_band_penalty,
-                    overflow_penalty,
-                    unmet_outlet_penalty,
-                    self.observation_space.dtype,
-                )
-                committed_scenario = replace(
-                    next_scenario,
-                    previous_outlet_flow=sensors["outlet_flow"],
-                    last_observation=observation,
-                    last_metrics=metrics,
-                )
-                return commit_interval(
-                    current,
-                    IntervalProposal(
-                        next_handle,
-                        committed_scenario,
-                        observation,
-                        reward,
-                        model_status,
-                        metrics,
-                    ),
-                )
+        ) -> IntervalProposal[Handle, EqualizationScenarioState, EqualizationMetrics]:
+            current_scenario = carry.scenario_state
+            current_interval_key = interval_key(interval_root_key, interval_index)
+            next_scenario, exogenous = _scenario_step(
+                self.config,
+                params.scenario_params,
+                current_scenario,
+                state.time_index + interval_index,
+                current_interval_key,
+            )
+            drift_key = interval_key(current_interval_key, 11)
+            next_parameter_drift = _drift_step(
+                current_scenario.parameter_drift,
+                params.scenario_params,
+                drift_key,
+            )
+            effective_params = _effective_model_params(
+                params.model_params,
+                replace(current_scenario, parameter_drift=next_parameter_drift),
+                params.scenario_params,
+            )
+            next_scenario = replace(next_scenario, parameter_drift=next_parameter_drift)
+            next_handle, sensors, model_status = self.model.step(
+                carry.handle,
+                {"outlet": latched_action},
+                exogenous,
+                interval_key(current_interval_key, 17),
+                effective_params,
+            )
+            observation = _observation(sensors, self.config, params.constants, self.observation_space.dtype)
+            inspected_tank = self.model.inspect(next_handle)["plant.tank"].value
+            if not isinstance(inspected_tank, HoldupState):
+                raise TypeError("equalization tank inspection must return HoldupState")
+            true_level = inspected_tank.volume_m3 / self.config.tank_area
+            outlet_flow = sensors["outlet_flow"]
+            requested_outlet = sensors["outlet_command"]
+            unmet_outlet_flow = jnp.maximum(requested_outlet - outlet_flow, 0.0)
+            level_fraction = (sensors["level"] - self.config.tank_min_level) / (
+                self.config.tank_max_level - self.config.tank_min_level
+            )
+            level_band_excursion = jnp.maximum(params.constants["level_band_low"] - level_fraction, 0.0) + jnp.maximum(
+                level_fraction - params.constants["level_band_high"], 0.0
+            )
+            flow_rate_penalty = params.constants["flow_rate_weight"] * (
+                (outlet_flow - current_scenario.previous_outlet_flow)
+                / (self.config.pump_max_ramp_rate * self.config.dt)
+            ) ** 2
+            flow_deviation_penalty = params.constants["flow_deviation_weight"] * (
+                (outlet_flow - params.constants["mean_flow"]) / params.constants["mean_flow"]
+            ) ** 2
+            level_band_penalty = params.constants["level_band_weight"] * level_band_excursion**2
+            overflow_penalty = params.constants["overflow_penalty"] * (
+                sensors["overflow_flow"] / self.config.pump_max_flow
+            ) ** 2
+            unmet_outlet_penalty = params.constants["unmet_outlet_penalty"] * (
+                unmet_outlet_flow / self.config.pump_max_flow
+            ) ** 2
+            reward = -(
+                flow_rate_penalty
+                + flow_deviation_penalty
+                + level_band_penalty
+                + overflow_penalty
+                + unmet_outlet_penalty
+            )
+            metrics = _make_metrics(
+                sensors,
+                true_level,
+                unmet_outlet_flow,
+                flow_rate_penalty,
+                flow_deviation_penalty,
+                level_band_penalty,
+                overflow_penalty,
+                unmet_outlet_penalty,
+                self.observation_space.dtype,
+            )
+            committed_scenario = replace(
+                next_scenario,
+                previous_outlet_flow=sensors["outlet_flow"],
+                last_observation=observation,
+                last_metrics=metrics,
+            )
+            return IntervalProposal(next_handle, committed_scenario, observation, reward, model_status, metrics)
 
-            def hold(current: IntervalCarry[Handle, EqualizationScenarioState, EqualizationMetrics]):
-                return current
-
-            next_carry = jax.lax.cond(carry.active, advance, hold, carry)
-            return next_carry, None
-
-        final, _ = jax.lax.scan(interval, initial, jnp.arange(self.config.decision_intervals, dtype=jnp.int32))
+        final = scan_intervals(initial, jnp.arange(self.config.decision_intervals, dtype=jnp.int32), transition)
         handle, scenario_state, reward, _, model_status, observation, metrics = final
         next_time = state.time_index + self.config.decision_intervals
         next_episode_step = state.episode_step + self.config.decision_intervals
