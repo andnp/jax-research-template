@@ -4,10 +4,6 @@ import jax
 import jax.numpy as jnp
 import pytest
 from process_control.benchmarks.chlorine import ChlorineBenchmarkConfig, make_chlorine_benchmark
-from process_control.benchmarks.ph_neutralization import (
-    PhNeutralizationBenchmarkConfig,
-    make_ph_neutralization_benchmark,
-)
 from process_control.disturbances.events import add_event, apply_active, create_empty
 from process_control.disturbances.types import (
     DISTURBANCE_DEMAND_SLUG,
@@ -20,6 +16,8 @@ from process_control.disturbances.types import (
 from process_control.scenarios.pulse_train import PulseTrainParams
 from process_control.transport import Transport
 from process_control_benchmarks.equalization_tank import EqualizationTankConfig, make_equalization_environment
+from process_control_benchmarks.ph_neutralization.config import PhNeutralizationConfig
+from process_control_benchmarks.ph_neutralization.environment import make_ph_neutralization_environment
 
 
 class TestDisturbanceTypes:
@@ -164,25 +162,29 @@ class TestDisturbanceSchedule:
         Demand-slug events change composition fields the pH benchmark does not use, so only flow-affecting
         disturbances reach it.
         """
-        nominal_config = PhNeutralizationBenchmarkConfig(
+        nominal_config = PhNeutralizationConfig(
             flow_amplitude=0.0,
             min_flow=50.0,
             max_flow=50.0,
             flow_drift_scale=0.0,
             flow_slug=PulseTrainParams(0.0, 1.0, 0.0, 0.0),
+            flow_noise_std=0.0,
         )
         disturbed_config = replace(nominal_config, disturbance_events=((0, 1, 1.0, DISTURBANCE_RAIN_STORM),))
-        nominal_reset, nominal_step = make_ph_neutralization_benchmark(nominal_config)
-        disturbed_reset, disturbed_step = make_ph_neutralization_benchmark(disturbed_config)
+        nominal_env = make_ph_neutralization_environment(nominal_config)
+        disturbed_env = make_ph_neutralization_environment(disturbed_config)
         reset_key, step_key = jax.random.split(jax.random.PRNGKey(8))
-        nominal_state, _ = nominal_reset(reset_key)
-        disturbed_state, _ = disturbed_reset(reset_key)
+        nominal_params = nominal_env.default_params()
+        disturbed_params = disturbed_env.default_params()
+        _, nominal_state = nominal_env.reset(reset_key, nominal_params)
+        _, disturbed_state = disturbed_env.reset(reset_key, disturbed_params)
 
-        _, _, _, _, nominal_info = nominal_step(nominal_state, jnp.array([0.5, 0.2]), step_key)
-        _, _, _, _, disturbed_info = disturbed_step(disturbed_state, jnp.array([0.5, 0.2]), step_key)
+        _, _, _, _, nominal_info = nominal_env.step(step_key, nominal_state, jnp.array([0.5, 0.2]), nominal_params)
+        _, _, _, _, disturbed_info = disturbed_env.step(step_key, disturbed_state, jnp.array([0.5, 0.2]), disturbed_params)
 
         assert nominal_info["flow"] == pytest.approx(50.0)
         assert disturbed_info["flow"] == pytest.approx(60.0)
+        assert nominal_info["event_flow"] == pytest.approx(0.0)
         assert disturbed_info["event_flow"] == pytest.approx(10.0)
 
     def test_equalization_config_applies_rain_event_to_inlet(self) -> None:
