@@ -141,6 +141,11 @@ Acceptance: the equalization tank runs as a benchmark through the `rl_envs` brid
    specs, resampled to the control period, with gap, shutdown and mode masks.
 2. Add replay of a model on a loaded trace.
 
+Historian loading extends `process_control.sysid.resampling` and its canonical `UniformTrace`; it does not add a
+second resampler or trace type. Bound-model replay uses that trace in `sysid.runner`. The existing
+`sysid.runner.run_replay` remains only for the eleven benchmark environments not yet migrated to `BoundModel` and
+is removed in M5 after the final benchmark migration.
+
 Acceptance: round trip with a synthetic DataFrame; the 015 historian loads through it with the same arrays the
 project builds today.
 
