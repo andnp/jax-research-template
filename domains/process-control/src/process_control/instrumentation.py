@@ -43,12 +43,18 @@ class ControllerInstrument[S, P](Protocol):
 
 @dataclass(frozen=True)
 class SensorBinding[S, P]:
+    """Read a plant value or actuator output exposed through `actuator_output_signal`."""
+
     adapter: SensorInstrument[S, P]
     source: str
     params_name: str
     shape: tuple[int, ...]
     unit: str
     read: Callable[[Mapping[str, object], Mapping[str, object], Mapping[str, jax.Array], FlowsheetReport], jax.Array]
+
+
+def actuator_output_signal(name: str) -> str:
+    return f"actuator.{name}.output"
 
 
 @dataclass(frozen=True)

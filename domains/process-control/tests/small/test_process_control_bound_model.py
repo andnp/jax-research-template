@@ -19,6 +19,7 @@ from process_control.instrumentation import (
     RampLimitedPump,
     RampPumpParams,
     SensorBinding,
+    actuator_output_signal,
 )
 from process_control.integration import _advance_impl, _replay_accepted_path, advance_ode
 from process_control.integration_records import AdvanceStatus
@@ -752,6 +753,17 @@ def test_bind_rejects_ambiguous_or_unresolved_routes():
         assert "exactly match routed" in str(error)
     else:
         raise AssertionError("undeclared routed signal was accepted")
+
+    colliding_signals = {
+        **base.signals,
+        actuator_output_signal("outlet"): InputSignalSpec((), "m3/h"),
+    }
+    try:
+        attempt(replace(base, signals=colliding_signals), model.specs)
+    except ValueError as error:
+        assert "reserved actuator output" in str(error)
+    else:
+        raise AssertionError("a declared signal collided with an actuator output")
 
     duplicate_specs = replace(
         model.specs,

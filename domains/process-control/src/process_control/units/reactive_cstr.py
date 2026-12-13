@@ -7,7 +7,7 @@ import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
 from process_control.components import ComponentSchema
-from process_control.fields import CONTEXT_TEMPERATURE, EvaluationGroup, GroupResult, LocalField, Phase, PortSpec, PrescribedContext, StreamField
+from process_control.fields import EvaluationGroup, GroupResult, LocalField, Phase, PortSpec, PrescribedContext, StreamField
 from process_control.kinetics import ZERO_CELSIUS
 from process_control.streams import Stream
 
@@ -95,7 +95,7 @@ class ReactiveCSTR:
     def input_ports(self) -> tuple[str, ...]:
         signals = tuple(dict.fromkeys(signal for source in self.sources for signal in source.signals))
         temperature = ("temperature",) if self.temperature_input else ()
-        return (*signals, *temperature, CONTEXT_TEMPERATURE)
+        return tuple(dict.fromkeys((*signals, *temperature, self.context.temperature_signal)))
 
     @property
     def stateful(self) -> bool:

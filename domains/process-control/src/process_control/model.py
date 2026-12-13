@@ -9,7 +9,7 @@ import numpy as np
 from process_control._jax_dataclass import jax_dataclass
 from process_control.fields import Phase
 from process_control.flowsheet import Flowsheet, Port
-from process_control.instrumentation import Instrumentation
+from process_control.instrumentation import Instrumentation, actuator_output_signal
 from process_control.integration import DEFAULT_BUDGET, AdvanceBudget
 from process_control.integration_records import AdvanceStatus, IntegrationContext
 from process_control.streams import Stream
@@ -447,6 +447,10 @@ def bind(
         raise ValueError("control_period and substeps must be positive")
     if set(initial_modes) != set(flowsheet.mode_ports):
         raise ValueError(f"initial modes must be exactly {sorted(flowsheet.mode_ports)}, got {sorted(initial_modes)}")
+    reserved_signals = {actuator_output_signal(name) for name in instrumentation.actuators}
+    collisions = sorted(reserved_signals & set(instrumentation.signals))
+    if collisions:
+        raise ValueError(f"instrumentation.signals cannot declare reserved actuator output signals: {collisions}")
     routed_signals = {signal for routes in flowsheet.routes.values() for signal in routes.values() if signal not in flowsheet.mode_ports}
     declared_signals = set(instrumentation.signals)
     if declared_signals != routed_signals:
@@ -545,7 +549,7 @@ def bind(
 
 def _actuator_output_values(instrumentation: Instrumentation, states: Mapping[str, object]) -> dict[str, jax.Array]:
     return {
-        f"actuator.{name}.output": binding.adapter.output(states[name])
+        actuator_output_signal(name): binding.adapter.output(states[name])
         for name, binding in instrumentation.actuators.items()
     }
 

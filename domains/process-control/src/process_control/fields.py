@@ -91,12 +91,14 @@ jax.tree_util.register_dataclass(GroupResult, data_fields=["values", "diagnostic
 
 @dataclass(frozen=True)
 class PrescribedContext:
-    """Isothermal, constant-pressure outlets: temperature (K) read from an input signal and a fixed absolute pressure (Pa).
+    """Isothermal, constant-pressure outlets use a signal plus an optional Kelvin offset.
 
     The context is a boundary condition, not a solved energy or pressure balance, so it reads no inlet field.
     """
 
     pressure_pa: float
+    temperature_signal: str = CONTEXT_TEMPERATURE
+    temperature_offset_k: float = 0.0
 
     def group(self, outlets: Sequence[str]) -> EvaluationGroup:
         context = (StreamField.TEMPERATURE, StreamField.PRESSURE)
@@ -104,11 +106,12 @@ class PrescribedContext:
             "context",
             outputs=tuple(LocalField(port, field) for port in outlets for field in context),
             reads=(),
-            input_names=(CONTEXT_TEMPERATURE,),
+            input_names=(self.temperature_signal,),
         )
 
     def evaluate(self, outlets: Sequence[str], inputs: Mapping[str, jax.Array]) -> GroupResult:
-        return GroupResult((inputs[CONTEXT_TEMPERATURE], jnp.asarray(self.pressure_pa)) * len(outlets))
+        temperature_k = inputs[self.temperature_signal] + self.temperature_offset_k
+        return GroupResult((temperature_k, jnp.asarray(self.pressure_pa)) * len(outlets))
 
 
 def validate_groups(
