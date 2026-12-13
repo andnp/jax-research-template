@@ -104,6 +104,81 @@ def test_last_policy_can_bound_stale_values() -> None:
     assert jnp.array_equal(count, jnp.array([1, 0, 1]))
 
 
+def test_bucket_last_uses_latest_valid_sample_in_each_half_open_interval() -> None:
+    """Select each bucket's final valid source.
+
+    A right-edge sample belongs to the next bucket, and invalid rows are skipped.
+    """
+    signal = _signal(
+        "mode",
+        SignalRole.CONTROL,
+        [0.1, 0.9, 1.1, 1.8, 2.0],
+        [1.0, 2.0, 3.0, 4.0, 5.0],
+        valid=[True, True, True, False, True],
+    )
+
+    values, valid, count = resample_signal(
+        signal,
+        jnp.array([0.0, 1.0]),
+        1.0,
+        ResamplingPolicy(ResamplingMethod.BUCKET_LAST),
+    )
+
+    assert jnp.array_equal(values, jnp.array([2.0, 3.0]))
+    assert jnp.array_equal(valid, jnp.array([True, True]))
+    assert jnp.array_equal(count, jnp.array([1, 1]))
+
+
+def test_bucket_mean_aggregates_only_finite_samples_in_each_interval() -> None:
+    """Average each bucket independently with its half-open boundaries.
+
+    Invalid source rows and samples at the right edge do not enter the mean.
+    """
+    signal = _signal(
+        "measurement",
+        SignalRole.MEASUREMENT,
+        [0.1, 0.9, 1.1, 1.8, 2.0],
+        [1.0, 3.0, 5.0, 7.0, 99.0],
+        valid=[True, True, True, False, True],
+    )
+
+    values, valid, count = resample_signal(
+        signal,
+        jnp.array([0.0, 1.0]),
+        1.0,
+        ResamplingPolicy(ResamplingMethod.MEAN),
+    )
+
+    assert jnp.array_equal(values, jnp.array([2.0, 5.0]))
+    assert jnp.array_equal(valid, jnp.array([True, True]))
+    assert jnp.array_equal(count, jnp.array([2, 1]))
+
+
+def test_bucket_last_keeps_empty_intervals_invalid() -> None:
+    """Do not carry a prior sample into an empty historian bucket.
+
+    Bucket-last aggregation is distinct from causal sample-and-hold resampling.
+    """
+    signal = _signal(
+        "measurement",
+        SignalRole.MEASUREMENT,
+        [0.1, 0.9, 2.1, 2.9],
+        [1.0, 2.0, 3.0, 4.0],
+    )
+
+    values, valid, count = resample_signal(
+        signal,
+        jnp.array([0.0, 1.0, 2.0, 3.0]),
+        1.0,
+        ResamplingPolicy(ResamplingMethod.BUCKET_LAST),
+    )
+
+    assert jnp.array_equal(valid, jnp.array([True, False, True, False]))
+    assert jnp.array_equal(values[jnp.array([0, 2])], jnp.array([2.0, 4.0]))
+    assert jnp.isnan(values[jnp.array([1, 3])]).all()
+    assert jnp.array_equal(count, jnp.array([1, 0, 1, 0]))
+
+
 def test_gap_segments_remain_stable_until_the_next_valid_run() -> None:
     """Represent one invalid interval as one segment boundary for lagged consumers."""
     signal = _signal(

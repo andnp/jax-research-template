@@ -34,7 +34,11 @@ class TagBinding:
             raise ValueError("targeted historian bindings require target_unit")
         if not isfinite(self.scale) or not isfinite(self.offset):
             raise ValueError("historian scale and offset must be finite")
-        if self.aggregation not in (ResamplingMethod.MEAN, ResamplingMethod.LAST):
+        if self.aggregation not in (
+            ResamplingMethod.MEAN,
+            ResamplingMethod.LAST,
+            ResamplingMethod.BUCKET_LAST,
+        ):
             raise ValueError("historian aggregation must be mean or last")
         if self.element_index is not None and any(index < 0 for index in self.element_index):
             raise ValueError("historian element_index must be non-negative")

@@ -6,10 +6,12 @@ from enum import StrEnum
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 
 from process_control.sysid.trace import (
     SignalRole,
     SignalSeries,
+    SignalSpec,
     TraceSchema,
     UniformTrace,
     UniformTraceArrays,
@@ -20,6 +22,7 @@ class ResamplingMethod(StrEnum):
     """Supported deterministic signal-alignment methods."""
 
     LAST = "last"
+    BUCKET_LAST = "bucket_last"
     MEAN = "mean"
     LINEAR = "linear"
     INVALID = "invalid"
@@ -51,6 +54,8 @@ def canonicalize(
     grid: jax.Array,
     sample_period: float,
     policies: Mapping[str, ResamplingPolicy] | None = None,
+    bin_indices: jax.Array | None = None,
+    time_ns: np.ndarray | None = None,
 ) -> UniformTrace:
     """Align native-rate signals onto a validated fixed-step trace."""
     if not signals:
@@ -60,7 +65,16 @@ def canonicalize(
         raise ValueError("grid must be a non-empty vector")
     if not bool(jnp.all(jnp.isfinite(grid))):
         raise ValueError("grid timestamps must be finite")
-    if not bool(
+    if time_ns is not None:
+        period_ns = round(sample_period * 1_000_000_000)
+        if (
+            len(time_ns) != grid.shape[0]
+            or time_ns.dtype.kind not in "iu"
+            or sample_period * 1_000_000_000 != period_ns
+            or not np.all(np.diff(time_ns) == period_ns)
+        ):
+            raise ValueError("UTC grid metadata must match the fixed-step grid")
+    elif not bool(
         jnp.all(
             jnp.isclose(
                 jnp.diff(grid),
@@ -76,57 +90,61 @@ def canonicalize(
     unknown = set(resolved_policies) - {signal.spec.name for signal in signals}
     if unknown:
         raise ValueError(f"policies refer to unknown signals: {sorted(unknown)}")
+    if bin_indices is not None:
+        bin_indices = jnp.asarray(bin_indices)
+        first_time = signals[0].time
+        if bin_indices.shape != first_time.shape or bin_indices.dtype.kind not in "iu":
+            raise ValueError("bin_indices must be an integer vector matching source times")
+        if any(
+            signal.time.shape != first_time.shape or not bool(jnp.array_equal(signal.time, first_time))
+            for signal in signals[1:]
+        ):
+            raise ValueError("explicit bin_indices require signals with shared timestamps")
 
-    groups: dict[SignalRole, list[SignalSeries]] = {
-        role: [] for role in SignalRole
-    }
-    matrices: dict[SignalRole, list[jax.Array]] = {role: [] for role in SignalRole}
-    validity: dict[SignalRole, list[jax.Array]] = {role: [] for role in SignalRole}
-    source_counts: dict[SignalRole, list[jax.Array]] = {role: [] for role in SignalRole}
+    role_specs: dict[SignalRole, list[SignalSpec]] = {role: [] for role in SignalRole}
+    results: dict[str, tuple[jax.Array, jax.Array, jax.Array]] = {}
     for signal in signals:
-        groups[signal.spec.role].append(signal)
+        role_specs[signal.spec.role].append(signal.spec)
         policy = resolved_policies.get(signal.spec.name, default_policy(signal.spec.role))
-        values, valid, count = resample_signal(signal, grid, sample_period, policy)
-        matrices[signal.spec.role].append(values[:, None])
-        validity[signal.spec.role].append(valid[:, None])
-        source_counts[signal.spec.role].append(count[:, None])
+        if bin_indices is None:
+            results[signal.spec.name] = resample_signal(signal, grid, sample_period, policy)
 
     schema = TraceSchema(
-        controls=tuple(signal.spec for signal in groups[SignalRole.CONTROL]),
-        disturbances=tuple(signal.spec for signal in groups[SignalRole.DISTURBANCE]),
-        measurements=tuple(signal.spec for signal in groups[SignalRole.MEASUREMENT]),
-        actuators=tuple(signal.spec for signal in groups[SignalRole.ACTUATOR]),
+        controls=tuple(role_specs[SignalRole.CONTROL]),
+        disturbances=tuple(role_specs[SignalRole.DISTURBANCE]),
+        measurements=tuple(role_specs[SignalRole.MEASUREMENT]),
+        actuators=tuple(role_specs[SignalRole.ACTUATOR]),
     )
-    role_order = (
-        SignalRole.CONTROL,
-        SignalRole.DISTURBANCE,
-        SignalRole.MEASUREMENT,
-        SignalRole.ACTUATOR,
-    )
-    valid = jnp.concatenate(
-        [column for role in role_order for column in validity[role]],
-        axis=1,
-    )
-    source_count = jnp.concatenate(
-        [column for role in role_order for column in source_counts[role]],
-        axis=1,
-    )
+    if bin_indices is not None:
+        binned_results = _resample_binned(signals, grid.shape[0], bin_indices, resolved_policies)
+        results.update(binned_results)
+    role_values: dict[SignalRole, list[jax.Array]] = {role: [] for role in SignalRole}
+    valid_columns: list[jax.Array] = []
+    count_columns: list[jax.Array] = []
+    for column in schema.signals:
+        values, valid, count = results[column.spec.name]
+        role_values[column.spec.role].append(values[:, None])
+        valid_columns.append(valid[:, None])
+        count_columns.append(count[:, None])
+    valid = jnp.concatenate(valid_columns, axis=1)
+    source_count = jnp.concatenate(count_columns, axis=1)
+    trace_dtype = jnp.result_type(*(signal.values for signal in signals))
     complete = jnp.all(valid, axis=1)
     starts = ~complete & jnp.concatenate((jnp.array([True]), complete[:-1]))
     segment_id = jnp.cumsum(starts, dtype=jnp.int32)
     arrays = UniformTraceArrays(
         time=grid,
-        controls=_stack_group(matrices[SignalRole.CONTROL], grid.shape[0]),
-        disturbances=_stack_group(matrices[SignalRole.DISTURBANCE], grid.shape[0]),
-        measurements=_stack_group(matrices[SignalRole.MEASUREMENT], grid.shape[0]),
-        actuators=_stack_group(matrices[SignalRole.ACTUATOR], grid.shape[0]),
+        controls=_stack_group(role_values[SignalRole.CONTROL], grid.shape[0], trace_dtype),
+        disturbances=_stack_group(role_values[SignalRole.DISTURBANCE], grid.shape[0], trace_dtype),
+        measurements=_stack_group(role_values[SignalRole.MEASUREMENT], grid.shape[0], trace_dtype),
+        actuators=_stack_group(role_values[SignalRole.ACTUATOR], grid.shape[0], trace_dtype),
         valid=valid,
         source_count=source_count,
         segment_id=segment_id,
         in_bounds=jnp.ones_like(valid),
         masks={},
     )
-    return UniformTrace(arrays=arrays, schema=schema, sample_period=sample_period)
+    return UniformTrace(arrays=arrays, schema=schema, sample_period=sample_period, time_ns=time_ns)
 
 
 def resample_signal(
@@ -138,6 +156,8 @@ def resample_signal(
     """Return aligned values, validity, and source counts for one signal."""
     if policy.method is ResamplingMethod.LAST:
         return _last(signal, grid, policy.max_gap)
+    if policy.method is ResamplingMethod.BUCKET_LAST:
+        return _bucket_last(signal, grid, sample_period)
     if policy.method is ResamplingMethod.MEAN:
         return _mean(signal, grid, sample_period)
     if policy.method is ResamplingMethod.LINEAR:
@@ -223,6 +243,103 @@ def _mean(
     return values, valid, counts
 
 
+def _bucket_last(
+    signal: SignalSeries,
+    grid: jax.Array,
+    sample_period: float,
+) -> tuple[jax.Array, jax.Array, jax.Array]:
+    bins = _float_bin_indices(signal.time, grid, sample_period)
+    values, valid, count = _aggregate_bins(
+        signal.values[:, None],
+        signal.validity[:, None],
+        bins,
+        grid.shape[0],
+        ResamplingMethod.BUCKET_LAST,
+    )
+    return values[:, 0], valid[:, 0], count[:, 0]
+
+
+def _float_bin_indices(times: jax.Array, grid: jax.Array, sample_period: float) -> jax.Array:
+    indices = jnp.searchsorted(grid, times, side="right") - 1
+    safe_indices = jnp.clip(indices, 0, grid.shape[0] - 1)
+    inside = (
+        (indices >= 0)
+        & (times >= grid[safe_indices])
+        & (times < grid[safe_indices] + sample_period)
+    )
+    return jnp.where(inside, indices, -1).astype(jnp.int32)
+
+
+def _aggregate_bins(
+    values: jax.Array,
+    valid: jax.Array,
+    bin_indices: jax.Array,
+    n_bins: int,
+    method: ResamplingMethod,
+) -> tuple[jax.Array, jax.Array, jax.Array]:
+    in_range = (bin_indices >= 0) & (bin_indices < n_bins)
+    included = valid & in_range[:, None]
+    safe_bins = jnp.clip(bin_indices, 0, n_bins - 1)
+    n_columns = values.shape[1]
+    if method is ResamplingMethod.MEAN:
+        sums = jnp.zeros((n_bins, n_columns), dtype=values.dtype).at[safe_bins].add(
+            jnp.where(included, values, 0.0)
+        )
+        counts = jnp.zeros((n_bins, n_columns), dtype=jnp.int32).at[safe_bins].add(
+            included.astype(jnp.int32)
+        )
+        output_valid = counts > 0
+        output = jnp.where(output_valid, sums / jnp.maximum(counts, 1), jnp.nan)
+        return output, output_valid, counts
+    if method is ResamplingMethod.BUCKET_LAST:
+        source_rows = jnp.broadcast_to(jnp.arange(values.shape[0])[:, None], values.shape)
+        last_rows = jnp.full((n_bins, n_columns), -1, dtype=jnp.int32).at[safe_bins].max(
+            jnp.where(included, source_rows, -1)
+        )
+        output_valid = last_rows >= 0
+        safe_rows = jnp.maximum(last_rows, 0)
+        columns = jnp.arange(n_columns)[None, :]
+        output = jnp.where(output_valid, values[safe_rows, columns], jnp.nan)
+        return output, output_valid, output_valid.astype(jnp.int32)
+    raise ValueError("integer-bin aggregation supports MEAN and BUCKET_LAST")
+
+
+def _resample_binned(
+    signals: tuple[SignalSeries, ...],
+    n_bins: int,
+    bin_indices: jax.Array,
+    policies: Mapping[str, ResamplingPolicy],
+) -> dict[str, tuple[jax.Array, jax.Array, jax.Array]]:
+    source_values = jnp.stack([signal.values for signal in signals], axis=1)
+    source_valid = jnp.stack([signal.validity for signal in signals], axis=1)
+    results: dict[str, tuple[jax.Array, jax.Array, jax.Array]] = {}
+    for method in (ResamplingMethod.MEAN, ResamplingMethod.BUCKET_LAST):
+        columns = tuple(
+            index
+            for index, signal in enumerate(signals)
+            if policies.get(signal.spec.name, default_policy(signal.spec.role)).method is method
+        )
+        if not columns:
+            continue
+        selected = jnp.asarray(columns)
+        values, valid, count = _aggregate_bins(
+            source_values[:, selected],
+            source_valid[:, selected],
+            bin_indices,
+            n_bins,
+            method,
+        )
+        for output_index, source_index in enumerate(columns):
+            results[signals[source_index].spec.name] = (
+                values[:, output_index],
+                valid[:, output_index],
+                count[:, output_index],
+            )
+    if len(results) != len(signals):
+        raise ValueError("explicit bin_indices require MEAN or BUCKET_LAST policies")
+    return results
+
+
 def _linear(
     signal: SignalSeries,
     grid: jax.Array,
@@ -282,7 +399,7 @@ def _invalid(
     return values, valid, jnp.where(valid, 1, 0).astype(jnp.int32)
 
 
-def _stack_group(groups: list[jax.Array], steps: int) -> jax.Array:
+def _stack_group(groups: list[jax.Array], steps: int, dtype: np.dtype) -> jax.Array:
     if not groups:
-        return jnp.empty((steps, 0), dtype=jnp.float32)
-    return jnp.concatenate(groups, axis=1)
+        return jnp.empty((steps, 0), dtype=dtype)
+    return jnp.concatenate(groups, axis=1).astype(dtype)
