@@ -7,6 +7,7 @@ from process_control.sysid.resampling import (
     ResamplingMethod,
     ResamplingPolicy,
     canonicalize,
+    fill_gaps,
     resample_signal,
 )
 from process_control.sysid.trace import SignalRole, SignalSeries, SignalSpec, UniformTraceArrays
@@ -117,6 +118,23 @@ def test_gap_segments_remain_stable_until_the_next_valid_run() -> None:
 
     assert jnp.array_equal(trace.arrays.valid[:, 0], jnp.array([True, False, True]))
     assert jnp.array_equal(trace.arrays.segment_id, jnp.array([0, 1, 1]))
+
+
+def test_fill_gaps_preserves_validity_and_fills_both_edges() -> None:
+    """Fill replay values in both directions while keeping measured-row validity unchanged."""
+    signal = _signal(
+        "y",
+        SignalRole.MEASUREMENT,
+        [0.0, 1.0, 2.0, 3.0, 4.0],
+        [float("nan"), 1.0, float("nan"), 3.0, float("nan")],
+    )
+    trace = canonicalize((signal,), jnp.arange(5.0), 1.0)
+
+    filled = fill_gaps(trace)
+
+    assert jnp.allclose(filled.arrays.measurements[:, 0], jnp.array([1.0, 1.0, 1.0, 3.0, 3.0]))
+    assert jnp.array_equal(filled.arrays.valid, trace.arrays.valid)
+    assert jnp.array_equal(filled.arrays.source_count, trace.arrays.source_count)
 
 
 def test_uniform_trace_payload_is_jit_compatible() -> None:

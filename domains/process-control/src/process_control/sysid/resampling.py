@@ -1,7 +1,7 @@
 """Causal alignment of native-rate process signals onto a uniform grid."""
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 
 import jax
@@ -143,6 +143,48 @@ def resample_signal(
     if policy.method is ResamplingMethod.LINEAR:
         return _linear(signal, grid, sample_period, policy.max_gap)
     return _invalid(signal, grid)
+
+
+def fill_gaps(trace: UniformTrace) -> UniformTrace:
+    """Fill invalid rows for replay while retaining source validity masks."""
+    arrays = trace.arrays
+    values = jnp.concatenate(
+        (arrays.controls, arrays.disturbances, arrays.measurements, arrays.actuators), axis=1
+    )
+    filled = _fill_matrix(values, arrays.valid)
+    role_values: dict[SignalRole, list[jax.Array]] = {role: [] for role in SignalRole}
+    for column in trace.schema.signals:
+        role_values[column.spec.role].append(filled[:, column.offset : column.offset + 1])
+    next_arrays = replace(
+        arrays,
+        controls=_stack_group(role_values[SignalRole.CONTROL], values.shape[0], values.dtype),
+        disturbances=_stack_group(role_values[SignalRole.DISTURBANCE], values.shape[0], values.dtype),
+        measurements=_stack_group(role_values[SignalRole.MEASUREMENT], values.shape[0], values.dtype),
+        actuators=_stack_group(role_values[SignalRole.ACTUATOR], values.shape[0], values.dtype),
+    )
+    return replace(trace, arrays=next_arrays)
+
+
+def _fill_matrix(values: jax.Array, valid: jax.Array) -> jax.Array:
+    if values.shape[1] == 0:
+        return values
+    steps = values.shape[0]
+    rows = jnp.arange(steps, dtype=jnp.int32)[:, None]
+    last_valid = jax.lax.associative_scan(
+        jnp.maximum,
+        jnp.where(valid, rows, -1),
+        axis=0,
+    )
+    first_valid = jax.lax.associative_scan(
+        jnp.minimum,
+        jnp.where(valid, rows, steps),
+        axis=0,
+        reverse=True,
+    )
+    columns = jnp.arange(values.shape[1])[None, :]
+    forward = values[jnp.maximum(last_valid, 0), columns]
+    backward = values[jnp.minimum(first_valid, steps - 1), columns]
+    return jnp.where(last_valid >= 0, forward, jnp.where(first_valid < steps, backward, values))
 
 
 def _last(
