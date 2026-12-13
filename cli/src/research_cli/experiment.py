@@ -277,13 +277,10 @@ def prune(
     results_root: str | None = typer.Option(None, "--results-root", help="Override the results root."),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip the confirmation prompt."),
 ):
-    """Delete run rows an earlier definition left behind, so ``run`` does not execute them.
+    """Delete run rows an earlier definition left behind and no execution touched.
 
-    A study planned but never run accumulates orphans whenever a component file or a
-    hyperparameter changes: the new identity mints new rows and the old ones stay
-    plannable, so ``run`` would execute them and record results under a stale component
-    version that analysis then filters out. ``invalidate`` cannot reach them because they
-    have no executions. Runs with any execution are never touched.
+    Sync already retires them, so ``run`` never executes them; pruning only tidies the
+    database. Runs with any execution are never touched.
     """
     module = _load_spec_module(spec_file)
     specs = _discover_specs(module, spec)

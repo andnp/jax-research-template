@@ -107,29 +107,32 @@ it refuses to combine with `--where`, since the two express opposite intents. Ev
 else in this page is about avoiding waste day to day; this is the one place where
 re-running everything is the point.
 
-## Orphan runs, and pruning them
+## Retired runs, and pruning them
 
-`plan` picks up every unsatisfied Run row, and a change to the definition does not remove
-the rows it stops wanting. Editing a component file or dropping a hyperparameter mints a
-*new* Run identity and leaves the old rows behind, still unsatisfied and still plannable.
-For a study that has already run this is harmless — the old rows have COMPLETED
-executions, so they are satisfied. For a study **planned but never run** it is not: those
-rows have no executions, so `plan` counts them and `run` executes them, recording results
-under a stale component version that analysis then filters straight back out.
+A change to the definition does not remove the Run rows it stops wanting. Editing a
+component file or dropping a hyperparameter value mints a *new* Run identity and leaves
+the old rows behind. Every sync marks those rows **retired**: `plan`, `run` and `submit`
+never execute a retired run, and `status` counts them apart from pending runs. Putting the
+value back un-retires its rows, results included.
 
-`invalidate` cannot reach them. It operates on executions, and orphans have none.
+Analysis does not look at the flag. It still reads retired runs' results, so a historical
+cohort stays reproducible with `VersionSelection.exact(...)`.
+
+Retirement matters most after `invalidate`. Invalidating an arm whose hyperparameters also
+changed would otherwise re-plan its old configurations alongside the new ones.
 
 ```bash
 uv run research experiment prune <spec_file.py> --spec <factory>
 ```
 
-`prune` syncs the definition, asks it which Run rows it wants, and deletes the rest. A run
-that any execution has touched is never deleted, whatever its status: COMPLETED is a
+`prune` deletes retired rows that no execution has touched, to keep the database tidy. A
+run that any execution has touched is never deleted, whatever its status: COMPLETED is a
 result and PENDING or RUNNING is a live claim. It prints what it matched, grouped by
 component version, before prompting; `--yes` skips the prompt.
 
-Check `plan`'s count first. A study of 60 configs reporting 90 batches is this leak, not a
-grid you forgot about.
+One trap remains: when a hyperparameter changes meaning but keeps some of its values, those
+configurations hash the same, so their old results count as new ones. Rename the parameter
+or invalidate those runs.
 
 ## Recovering a crashed sweep
 
