@@ -39,7 +39,15 @@ class KineticSource[P]:
     def bind(cls, model: KineticsModel[P], params: P, schema: ComponentSchema, channel_map: Mapping[str, str] | None = None) -> "KineticSource[P]":
         return cls(model, schema, Binding.resolve(model.access, schema, channel_map), params)
 
-    def add_to(self, total: jax.Array, state: jax.Array, signals: Mapping[str, jax.Array], temperature_k: jax.Array) -> jax.Array:
+    def add_to(
+        self,
+        total: jax.Array,
+        state: jax.Array,
+        signals: Mapping[str, jax.Array],
+        temperature_k: jax.Array,
+        volume_m3: jax.Array,
+    ) -> jax.Array:
+        del volume_m3
         return self.binding.scatter_add(total, self.model.rates(self.binding.gather(state), temperature_k, self.params))
 
 

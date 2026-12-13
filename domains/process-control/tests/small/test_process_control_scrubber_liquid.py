@@ -127,7 +127,11 @@ class TestPhAndOrp:
 class TestBulkChlorineDecay:
     def _rates(self, params: BulkChlorineDecayParams, temperature_k: float):
         liquor = _liquor(sodium=40.0, chloride=30.0, free_chlorine=8.0)
-        return _named(BulkChlorineDecay().add_to(jnp.zeros_like(liquor), liquor, params.signals(), jnp.asarray(temperature_k)))
+        return _named(
+            BulkChlorineDecay().add_to(
+                jnp.zeros_like(liquor), liquor, params.signals(), jnp.asarray(temperature_k), jnp.asarray(1.0)
+            )
+        )
 
     def test_free_chlorine_decays_first_order_into_chloride(self):
         """At 20 C the loss is k times the free chlorine, all of it reappearing as chloride; sodium is untouched."""
@@ -152,7 +156,7 @@ class TestFreeChlorineDemand:
     def _rates(self, free_chlorine: float | jax.Array, half_saturation: float = 0.5):
         liquor = _liquor(sodium=40.0, chloride=30.0) + jnp.asarray(free_chlorine) * _liquor(free_chlorine=1.0)
         signals = FreeChlorineDemandParams(0.3, half_saturation).signals()
-        return FreeChlorineDemand().add_to(jnp.zeros_like(liquor), liquor, signals, jnp.asarray(T25))
+        return FreeChlorineDemand().add_to(jnp.zeros_like(liquor), liquor, signals, jnp.asarray(T25), jnp.asarray(1.0))
 
     def test_oxidising_liquor_meets_the_demand_as_chloride(self):
         """With free chlorine well above the saturation constant, the full prescribed demand turns chlorine into chloride."""

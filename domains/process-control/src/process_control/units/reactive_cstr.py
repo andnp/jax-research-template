@@ -15,7 +15,10 @@ FEED_FLOW = LocalField("in", StreamField.FLOW)
 
 
 class Source(Protocol):
-    """A source term bound to a carrier schema that adds its rates, per hour, to an accumulated derivative."""
+    """Add rates per unit volume to the derivative using the current liquid volume in m³.
+
+    Extensive inputs such as reagent doses are divided by `volume_m3`.
+    """
 
     @property
     def schema(self) -> ComponentSchema: ...
@@ -23,7 +26,14 @@ class Source(Protocol):
     @property
     def signals(self) -> tuple[str, ...]: ...
 
-    def add_to(self, total: jax.Array, state: jax.Array, signals: Mapping[str, jax.Array], temperature_k: jax.Array) -> jax.Array: ...
+    def add_to(
+        self,
+        total: jax.Array,
+        state: jax.Array,
+        signals: Mapping[str, jax.Array],
+        temperature_k: jax.Array,
+        volume_m3: jax.Array,
+    ) -> jax.Array: ...
 
 
 def unchanged(state: jax.Array):
@@ -110,7 +120,13 @@ class ReactiveCSTR:
 
         sources = jnp.zeros_like(state)
         for source in self.sources:
-            sources = source.add_to(sources, state, {signal: inputs[signal] for signal in source.signals}, temperature_k)
+            sources = source.add_to(
+                sources,
+                state,
+                {signal: inputs[signal] for signal in source.signals},
+                temperature_k,
+                jnp.asarray(params.volume),
+            )
         return feed.flow / params.volume * (feed.components - state) + sources
 
     def project(self, state: jax.Array, params: ReactiveCSTRParams) -> jax.Array:

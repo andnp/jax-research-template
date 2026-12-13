@@ -204,7 +204,13 @@ class VariableHoldup:
         source_rate = jnp.zeros_like(inventory.concentrations)
         for source in self.sources:
             signals = {signal: inputs[signal] for signal in source.signals}
-            source_rate = source.add_to(source_rate, inventory.concentrations, signals, inputs[CONTEXT_TEMPERATURE])
+            source_rate = source.add_to(
+                source_rate,
+                inventory.concentrations,
+                signals,
+                inputs[CONTEXT_TEMPERATURE],
+                state.volume_m3,
+            )
 
         load_rate = sum((inputs[load_signal(load)] for load in self.loads), jnp.zeros_like(inventory.amounts))
 

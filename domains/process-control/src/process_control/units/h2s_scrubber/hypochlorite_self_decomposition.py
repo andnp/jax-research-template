@@ -41,7 +41,10 @@ class HypochloriteSelfDecomposition:
     schema: ComponentSchema = LIQUID_SCHEMA
     signals: tuple[str, ...] = ()
 
-    def add_to(self, total: jax.Array, state: jax.Array, signals: Mapping[str, jax.Array], temperature_k: jax.Array):
+    def add_to(
+        self, total: jax.Array, state: jax.Array, signals: Mapping[str, jax.Array], temperature_k: jax.Array, volume_m3: jax.Array
+    ):
+        del volume_m3
         # The liquor is a 1:1 sodium-salt solution, so its sodium concentration stands in for the ionic strength.
         ionic_strength_molar = state[..., _SODIUM_ROW] / _MOL_PER_M3_PER_MOLAR
         rate_constant = _eyring_rate_constant(temperature_k) * jnp.power(10.0, _IONIC_STRENGTH_SLOPE * ionic_strength_molar)

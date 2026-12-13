@@ -85,7 +85,15 @@ class ExchangeSource[P]:
     def signals(self) -> tuple[str, ...]:
         return self.model.signals
 
-    def add_to(self, total: jax.Array, state: jax.Array, signals: Mapping[str, jax.Array], temperature_k: jax.Array) -> jax.Array:
+    def add_to(
+        self,
+        total: jax.Array,
+        state: jax.Array,
+        signals: Mapping[str, jax.Array],
+        temperature_k: jax.Array,
+        volume_m3: jax.Array,
+    ) -> jax.Array:
+        del volume_m3
         return self.binding.scatter_add(total, self.model.rates(self.binding.gather(state), signals, temperature_k, self.params))
 
 
