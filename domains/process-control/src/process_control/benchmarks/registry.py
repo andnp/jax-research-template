@@ -30,13 +30,6 @@ BENCHMARK_REGISTRY: tuple[BenchmarkEntry, ...] = (
         "Chlorine residual control",
     ),
     BenchmarkEntry(
-        "ph_neutralization",
-        "process_control.benchmarks.ph_neutralization",
-        "PhNeutralizationBenchmarkConfig",
-        "make_ph_neutralization_benchmark",
-        "Two-stage pH neutralisation (NaOH dose per stage)",
-    ),
-    BenchmarkEntry(
         "bsm1",
         "process_control.benchmarks.bsm1",
         "BSM1Config",

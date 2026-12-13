@@ -28,6 +28,19 @@ def test_equalization_has_one_synthetic_registry_owner() -> None:
     assert migrated[0].provenance.citation is None
 
 
+def test_ph_neutralization_has_one_synthetic_registry_owner() -> None:
+    """
+    The pH bridge resolves to its bound-model owner with synthetic provenance.
+    """
+    migrated = tuple(entry for entry in BENCHMARK_REGISTRY if entry.name == "ph_neutralization")
+    legacy = tuple(entry for entry in LEGACY_BENCHMARK_REGISTRY if entry.name == "ph_neutralization")
+
+    assert len(migrated) == 1
+    assert not legacy
+    assert migrated[0].provenance.kind == ProvenanceKind.SYNTHETIC
+    assert migrated[0].provenance.citation is None
+
+
 def test_provenance_kinds_are_explicit() -> None:
     """Each benchmark can distinguish reference, identified, and synthetic evidence."""
     provenance = (

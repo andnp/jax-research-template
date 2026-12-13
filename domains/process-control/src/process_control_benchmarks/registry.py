@@ -30,6 +30,18 @@ class BenchmarkEntry:
 
 BENCHMARK_REGISTRY: tuple[BenchmarkEntry, ...] = (
     BenchmarkEntry(
+        "ph_neutralization",
+        "process_control_benchmarks.ph_neutralization.environment",
+        "PhNeutralizationConfig",
+        "make_ph_neutralization_environment",
+        "Two-stage pH neutralisation with carbonate equilibrium and NaOH dosing",
+        Provenance(
+            ProvenanceKind.SYNTHETIC,
+            None,
+            "Assumed pH benchmark geometry, influent, pumps, sensors, and reward; carbonate constants from the SDK aqueous registry",
+        ),
+    ),
+    BenchmarkEntry(
         "equalization_tank",
         "process_control_benchmarks.equalization_tank",
         "EqualizationTankConfig",
