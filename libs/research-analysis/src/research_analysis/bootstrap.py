@@ -196,6 +196,51 @@ def bootstrap_ci(
     return BootstrapCI(mean=mean, ci_low=ci_low, ci_high=ci_high, confidence=confidence)
 
 
+def bca_bootstrap_ci(
+    data: NDArray[np.floating],
+    *,
+    confidence: float = 0.95,
+    n_resamples: int = 10_000,
+    rng: np.random.Generator,
+) -> BootstrapCI:
+    """Bias-corrected and accelerated bootstrap interval for the mean, pointwise over columns."""
+    working_data, squeeze = _as_bootstrap_input(data)
+
+    n_seeds = working_data.shape[0]
+    if n_seeds < 2:
+        raise ValueError(f"Need at least 2 seeds for bootstrap, got {n_seeds}")
+    if not 0 < confidence < 1:
+        raise ValueError(f"Confidence must be in (0, 1), got {confidence}")
+    require_finite_array(working_data, "bca_bootstrap_ci data")
+
+    mean = np.mean(working_data, axis=0)
+    ci_low, ci_high = mean.copy(), mean.copy()
+    varying = working_data.max(axis=0) > working_data.min(axis=0)
+    if varying.any():
+        # Cap the resamples materialised per batch so wide inputs stay within memory.
+        batch = max(1, 10_000_000 // working_data.size)
+        interval = stats.bootstrap(
+            (working_data[:, varying],),
+            np.mean,
+            method="BCa",
+            axis=0,
+            vectorized=True,
+            confidence_level=confidence,
+            n_resamples=n_resamples,
+            rng=rng,
+            batch=batch,
+        ).confidence_interval
+        ci_low[varying] = interval.low
+        ci_high[varying] = interval.high
+
+    if squeeze:
+        mean = np.float64(mean[0])
+        ci_low = np.float64(ci_low[0])
+        ci_high = np.float64(ci_high[0])
+
+    return BootstrapCI(mean=mean, ci_low=ci_low, ci_high=ci_high, confidence=confidence)
+
+
 def bootstrap_difference_ci(
     values_a: NDArray[np.floating],
     values_b: NDArray[np.floating],
