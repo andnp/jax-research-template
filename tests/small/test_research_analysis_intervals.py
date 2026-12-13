@@ -2,7 +2,7 @@
 
 import numpy as np
 import pytest
-from research_analysis.intervals import student_t_ci
+from research_analysis.intervals import empirical_bernstein_ci, student_t_ci
 from scipy import stats
 
 
@@ -74,3 +74,90 @@ class TestStudentTCI:
         """
         with pytest.raises(ValueError):
             student_t_ci(np.array([1.0, np.nan, 3.0]))
+
+
+class TestEmpiricalBernsteinCI:
+    def test_bounds_match_closed_form_and_return_scalars(self) -> None:
+        """
+        Verify 1-D input matches the Maurer & Pontil closed form, unclipped, and returns scalar floats.
+        """
+        sample = np.random.default_rng(0).beta(2, 5, size=50)
+        result = empirical_bernstein_ci(sample, lower=0.0, upper=1.0, confidence=0.9)
+
+        log_term = np.log(4.0 / 0.1)
+        half_width = np.sqrt(2.0 * sample.var(ddof=1) * log_term / 50) + 7.0 * log_term / (3.0 * 49)
+        expected = [sample.mean() - half_width, sample.mean() + half_width]
+        assert 0.0 < expected[0] and expected[1] < 1.0
+        assert isinstance(result.mean, np.float64)
+        assert isinstance(result.ci_low, np.float64)
+        assert isinstance(result.ci_high, np.float64)
+        assert np.allclose([result.ci_low, result.ci_high], expected)
+
+    def test_two_dimensional_columns_match_one_dimensional_calls(self) -> None:
+        """
+        Verify 2-D input yields per-column bounds of shape (n_steps,) equal to 1-D calls on each column.
+        """
+        data = np.random.default_rng(1).beta(2, 5, size=(50, 3))
+        result = empirical_bernstein_ci(data, lower=0.0, upper=1.0)
+
+        assert np.asarray(result.ci_low).shape == (3,)
+        assert np.asarray(result.ci_high).shape == (3,)
+        for column in range(data.shape[1]):
+            single = empirical_bernstein_ci(data[:, column], lower=0.0, upper=1.0)
+            assert np.allclose(np.asarray(result.ci_low)[column], single.ci_low)
+            assert np.allclose(np.asarray(result.ci_high)[column], single.ci_high)
+
+    def test_interval_is_clipped_to_the_declared_bounds(self) -> None:
+        """
+        Verify a tiny sample whose half-width exceeds the range returns exactly the declared bounds.
+        """
+        result = empirical_bernstein_ci(np.array([0.1, 0.9]), lower=0.0, upper=1.0)
+
+        assert result.ci_low == 0.0
+        assert result.ci_high == 1.0
+
+    def test_rescaling_the_data_and_bounds_scales_the_interval(self) -> None:
+        """
+        Verify data on [0, 10] gives exactly ten times the interval of the same data on [0, 1].
+        """
+        sample = np.random.default_rng(2).beta(2, 5, size=50)
+        unit = empirical_bernstein_ci(sample, lower=0.0, upper=1.0)
+        scaled = empirical_bernstein_ci(10.0 * sample, lower=0.0, upper=10.0)
+
+        assert np.allclose(scaled.ci_low, 10.0 * unit.ci_low)
+        assert np.allclose(scaled.ci_high, 10.0 * unit.ci_high)
+
+    def test_intervals_cover_the_true_mean_in_repeated_samples(self) -> None:
+        """
+        Verify at least 95% of intervals over 300 seeded replicates of Beta(2, 5) contain the true mean 2/7.
+        """
+        samples = np.random.default_rng(3).beta(2, 5, size=(20, 300))
+        result = empirical_bernstein_ci(samples, lower=0.0, upper=1.0)
+        low = np.asarray(result.ci_low)
+        high = np.asarray(result.ci_high)
+        true_mean = 2.0 / 7.0
+
+        coverage = np.mean((low <= true_mean) & (true_mean <= high))
+        assert coverage >= 0.95
+
+    @pytest.mark.parametrize(("lower", "upper"), [(1.0, 1.0), (1.0, 0.0)])
+    def test_rejects_an_empty_or_inverted_range(self, lower: float, upper: float) -> None:
+        """
+        Verify bounds with lower at or above upper are rejected.
+        """
+        with pytest.raises(ValueError):
+            empirical_bernstein_ci(np.array([0.2, 0.4, 0.6]), lower=lower, upper=upper)
+
+    def test_rejects_values_outside_the_declared_bounds(self) -> None:
+        """
+        Verify a sample value outside [lower, upper] is rejected rather than clipped.
+        """
+        with pytest.raises(ValueError):
+            empirical_bernstein_ci(np.array([0.2, 1.5, 0.4]), lower=0.0, upper=1.0)
+
+    def test_rejects_fewer_than_two_samples(self) -> None:
+        """
+        Verify a single sample is rejected because the sample variance is undefined.
+        """
+        with pytest.raises(ValueError):
+            empirical_bernstein_ci(np.array([0.5]), lower=0.0, upper=1.0)
