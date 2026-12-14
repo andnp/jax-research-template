@@ -3,6 +3,7 @@ from pathlib import Path
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 from process_control.model import Handle
 from process_control_benchmarks.environment import EnvState
 from process_control_benchmarks.ph_neutralization.config import PhNeutralizationConfig
@@ -55,7 +56,8 @@ class TestLegacyTraceComparison:
         expected_done = jnp.asarray([row["done"] for row in fixture["steps"]])
         status_mismatches = int(jnp.sum(actual_done != expected_done))
         sensor_limits = {
-            "ph_1": 0.0,
+            # Stage one matches to the float32 resolution of the pH scale (8 <= pH < 16).
+            "ph_1": float(np.spacing(np.float32(8.0))),
             "ph_2": 0.069,
             "flow": 0.0,
             "pump_1": 1e-7,

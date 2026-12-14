@@ -3,6 +3,7 @@ from pathlib import Path
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 from process_control.model import Handle
 from process_control_benchmarks.environment import EnvState
 from process_control_benchmarks.reject_water.config import RejectWaterConfig
@@ -42,7 +43,9 @@ def test_reject_water_matches_the_noise_free_legacy_trace() -> None:
     assert gap(info["main_flow"], "q_main") == 0.0
     assert gap(observation[:, 2], "obs_time_of_day") == 0.0
     assert gap(observation[:, 5], "obs_flow_change") < 1e-6
-    assert gap(info["tank_volume"], "tank_volume") < 2e-3
+    # The tank balance is linear, so RK4 matches the Euler update exactly; what remains is float32 rounding
+    # of up to half a step at the tank's capacity on each of the trace's volume updates.
+    assert gap(info["tank_volume"], "tank_volume") < fixture["steps"] * float(np.spacing(np.float32(config.reject_tank_max))) / 2
     assert gap(info["measured_nh4"], "obs_nh4_over_10", 10.0) < 8e-3
     assert gap(reward, "reward") < 6e-3
     assert not bool(jnp.any(done))

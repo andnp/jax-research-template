@@ -215,7 +215,7 @@ def build_chlorine_model(config: ChlorineBenchmarkConfig) -> BoundModel:
         instrumentation,
         specs,
         control_period=config.dt_h,
-        substeps=16,
+        substeps=1,
         initial_state=initial_state,
         initial_modes={},
     )

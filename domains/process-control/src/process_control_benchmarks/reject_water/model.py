@@ -182,7 +182,7 @@ def build_reject_water_model(config: RejectWaterConfig) -> BoundModel:
         instrumentation,
         specs,
         control_period=config.dt_h,
-        substeps=4,
+        substeps=2,
         initial_state=initial_state,
         initial_modes={"reject_tank.capacity_active": 0, f"reject_tank.{DRAW_INTERLOCK}": 0},
     )

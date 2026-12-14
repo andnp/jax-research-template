@@ -612,7 +612,7 @@ def _build_model(config: EqualizationTankConfig) -> BoundModel:
         instrumentation,
         specs,
         control_period=config.dt,
-        substeps=16,
+        substeps=1,
         initial_state=initial_state,
         initial_modes=initial_modes,
     )

@@ -213,7 +213,7 @@ def _build_model(config: PhNeutralizationConfig) -> BoundModel:
         instrumentation,
         specs,
         control_period=config.dt * HOURS_PER_MINUTE,
-        substeps=16,
+        substeps=1,
         initial_state=initial_state,
         initial_modes={},
     )
