@@ -20,7 +20,6 @@ class ChlorineControllerConfig:
 class ChlorineBenchmarkConfig:
     dt_h: float = 0.25
     decision_intervals: int = 1
-    episode_intervals: int = 96
     controller_mode: str = "direct"
     target_residual: float = 1.5
     reward_profile: str = "tracking"
@@ -58,7 +57,7 @@ class ChlorineBenchmarkConfig:
         return max(10.0, self.pump_max_dose * 2.0)
 
     def __post_init__(self) -> None:
-        if self.dt_h <= 0.0 or self.decision_intervals <= 0 or self.episode_intervals <= 0:
+        if self.dt_h <= 0.0 or self.decision_intervals <= 0:
             raise ValueError("time step and interval counts must be positive")
         if self.controller_mode not in {"direct", "supervisory"}:
             raise ValueError("controller_mode must be direct or supervisory")
@@ -84,6 +83,10 @@ class ChlorineBenchmarkConfig:
             raise ValueError("reward costs and quality floor must be non-negative")
         if self.controller.setpoint_min > self.controller.setpoint_max:
             raise ValueError("controller setpoint bounds must be ordered")
+        if self.controller.mode not in {0, 1, 2}:
+            raise ValueError("controller mode must be local, remote, or manual")
+        if self.target_residual < 0.0 or self.target_residual > self.residual_range_high:
+            raise ValueError("target residual must fit the analyzer range")
         validate_disturbance_events(self.max_disturbance_events, self.disturbance_events)
         if any(
             magnitude < 0.0 and type_id in {DISTURBANCE_DEMAND_SLUG, DISTURBANCE_RAIN_STORM}
