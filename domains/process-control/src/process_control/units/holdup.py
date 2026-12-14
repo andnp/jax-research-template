@@ -68,9 +68,11 @@ def load_signal(load: str) -> str:
 class VariableHoldup:
     """Well-mixed liquid inventory fed by ordered `inlets`, drained by prescribed `draws` and an optional `overflow`.
 
-    Draw flows come from their `q_<draw>` signals alone, without reading an inlet or capping against the
-    contents, so a draw above the feed drains storage; a wet-level interlock mode shuts the
-    `interlocked_draws`. Under the weir law the overflow follows from the stored volume over the weir in
+    Draw flows come from their `q_<draw>` signals without capping against the contents, so a draw above the
+    feed drains storage. At the wet level the `draw_interlock` mode starves the `interlocked_draws` to what
+    the inflow left after the other draws can supply, so the volume holds there, mirroring the capacity
+    law; reaching that level and the commanded draw falling back below the supply are events of
+    `holdup_policy`. Under the weir law the overflow follows from the stored volume over the weir in
     `HoldupParams`, a head over the crest rather than a hard capacity. Under the capacity law it is zero
     until the `capacity_active` mode holds, then spills the positive net inflow so the volume stays at the
     boundary; reaching and leaving the boundary are events of `holdup_policy`. Each of the `loads` is a
@@ -127,7 +129,7 @@ class VariableHoldup:
                 EvaluationGroup(
                     "draw_flows",
                     outputs=tuple(LocalField(draw, StreamField.FLOW) for draw in self.draws),
-                    reads=(),
+                    reads=self._inlet_flow_fields if self.interlocked_draws else (),
                     input_names=self._draw_inputs,
                 )
             )
@@ -171,24 +173,29 @@ class VariableHoldup:
 
     def hydraulics(self, state: HoldupState, inlet_flows: jax.Array, inputs: Mapping[str, jax.Array], params: HoldupParams) -> Hydraulics:
         """Realized draw and overflow flows; groups and derivatives share it. Only the capacity law reads `inlet_flows`."""
-        draws = self._draw_flows(inputs)
+        draws = self._draw_flows(inlet_flows, inputs)
         return Hydraulics(draws, self._overflow_flow(state, inlet_flows, draws, inputs, params))
 
     def net_inflow(self, inlet_flows: jax.Array, inputs: Mapping[str, jax.Array]) -> jax.Array:
         """Unconstrained net balance b (m³/h): inflow less realized draws, before any overflow."""
-        return jnp.sum(inlet_flows) - jnp.sum(self._draw_flows(inputs))
+        return jnp.sum(inlet_flows) - jnp.sum(self._draw_flows(inlet_flows, inputs))
+
+    def commanded_net_inflow(self, inlet_flows: jax.Array, inputs: Mapping[str, jax.Array]) -> jax.Array:
+        """Inflow less every commanded draw, ignoring the wet-level starving (m³/h)."""
+        return jnp.sum(inlet_flows) - sum((inputs[draw_signal(draw)] for draw in self.draws), jnp.zeros(()))
 
     def evaluate_group(
         self, group_name: str, state: HoldupState, reads: Mapping[LocalField, jax.Array], inputs: Mapping[str, jax.Array], params: HoldupParams
     ) -> GroupResult:
         match group_name:
             case "draw_flows":
-                return GroupResult(tuple(self._draw_flows(inputs)))
+                inlet_flows = self._read_inlet_flows(reads) if self.interlocked_draws else jnp.zeros(0)
+                return GroupResult(tuple(self._draw_flows(inlet_flows, inputs)))
             case "weir_flow":
                 return GroupResult((self._weir_flow(state, params),))
             case "capacity_overflow":
-                inlet_flows = jnp.stack([reads[LocalField(inlet, StreamField.FLOW)] for inlet in self.inlets])
-                return GroupResult((self._capacity_flow(inlet_flows, self._draw_flows(inputs), inputs),))
+                inlet_flows = self._read_inlet_flows(reads)
+                return GroupResult((self._capacity_flow(inlet_flows, self._draw_flows(inlet_flows, inputs), inputs),))
             case "composition":
                 concentrations = reconstruct(self.chart, state).concentrations
                 return GroupResult((concentrations,) * len(self.outlets))
@@ -240,14 +247,26 @@ class VariableHoldup:
         capacity = (CAPACITY_ACTIVE,) if self.overflow_law is OverflowLaw.CAPACITY else ()
         return (*capacity, *((DRAW_INTERLOCK,) if self.interlocked_draws else ()))
 
-    def _draw_flows(self, inputs: Mapping[str, jax.Array]) -> jax.Array:
+    @property
+    def _inlet_flow_fields(self) -> tuple[LocalField, ...]:
+        return tuple(LocalField(inlet, StreamField.FLOW) for inlet in self.inlets)
+
+    def _read_inlet_flows(self, reads: Mapping[LocalField, jax.Array]) -> jax.Array:
+        return jnp.stack([reads[field] for field in self._inlet_flow_fields]) if self.inlets else jnp.zeros(0)
+
+    def _draw_flows(self, inlet_flows: jax.Array, inputs: Mapping[str, jax.Array]) -> jax.Array:
+        """Commanded draws, with the interlocked ones scaled to the remaining supply while the tank is at its wet level."""
         if not self.draws:
             return jnp.zeros(0)
-        flows = [inputs[draw_signal(draw)] for draw in self.draws]
-        if self.interlocked_draws:
-            running = inputs[DRAW_INTERLOCK] == 0
-            flows = [jnp.where(running, flow, 0.0) if draw in self.interlocked_draws else flow for draw, flow in zip(self.draws, flows, strict=True)]
-        return jnp.stack(flows)
+        commanded = jnp.stack([inputs[draw_signal(draw)] for draw in self.draws])
+        if not self.interlocked_draws:
+            return commanded
+        interlocked = jnp.asarray([draw in self.interlocked_draws for draw in self.draws])
+        demand = jnp.sum(jnp.where(interlocked, commanded, 0.0))
+        supply = jnp.maximum(jnp.sum(inlet_flows) - jnp.sum(jnp.where(interlocked, 0.0, commanded)), 0.0)
+        scale = jnp.where(demand > supply, supply / jnp.where(demand > 0.0, demand, 1.0), 1.0)
+        starved = jnp.where(interlocked, commanded * scale, commanded)
+        return jnp.where(inputs[DRAW_INTERLOCK] != 0, starved, commanded)
 
     def _overflow_flow(
         self, state: HoldupState, inlet_flows: jax.Array, draws: jax.Array, inputs: Mapping[str, jax.Array], params: HoldupParams
@@ -293,7 +312,8 @@ def holdup_policy(
     Volume and coordinates must be finite, the volume positive and the chart reconstructable within its
     roundoff tolerance; those are hard limits evaluated before any division. `V >= V_min` (admissible at
     equality) bounds the wet domain: it is a continuation check, located by the wet-level event, which
-    shuts the interlocked draws or, with none or once they are shut, ends the advance as depleted. A
+    starves the interlocked draws to the supply until the commanded net inflow turns positive again, or,
+    with none or when the other draws alone exceed the inflow, ends the advance as depleted. A
     capacity law enters its boundary mode when `V_c - V` falls through zero and leaves it when the net
     inflow turns negative. Named nonnegative channels are hard stage checks, so a crossing trial is retried
     at a shorter interval. A fast chart segments trials where its signed invariant `I` changes sign.
@@ -326,9 +346,27 @@ def holdup_policy(
     if unit.overflow_law is OverflowLaw.CAPACITY:
         events += _capacity_events(unit, tolerance)
     if unit.interlocked_draws:
-        events.append(
-            EventSpec("wet_interlock", wet_margin, "m3", CrossingDirection.DOWN, _mode_is(DRAW_INTERLOCK, 0), volume, _set(DRAW_INTERLOCK, 1), (DRAW_INTERLOCK,))
-        )
+        inflows = tuple(LocalField(inlet, StreamField.FLOW) for inlet in unit.inlets)
+
+        def commanded_net_inflow(
+            state: HoldupState, params: HoldupParams, current: Modes, inputs: Modes, fields: Mapping[LocalField, jax.Array]
+        ) -> jax.Array:
+            return unit.commanded_net_inflow(jnp.stack([fields[read] for read in inflows]), inputs)
+
+        events += [
+            EventSpec("wet_interlock", wet_margin, "m3", CrossingDirection.DOWN, _mode_is(DRAW_INTERLOCK, 0), volume, _set(DRAW_INTERLOCK, 1), (DRAW_INTERLOCK,)),
+            EventSpec(
+                "wet_release",
+                commanded_net_inflow,
+                "m3/h",
+                CrossingDirection.UP,
+                _mode_is(DRAW_INTERLOCK, 1),
+                EventTolerance(tolerance.time_h, tolerance.flow_m3_per_h),
+                _set(DRAW_INTERLOCK, 0),
+                (DRAW_INTERLOCK,),
+                stage_reads=inflows,
+            ),
+        ]
     depleting = _mode_is(DRAW_INTERLOCK, 1) if unit.interlocked_draws else _always
     events.append(EventSpec("depletion", wet_margin, "m3", CrossingDirection.DOWN, depleting, volume, _no_change, (), continuation=Continuation.TERMINAL))
     if isinstance(unit.chart, FastReactionClosure):

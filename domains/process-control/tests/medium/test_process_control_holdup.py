@@ -351,6 +351,15 @@ class TestWetInterlock:
         assert (float(running["recirc"].flow), float(running["blowdown"].flow)) == (2.0, 1.0)
         assert (float(tripped["recirc"].flow), float(tripped["blowdown"].flow)) == (2.0, 0.0)
 
+    def test_interlock_starves_the_draw_to_the_remaining_supply(self):
+        """At the wet level an interlocked draw takes only what the inflow leaves after the other draws, holding the volume."""
+        unit = VariableHoldup(SCHEMA, ("feed",), ("recirc", "blowdown"), interlocked_draws=("blowdown",), context=CONTEXT)
+        state = HoldupState(jnp.asarray(5.0), jnp.ones(2))
+        feed = {"feed": _stream(2.5, 0.0, 0.0)}
+        signals = _inputs(q_recirc=2.0, q_blowdown=1.0) | {DRAW_INTERLOCK: jnp.asarray(1)}
+        starved = unit_outlets(unit, state, feed, signals, PLAIN_PARAMS)
+        assert (float(starved["recirc"].flow), float(starved["blowdown"].flow)) == pytest.approx((2.0, 0.5))
+
     def test_interlocked_draw_must_be_a_draw(self):
         """An interlock can only shut a declared withdrawal."""
         with pytest.raises(ValueError, match="interlocked draws"):
@@ -399,19 +408,19 @@ class TestHoldupPolicy:
         assert not bool(jnp.any(policy.check(safe, {}, PLAIN_PARAMS, {}).failed))
 
     def test_events_follow_the_declared_laws(self):
-        """A capacity holdup with an interlock and a fast chart declares entry, release, interlock, depletion and the I = 0 branch."""
+        """A capacity holdup with an interlock and a fast chart declares both boundary pairs, depletion and the I = 0 branch."""
         schema, closure, _ = TestFastChart()._unit()
         unit = VariableHoldup(
             schema, ("feed",), ("pump",), "spill", chart=closure, overflow_law=OverflowLaw.CAPACITY, interlocked_draws=("pump",), context=CONTEXT
         )
         policy = holdup_policy(unit)
-        assert [event.name for event in policy.events] == ["capacity_entry", "capacity_release", "wet_interlock", "depletion", "fast_branch"]
+        assert [event.name for event in policy.events] == ["capacity_entry", "capacity_release", "wet_interlock", "wet_release", "depletion", "fast_branch"]
         assert dict(policy.modes) == {CAPACITY_ACTIVE: CAPACITY_ACTIVE, DRAW_INTERLOCK: DRAW_INTERLOCK}
         terminal = [event.name for event in policy.events if event.continuation is Continuation.TERMINAL]
         assert terminal == ["depletion"]
 
     def test_event_surfaces_measure_their_physical_margins(self):
-        """Entry measures headroom V_c - V, release the net inflow b, the wet events V - V_min, in their declared units."""
+        """Capacity events measure headroom and net inflow, the wet level V - V_min and its release the commanded net inflow."""
         policy = holdup_policy(_capacity_holdup(interlocked=("pump",)))
         events = {event.name: event for event in policy.events}
         state = HoldupState(jnp.asarray(9.0), jnp.ones(2))
@@ -425,6 +434,8 @@ class TestHoldupPolicy:
         assert surface("capacity_entry") == pytest.approx(1.0)
         assert surface("capacity_release") == pytest.approx(0.5)
         assert surface("wet_interlock") == surface("depletion") == pytest.approx(8.5)
+        assert surface("wet_release") == pytest.approx(0.5)
+        assert events["wet_release"].stage_reads == (LocalField("feed", StreamField.FLOW),)
         assert events["capacity_release"].stage_reads == (LocalField("feed", StreamField.FLOW),)
 
     def test_holdup_with_its_policy_builds_with_modes_on_their_ports(self):

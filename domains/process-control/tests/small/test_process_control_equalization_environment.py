@@ -180,9 +180,9 @@ def test_equalization_held_failure_truncates_mid_decision() -> None:
 
 
 def test_equalization_minimum_interlock_keeps_episode_running() -> None:
-    """The minimum wet interlock stops flow while the episode continues.
+    """The minimum wet interlock starves the outlet to the inflow while the episode continues.
 
-    The pump remains commanded after the tank reaches its lower boundary, so unmet demand is penalized.
+    The pump remains commanded above the supply after the tank reaches its lower boundary, so unmet demand is penalized.
     """
     env = make_equalization_environment(
         EqualizationTankConfig(
@@ -219,7 +219,7 @@ def test_equalization_minimum_interlock_keeps_episode_running() -> None:
     assert not bool(jnp.any(done))
     assert bool(jnp.all(statuses == AdvanceStatus.SUCCESS))
     assert int(next_state.episode_step) == 40
-    assert bool(jnp.any((realized_outlet == 0.0) & (unmet_outlet > 0.0)))
+    assert bool(jnp.any((realized_outlet < 150.0) & (unmet_outlet > 0.0)))
 
 
 def test_equalization_observations_stay_inside_space_during_rain_storm() -> None:
