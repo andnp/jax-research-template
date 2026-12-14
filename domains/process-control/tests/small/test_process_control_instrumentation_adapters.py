@@ -90,3 +90,18 @@ def test_chlorine_controller_supports_remote_setpoint_and_manual_hold() -> None:
 
     assert jnp.allclose(remote_output, jnp.asarray(2.0))
     assert jnp.allclose(held_output, remote_output)
+
+
+def test_sampled_analyzer_holds_its_reading_between_samples() -> None:
+    """A sampled analyzer reports a new value only when a sample time passes and holds it in between."""
+    instrument = ResponseAnalyzerInstrument(order=0, sample_interval_h=0.06)
+    params = ResponseAnalyzerParams(jnp.asarray(0.0), jnp.asarray(0.0), jnp.asarray(10.0), jnp.asarray(0.0), jnp.asarray(0.0))
+    key = jax.random.PRNGKey(0)
+    state = instrument.reset(jnp.asarray(1.0), key, params)
+
+    readings = []
+    for value in (2.0, 3.0, 4.0, 5.0):
+        state, reading = instrument.sample(state, jnp.asarray(value), params, jnp.asarray(0.02), key)
+        readings.append(float(reading))
+
+    assert readings == [1.0, 1.0, 4.0, 4.0]
