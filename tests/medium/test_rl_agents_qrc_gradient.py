@@ -18,7 +18,47 @@ def _batch(key: jax.Array, obs_dim: int, action_dim: int, batch_size: int, gamma
     return obs, actions, rewards, next_obs, discounts
 
 
+def _two_call_loss(
+    params: VariableDict,
+    batch: tuple[jax.Array, ...],
+    net: QRCNetwork,
+) -> jax.Array:
+    """Reference: the loss computed with separate applies on obs and next_obs."""
+    obs, actions, rewards, next_obs, discounts = batch
+    q, h = net.apply(params, obs)
+    q_next, _ = net.apply(params, next_obs)
+    v_loss, h_loss, _ = jax.vmap(qrc_loss, in_axes=(0, 0, 0, 0, 0, 0, None))(
+        q, h, actions, rewards, discounts, q_next, 0.1
+    )
+    return jnp.mean(v_loss) + jnp.mean(h_loss)
+
+
 class TestQRCGradientFlow:
+    def test_concatenated_apply_matches_two_call_loss_and_gradient(self) -> None:
+        """One batched apply over obs and next_obs gives the two-call loss and gradient."""
+        net = QRCNetwork(action_dim=3)
+        params = net.init(jax.random.key(0), jnp.zeros((4,)))
+
+        def randomise(leaf: jax.Array) -> jax.Array:
+            return 0.3 * jax.random.normal(jax.random.key(7), leaf.shape)
+
+        params = jax.tree.map(randomise, params)
+        batch = _batch(jax.random.key(1), 4, 3, 64)
+        obs, actions, rewards, next_obs, discounts = batch
+
+        def batched_loss(p: VariableDict) -> jax.Array:
+            return qrc_loss_batch(p, obs, actions, rewards, next_obs, discounts, 0.1, apply_fn=net.apply)
+
+        def reference_loss(p: VariableDict) -> jax.Array:
+            return _two_call_loss(p, batch, net)
+
+        loss, grads = jax.value_and_grad(batched_loss)(params)
+        ref_loss, ref_grads = jax.value_and_grad(reference_loss)(params)
+
+        assert jnp.allclose(loss, ref_loss, atol=1e-6)
+        for leaf, ref_leaf in zip(jax.tree_util.tree_leaves(grads), jax.tree_util.tree_leaves(ref_grads), strict=True):
+            assert jnp.allclose(leaf, ref_leaf, atol=1e-6)
+
     def test_params_change_after_update(self) -> None:
         net = QRCNetwork(action_dim=2)
         params = net.init(jax.random.key(0), jnp.zeros((4,)))
