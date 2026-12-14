@@ -89,10 +89,11 @@ class ResponseAnalyzerParams:
 class ResponseAnalyzerInstrument:
     order: int = 1
     noise_period_h: float = 1.0 / 60.0
+    sample_interval_h: float = 0.0
 
     def _sensor_params(self, params: ResponseAnalyzerParams) -> SensorParams:
         return SensorParams(
-            SensorClass(t90=params.t90, order=self.order),
+            SensorClass(t90=params.t90, order=self.order, sample_interval=self.sample_interval_h),
             params.low,
             params.high,
             params.noise_std,
