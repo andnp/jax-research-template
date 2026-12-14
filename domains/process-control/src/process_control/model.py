@@ -10,7 +10,7 @@ from process_control._jax_dataclass import jax_dataclass
 from process_control.fields import Phase
 from process_control.flowsheet import Flowsheet, Port
 from process_control.instrumentation import Instrumentation, actuator_output_signal
-from process_control.integration import DEFAULT_BUDGET, AdvanceBudget
+from process_control.integration import DEFAULT_BUDGET, AdvanceBudget, Integrator
 from process_control.integration_records import AdvanceStatus, IntegrationContext
 from process_control.streams import Stream
 
@@ -174,6 +174,7 @@ class BoundModel:
     initial_state: Callable[[Params, Mapping[str, Stream]], Mapping[str, object]]
     initial_modes: Mapping[str, bool | int]
     budget: AdvanceBudget = DEFAULT_BUDGET
+    integrator: Integrator = "rk4"
 
     def default_params(self) -> Params:
         return Params(
@@ -302,6 +303,7 @@ class BoundModel:
             self.substeps,
             handle._state.context,
             self.budget,
+            self.integrator,
         )
         def select_report_value(new: jax.Array, old: jax.Array) -> jax.Array:
             return jnp.where(advanced.status == AdvanceStatus.SUCCESS, new, old)
@@ -442,6 +444,7 @@ def bind(
     initial_state: Callable[[Params, Mapping[str, Stream]], Mapping[str, object]],
     initial_modes: Mapping[str, bool | int],
     budget: AdvanceBudget = DEFAULT_BUDGET,
+    integrator: Integrator = "rk4",
 ) -> BoundModel:
     if control_period <= 0 or substeps <= 0:
         raise ValueError("control_period and substeps must be positive")
@@ -544,7 +547,7 @@ def bind(
     }
     if set(instrumentation.default_params) != expected_params:
         raise ValueError(f"instrument defaults must be exactly {sorted(expected_params)}, got {sorted(instrumentation.default_params)}")
-    return BoundModel(flowsheet, instrumentation, specs, control_period, substeps, initial_state, initial_modes, budget)
+    return BoundModel(flowsheet, instrumentation, specs, control_period, substeps, initial_state, initial_modes, budget, integrator)
 
 
 def _actuator_output_values(instrumentation: Instrumentation, states: Mapping[str, object]) -> dict[str, jax.Array]:

@@ -1,7 +1,7 @@
-"""Guarded RK4 and ETDRK4 trials inside a bounded, transactional advance.
+"""Guarded explicit-Euler, RK4 and ETDRK4 trials inside a bounded, transactional advance.
 
-Every continuous model advances through `advance`. A trial runs four guarded stage evaluations of the
-whole system with modes frozen; the driver alone decides acceptance, halves rejected durations, locates
+Every continuous model advances through `advance`. A trial runs its method's guarded stage evaluations of
+the whole system with modes frozen; the driver alone decides acceptance, halves rejected durations, locates
 mode-changing events, commits stage quadratures only with the accepted segment, and applies the
 projection once per nominal substep. Work is bounded so the advance stages under `jit` and batches under
 `vmap`. Reverse-mode differentiation follows the fixed retry and event path.
@@ -95,7 +95,7 @@ class AdvanceBudget:
 
 
 DEFAULT_BUDGET = AdvanceBudget()
-Integrator = Literal["rk4", "etdrk4"]
+Integrator = Literal["euler", "rk4", "etdrk4"]
 
 
 @jax_dataclass
@@ -111,6 +111,19 @@ def state_check(result: CheckResult, continuation: tuple[bool, ...]) -> StateChe
     """Split ordered check flags into hard and continuation failures; `continuation` marks each flag."""
     mask = jnp.asarray(continuation, dtype=bool)
     return StateCheck(jnp.any(result.failed & ~mask), jnp.any(result.failed & mask), result.first_reason)
+
+
+def euler_trial[S](system: GuardedSystem[S], state: S, context: IntegrationContext, h: jax.Array) -> TrialResult[S]:
+    """One guarded stage and the explicit (forward) Euler update (Hairer, Nørsett & Wanner 1993, Solving ODEs I, §I.7).
+
+    First order, so it suits only models whose convergence study shows the error is negligible at the chosen step;
+    it costs one evaluation of the system per trial where RK4 costs four.
+    """
+    e1 = system.stage(state, context)
+    raw = jax.lax.optimization_barrier(_tree_add(state, _tree_scale(e1.derivative, h)))
+    increments = jax.tree.map(lambda rate: rate * h, e1.rates)
+    checks = _first_failure((e1.check, system.check(raw, context)))
+    return TrialResult(raw, increments, checks, e1.check.hard)
 
 
 def rk4_trial[S](system: GuardedSystem[S], state: S, context: IntegrationContext, h: jax.Array) -> TrialResult[S]:
@@ -232,6 +245,8 @@ def _trial[S](
     coefficients: ETDCoefficients | None = None,
     coefficient_step: jax.Array | None = None,
 ) -> TrialResult[S]:
+    if integrator == "euler":
+        return euler_trial(system, state, context, h)
     if integrator == "rk4":
         return rk4_trial(system, state, context, h)
     if diagonal is None:
@@ -270,7 +285,7 @@ def _advance_impl[S](
     """
     dt = jnp.asarray(dt)
     sub_dt = dt / substeps
-    if integrator not in ("rk4", "etdrk4"):
+    if integrator not in ("euler", "rk4", "etdrk4"):
         raise ValueError(f"unknown integrator {integrator!r}")
     nominal_diagonal = system.diagonal(state, context) if integrator == "etdrk4" else None
     nominal_coefficients = _etd_coefficients(sub_dt, nominal_diagonal) if nominal_diagonal is not None else None

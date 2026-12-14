@@ -187,8 +187,8 @@ def test_reverse_gradient_survives_a_mode_transition_with_inactive_tape_slots() 
         assert jnp.allclose(reverse, forward, rtol=1e-6, atol=1e-8)
 
 
-@pytest.mark.parametrize("integrator", ("rk4", "etdrk4"))
-def test_zero_duration_advance_has_finite_gradients(integrator: Literal["rk4", "etdrk4"]) -> None:
+@pytest.mark.parametrize("integrator", ("euler", "rk4", "etdrk4"))
+def test_zero_duration_advance_has_finite_gradients(integrator: Literal["euler", "rk4", "etdrk4"]) -> None:
     """A zero-duration interval is the identity with the instantaneous rate as its time derivative."""
     def derivative(state: jax.Array) -> jax.Array:
         return 2.0 * state
