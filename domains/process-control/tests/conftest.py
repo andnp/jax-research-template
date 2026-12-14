@@ -1,4 +1,4 @@
-"""Keep package tests from writing to the user's persistent JAX cache."""
+"""Share compiled XLA executables across test runs through a test-only persistent cache."""
 
 import json
 import os
@@ -9,7 +9,11 @@ import jax
 import jax.numpy as jnp
 import pytest
 
-os.environ["RESEARCH_JAX_CACHE_DIR"] = ""
+_CACHE_ROOT = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+jax.config.update("jax_compilation_cache_dir", str(_CACHE_ROOT / "jax-tests" / "process-control"))
+jax.config.update("jax_persistent_cache_min_compile_time_secs", 0.0)
+jax.config.update("jax_persistent_cache_min_entry_size_bytes", -1)
+jax.config.update("jax_compilation_cache_max_size", 5 * 1024**3)
 
 type Reset[State] = Callable[[jax.Array], tuple[State, jax.Array]]
 type Step[State] = Callable[
