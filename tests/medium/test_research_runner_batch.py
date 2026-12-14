@@ -194,3 +194,50 @@ def test_array_pytree_choices_stack_per_run() -> None:
     output = _run_batch(train, _metrics("total"), configs, [0, 1])["total"]
 
     np.testing.assert_array_equal(output, [6.0, 15.0])
+
+
+def test_a_uniform_traced_field_reaches_train_as_a_python_value() -> None:
+    """A traced field equal across the batch is concrete at trace time; a field that varies is a tracer."""
+    seen: dict[str, bool] = {}
+
+    def train(config: _Toy, key: jax.Array) -> tuple[None, dict[str, jax.Array]]:
+        del key
+        seen["scale"] = isinstance(config.scale, jax.core.Tracer)
+        seen["count"] = isinstance(config.count, jax.core.Tracer)
+        return None, {"count": jnp.asarray(config.count)}
+
+    _run_batch(train, _metrics("count"), [_Toy(scale=1.0, count=2), _Toy(scale=1.0, count=5)], [0, 1])
+
+    assert seen == {"scale": False, "count": True}
+
+
+def test_a_batch_with_a_uniform_field_matches_each_config_run_alone() -> None:
+    """Sharing a uniform traced field across the batch gives each run the metrics it gets when run alone."""
+    metrics = _metrics("curve", "count", "noise")
+    configs = [_Toy(scale=2.0, count=2), _Toy(scale=2.0, count=5)]
+
+    batched = _run_batch(_train, metrics, configs, [0, 1])
+
+    for index, config in enumerate(configs):
+        alone = _run_batch(_train, metrics, [config], [index])
+        for name in ("curve", "count", "noise"):
+            np.testing.assert_allclose(batched[name][index], alone[name][0])
+
+
+def test_a_uniform_pytree_choice_reaches_train_with_concrete_arrays() -> None:
+    """A pytree choice shared by every run is applied as concrete arrays, with its structure intact."""
+    choices = {"pair": {"first": (np.array([1.0, 2.0], dtype=np.float32), np.array([3.0], dtype=np.float32))}}
+    configs = [_build_config(_PytreeChoice(), choices, {"pair": "first"}) for _ in range(2)]
+    seen: list[bool] = []
+
+    def train(config: _PytreeChoice, key: jax.Array) -> tuple[None, dict[str, jax.Array]]:
+        del key
+        if config.pair is None:
+            raise ValueError("pair choice was not applied")
+        seen.append(isinstance(config.pair[0], jax.core.Tracer))
+        return None, {"total": jnp.sum(config.pair[0]) + jnp.sum(config.pair[1])}
+
+    output = _run_batch(train, _metrics("total"), configs, [0, 1])["total"]
+
+    assert seen and not any(seen)
+    np.testing.assert_array_equal(output, [6.0, 6.0])
