@@ -88,31 +88,28 @@ def locate_crossing(
         narrow = upper_h - lower_h <= tolerance.time_h
         return narrow & (jnp.minimum(jnp.abs(lower_g), jnp.abs(upper_g)) <= tolerance.surface)
 
-    def refine(_: int, carry: tuple[jax.Array, ...]) -> tuple[jax.Array, ...]:
+    # A while loop rather than a fixed count: batched lanes with nothing to locate must not pay for every bisection.
+    def unsettled(carry: tuple[jax.Array, ...]) -> jax.Array:
         lower_h, upper_h, lower_g, upper_g, failed, iterations = carry
-        active = crosses & ~failed & ~settled(lower_h, upper_h, lower_g, upper_g)
+        return (iterations < max_iterations) & crosses & ~failed & ~settled(lower_h, upper_h, lower_g, upper_g)
 
-        def bisect(_: None) -> tuple[jax.Array, ...]:
-            mid = lower_h + 0.5 * (upper_h - lower_h)
-            sample = trial(mid)
-            move_lower = sample.admissible & (sample.surface * side > 0.0)
-            move_upper = sample.admissible & ~move_lower
-            return (
-                jnp.where(move_lower, mid, lower_h),
-                jnp.where(move_upper, mid, upper_h),
-                jnp.where(move_lower, sample.surface, lower_g),
-                jnp.where(move_upper, sample.surface, upper_g),
-                ~sample.admissible,
-                iterations + 1,
-            )
-
-        def hold(_: None) -> tuple[jax.Array, ...]:
-            return lower_h, upper_h, lower_g, upper_g, failed, iterations
-
-        return jax.lax.cond(active, bisect, hold, None)
+    def bisect(carry: tuple[jax.Array, ...]) -> tuple[jax.Array, ...]:
+        lower_h, upper_h, lower_g, upper_g, _, iterations = carry
+        mid = lower_h + 0.5 * (upper_h - lower_h)
+        sample = trial(mid)
+        move_lower = sample.admissible & (sample.surface * side > 0.0)
+        move_upper = sample.admissible & ~move_lower
+        return (
+            jnp.where(move_lower, mid, lower_h),
+            jnp.where(move_upper, mid, upper_h),
+            jnp.where(move_lower, sample.surface, lower_g),
+            jnp.where(move_upper, sample.surface, upper_g),
+            ~sample.admissible,
+            iterations + 1,
+        )
 
     start = (jnp.zeros_like(h_max), upper_h, surface_start, upper_g, jnp.zeros((), bool), jnp.zeros((), jnp.int32))
-    lower_h, upper_h, lower_g, upper_g, failed, iterations = jax.lax.fori_loop(0, max_iterations, refine, start)
+    lower_h, upper_h, lower_g, upper_g, failed, iterations = jax.lax.while_loop(unsettled, bisect, start)
 
     status = jnp.select(
         [~has_upper, on_surface & departs, on_surface, ~armed, crosses & failed, crosses & settled(lower_h, upper_h, lower_g, upper_g), crosses, reduced],
@@ -146,21 +143,19 @@ def locate_crossing(
 def _admissible_upper(trial: Callable[[jax.Array], Trial], h_max: jax.Array, max_halvings: int) -> tuple[jax.Array, jax.Array, jax.Array]:
     """The longest of h_max, h_max / 2, ... whose trial is admissible, with its surface value and whether one exists."""
 
-    def halve(i: int, carry: tuple[jax.Array, jax.Array, jax.Array]) -> tuple[jax.Array, jax.Array, jax.Array]:
-        h, g, found = carry
+    def searching(carry: tuple[jax.Array, jax.Array, jax.Array, jax.Array]) -> jax.Array:
+        i, _, _, found = carry
+        return (i <= max_halvings) & ~found
 
-        def probe(_: None) -> tuple[jax.Array, jax.Array, jax.Array]:
-            candidate = h_max * 0.5**i
-            sample = trial(candidate)
-            return candidate, sample.surface, sample.admissible
+    def probe(carry: tuple[jax.Array, jax.Array, jax.Array, jax.Array]) -> tuple[jax.Array, jax.Array, jax.Array, jax.Array]:
+        i = carry[0]
+        candidate = h_max * 0.5**i
+        sample = trial(candidate)
+        return i + 1, candidate, sample.surface, sample.admissible
 
-        def keep(_: None) -> tuple[jax.Array, jax.Array, jax.Array]:
-            return carry
-
-        return jax.lax.cond(found, keep, probe, None)
-
-    start = (h_max, jnp.zeros_like(h_max), jnp.zeros((), bool))
-    return jax.lax.fori_loop(0, max_halvings + 1, halve, start)
+    start = (jnp.zeros((), jnp.int32), h_max, jnp.zeros_like(h_max), jnp.zeros((), bool))
+    _, h, g, found = jax.lax.while_loop(searching, probe, start)
+    return h, g, found
 
 
 def _armed(direction: CrossingDirection, surface_start: jax.Array) -> jax.Array:
@@ -207,21 +202,18 @@ def run_zero_time_chain(
     def firing(current: IntegrationContext) -> jax.Array:
         return fires(current) & registry.active(current)
 
-    def step(_: int, carry: tuple[IntegrationContext, jax.Array, jax.Array]) -> tuple[IntegrationContext, jax.Array, jax.Array]:
-        current, count, incompatible = carry
+    def chaining(carry: tuple[IntegrationContext, jax.Array, jax.Array, jax.Array]) -> jax.Array:
+        _, count, _, stopped = carry
+        return (count < max_transitions) & ~stopped
+
+    def step(carry: tuple[IntegrationContext, jax.Array, jax.Array, jax.Array]) -> tuple[IntegrationContext, jax.Array, jax.Array, jax.Array]:
+        current, count, incompatible, _ = carry
         pending = firing(current)
         clash = incompatible | registry.conflicts(pending)
         go = jnp.any(pending) & ~clash
+        advanced = jax.lax.cond(go, lambda c: registry.apply(jnp.argmax(pending), c), lambda c: c, current)
+        return advanced, count + go.astype(jnp.int32), clash, ~go
 
-        def apply(c: IntegrationContext) -> IntegrationContext:
-            return registry.apply(jnp.argmax(pending), c)
-
-        def keep(c: IntegrationContext) -> IntegrationContext:
-            return c
-
-        advanced = jax.lax.cond(go, apply, keep, current)
-        return advanced, count + go.astype(jnp.int32), clash
-
-    start = (context, jnp.zeros((), jnp.int32), jnp.zeros((), bool))
-    final, count, incompatible = jax.lax.fori_loop(0, max_transitions, step, start)
+    start = (context, jnp.zeros((), jnp.int32), jnp.zeros((), bool), jnp.zeros((), bool))
+    final, count, incompatible, _ = jax.lax.while_loop(chaining, step, start)
     return ChainResult(final, count, jnp.any(firing(final)) & ~incompatible, incompatible)
