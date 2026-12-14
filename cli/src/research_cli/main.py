@@ -6,10 +6,13 @@ from __future__ import annotations
 import os
 import sys
 
-# JAX reads JAX_PLATFORMS when it is first imported (transitively, via research_runner
+from research_cli.xla_flags import cpu_xla_flags
+
+# JAX reads JAX_PLATFORMS and XLA_FLAGS when it is first imported (transitively, via research_runner
 # below), so this must be decided before any other import in this file.
 if not ("experiment" in sys.argv and "run" in sys.argv and "--gpu" in sys.argv):
     os.environ["JAX_PLATFORMS"] = "cpu"
+    os.environ["XLA_FLAGS"] = cpu_xla_flags(os.environ.get("XLA_FLAGS"))
 
 from research_cli.supervisor import die_with_supervisor
 
