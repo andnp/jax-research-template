@@ -67,13 +67,6 @@ BENCHMARK_REGISTRY: tuple[BenchmarkEntry, ...] = (
         "Anaerobic digester",
     ),
     BenchmarkEntry(
-        "reject_water",
-        "process_control.benchmarks.reject_water",
-        "RejectWaterConfig",
-        "make_reject_water_benchmark",
-        "Reject water management",
-    ),
-    BenchmarkEntry(
         "drinking_water_train",
         "process_control.benchmarks.drinking_water_train",
         "DrinkingWaterTrainConfig",

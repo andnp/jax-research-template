@@ -54,6 +54,19 @@ BENCHMARK_REGISTRY: tuple[BenchmarkEntry, ...] = (
         ),
     ),
     BenchmarkEntry(
+        "reject_water",
+        "process_control_benchmarks.reject_water.environment",
+        "RejectWaterConfig",
+        "make_reject_water_environment",
+        "Reject-water return timing to a nitrifying plant",
+        Provenance(
+            ProvenanceKind.SYNTHETIC,
+            None,
+            "Assumed main-plant flow, tank, pump, analyzer and reward values; centrate ammonia from Fux and Siegrist "
+            "(2004), BSM1 aerobic volume and ASM1 half-saturation, calibrated maximum nitrification rate",
+        ),
+    ),
+    BenchmarkEntry(
         "equalization_tank",
         "process_control_benchmarks.equalization_tank",
         "EqualizationTankConfig",
