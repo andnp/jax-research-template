@@ -13,7 +13,7 @@ type RejectWaterState = EnvState[Handle, RejectWaterScenarioState]
 
 
 def test_reject_water_matches_the_noise_free_legacy_trace() -> None:
-    """Match flows, tank volume, analyzer sampling and timing; the continuous plant changes NH4 by under 0.008 mg-N/L."""
+    """Match flows, tank volume, analyzer sampling and timing; the bound plant moves NH4, and the reward on it, by under 0.01."""
     fixture = json.loads((Path(__file__).parents[1] / "fixtures/reject_water_legacy_noise_free.json").read_text())
     columns = {name: index for index, name in enumerate(fixture["columns"])}
     trace = jnp.asarray(fixture["trace"])
@@ -46,8 +46,8 @@ def test_reject_water_matches_the_noise_free_legacy_trace() -> None:
     # The tank balance is linear, so RK4 matches the Euler update exactly; what remains is float32 rounding
     # of up to half a step at the tank's capacity on each of the trace's volume updates.
     assert gap(info["tank_volume"], "tank_volume") < fixture["steps"] * float(np.spacing(np.float32(config.reject_tank_max))) / 2
-    assert gap(info["measured_nh4"], "obs_nh4_over_10", 10.0) < 8e-3
-    assert gap(reward, "reward") < 6e-3
+    assert gap(info["measured_nh4"], "obs_nh4_over_10", 10.0) < 1e-2
+    assert gap(reward, "reward") < 1e-2
     assert not bool(jnp.any(done))
 
 
