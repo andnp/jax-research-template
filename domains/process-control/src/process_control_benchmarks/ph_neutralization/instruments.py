@@ -31,8 +31,8 @@ class MeteringPumpInstrument:
     def _params(self, params: PumpInstrumentParams) -> metering_pump.MeteringPumpParams:
         return metering_pump.MeteringPumpParams(params.max_output, params.turndown, params.delay, self.dt)
 
-    def reset(self, initial: jax.Array, params: PumpInstrumentParams) -> metering_pump.MeteringPumpState:
-        return metering_pump.reset(self._params(params), initial, self.history_steps)
+    def reset(self, params: PumpInstrumentParams) -> metering_pump.MeteringPumpState:
+        return metering_pump.reset(self._params(params), jnp.asarray(0.0), self.history_steps)
 
     def apply(
         self,

@@ -18,7 +18,7 @@ def test_pump_adapter_delays_the_delivered_rate() -> None:
     """
     adapter = MeteringPumpInstrument(dt=1.0, max_delay=0.75)
     params = PumpInstrumentParams(jnp.asarray(2.1), jnp.asarray(1000.0), jnp.asarray(0.75))
-    state = adapter.reset(jnp.asarray(0.0), params)
+    state = adapter.reset(params)
     state, first = adapter.apply(state, jnp.asarray(0.8), params, jnp.asarray(1.0))
     state, second = adapter.apply(state, jnp.asarray(0.8), params, jnp.asarray(1.0))
 
@@ -32,12 +32,11 @@ def test_pump_adapter_rejects_delays_above_its_static_history_limit() -> None:
     A delay within the reserved history changes delivery timing; an excessive delay is non-finite.
     """
     adapter = MeteringPumpInstrument(dt=1.0, max_delay=0.75)
-    initial = jnp.asarray(0.0)
     command = jnp.asarray(0.8)
     nominal = PumpInstrumentParams(jnp.asarray(2.1), jnp.asarray(1000.0), jnp.asarray(0.75))
     shorter = replace(nominal, delay=jnp.asarray(0.25))
     excessive = replace(nominal, delay=jnp.asarray(1.0))
-    state = adapter.reset(initial, nominal)
+    state = adapter.reset(nominal)
 
     _, nominal_delivery = adapter.apply(state, command, nominal, jnp.asarray(1.0))
     _, shorter_delivery = adapter.apply(state, command, shorter, jnp.asarray(1.0))

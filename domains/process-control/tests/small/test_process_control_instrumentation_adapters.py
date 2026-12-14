@@ -5,6 +5,8 @@ from process_control.controllers.pid_instrument import PIDLoopInstrument, PIDLoo
 from process_control.instrumentation import (
     FlowMeterInstrument,
     FlowMeterParams,
+    RampLimitedPump,
+    RampPumpParams,
     ResponseAnalyzerInstrument,
     ResponseAnalyzerParams,
 )
@@ -40,6 +42,19 @@ def test_chlorine_flow_sensor_clips_the_measured_range() -> None:
 
     assert measured == 100.0
     assert next_state.held_value == measured
+
+
+def test_ramp_pump_starts_from_its_configured_output() -> None:
+    """The configured initial output participates in the first ramp-limited move."""
+    instrument = RampLimitedPump()
+    params = RampPumpParams(
+        jnp.asarray(0.0), jnp.asarray(8.0), jnp.asarray(10.0), jnp.asarray(3.0)
+    )
+    state = instrument.reset(params)
+
+    _, realized = instrument.apply(state, jnp.asarray(8.0), params, jnp.asarray(0.25))
+
+    assert realized == 5.5
 
 
 def test_chlorine_controller_supports_remote_setpoint_and_manual_hold() -> None:

@@ -189,7 +189,7 @@ class BoundModel:
         plant = self.initial_state(params, inlets)
         context = self.flowsheet.initial_context(self.initial_modes)
         actuator_states = {
-            name: binding.adapter.reset(jnp.zeros(binding.shape), params.instruments[binding.params_name])
+            name: binding.adapter.reset(params.instruments[binding.params_name])
             for name, binding in self.instrumentation.actuators.items()
         }
         for name, binding in self.instrumentation.actuators.items():

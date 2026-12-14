@@ -1,5 +1,5 @@
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol
 
 import jax
@@ -28,7 +28,7 @@ class SensorInstrument[S, P](Protocol):
 
 
 class ActuatorInstrument[S, P](Protocol):
-    def reset(self, initial: jax.Array, params: P) -> S: ...
+    def reset(self, params: P) -> S: ...
 
     def apply(self, state: S, command: jax.Array, params: P, dt: jax.Array) -> tuple[S, jax.Array]: ...
 
@@ -257,13 +257,13 @@ class RampPumpParams:
     minimum: jax.Array
     maximum: jax.Array
     ramp_rate: jax.Array
+    initial_output: jax.Array = field(default_factory=lambda: jax.numpy.asarray(0.0))
 
 
 @dataclass(frozen=True)
 class RampLimitedPump:
-    def reset(self, initial: jax.Array, params: RampPumpParams) -> RampLimitedActuatorState:
-        del params
-        return RampLimitedActuatorState(current_output=initial)
+    def reset(self, params: RampPumpParams) -> RampLimitedActuatorState:
+        return RampLimitedActuatorState(current_output=params.initial_output)
 
     def apply(
         self, state: RampLimitedActuatorState, command: jax.Array, params: RampPumpParams, dt: jax.Array
