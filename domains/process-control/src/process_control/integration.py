@@ -260,6 +260,7 @@ def _advance_impl[S](
     substeps: int,
     budget: AdvanceBudget,
     integrator: Integrator,
+    record: bool,
 ) -> tuple[AdvanceResult[S], _ReplayTape]:
     """Advance over `dt` in `substeps` nominal substeps, each `dt / substeps` unless a guard or an event splits it.
 
@@ -274,18 +275,8 @@ def _advance_impl[S](
     nominal_diagonal = system.diagonal(state, context) if integrator == "etdrk4" else None
     nominal_coefficients = _etd_coefficients(sub_dt, nominal_diagonal) if nominal_diagonal is not None else None
     zero = jnp.zeros((), jnp.int32)
-    capacity = substeps * (budget.attempts + budget.events + 1)
-
-    def broadcast_context(value: jax.Array) -> jax.Array:
-        return jnp.broadcast_to(value, (capacity, *value.shape))
-
-    tape = _ReplayTape(
-        contexts=jax.tree.map(broadcast_context, context),
-        durations=jnp.zeros((capacity,), sub_dt.dtype),
-        active=jnp.zeros((capacity,), bool),
-        project_after=jnp.zeros((capacity,), bool),
-        status=jnp.zeros((), jnp.int32),
-    )
+    # The primal-only call never replays, so it carries an empty tape instead of copying a full one through every loop.
+    tape = _empty_replay_tape(context, sub_dt, substeps * (budget.attempts + budget.events + 1) if record else 0)
 
     initial = system.check(state, context)
     start = _Progress(
@@ -351,7 +342,12 @@ def advance[S](
     def while_driver(
         current: S, modes: IntegrationContext, interval: jax.Array
     ) -> tuple[AdvanceResult[S], _ReplayTape]:
-        return _advance_impl(system, current, modes, interval, substeps, budget, integrator)
+        return _advance_impl(system, current, modes, interval, substeps, budget, integrator, record=False)
+
+    def recording_driver(
+        current: S, modes: IntegrationContext, interval: jax.Array
+    ) -> tuple[AdvanceResult[S], _ReplayTape]:
+        return _advance_impl(system, current, modes, interval, substeps, budget, integrator, record=True)
 
     def replay_driver(
         current: S,
@@ -367,6 +363,7 @@ def advance[S](
         )
 
     while_fn, while_closed = jax.closure_convert(while_driver, state, context, duration)
+    recording_fn, _ = jax.closure_convert(recording_driver, state, context, duration)
     replay_fn, replay_closed = jax.closure_convert(
         replay_driver,
         state,
@@ -395,7 +392,7 @@ def advance[S](
     ) -> tuple[AdvanceResult[S], AdvanceResult[S]]:
         current, modes, interval, while_values, replay_values = primals
         current_dot, modes_dot, interval_dot, _, replay_values_dot = tangents
-        primal, tape = while_fn(current, modes, interval, *while_values)
+        primal, tape = recording_fn(current, modes, interval, *while_values)
 
         def replay_with_closures(
             current_value: S,
@@ -461,6 +458,8 @@ def _carry_replay_context(
     active_slots: jax.Array,
     context: IntegrationContext,
 ) -> _ReplayTape:
+    if not tape.durations.shape[0]:
+        return tape
     inactive = jnp.arange(tape.durations.shape[0]) >= active_slots
 
     def carry(array: jax.Array, value: jax.Array) -> jax.Array:
@@ -796,6 +795,9 @@ def _record_accepted_segment(
     duration: jax.Array,
     accepted: jax.Array,
 ) -> tuple[_ReplayTape, jax.Array]:
+    if not tape.durations.shape[0]:
+        return tape, index
+
     def record(array: jax.Array, value: jax.Array) -> jax.Array:
         previous = array[index]
         return array.at[index].set(jnp.where(accepted, value, previous))
@@ -807,6 +809,8 @@ def _record_accepted_segment(
 
 
 def _mark_projection(tape: _ReplayTape, index: jax.Array, projected: jax.Array) -> _ReplayTape:
+    if not tape.durations.shape[0]:
+        return tape
     last = jnp.maximum(index - 1, 0)
     mark = tape.project_after.at[last].set(tape.project_after[last] | projected)
     return replace(tape, project_after=mark)

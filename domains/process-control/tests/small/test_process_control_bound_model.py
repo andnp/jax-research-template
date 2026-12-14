@@ -409,7 +409,7 @@ def test_accepted_path_replay_matches_equalization_event_primals():
         state = model.initial_state(params, inlets)
         context = model.flowsheet.initial_context(model.initial_modes)
         primal, tape = _advance_impl(
-            system, state, context, jnp.asarray(interval), substeps, model.budget, "rk4"
+            system, state, context, jnp.asarray(interval), substeps, model.budget, "rk4", record=True
         )
         replay_state, replay_quadratures, replay_completed = _replay_accepted_path(
             system, state, context, jnp.asarray(interval), tape, primal.quadratures,

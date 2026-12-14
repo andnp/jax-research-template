@@ -62,7 +62,7 @@ def _assert_replay_matches_bsm1_family(
     interval = jnp.asarray(config.control_interval)
     diagonal = system.diagonal(state.plant, context) if config.integrator == "etdrk4" else None
     primal, tape = _advance_impl(
-        system, state.plant, context, interval, config.substeps, DEFAULT_BUDGET, config.integrator
+        system, state.plant, context, interval, config.substeps, DEFAULT_BUDGET, config.integrator, record=True
     )
     replay_state, replay_quadratures, replay_completed = _replay_accepted_path(
         system, state.plant, context, interval, tape, primal.quadratures, primal.status,

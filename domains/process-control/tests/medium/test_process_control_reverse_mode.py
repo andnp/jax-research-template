@@ -342,7 +342,7 @@ def test_accepted_path_replay_matches_m1b_retry_primal() -> None:
         duration = jnp.asarray(config.dt)
         substeps = config.sump.substeps
         primal, tape = _advance_impl(
-            system, state, context, duration, substeps, DEFAULT_BUDGET, "rk4"
+            system, state, context, duration, substeps, DEFAULT_BUDGET, "rk4", record=True
         )
         replay_state, replay_quadratures, replay_completed = _replay_accepted_path(
             system, state, context, duration, tape, primal.quadratures, primal.status,
