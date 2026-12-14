@@ -123,6 +123,17 @@ class TestLocateCrossing:
         """Too few bisections leave the bracket wide, which is reported rather than accepted."""
         assert int(_locate(_affine(1.0, -3.0), 1.0, iterations=3).status) == LocatorStatus.NOT_CONVERGED
 
+    def test_tolerance_finer_than_the_working_precision_settles_at_that_precision(self) -> None:
+        """A surface that steps over zero, as a float32 volume near 300 m³ does in 3e-5 steps, is located at the tightest bracket."""
+
+        def headroom(h: jax.Array) -> Trial:
+            return Trial(jnp.where(h < 0.3, 3e-5, -3e-5), jnp.asarray(True))
+
+        bracket = _locate(headroom, 3e-5, iterations=64, tolerance=EventTolerance(time_h=1e-9, surface=1e-9))
+
+        assert int(bracket.status) == LocatorStatus.LOCATED
+        assert float(bracket.event_h) == pytest.approx(0.3, rel=1e-6)
+
     def test_lanes_locate_independently_under_jit_and_vmap(self) -> None:
         """Each lane reports its own status and event time, matching a separate scalar call."""
         crossings = jnp.array([0.25, 0.5, 2.0])

@@ -86,7 +86,10 @@ def locate_crossing(
 
     def settled(lower_h: jax.Array, upper_h: jax.Array, lower_g: jax.Array, upper_g: jax.Array) -> jax.Array:
         narrow = upper_h - lower_h <= tolerance.time_h
-        return narrow & (jnp.minimum(jnp.abs(lower_g), jnp.abs(upper_g)) <= tolerance.surface)
+        within = narrow & (jnp.minimum(jnp.abs(lower_g), jnp.abs(upper_g)) <= tolerance.surface)
+        # A bracket whose midpoint rounds onto an end is as tight as the working precision allows, whatever the tolerance asks.
+        mid = lower_h + 0.5 * (upper_h - lower_h)
+        return within | (mid <= lower_h) | (mid >= upper_h)
 
     # A while loop rather than a fixed count: batched lanes with nothing to locate must not pay for every bisection.
     def unsettled(carry: tuple[jax.Array, ...]) -> jax.Array:
