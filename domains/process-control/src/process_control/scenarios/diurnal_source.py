@@ -10,6 +10,18 @@ from process_control.scenarios.drift import random_walk_step
 from process_control.scenarios.sinusoidal_channel import ChannelParams, channel_step
 from process_control.transport import BulkProperties, Composition, Hydraulics, Transport
 
+DIURNAL_TEMPERATURE_C = 20.0
+DIURNAL_BASE_AMMONIA = 0.3
+DIURNAL_BASE_ORGANICS = 2.0
+DIURNAL_BASE_TURBIDITY = 5.0
+DIURNAL_DEMAND_DRIFT_LIMIT = 0.25
+DIURNAL_AMMONIA_PER_DEMAND_DRIFT = 0.5
+DIURNAL_TURBIDITY_PER_DEMAND_DRIFT = 2.0
+DIURNAL_DEMAND_WALK_SCALE = 0.1
+# The finite exogenous interface uses a six-sigma envelope for this unbounded Gaussian channel; the two-sided
+# normal tail is about 2e-9 per sample, and a tail sample is intentionally rejected by the model validity check.
+DIURNAL_DEMAND_NOISE_BOUND_SIGMAS = 6.0
+
 
 @dataclass(frozen=True)
 class DiurnalSourceParams:
@@ -22,9 +34,9 @@ class DiurnalSourceParams:
     demand_noise_std: float | jax.Array
     drift_scale: float | jax.Array
     steps_per_day: int
-    base_ammonia: float = 0.3
-    base_organics: float = 2.0
-    base_turbidity: float = 5.0
+    base_ammonia: float = DIURNAL_BASE_AMMONIA
+    base_organics: float = DIURNAL_BASE_ORGANICS
+    base_turbidity: float = DIURNAL_BASE_TURBIDITY
 
 
 @jax_dataclass
@@ -73,16 +85,16 @@ def step(
 
     # Demand composition (drift-only, no sinusoidal pattern)
     new_demand_drift = jnp.clip(
-        random_walk_step(state.demand_drift, k2, params.drift_scale, 0.1),
-        -0.25,
-        0.25,
+        random_walk_step(state.demand_drift, k2, params.drift_scale, DIURNAL_DEMAND_WALK_SCALE),
+        -DIURNAL_DEMAND_DRIFT_LIMIT,
+        DIURNAL_DEMAND_DRIFT_LIMIT,
     )
 
     demand_noise = jax.random.normal(k3) * params.demand_noise_std
 
-    ammonia = params.base_ammonia + new_demand_drift * 0.5
+    ammonia = params.base_ammonia + new_demand_drift * DIURNAL_AMMONIA_PER_DEMAND_DRIFT
     organics = params.base_organics + params.flow_demand_coefficient * flow
-    turbidity = params.base_turbidity + new_demand_drift * 2.0 + demand_noise
+    turbidity = params.base_turbidity + new_demand_drift * DIURNAL_TURBIDITY_PER_DEMAND_DRIFT + demand_noise
     demand = compute_demand(ammonia, organics, turbidity) + params.demand_offset
 
     new_state = DiurnalSourceState(flow_drift=new_flow_drift, demand_drift=new_demand_drift)
@@ -95,6 +107,6 @@ def step(
             turbidity=turbidity,
             organics=organics,
         ),
-        bulk_properties=BulkProperties(temperature=jnp.array(20.0)),
+        bulk_properties=BulkProperties(temperature=jnp.array(DIURNAL_TEMPERATURE_C)),
     )
     return new_state, transport, flow, demand

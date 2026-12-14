@@ -6,6 +6,13 @@ from process_control.transport import Composition, Hydraulics, Transport
 DISTURBANCE_NONE = 0
 DISTURBANCE_DEMAND_SLUG = 1
 DISTURBANCE_RAIN_STORM = 2
+DEMAND_SLUG_AMMONIA_PER_MAGNITUDE = 0.1
+DEMAND_SLUG_TURBIDITY_PER_MAGNITUDE = 2.0
+DEMAND_SLUG_ORGANICS_PER_MAGNITUDE = 0.5
+RAIN_STORM_FLOW_PER_MAGNITUDE = 10.0
+RAIN_STORM_AMMONIA_PER_MAGNITUDE = 0.2
+RAIN_STORM_TURBIDITY_PER_MAGNITUDE = 15.0
+RAIN_STORM_ORGANICS_PER_MAGNITUDE = 0.3
 
 
 def _no_op(transport: Transport) -> Transport:
@@ -13,9 +20,9 @@ def _no_op(transport: Transport) -> Transport:
 
 
 def demand_slug(transport: Transport, magnitude: jax.Array) -> Transport:
-    ammonia = transport.composition.ammonia + magnitude * 0.1
-    turbidity = transport.composition.turbidity + magnitude * 2.0
-    organics = transport.composition.organics + magnitude * 0.5
+    ammonia = transport.composition.ammonia + magnitude * DEMAND_SLUG_AMMONIA_PER_MAGNITUDE
+    turbidity = transport.composition.turbidity + magnitude * DEMAND_SLUG_TURBIDITY_PER_MAGNITUDE
+    organics = transport.composition.organics + magnitude * DEMAND_SLUG_ORGANICS_PER_MAGNITUDE
     new_composition = Composition(
         chlorine_residual=transport.composition.chlorine_residual,
         demand=compute_demand(ammonia, organics, turbidity),
@@ -32,14 +39,14 @@ def demand_slug(transport: Transport, magnitude: jax.Array) -> Transport:
 
 def rain_storm(transport: Transport, magnitude: jax.Array) -> Transport:
     flow = transport.hydraulics.flow
-    added_flow = magnitude * 10.0
+    added_flow = magnitude * RAIN_STORM_FLOW_PER_MAGNITUDE
     new_flow = flow + added_flow
     safe_new_flow = jax.numpy.where(new_flow == 0.0, 1.0, new_flow)
     dilution_factor = jax.numpy.where(new_flow == 0.0, 1.0, flow / safe_new_flow)
     new_hydraulics = Hydraulics(flow=new_flow)
-    ammonia = transport.composition.ammonia * dilution_factor + magnitude * 0.2
-    turbidity = transport.composition.turbidity + magnitude * 15.0
-    organics = transport.composition.organics * dilution_factor + magnitude * 0.3
+    ammonia = transport.composition.ammonia * dilution_factor + magnitude * RAIN_STORM_AMMONIA_PER_MAGNITUDE
+    turbidity = transport.composition.turbidity + magnitude * RAIN_STORM_TURBIDITY_PER_MAGNITUDE
+    organics = transport.composition.organics * dilution_factor + magnitude * RAIN_STORM_ORGANICS_PER_MAGNITUDE
     new_composition = Composition(
         chlorine_residual=transport.composition.chlorine_residual * dilution_factor,
         demand=compute_demand(ammonia, organics, turbidity),
