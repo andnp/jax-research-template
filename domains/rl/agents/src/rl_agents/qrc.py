@@ -268,8 +268,11 @@ def qrc_loss_batch(
     -- and cannot construct a module from an action count it only carries as a
     traced leaf.
     """
-    q, h = apply_fn(params, obs)
-    q_next, _ = apply_fn(params, next_obs)
+    n = obs.shape[0]
+    # One batched apply: a single forward pass over both halves is faster than two.
+    q_all, h_all = apply_fn(params, jnp.concatenate([obs, next_obs], axis=0))
+    q, q_next = q_all[:n], q_all[n:]
+    h = h_all[:n]
 
     v_loss, h_loss, _ = jax.vmap(qrc_loss, in_axes=(0, 0, 0, 0, 0, 0, None))(
         q, h, actions, rewards, discounts, q_next, epsilon
