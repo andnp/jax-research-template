@@ -82,6 +82,7 @@ exclude = ["domains/process-control/*"]
 dev = [
     "pytest~=9.0",
     "pytest-benchmark~=5.2",
+    "pytest-xdist~=3.8.0",
     "ruff~=0.15",
     "pyrefly>=1.0",
     "copier~=9.4",
