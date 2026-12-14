@@ -1,11 +1,11 @@
 from collections.abc import Mapping
 
+import jax
 import jax.numpy as jnp
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.disturbances.types import DISTURBANCE_RAIN_STORM
 from process_control.fields import PrescribedContext
 from process_control.flowsheet import Node, Port, build_flowsheet
-from process_control.kinetics import ZERO_CELSIUS
 from process_control.instrumentation import (
     ActuatorBinding,
     FlowMeterInstrument,
@@ -20,6 +20,7 @@ from process_control.instrumentation import (
     inlet_flow_read,
     input_signal_read,
 )
+from process_control.kinetics import ZERO_CELSIUS
 from process_control.model import (
     ActionSpec,
     BoundModel,
@@ -99,8 +100,9 @@ def _build_model(config: PhNeutralizationConfig) -> BoundModel:
         {"influent": Port("stage_1", "in")},
         {"effluent": Port("stage_2", "out")},
     )
-    flow_high_lpm = jnp.asarray(_flow_sensor_high(config))
-    flow_high = float(flow_lpm_to_m3h(flow_high_lpm))
+    with jax.ensure_compile_time_eval():
+        flow_high_lpm = jnp.asarray(_flow_sensor_high(config))
+        flow_high = float(flow_lpm_to_m3h(flow_high_lpm))
     pump_1 = MeteringPumpInstrument(config.dt, config.dose_line_delay)
     pump_2 = MeteringPumpInstrument(config.dt, config.dose_line_delay)
     instrumentation = Instrumentation(
