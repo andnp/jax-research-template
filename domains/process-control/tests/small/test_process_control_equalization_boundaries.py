@@ -66,7 +66,7 @@ def test_equalization_capacity_and_minimum_interlock_remain_physical() -> None:
         if info["unmet_outlet_flow"] > 0.0:
             assert info["integration_status"] == AdvanceStatus.SUCCESS
             event_tolerance = (
-                1e-3 + minimum_env.config.min_flow * minimum_env.config.dt
+                minimum_env.config.wet_volume_m3 + minimum_env.config.min_flow * minimum_env.config.dt
             ) / minimum_env.config.tank_area + 1e-8
             assert info["true_level"] <= event_tolerance
             assert info["unmet_outlet_flow"] > 0.0

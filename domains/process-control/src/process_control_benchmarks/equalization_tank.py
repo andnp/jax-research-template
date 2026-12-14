@@ -93,6 +93,15 @@ class EqualizationTankConfig:
     max_disturbance_events: int = 16
     disturbance_events: tuple[tuple[int, int, float, int], ...] = ()
 
+    @property
+    def wet_volume_m3(self) -> float:
+        """The tank's minimum wet volume: its configured floor, or one interval of full pump suction if larger.
+
+        Near empty the dilution rate q / V outruns any explicit integrator step, so the wet boundary must hold
+        a reserve the pump cannot drain within one control interval.
+        """
+        return max(self.tank_area * self.tank_min_level, self.pump_max_flow * self.dt)
+
     def __post_init__(self) -> None:
         if self.dt <= 0.0 or self.decision_intervals <= 0 or self.episode_intervals <= 0:
             raise ValueError("dt and episode/decision intervals must be positive")
@@ -454,7 +463,7 @@ def _build_model(config: EqualizationTankConfig) -> BoundModel:
             "tank": Node(
                 unit,
                 HoldupParams(
-                    v_min_m3=jnp.asarray(max(config.tank_area * config.tank_min_level, 1e-3)),
+                    v_min_m3=jnp.asarray(config.wet_volume_m3),
                     capacity_m3=jnp.asarray(config.tank_area * config.tank_max_level),
                 ),
                 inputs={"temperature_k": "temperature"},
