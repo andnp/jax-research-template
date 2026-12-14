@@ -2,13 +2,11 @@ from typing import NamedTuple
 
 import jax
 import jax.numpy as jnp
-
 from process_control._jax_dataclass import jax_dataclass
 from process_control.disturbances.events import DisturbanceSchedule, add_event, apply_active, create_empty
 from process_control.kinetics import ZERO_CELSIUS
 from process_control.scenarios.diurnal_source import DIURNAL_TEMPERATURE_C, DiurnalSourceParams, DiurnalSourceState
 from process_control.scenarios.diurnal_source import step as source_step
-
 from process_control_benchmarks.chlorine.config import ChlorineBenchmarkConfig
 from process_control_benchmarks.chlorine.schema import chlorine_schema
 

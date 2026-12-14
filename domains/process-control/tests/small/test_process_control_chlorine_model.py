@@ -1,9 +1,8 @@
 import pytest
-
-from process_control_benchmarks.chlorine.config import ChlorineBenchmarkConfig
 from process_control.disturbances.types import DISTURBANCE_DEMAND_SLUG, DISTURBANCE_RAIN_STORM
-from process_control_benchmarks.chlorine.model import build_chlorine_model, flow_ceiling
 from process_control.units.reactive_cstr import ReactiveCSTR
+from process_control_benchmarks.chlorine.config import ChlorineBenchmarkConfig
+from process_control_benchmarks.chlorine.model import build_chlorine_model, flow_ceiling
 
 
 def test_direct_mode_binds_one_stream_dose_and_instrument_params() -> None:

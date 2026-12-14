@@ -7,7 +7,7 @@ import jax
 import jax.numpy as jnp
 
 from process_control.binding import Binding, NamedAccess, Requirement
-from process_control.components import ComponentSchema, Quantity
+from process_control.components import ComponentSchema
 
 
 @dataclass(frozen=True)

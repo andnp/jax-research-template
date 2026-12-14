@@ -1,6 +1,5 @@
 import jax
 import jax.numpy as jnp
-
 from process_control.disturbances.events import create_empty
 from process_control.scenarios.diurnal_source import DIURNAL_TEMPERATURE_C, DiurnalSourceState
 from process_control_benchmarks.chlorine.config import ChlorineBenchmarkConfig

@@ -1,5 +1,4 @@
 import jax.numpy as jnp
-
 from process_control.fields import PrescribedContext
 
 

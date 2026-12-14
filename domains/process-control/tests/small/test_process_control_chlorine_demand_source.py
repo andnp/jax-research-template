@@ -1,6 +1,5 @@
 import jax
 import jax.numpy as jnp
-
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.fields import ConstantContext, Phase
 from process_control.scenarios.diurnal_source import DIURNAL_TEMPERATURE_C

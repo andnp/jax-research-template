@@ -3,11 +3,12 @@ from pathlib import Path
 
 import jax
 import jax.numpy as jnp
-from process_control_benchmarks.ph_neutralization.environment import make_ph_neutralization_environment
 from process_control.model import Handle
 from process_control_benchmarks.environment import EnvState
 from process_control_benchmarks.ph_neutralization.config import PhNeutralizationConfig
+from process_control_benchmarks.ph_neutralization.environment import make_ph_neutralization_environment
 from process_control_benchmarks.ph_neutralization.scenario import PhScenarioState
+
 
 class TestLegacyTraceComparison:
     def test_noise_free_trace_reports_bounded_synthetic_migration_changes(self, STEADY: PhNeutralizationConfig) -> None:

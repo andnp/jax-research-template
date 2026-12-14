@@ -3,13 +3,13 @@ from dataclasses import replace
 import jax
 import jax.numpy as jnp
 from process_control.instrumentation import ResponseAnalyzerInstrument, ResponseAnalyzerParams
+from process_control_benchmarks.ph_neutralization.config import PhNeutralizationConfig
 from process_control_benchmarks.ph_neutralization.instruments import (
-    PumpInstrumentParams,
     MeteringPumpInstrument,
+    PumpInstrumentParams,
     _ph_analyzer,
     _ph_read,
 )
-from process_control_benchmarks.ph_neutralization.config import PhNeutralizationConfig
 
 
 def test_pump_adapter_delays_the_delivered_rate() -> None:

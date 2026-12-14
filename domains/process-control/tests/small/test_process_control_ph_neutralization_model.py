@@ -6,8 +6,7 @@ from process_control_benchmarks.ph_neutralization.config import (
     PRESSURE_PA,
     PhNeutralizationConfig,
 )
-from process_control_benchmarks.ph_neutralization.model import _build_model
-from process_control_benchmarks.ph_neutralization.model import _flow_sensor_high
+from process_control_benchmarks.ph_neutralization.model import _build_model, _flow_sensor_high
 from process_control_benchmarks.ph_neutralization.units import flow_lpm_to_m3h
 
 

@@ -3,14 +3,12 @@ from dataclasses import dataclass, replace
 
 import jax
 import jax.numpy as jnp
-
 from process_control._jax_dataclass import jax_dataclass
 from process_control.disturbances.events import DisturbanceSchedule
 from process_control.integration_records import AdvanceStatus
 from process_control.model import BoundModel, Handle, Params, StepStatus
 from process_control.scenarios.diurnal_source import DiurnalSourceState
 from process_control.scenarios.diurnal_source import reset as reset_source
-
 from process_control_benchmarks.chlorine.config import ChlorineBenchmarkConfig
 from process_control_benchmarks.chlorine.model import build_chlorine_model, flow_ceiling
 from process_control_benchmarks.chlorine.scenario import (

@@ -1,7 +1,6 @@
 import jax
 import jax.numpy as jnp
 import pytest
-
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.units.chlorine_dose import ChlorineDoseSource
 
