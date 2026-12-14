@@ -177,12 +177,19 @@ def replay_q_hypers(config: ReplayQConfig):
     )
 
 
+def _is_python_number(value: object) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool)
+
+
 @chex_struct(frozen=True)
 class ReplayQAlgorithmState:
-    """Online and target networks plus swept hyperparameters for ReplayQ."""
+    """Online and target networks plus swept hyperparameters for ReplayQ.
+
+    ``target_params`` is ``None`` when the target is the online network, so no stale copy is carried.
+    """
 
     train_state: TrainState
-    target_params: VariableDict
+    target_params: VariableDict | None
     num_actions: jax.Array
     hypers: ReplayQHypers
 
@@ -216,6 +223,13 @@ class ReplayQAgent:
         self.network_factory = network_factory
         self.loss_fn = loss_fn
         self.optimizer = optimizer
+        # Concrete only: a traced (vmapped) field cannot drive a Python branch.
+        self._target_is_online = (
+            _is_python_number(config.target_network_frequency)
+            and _is_python_number(config.tau)
+            and config.target_network_frequency == 1
+            and config.tau == 1.0
+        )
 
     def init(self, key: chex.PRNGKey, spec: EnvSpec) -> ReplayAgentState[ReplayQAlgorithmState, ReplayBufferState]:
         """Build parameters, optimizer, replay buffer and the zero-primed pending slots.
@@ -256,7 +270,7 @@ class ReplayQAgent:
                     params=params,
                     tx=optax.inject_hyperparams(self.optimizer)(learning_rate=jnp.asarray(self.config.learning_rate, jnp.float32)),
                 ),
-                target_params=params,
+                target_params=None if self._target_is_online else params,
                 num_actions=jnp.asarray(spec.num_actions, dtype=jnp.int32),
                 hypers=replay_q_hypers(self.config),
             ),
@@ -355,7 +369,7 @@ class ReplayQAgent:
             close_transition=close_transition,
             learn=partial(self._learn, buffer=buffer),
             select_action=select_action,
-            after_learn=after_learn,
+            after_learn=None if self._target_is_online else after_learn,
         )
 
     def _learn(
@@ -373,11 +387,14 @@ class ReplayQAgent:
         """
         train_state = with_hyperparams(learner_state.train_state, learning_rate=learner_state.hypers.LEARNING_RATE)
         obs, actions, rewards, next_obs, discounts = buffer.sample(replay_state, keys[0], self.config.batch_size)
+        target_params = (
+            learner_state.train_state.params if learner_state.target_params is None else learner_state.target_params
+        )
 
         def loss_fn(params: VariableDict) -> jax.Array:
             return self.loss_fn(
                 params,
-                learner_state.target_params,
+                target_params,
                 obs,
                 actions,
                 rewards,

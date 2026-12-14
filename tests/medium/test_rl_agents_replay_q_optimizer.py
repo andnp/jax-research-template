@@ -43,6 +43,7 @@ def test_sgd_moves_parameters_by_the_learning_rate_times_the_loss_gradient() -> 
     opened = agent.step(agent.init(jax.random.key(0), _SPEC), _timestep(0.0, 0.0, first), jnp.asarray(0, jnp.int32))
     before = opened.state.algorithm_state
     closed = agent.step(opened.state, _timestep(1.0, 0.9, second), jnp.asarray(1, jnp.int32))
+    assert before.target_params is not None
 
     gradient = jax.grad(dqn_loss)(
         before.train_state.params,
