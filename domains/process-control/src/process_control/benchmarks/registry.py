@@ -23,13 +23,6 @@ class BenchmarkEntry:
 
 BENCHMARK_REGISTRY: tuple[BenchmarkEntry, ...] = (
     BenchmarkEntry(
-        "chlorine",
-        "process_control.benchmarks.chlorine",
-        "ChlorineBenchmarkConfig",
-        "make_chlorine_benchmark",
-        "Chlorine residual control",
-    ),
-    BenchmarkEntry(
         "bsm1",
         "process_control.benchmarks.bsm1",
         "BSM1Config",

@@ -1,14 +1,11 @@
 """Closed-loop PI tracking for the dosing benchmarks."""
 
 from collections.abc import Callable
-from dataclasses import replace
 from typing import Any
 
 import jax
 import jax.numpy as jnp
-from process_control.benchmarks.chlorine import ChlorineBenchmarkConfig, make_chlorine_benchmark, supervisory_dosing
 from process_control.benchmarks.h2s_scrubber import H2SScrubberConfig, make_h2s_scrubber_benchmark
-from process_control.control_slots.sources import Open
 
 
 def _authority(ff: float, output_min: float, output_max: float) -> float:
@@ -54,15 +51,6 @@ def _run_self_driven(
 
 class TestClosedLoopTracking:
     """The supervisory dosing drive reaches its setpoint at nominal conditions."""
-
-    def test_chlorine_reaches_target_residual(self) -> None:
-        base = ChlorineBenchmarkConfig()
-        config = replace(base, dosing=supervisory_dosing(base, Open("residual_setpoint", 0.0, 8.0)))
-        reset_fn, step_fn = make_chlorine_benchmark(config)
-        action = jnp.array(config.target_residual)
-        infos = _run(reset_fn, step_fn, action, n_steps=4000)
-        settled = infos["outlet_residual"][-500:]
-        assert float(jnp.abs(settled.mean() - config.target_residual)) < 0.3
 
     def test_h2s_scrubber_caustic_reaches_ph_setpoint(self) -> None:
         config = H2SScrubberConfig()

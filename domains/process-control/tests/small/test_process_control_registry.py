@@ -4,36 +4,22 @@ import jax.numpy as jnp
 import pytest
 from process_control.benchmarks.bsm1 import BSM1Config, bsm1_recycle_control
 from process_control.benchmarks.bsm1_avn import BSM1AvNBenchmarkConfig
-from process_control.benchmarks.chlorine import ChlorineBenchmarkConfig, supervisory_dosing
 from process_control.benchmarks.h2s_scrubber import H2SScrubberConfig
-from process_control.benchmarks.registry import get_action_bounds, get_action_dim, get_action_space, get_benchmark_entry
-from process_control.control_slots.sources import Open
+from process_control.benchmarks.registry import get_action_bounds, get_action_dim, get_benchmark_entry
 
 
 def test_get_benchmark_entry_returns_known_metadata() -> None:
-    entry = get_benchmark_entry("chlorine")
+    entry = get_benchmark_entry("bsm1")
 
-    assert entry.name == "chlorine"
-    assert entry.module == "process_control.benchmarks.chlorine"
-    assert get_action_dim(entry, ChlorineBenchmarkConfig()) == 1
+    assert entry.name == "bsm1"
+    assert entry.module == "process_control.benchmarks.bsm1"
 
 
 def test_get_benchmark_entry_reports_available_names() -> None:
     with pytest.raises(ValueError, match="Unknown benchmark 'missing'") as error:
         get_benchmark_entry("missing")
 
-    assert "chlorine" in str(error.value)
     assert "bsm1" in str(error.value)
-
-
-def test_get_action_bounds_reads_scalar_configured_values() -> None:
-    """Return configured scalar action bounds for a direct chlorine benchmark."""
-    entry = get_benchmark_entry("chlorine")
-    config = ChlorineBenchmarkConfig(pump_min_dose=1.0, pump_max_dose=10.0)
-
-    low, high = get_action_bounds(entry, config)
-    assert jnp.array_equal(low, jnp.array([1.0]))
-    assert jnp.array_equal(high, jnp.array([10.0]))
 
 
 def test_get_action_bounds_reads_vector_configured_values() -> None:
@@ -76,12 +62,3 @@ def test_bsm1_avn_registers_its_three_physical_actions() -> None:
     assert jnp.array_equal(high, jnp.array([3.0, 1.0, 5.0 / 24.0]))
 
 
-def test_get_action_bounds_keeps_chlorine_pump_bounds_for_each_drive() -> None:
-    """Keep the existing chlorine registry bounds while drives move into control slots."""
-    entry = get_benchmark_entry("chlorine")
-    base = ChlorineBenchmarkConfig()
-    config = ChlorineBenchmarkConfig(dosing=supervisory_dosing(base, Open("residual_setpoint", 0.0, 8.0)))
-
-    space = get_action_space(entry, config)
-    assert jnp.array_equal(space.low, jnp.array([0.0]))
-    assert jnp.array_equal(space.high, jnp.array([8.0]))

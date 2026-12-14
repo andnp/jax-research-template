@@ -4,11 +4,9 @@ import jax
 import jax.numpy as jnp
 import pytest
 from process_control.benchmarks.bsm1 import bsm1_recycle_control
-from process_control.benchmarks.chlorine import ChlorineBenchmarkConfig, supervisory_dosing
 from process_control.benchmarks.h2s_scrubber import H2SScrubberConfig, scrubber_dynamic_params
 from process_control.benchmarks.registry import BenchmarkEntry as LegacyBenchmarkEntry
 from process_control.chemistry.redox import ElectrodeCalibration
-from process_control.control_slots.sources import Open
 from process_control.scenarios.parameter_drift import SlowDrift, slow_drift
 from process_control_benchmarks.registry import BenchmarkEntry, Provenance, ProvenanceKind
 from rl_components.action_normalization import make_action_normalization_wrapper
@@ -193,9 +191,8 @@ def test_ph_neutralization_exposes_one_native_bound_per_pump_stage() -> None:
 
 
 def test_chlorine_supervisory_drive_uses_its_configured_action_bounds() -> None:
-    config = ChlorineBenchmarkConfig()
     spec = make_process_control_env(
-        "chlorine", dosing=supervisory_dosing(config, Open("residual_setpoint", 0.0, 8.0))
+        "chlorine", controller_mode="supervisory"
     ).spec()
 
     assert spec.action_low is not None
@@ -227,12 +224,13 @@ def test_bridge_resolves_each_package_registry_independently() -> None:
     assert legacy_result == (legacy, False)
 
 
-def test_bridge_metadata_lookup_uses_registry_fallback() -> None:
-    """Metadata lookup shares the bridge's migrated-first and legacy fallback resolution."""
+def test_bridge_metadata_lookup_uses_migrated_registry() -> None:
+    """Metadata lookup resolves chlorine through its migrated package registry."""
     entry = get_process_control_benchmark_entry("chlorine")
 
-    assert isinstance(entry, LegacyBenchmarkEntry)
+    assert isinstance(entry, BenchmarkEntry)
     assert entry.name == "chlorine"
+    assert entry.provenance.kind is ProvenanceKind.SYNTHETIC
 
 
 def test_bridge_rejects_duplicate_names_across_package_registries() -> None:

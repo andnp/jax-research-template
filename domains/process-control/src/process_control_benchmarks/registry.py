@@ -30,6 +30,18 @@ class BenchmarkEntry:
 
 BENCHMARK_REGISTRY: tuple[BenchmarkEntry, ...] = (
     BenchmarkEntry(
+        "chlorine",
+        "process_control_benchmarks.chlorine.environment",
+        "ChlorineBenchmarkConfig",
+        "make_chlorine_environment",
+        "Synthetic staged chlorine contact basin with direct or supervisory dose control",
+        Provenance(
+            ProvenanceKind.SYNTHETIC,
+            None,
+            "Assumed basin, influent, pump, sensor, and reward values; cited reduced-order demand and decay equations",
+        ),
+    ),
+    BenchmarkEntry(
         "ph_neutralization",
         "process_control_benchmarks.ph_neutralization.environment",
         "PhNeutralizationConfig",
