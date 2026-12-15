@@ -24,7 +24,7 @@ def time_constant_for_t90(t90: float | jax.Array, order: int) -> float | jax.Arr
     return t90 / low
 
 
-def advance_lag_chain(stages: jax.Array, target: jax.Array, time_constant: float | jax.Array, dt: jax.Array) -> jax.Array:
+def advance_lag_chain(stages: jax.Array, target: jax.Array, time_constant: float | jax.Array, dt: float | jax.Array) -> jax.Array:
     """Exact response over dt of lag stages, input side first, to a target held constant."""
     order = stages.shape[0]
     if order == 1:

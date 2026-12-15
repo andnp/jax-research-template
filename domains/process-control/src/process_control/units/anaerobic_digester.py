@@ -52,6 +52,7 @@ References:
   also fixes the substrate's ammonification yield from the same element balance.
 """
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import NamedTuple
 
@@ -542,8 +543,8 @@ class AnaerobicDigesterUnit(ContinuousUnit[DigesterState, DigesterParams]):
         self,
         group_name: str,
         state: DigesterState,
-        reads: dict[LocalField, jax.Array],
-        inputs: dict[str, jax.Array],
+        reads: Mapping[LocalField, jax.Array],
+        inputs: Mapping[str, jax.Array],
         params: DigesterParams,
     ) -> GroupResult:
         match group_name:
@@ -572,8 +573,8 @@ class AnaerobicDigesterUnit(ContinuousUnit[DigesterState, DigesterParams]):
     def derivatives(
         self,
         state: DigesterState,
-        inlets: dict[str, Stream],
-        inputs: dict[str, jax.Array],
+        inlets: Mapping[str, Stream],
+        inputs: Mapping[str, jax.Array],
         params: DigesterParams,
     ) -> DigesterState:
         rates = digester_rates(state, inlets["feed"].components[0], inlets["feed"].flow, inputs["temperature"], params)

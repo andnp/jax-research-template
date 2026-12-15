@@ -8,6 +8,7 @@ from process_control._jax_dataclass import jax_dataclass
 from process_control.actuators import metering_pump
 from process_control.chemistry.aqueous import DEFAULT_REGISTRY
 from process_control.chemistry.speciation import SolveControls, make_speciation_system
+from process_control.flowsheet import FlowsheetReport
 from process_control.kinetics import ZERO_CELSIUS
 from process_control.sensors.ph_analyzer import CarbonatePHAnalyzer
 
@@ -76,7 +77,7 @@ def _ph_read(analyzer: CarbonatePHAnalyzer, node: str):
         plant: Mapping[str, object],
         inlets: Mapping[str, object],
         inputs: Mapping[str, jax.Array],
-        report,
+        report: FlowsheetReport | None,
     ) -> jax.Array:
         del inlets, report
         invariants = plant[node]

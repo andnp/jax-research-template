@@ -8,9 +8,9 @@ from process_control._jax_dataclass import jax_dataclass
 
 @dataclass(frozen=True)
 class FlowSensorParams:
-    noise_std: float
-    bias: float
-    dropout_probability: float
+    noise_std: float | jax.Array
+    bias: float | jax.Array
+    dropout_probability: float | jax.Array
 
 
 @jax_dataclass

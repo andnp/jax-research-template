@@ -58,18 +58,18 @@ def _liquor(
     temperature_c: float = 25.0,
 ) -> ContactorLiquor:
     """Speciated feed liquor from total sulfide (mg H2S/L), total carbonate and total free chlorine (mol/m³)."""
-    ph = jnp.float32(ph)
-    sulfide = fractions(_log_ka("sulfide", temperature_c), ph)
-    carbonate = fractions(_log_ka("carbonate", temperature_c), ph)
-    hypochlorite = fractions(_log_ka("hypochlorous", temperature_c), ph)
+    ph_array = jnp.float32(ph)
+    sulfide = fractions(_log_ka("sulfide", temperature_c), ph_array)
+    carbonate = fractions(_log_ka("carbonate", temperature_c), ph_array)
+    hypochlorite = fractions(_log_ka("hypochlorous", temperature_c), ph_array)
     total_sulfide = sulfide_mg_per_l / _H2S_MOLAR_MASS
     water_log_kw = WATER_AUTOIONIZATION.evaluate(jnp.float32(temperature_c + 273.15)).value
     film = FilmLiquor(
         acid_base=H2SLiquor(
             h2s=total_sulfide * sulfide[0],
             bisulfide=total_sulfide * sulfide[1],
-            hydroxide=hydroxide_mol_per_m3(ph, water_log_kw),
-            hydrogen_ion=jnp.power(10.0, -ph) * 1000.0,
+            hydroxide=hydroxide_mol_per_m3(ph_array, water_log_kw),
+            hydrogen_ion=jnp.power(10.0, -ph_array) * 1000.0,
             carbonate=carbonate_mol_per_m3 * carbonate[2],
             bicarbonate=carbonate_mol_per_m3 * carbonate[1],
             dissolved_co2=carbonate_mol_per_m3 * carbonate[0],
@@ -77,7 +77,7 @@ def _liquor(
         hypochlorous_mol_per_m3=free_chlorine_mol_per_m3 * hypochlorite[0],
         hypochlorite_mol_per_m3=free_chlorine_mol_per_m3 * hypochlorite[1],
     )
-    return ContactorLiquor(ph=ph, film=film)
+    return ContactorLiquor(ph=ph_array, film=film)
 
 
 def _removal(

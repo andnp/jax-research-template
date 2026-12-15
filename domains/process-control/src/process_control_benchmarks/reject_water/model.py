@@ -1,5 +1,4 @@
 from collections.abc import Mapping
-from typing import Any
 
 import jax
 import jax.numpy as jnp
@@ -95,7 +94,7 @@ def build_reject_water_model(config: RejectWaterConfig) -> BoundModel:
     )
     nh4_high = config.nh4_range_high
     main_flow_high = config.max_flow
-    instrumentation = Instrumentation[Any, Any, Any, Any, Any, Any](
+    instrumentation = Instrumentation(
         sensors={
             "nh4": SensorBinding(
                 ResponseAnalyzerInstrument(order=1, noise_period_h=config.dt_h, sample_interval_h=config.nh4_sample_interval_h),
