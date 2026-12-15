@@ -11,9 +11,6 @@ from process_control.streams import Stream
 from process_control.units.asm2d import N_COMPONENTS_ASM2D, ASM2dParams, reactions_asm2d
 from process_control.units.contract import unit_outlets
 from process_control.units.dewatering import DewateringParams, DewateringPress
-from process_control.units.membrane import MembraneParams, MembraneState, compute_tmp
-from process_control.units.membrane import reset as mem_reset
-from process_control.units.membrane import step as mem_step
 
 
 # ---------------------------------------------------------------------------
@@ -76,70 +73,6 @@ class TestDewateringUnit:
             return output(dose)["filtrate"].components[0]
 
         assert jnp.isfinite(jax.jit(compiled_output)(jnp.asarray(5.0)))
-
-# ---------------------------------------------------------------------------
-# Unit model: Membrane
-# ---------------------------------------------------------------------------
-class TestMembraneUnit:
-    def test_fouling_increases_tmp(self) -> None:
-        params = MembraneParams()
-        state = mem_reset(params, jax.random.PRNGKey(0))
-        flux = jnp.array(0.03)
-        air = jnp.array(0.0)
-        dt = jnp.array(0.01)
-
-        tmp_before = float(compute_tmp(flux / 3600.0, state, params))
-
-        state2, tmp_after, _, _, _, _ = mem_step(state, jnp.array(50.0), flux, air, jnp.array(0.0), params, dt)
-        assert float(tmp_after) > tmp_before
-
-    def test_backwash_reduces_reversible_fouling(self) -> None:
-        params = MembraneParams()
-        state = mem_reset(params, jax.random.PRNGKey(1))
-        dt = jnp.array(0.01)
-
-        # Accumulate fouling
-        for _ in range(50):
-            state, _, _, _, _, _ = mem_step(state, jnp.array(50.0), jnp.array(0.03), jnp.array(0.0), jnp.array(0.0), params, dt)
-
-        r_rev_before = float(state.r_reversible)
-        assert r_rev_before > 0.0
-
-        # Backwash
-        state_bw, _, _, _, _, _ = mem_step(state, jnp.array(50.0), jnp.array(0.03), jnp.array(0.0), jnp.array(1.0), params, dt)
-        assert float(state_bw.r_reversible) < r_rev_before
-
-    def test_air_scour_slows_fouling(self) -> None:
-        params = MembraneParams()
-        dt = jnp.array(0.01)
-
-        state_no_air = mem_reset(params, jax.random.PRNGKey(2))
-        state_air = mem_reset(params, jax.random.PRNGKey(2))
-
-        for _ in range(20):
-            state_no_air, _, _, _, _, _ = mem_step(state_no_air, jnp.array(50.0), jnp.array(0.03), jnp.array(0.0), jnp.array(0.0), params, dt)
-            state_air, _, _, _, _, _ = mem_step(state_air, jnp.array(50.0), jnp.array(0.03), jnp.array(1.0), jnp.array(0.0), params, dt)
-
-        assert float(state_air.r_reversible) < float(state_no_air.r_reversible)
-
-    def test_permeate_tss_much_lower_than_feed(self) -> None:
-        params = MembraneParams()
-        state = mem_reset(params, jax.random.PRNGKey(3))
-        _, _, perm_tss, _, _, _ = mem_step(state, jnp.array(50.0), jnp.array(0.03), jnp.array(0.5), jnp.array(0.0), params, jnp.array(0.01))
-        assert float(perm_tss) < 1.0  # 99.9% rejection
-
-    def test_jit_compatible(self) -> None:
-        params = MembraneParams()
-        state = mem_reset(params, jax.random.PRNGKey(4))
-        def step_fn(s: MembraneState):
-            return mem_step(s, jnp.array(50.0), jnp.array(0.03), jnp.array(0.5), jnp.array(0.0), params, jnp.array(0.01))
-
-        jit_step = jax.jit(step_fn)
-        s2, tmp, pt, q, backwash_started, cip_started = jit_step(state)
-        assert jnp.isfinite(tmp)
-        assert not backwash_started
-        assert not cip_started
-
 
 # ---------------------------------------------------------------------------
 # Chemistry: Coagulation

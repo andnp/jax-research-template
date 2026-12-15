@@ -80,19 +80,6 @@ class MembraneParams:
 
 
 @jax_dataclass
-class MembraneState:
-    r_reversible: jax.Array  # reversible fouling resistance (1/m)
-    r_irreversible: jax.Array  # irreversible fouling resistance (1/m)
-    hours_since_bw: jax.Array  # hours since last backwash
-    is_backwashing: jax.Array  # whether a backwash continues into the next step
-    backwash_remaining: jax.Array  # remaining backwash time (h)
-    backwash_trigger_latched: jax.Array  # prevents a held-high command from retriggering
-    hours_since_cip: jax.Array  # hours since last CIP
-    forced_cip_remaining: jax.Array  # hours remaining in pressure-triggered CIP
-    permeate_volume: jax.Array  # cumulative permeate (m³)
-
-
-@jax_dataclass
 class MembraneUnitState:
     r_reversible: jax.Array
     r_irreversible: jax.Array
@@ -369,30 +356,6 @@ def membrane_policy(
     return IntegrationPolicy(("finite", "nonnegative_resistance"), check_state, modes=unit.mode_ports, events=events)
 
 
-def reset(params: MembraneParams, rng_key: jax.Array):
-    return MembraneState(
-        r_reversible=jnp.array(0.0),
-        r_irreversible=jnp.array(0.0),
-        hours_since_bw=jnp.array(0.0),
-        is_backwashing=jnp.array(False),
-        backwash_remaining=jnp.array(0.0),
-        backwash_trigger_latched=jnp.array(False),
-        hours_since_cip=jnp.array(0.0),
-        forced_cip_remaining=jnp.array(0.0),
-        permeate_volume=jnp.array(0.0),
-    )
-
-
-def compute_tmp(
-    flux: jax.Array,
-    state: MembraneState | MembraneUnitState,
-    params: MembraneParams,
-):
-    """Compute transmembrane pressure (Pa) for given flux."""
-    r_total = params.r_membrane + state.r_reversible + state.r_irreversible
-    return _tmp_from_resistance(flux, r_total, params.water_temp_c)
-
-
 def _tmp_from_resistance(flux: jax.Array, resistance: jax.Array, water_temp_c: float) -> jax.Array:
     return flux * water_viscosity(water_temp_c) * resistance
 
@@ -448,124 +411,3 @@ def _unit_tmp(state: MembraneUnitState, inputs: Mapping[str, jax.Array], params:
     flux_ms = _operating_flux(inputs, params) / 3600.0
     resistance = params.r_membrane + state.r_reversible + state.r_irreversible
     return _tmp_from_resistance(flux_ms, resistance, params.water_temp_c)
-
-
-def relative_permeability(state: MembraneState | MembraneUnitState, params: MembraneParams) -> jax.Array:
-    resistance = params.r_membrane + state.r_reversible + state.r_irreversible
-    return params.r_membrane / (resistance + 1e-10)
-
-
-def step(
-    state: MembraneState,
-    feed_tss: jax.Array,
-    flux: jax.Array,
-    air_scour: jax.Array,
-    do_backwash: jax.Array,
-    params: MembraneParams,
-    dt: jax.Array,
-):
-    """Advance membrane by one timestep.
-
-    Args:
-        feed_tss: feed TSS (g/m³)
-        flux: permeate flux setpoint (m/h) — converted internally to m/s
-        air_scour: normalised air scour intensity (0-1)
-        do_backwash: rising-edge trigger (1.0 starts one backwash)
-        dt: timestep (h)
-
-    Returns:
-        (new_state, operating tmp (Pa), permeate_tss, q_permeate, backwash_started, cip_started)
-    """
-    requested = do_backwash > 0.5
-    rising_edge = requested & ~state.backwash_trigger_latched
-    start_backwash = rising_edge & ~state.is_backwashing
-    duration = jnp.asarray(params.bw_duration)
-    remaining_at_start = jnp.where(start_backwash, duration, state.backwash_remaining)
-    backwash_active = state.is_backwashing | start_backwash
-
-    # A backwash may occupy only part of a timestep. Held-high and repeated
-    # triggers are ignored until the command first returns low.
-    wash_time = jnp.where(backwash_active, jnp.minimum(dt, remaining_at_start), 0.0)
-    instant_backwash = start_backwash & (duration <= 0.0)
-    operating_time = dt - wash_time
-    new_bw_remaining = jnp.maximum(remaining_at_start - wash_time, 0.0)
-    new_is_backwashing = backwash_active & (new_bw_remaining > 0.0)
-
-    # Cake mass deposits as flux * feed concentration * time; resistance
-    # grows as alpha_cake * deposited mass, so higher flux fouls faster for
-    # the same feed load. Above the critical flux, deposition accelerates
-    # rather than merely scaling with flux (see MembraneParams.flux_critical).
-    deposition_rate = membrane_deposition_rate(feed_tss, flux, air_scour, params)
-    d_r_rev = deposition_rate * operating_time
-    d_r_irr = params.irr_fraction * d_r_rev
-
-    new_r_rev = state.r_reversible
-    new_r_irr = state.r_irreversible + d_r_irr
-
-    # Apply cleaning continuously so total recovery does not depend on dt.
-    recovery_fraction = jnp.clip(params.bw_recovery, 0.0, 1.0)
-    safe_duration = jnp.maximum(duration, jnp.finfo(wash_time.dtype).tiny)
-    wash_fraction = jnp.where(duration > 0.0, wash_time / safe_duration, 0.0)
-    recovery_multiplier = (1.0 - recovery_fraction) ** wash_fraction
-    recovery_multiplier = jnp.where(instant_backwash, 1.0 - recovery_fraction, recovery_multiplier)
-    new_r_rev = new_r_rev * recovery_multiplier + d_r_rev
-
-    # Automatic CIP at interval
-    do_cip = (state.hours_since_cip + dt) >= params.cip_interval
-    new_r_irr = jnp.where(
-        do_cip,
-        new_r_irr * (1.0 - params.cip_recovery),
-        new_r_irr,
-    )
-
-    # Report the timestep-average gross permeate flow. Backwash water use is not
-    # subtracted; the membrane simply produces no permeate during wash time.
-    safe_dt = jnp.maximum(dt, jnp.finfo(operating_time.dtype).tiny)
-    operating_fraction = jnp.where(dt > 0.0, operating_time / safe_dt, 0.0)
-    effective_flux = flux * operating_fraction
-    q_permeate = effective_flux * params.area  # m³/h
-
-    # TMP at current conditions
-    # Operating TMP: the pressure while permeating, not diluted by wash time
-    # within the step; zero only when the whole step is a wash.
-    flux_ms = jnp.where(operating_time > 0.0, flux, 0.0) / 3600.0  # m/h → m/s
-    r_total = params.r_membrane + new_r_rev + new_r_irr
-    tmp = _tmp_from_resistance(flux_ms, r_total, params.water_temp_c)
-
-    if params.forced_cip_duration is None:
-        forced_cip_started = jnp.array(False)
-        forced_cip_remaining = jnp.maximum(state.forced_cip_remaining - dt, 0.0)
-    else:
-        forced_cip_started = tmp >= params.max_tmp
-        new_r_rev = jnp.where(forced_cip_started, 0.0, new_r_rev)
-        new_r_irr = jnp.where(
-            forced_cip_started,
-            new_r_irr * (1.0 - params.cip_recovery),
-            new_r_irr,
-        )
-        forced_cip_remaining = jnp.where(
-            forced_cip_started,
-            params.forced_cip_duration,
-            jnp.maximum(state.forced_cip_remaining - dt, 0.0),
-        )
-
-    # Permeate quality
-    permeate_tss = feed_tss * (1.0 - params.rejection)
-
-    new_state = MembraneState(
-        r_reversible=new_r_rev,
-        r_irreversible=new_r_irr,
-        hours_since_bw=jnp.where(
-            backwash_active | instant_backwash,
-            operating_time,
-            state.hours_since_bw + dt,
-        ),
-        is_backwashing=new_is_backwashing,
-        backwash_remaining=new_bw_remaining,
-        backwash_trigger_latched=requested,
-        hours_since_cip=jnp.where(do_cip, jnp.array(0.0), state.hours_since_cip + dt),
-        forced_cip_remaining=forced_cip_remaining,
-        permeate_volume=state.permeate_volume + q_permeate * dt,
-    )
-
-    return new_state, tmp, permeate_tss, q_permeate, start_backwash, forced_cip_started
