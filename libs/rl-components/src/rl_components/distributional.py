@@ -89,7 +89,7 @@ class CategoricalValueHead(nn.Module):
 
     action_dim: int
     num_atoms: int
-    dtype: jnp.dtype = jnp.float32
+    dtype: jax.typing.DTypeLike = jnp.float32
 
     @nn.compact
     def __call__(self, x: Array) -> Array:

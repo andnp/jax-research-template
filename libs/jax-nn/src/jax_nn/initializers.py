@@ -13,7 +13,7 @@ _SQRT_2 = math.sqrt(2.0)
 def stable_orthogonal(
     scale: float = _SQRT_2,
     column_axis: int = -1,
-    dtype: jnp.dtype = jnp.float32,
+    dtype: jax.typing.DTypeLike = jnp.float32,
 ) -> jax.nn.initializers.Initializer:
     """Orthogonal initializer scaled for ReLU hidden layers.
 
@@ -31,7 +31,7 @@ def stable_orthogonal(
 def output_orthogonal(
     scale: float = 0.01,
     column_axis: int = -1,
-    dtype: jnp.dtype = jnp.float32,
+    dtype: jax.typing.DTypeLike = jnp.float32,
 ) -> jax.nn.initializers.Initializer:
     """Orthogonal initializer for output / policy layers.
 

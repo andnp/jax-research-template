@@ -37,7 +37,7 @@ class NoisyLinear(TypedApply[Array], nn.Module):
 
     features: int
     sigma_init: float = 0.5
-    dtype: jnp.dtype = jnp.float32
+    dtype: jax.typing.DTypeLike = jnp.float32
 
     @nn.compact
     def __call__(self, x: Array) -> Array:

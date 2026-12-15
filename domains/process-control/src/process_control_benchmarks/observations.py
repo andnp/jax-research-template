@@ -8,7 +8,7 @@ def normalize_observation(
     source_high: jax.Array,
     target_low: jax.Array,
     target_high: jax.Array,
-    dtype: jnp.dtype,
+    dtype: jax.typing.DTypeLike,
 ) -> jax.Array:
     width = source_high - source_low
     safe_width = jnp.where(width == 0, 1, width)

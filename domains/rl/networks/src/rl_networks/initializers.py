@@ -30,7 +30,7 @@ def legacy_dqn_uniform(
     *,
     num_input_units: int | None = None,
     column_axis: int = -1,
-    dtype: jnp.dtype = jnp.float32,
+    dtype: jax.typing.DTypeLike = jnp.float32,
 ) -> jax.nn.initializers.Initializer:
     """Uniform initializer matching the original DQN implementation.
 

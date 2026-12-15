@@ -31,8 +31,8 @@ class ReplayBuffer:
         capacity: int,
         obs_shape: tuple,
         action_shape: tuple,
-        action_dtype: jnp.dtype = jnp.float32,
-        obs_dtype: jnp.dtype = jnp.float32,
+        action_dtype: jax.typing.DTypeLike = jnp.float32,
+        obs_dtype: jax.typing.DTypeLike = jnp.float32,
     ) -> None:
         self.capacity = capacity
         self.obs_shape = obs_shape
@@ -106,8 +106,8 @@ class FrameReplayBuffer:
         capacity: int,
         obs_shape: tuple,
         action_shape: tuple,
-        action_dtype: jnp.dtype = jnp.float32,
-        obs_dtype: jnp.dtype = jnp.float32,
+        action_dtype: jax.typing.DTypeLike = jnp.float32,
+        obs_dtype: jax.typing.DTypeLike = jnp.float32,
     ) -> None:
         if len(obs_shape) < 1:
             raise ValueError("FrameReplayBuffer observations must have a frame axis")

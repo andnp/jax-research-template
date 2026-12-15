@@ -126,7 +126,7 @@ def membrane_schema() -> ComponentSchema:
     )
 
 
-def initial_unit_state(dtype: jnp.dtype = jnp.float32) -> MembraneUnitState:
+def initial_unit_state(dtype: jax.typing.DTypeLike = jnp.float32) -> MembraneUnitState:
     zero = jnp.zeros((), dtype=dtype)
     return MembraneUnitState(zero, zero, zero, zero, zero, zero, zero)
 
@@ -228,7 +228,8 @@ class MembraneFiltration:
                 temperature = reads[LocalField("feed", StreamField.TEMPERATURE)]
                 pressure = reads[LocalField("feed", StreamField.PRESSURE)]
                 return GroupResult((temperature, temperature, pressure, pressure))
-        raise ValueError(f"membrane filtration has no group {group_name!r}")
+            case _:
+                raise ValueError(f"membrane filtration has no group {group_name!r}")
 
     def derivatives(
         self,
@@ -332,7 +333,7 @@ def membrane_policy(
         del fields
         if params.forced_cip_duration is None:
             return jnp.asarray(-1.0, dtype=state.elapsed_time.dtype)
-        return _unit_tmp(state, inputs | modes, params) - params.max_tmp
+        return _unit_tmp(state, {**inputs, **modes}, params) - params.max_tmp
 
     def cip_is_ready(modes: Modes) -> jax.Array:
         return (modes[CIP_ACTIVE] == 0) & (modes[BACKWASH_ACTIVE] == 0)
@@ -353,9 +354,15 @@ def membrane_policy(
         return {CIP_ACTIVE: jnp.asarray(0)}
 
     events = (
-        EventSpec("backwash_start", wash_start, "trigger fraction", CrossingDirection.UP, wash_is_ready, EventTolerance(tolerance_h, 1e-6), enter_wash, (BACKWASH_ACTIVE, BACKWASH_LATCHED, BACKWASH_COUNT)),
+        EventSpec(
+            "backwash_start", wash_start, "trigger fraction", CrossingDirection.UP, wash_is_ready,
+            EventTolerance(tolerance_h, 1e-6), enter_wash, (BACKWASH_ACTIVE, BACKWASH_LATCHED, BACKWASH_COUNT),
+        ),
         EventSpec("backwash_complete", wash_complete, "h", CrossingDirection.UP, wash_is_active, BACKWASH_END_TOLERANCE, exit_wash, (BACKWASH_ACTIVE,)),
-        EventSpec("backwash_rearm", release_trigger, "trigger fraction", CrossingDirection.DOWN, trigger_is_latched, EventTolerance(tolerance_h, 1e-6), rearm_trigger, (BACKWASH_LATCHED,)),
+        EventSpec(
+            "backwash_rearm", release_trigger, "trigger fraction", CrossingDirection.DOWN, trigger_is_latched,
+            EventTolerance(tolerance_h, 1e-6), rearm_trigger, (BACKWASH_LATCHED,),
+        ),
         EventSpec("forced_cip_start", cip_start, "Pa", CrossingDirection.UP, cip_is_ready, PRESSURE_TOLERANCE, enter_cip, (CIP_ACTIVE, CIP_COUNT)),
         EventSpec("forced_cip_complete", cip_complete, "h", CrossingDirection.UP, cip_is_active, CIP_END_TOLERANCE, exit_cip, (CIP_ACTIVE,)),
     )

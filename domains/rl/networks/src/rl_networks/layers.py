@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import flax.linen as nn
+import jax
 import jax.numpy as jnp
 from jax import Array
 from jax_nn.typed_module import TypedApply
@@ -28,7 +29,7 @@ class NatureCNN(TypedApply[Array], nn.Module):
         dtype: Computation dtype for convolution outputs.
     """
 
-    dtype: jnp.dtype = jnp.float32
+    dtype: jax.typing.DTypeLike = jnp.float32
 
     @nn.compact
     def __call__(self, x: Array) -> Array:

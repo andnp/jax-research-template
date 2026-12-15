@@ -153,7 +153,7 @@ class RainbowNatureNetwork(TypedApply[jax.Array], nn.Module):
     action_dim: int
     num_atoms: int
     observation_layout: Literal["hwc", "fhwc"]
-    dtype: jnp.dtype = jnp.float32
+    dtype: jax.typing.DTypeLike = jnp.float32
 
     @nn.compact
     def __call__(self, x: jax.Array) -> jax.Array:
@@ -748,7 +748,7 @@ class RainbowAgent:
         keys: tuple[jax.Array, ...],
         *,
         support: jax.Array,
-        action_dtype: jnp.dtype,
+        action_dtype: jax.typing.DTypeLike,
     ) -> tuple[jax.Array, dict[str, jax.Array]]:
         del step_index
         action_logits = jnp.asarray(

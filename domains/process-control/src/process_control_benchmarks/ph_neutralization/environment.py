@@ -232,7 +232,7 @@ def _observation(
     )
 
 
-def _initial_metrics(sensors: Mapping[str, jax.Array], config: PhNeutralizationConfig, dtype: jnp.dtype) -> PhMetrics:
+def _initial_metrics(sensors: Mapping[str, jax.Array], config: PhNeutralizationConfig, dtype: jax.typing.DTypeLike) -> PhMetrics:
     zero = jnp.zeros((), dtype=dtype)
     return PhMetrics(
         reference_ph_1=sensors["ph_1_reference"].astype(dtype),
@@ -259,7 +259,7 @@ def _make_metrics(
     source: Mapping[str, jax.Array],
     config: PhNeutralizationConfig,
     constants: Mapping[str, jax.Array],
-    dtype: jnp.dtype,
+    dtype: jax.typing.DTypeLike,
 ) -> PhMetrics:
     reference_ph = sensors["ph_2_reference"]
     violation = jnp.maximum(constants["band_low"] - reference_ph, 0.0) + jnp.maximum(reference_ph - constants["band_high"], 0.0)
@@ -286,7 +286,10 @@ def _make_metrics(
         band_cost=band_cost,
         naoh_cost=naoh_cost,
     )
-    return jax.tree.map(lambda value: value.astype(dtype), metrics)
+    def cast_metric(value: jax.Array):
+        return value.astype(dtype)
+
+    return jax.tree.map(cast_metric, metrics)
 
 
 def _step_info(status: StepStatus, metrics: PhMetrics, terminal_observation: jax.Array, truncated: jax.Array):

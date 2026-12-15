@@ -27,8 +27,8 @@ class EnvSpec:
     id: str
     observation_shape: tuple[int, ...]
     action_shape: tuple[int, ...]
-    observation_dtype: jnp.dtype = jnp.float32
-    action_dtype: jnp.dtype = jnp.int32
+    observation_dtype: jax.typing.DTypeLike = jnp.float32
+    action_dtype: jax.typing.DTypeLike = jnp.int32
     num_actions: int | None = None
     action_low: jax.Array | None = None
     action_high: jax.Array | None = None

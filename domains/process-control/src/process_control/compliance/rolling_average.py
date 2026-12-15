@@ -12,7 +12,7 @@ class RollingAverageState:
     index: jax.Array
 
 
-def reset(window_steps: int, dtype: jnp.dtype = jnp.float64) -> RollingAverageState:
+def reset(window_steps: int, dtype: jax.typing.DTypeLike = jnp.float64) -> RollingAverageState:
     if window_steps < 1:
         raise ValueError("rolling-average window must contain at least one sample")
     return RollingAverageState(values=jnp.zeros((window_steps,), dtype=dtype), weights=jnp.zeros((window_steps,), dtype=dtype), index=jnp.zeros((), dtype=jnp.int32))

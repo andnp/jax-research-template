@@ -76,6 +76,6 @@ def continuous_action_dim(spec: EnvSpec) -> int:
     return action_shape[0]
 
 
-def uniform_exploration_action(key: chex.PRNGKey, shape: tuple[int, ...], dtype: jnp.dtype) -> jax.Array:
+def uniform_exploration_action(key: chex.PRNGKey, shape: tuple[int, ...], dtype: jax.typing.DTypeLike) -> jax.Array:
     """Sample the warmup action: uniform over the ``[-1, 1]`` box the policy also lives in."""
     return jax.random.uniform(key, shape, minval=-1.0, maxval=1.0).astype(dtype)

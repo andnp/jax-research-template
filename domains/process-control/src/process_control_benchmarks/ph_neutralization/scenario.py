@@ -65,7 +65,7 @@ class PhMetrics:
     naoh_cost: jax.Array
 
     @classmethod
-    def zeros(cls, dtype: jnp.dtype):
+    def zeros(cls, dtype: jax.typing.DTypeLike):
         zero = jnp.zeros((), dtype=dtype)
         return cls(
             reference_ph_1=zero,

@@ -32,7 +32,7 @@ class DuelingHead(TypedApply[Array], nn.Module):
 
     action_dim: int
     hidden_features: int = 512
-    dtype: jnp.dtype = jnp.float32
+    dtype: jax.typing.DTypeLike = jnp.float32
 
     @nn.compact
     def __call__(self, x: Array) -> Array:
@@ -90,7 +90,7 @@ def _init_multi_head_kernel(
     the shape :func:`rl_components.heads.shift_head_readout` needs to shift whole heads."""
     flat = math.prod(head_shape)
 
-    def init(key: Array, shape: tuple[int, ...], dtype: jnp.dtype = jnp.float32) -> Array:
+    def init(key: Array, shape: tuple[int, ...], dtype: jax.typing.DTypeLike = jnp.float32) -> Array:
         width = shape[0]
         flat_kernel = nn.initializers.lecun_normal()(key, (width, num_heads * flat), dtype)
         return flat_kernel.reshape(shape)
