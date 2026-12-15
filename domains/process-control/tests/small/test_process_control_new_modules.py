@@ -17,12 +17,16 @@ from process_control.benchmarks.membrane_fouling import (
     make_membrane_fouling_benchmark,
 )
 from process_control.chemistry.coagulation import CoagulationParams, coagulate
+from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.feeds.asm2d_influent import ASM2D_INFLUENT
+from process_control.fields import Phase, PrescribedContext
+from process_control.streams import Stream
 from process_control.units.anaerobic_digester import DigesterParams, DigesterState
 from process_control.units.anaerobic_digester import reset as digester_reset
 from process_control.units.anaerobic_digester import step as digester_step
 from process_control.units.asm2d import N_COMPONENTS_ASM2D, ASM2dParams, reactions_asm2d
-from process_control.units.dewatering import DewateringParams, DewateringState
+from process_control.units.contract import unit_outlets
+from process_control.units.dewatering import DewateringParams, DewateringPress, DewateringState
 from process_control.units.dewatering import reset as dw_reset
 from process_control.units.dewatering import step as dw_step
 from process_control.units.membrane import MembraneParams, MembraneState, compute_tmp
@@ -34,6 +38,60 @@ from process_control.units.membrane import step as mem_step
 # Unit model: Dewatering
 # ---------------------------------------------------------------------------
 class TestDewateringUnit:
+    @staticmethod
+    def _press():
+        schema = ComponentSchema(
+            names=("tss",),
+            particulate=(True,),
+            tss_factor=(1.0,),
+            bases=(ComponentBasis("g/m3", Quantity.PROXY, "TSS"),),
+        )
+        unit = DewateringPress(schema, PrescribedContext(pressure_pa=101_325.0))
+        feed = Stream(
+            flow=jnp.asarray(30.0),
+            components=jnp.asarray([10_000.0]),
+            temperature_k=jnp.asarray(293.15),
+            pressure_pa=jnp.asarray(101_325.0),
+            schema=schema,
+            phase=Phase.LIQUID,
+        )
+        return unit, DewateringParams(), feed
+
+    def test_press_conserves_flow_and_solids_across_outputs(self) -> None:
+        """Cake, filtrate, and bypass reconstruct the inlet flow and solids rate."""
+        unit, params, feed = self._press()
+        outputs = unit_outlets(
+            unit,
+            None,
+            {"feed": feed},
+            {"polymer_dose": jnp.asarray(5.0), "belt_flow": jnp.asarray(25.0), "polymer_demand": jnp.asarray(1.0), "temperature_k": feed.temperature_k},
+            params,
+        )
+
+        assert jnp.allclose(sum(stream.flow for stream in outputs.values()), feed.flow)
+        solids_out = sum(stream.flow * stream.components[0] / 1e3 for stream in outputs.values())
+        solids_in = feed.flow * feed.components[0] / 1e3
+        assert jnp.allclose(solids_out, solids_in, rtol=1e-5)
+
+    def test_press_responds_to_polymer_dose(self) -> None:
+        """Higher polymer dose improves the synthetic capture and dryness response."""
+        unit, params, feed = self._press()
+
+        def output(dose: jax.Array):
+            return unit_outlets(
+                unit,
+                None,
+                {"feed": feed},
+                {"polymer_dose": dose, "belt_flow": jnp.asarray(25.0), "polymer_demand": jnp.asarray(1.0), "temperature_k": feed.temperature_k},
+                params,
+            )
+
+        low = output(jnp.asarray(0.0))
+        high = output(jnp.asarray(10.0))
+        assert high["cake"].components[0] > low["cake"].components[0]
+        assert high["filtrate"].components[0] < low["filtrate"].components[0]
+        assert jnp.isfinite(jax.jit(lambda dose: output(dose)["filtrate"].components[0])(jnp.asarray(5.0)))
+
     def test_polymer_increases_capture_and_dryness(self) -> None:
         params = DewateringParams()
         state = dw_reset(params, jax.random.PRNGKey(0))

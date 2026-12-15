@@ -1,63 +1,130 @@
-"""Dewatering unit model (belt filter press / centrifuge).
+"""Reduced-order belt-press solids separation for synthetic sludge benchmarks."""
 
-Simplified model of mechanical sludge dewatering:
-- Polymer dose improves cake dryness and solids capture
-- Belt speed (or throughput) trades capacity against performance
-- Filtrate returns to headworks with residual TSS
-
-Dose-response uses a Monod-type saturation for both capture and dryness.
-"""
-
+from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import NamedTuple
 
 import jax
 import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
+from process_control.components import ComponentSchema
+from process_control.fields import EvaluationGroup, GroupResult, LocalField, Phase, PortSpec, PrescribedContext, StreamField
 from process_control.rate_laws.andrews import andrews
 from process_control.rate_laws.monod import monod
+from process_control.streams import Stream
+
+FEED_FLOW = LocalField("feed", StreamField.FLOW)
+FEED_COMPONENTS = LocalField("feed", StreamField.COMPONENTS)
+PRESS_SIGNALS = ("polymer_dose", "belt_flow", "polymer_demand")
+OUTLETS = ("cake", "filtrate", "bypass")
 
 
-@dataclass(frozen=True)
+@jax_dataclass
 class DewateringParams:
-    max_throughput: float = 50.0  # m³/h max sludge feed rate
-    base_capture: float = 0.85  # capture rate at zero polymer
-    # Peak capture at the optimum polymer dose. Belt-press polymer-aided capture is
-    # ~90-98% (Metcalf & Eddy sludge dewatering tables); 0.97 is a calibrated
-    # benchmark choice, not a site value.
+    max_throughput: float = 50.0
+    base_capture: float = 0.85
+    # Kholisa et al. report polymer-, flow-, and belt-speed-dependent capture; this synthetic maximum is assumed.
     max_capture: float = 0.97
-    # Dose practice is per unit dry solids, not per unit sludge volume: belt
-    # presses run ~2-10 kg polymer/tonne DS, centrifuges ~8-15 kg/tonne DS
-    # (WEF MOP 8; cited link no longer resolves — unverified against the
-    # primary manual, though broadly consistent with other industry dosing
-    # references for belt presses and centrifuges).
-    k_polymer_capture: float = 3.0  # half-sat dose ratio for capture (kg/tonne DS)
-    # Overdosed polymer restabilises floc / blinds the media, reducing
-    # capture past an optimum — a Haldane-type (substrate-inhibition) response.
-    # ki_polymer_capture sets that optimum (~sqrt(k*ki) kg/tonne DS); reduced-order,
-    # numeric value unverified against sludge-specific overdose literature.
-    ki_polymer_capture: float = 30.0  # overdose inhibition scale (kg/tonne DS)
-    base_dryness: float = 0.18  # cake dry solids fraction at zero polymer
-    max_dryness: float = 0.30  # cake dry solids fraction at saturating polymer
-    k_polymer_dryness: float = 4.0  # half-sat dose ratio for dryness (kg/tonne DS)
-    speed_penalty: float = 0.15  # capture loss per unit normalised speed above 0.5
-    # Faster belt/bowl travel shortens dewatering (pressing/centrifugation)
-    # residence time, so cake retains more moisture — qualitative direction
-    # only, magnitude unverified against a specific press/centrifuge source.
-    dryness_speed_penalty: float = 0.05  # dryness fraction lost per unit speed above 0.5
+    # Practice range described in WEF MOP 8; not calibrated to the cited experimental plant.
+    k_polymer_capture: float = 3.0
+    # Reduced-order overdose inhibition; numeric value is not sludge-calibrated.
+    ki_polymer_capture: float = 30.0
+    base_dryness: float = 0.18
+    max_dryness: float = 0.30
+    k_polymer_dryness: float = 4.0
+    speed_penalty: float = 0.15
+    dryness_speed_penalty: float = 0.05
 
 
 @jax_dataclass
 class DewateringState:
-    cake_produced: jax.Array  # cumulative cake mass (kg dry solids)
-    filtrate_volume: jax.Array  # cumulative filtrate volume (m³)
+    cake_produced: jax.Array
+    filtrate_volume: jax.Array
 
 
-def reset(params: DewateringParams, rng_key: jax.Array):
-    return DewateringState(
-        cake_produced=jnp.array(0.0),
-        filtrate_volume=jnp.array(0.0),
-    )
+@dataclass(frozen=True)
+class DewateringPress:
+    """Separate sludge into cake and filtrate using an assumed reduced-order response.
+
+    Kholisa, Fester and Haldenwang, “Prediction of filtrate suspended solids and solids capture based on
+    operating parameters for belt filter press,” Chemical Engineering Research and Design 134 (2018),
+    268–276, DOI 10.1016/j.cherd.2018.04.005, motivates dependence on polymer dose, feed flow, and belt speed.
+    The equations and constants here are synthetic assumptions, not that paper's fitted response surface.
+    """
+
+    schema: ComponentSchema
+    context: PrescribedContext
+
+    def __post_init__(self) -> None:
+        if len(self.schema.names) != 1:
+            raise ValueError("dewatering press requires one total-solids component")
+
+    @property
+    def inlet_ports(self) -> Mapping[str, PortSpec]:
+        return {"feed": PortSpec(self.schema, Phase.LIQUID)}
+
+    @property
+    def outlet_ports(self) -> Mapping[str, PortSpec]:
+        return dict.fromkeys(OUTLETS, PortSpec(self.schema, Phase.LIQUID))
+
+    @property
+    def evaluation_groups(self) -> tuple[EvaluationGroup, ...]:
+        return (
+            EvaluationGroup(
+                "separation",
+                outputs=tuple(LocalField(name, field) for name in OUTLETS for field in (StreamField.FLOW, StreamField.COMPONENTS)),
+                reads=(FEED_FLOW, FEED_COMPONENTS),
+                input_names=PRESS_SIGNALS,
+            ),
+            self.context.group(OUTLETS),
+        )
+
+    @property
+    def input_ports(self) -> tuple[str, ...]:
+        return (*PRESS_SIGNALS, *self.context.input_signals)
+
+    @property
+    def stateful(self) -> bool:
+        return False
+
+    def evaluate_group(
+        self,
+        group_name: str,
+        state: None,
+        reads: Mapping[LocalField, jax.Array],
+        inputs: Mapping[str, jax.Array],
+        params: DewateringParams,
+    ) -> GroupResult:
+        del state
+        match group_name:
+            case "separation":
+                result = _press_result(reads[FEED_COMPONENTS][0], reads[FEED_FLOW], inputs, params)
+                return GroupResult((
+                    result.cake_flow,
+                    jnp.atleast_1d(result.cake_tss),
+                    result.filtrate_flow,
+                    jnp.atleast_1d(result.filtrate_tss),
+                    result.bypass_flow,
+                    jnp.atleast_1d(reads[FEED_COMPONENTS][0]),
+                ))
+            case "context":
+                return self.context.evaluate(OUTLETS, inputs)
+            case _:
+                raise ValueError(f"dewatering press has no group {group_name!r}")
+
+    def derivatives(self, state: None, inlets: Mapping[str, Stream], inputs: Mapping[str, jax.Array], params: DewateringParams) -> None:
+        del state, inlets, inputs, params
+        return None
+
+    def project(self, state: None, params: DewateringParams) -> None:
+        del params
+        return None
+
+
+def reset(params: DewateringParams, rng_key: jax.Array) -> DewateringState:
+    del params, rng_key
+    return DewateringState(cake_produced=jnp.array(0.0), filtrate_volume=jnp.array(0.0))
 
 
 def step(
@@ -68,69 +135,60 @@ def step(
     belt_speed: jax.Array,
     params: DewateringParams,
     dt: jax.Array,
-):
-    """Advance dewatering by one timestep.
+) -> tuple[DewateringState, jax.Array, jax.Array, jax.Array, jax.Array]:
+    """Legacy caller-driven API, retained only until its benchmark is removed."""
+    values = _press_result(
+        feed_tss,
+        q_feed,
+        {"polymer_dose": polymer_dose, "belt_flow": belt_speed * params.max_throughput, "polymer_demand": jnp.asarray(1.0)},
+        params,
+    )
+    cake_flow, filtrate_flow, cake_tss, filtrate_tss = values.cake_flow, values.filtrate_flow, values.cake_tss, values.filtrate_tss
+    cake_solids = cake_flow * cake_tss / 1e3 * dt
+    state = DewateringState(state.cake_produced + cake_solids, state.filtrate_volume + filtrate_flow * dt)
+    dryness = cake_tss / 1e6
+    return state, dryness, filtrate_tss, filtrate_flow, values.bypass_flow
 
-    Args:
-        feed_tss: sludge TSS concentration (g/m³)
-        q_feed: sludge feed flow (m³/h)
-        polymer_dose: polymer concentration (mg/L)
-        belt_speed: normalised belt speed (0-1)
-        dt: timestep (h)
 
-    Returns:
-        (new_state, cake_dryness, filtrate_tss, q_filtrate, bypass_flow)
-    """
-    # Actual throughput limited by belt speed; the remainder is returned as bypass_flow
-    # for the caller to hold.
-    q_actual = jnp.minimum(q_feed, belt_speed * params.max_throughput)
-    bypass_flow = q_feed - q_actual
+class PressOutputs(NamedTuple):
+    cake_flow: jax.Array
+    filtrate_flow: jax.Array
+    bypass_flow: jax.Array
+    cake_tss: jax.Array
+    filtrate_tss: jax.Array
 
-    # Dose ratio (kg polymer / tonne dry solids): polymer_dose and feed_tss
-    # are both mass concentrations (mg/L == g/m³), so their ratio times 1000
-    # converts directly to the practice-standard kg/tonne-DS unit — it does
-    # not depend on q_actual, since both dose and solids scale with flow.
+
+def _press_result(
+    feed_tss: jax.Array,
+    q_feed: jax.Array,
+    inputs: Mapping[str, jax.Array],
+    params: DewateringParams,
+) -> PressOutputs:
+    polymer_dose = inputs["polymer_dose"] / jnp.maximum(inputs["polymer_demand"], 1e-10)
+    belt_flow = jnp.maximum(inputs["belt_flow"], 0.0)
+    belt_speed = jnp.clip(belt_flow / params.max_throughput, 0.0, 1.0)
+    q_actual = jnp.minimum(q_feed, belt_flow)
+    # Polymer dose and feed TSS both describe concentrations, so their ratio is independent of flow.
+    # The factor of 1000 converts the dose-to-solids mass ratio to kg polymer per tonne dry solids.
     dose_ratio = 1000.0 * polymer_dose / (feed_tss + 1e-10)
-
-    # Capture: Haldane-type saturation-then-inhibition (overdose restabilises
-    # floc / blinds the media past an optimum dose ratio).
-    # The Haldane term peaks below 1 at sqrt(k*ki); normalise so max_capture is the true peak.
-    peak_dose_ratio = jnp.sqrt(params.k_polymer_capture * params.ki_polymer_capture)
-    peak_response = andrews(peak_dose_ratio, params.k_polymer_capture, params.ki_polymer_capture)
-    capture_response = andrews(dose_ratio, params.k_polymer_capture, params.ki_polymer_capture)
-    capture = params.base_capture + (params.max_capture - params.base_capture) * capture_response / peak_response
-    # Dryness keeps a plain Monod saturation — no reported overdose penalty on dryness.
+    peak_ratio = jnp.sqrt(params.k_polymer_capture * params.ki_polymer_capture)
+    peak = andrews(peak_ratio, params.k_polymer_capture, params.ki_polymer_capture)
+    response = andrews(dose_ratio, params.k_polymer_capture, params.ki_polymer_capture)
+    # Normalising by the Andrews peak makes max_capture the actual maximum of the response curve.
+    capture = params.base_capture + (params.max_capture - params.base_capture) * response / peak
     dryness = params.base_dryness + (params.max_dryness - params.base_dryness) * monod(dose_ratio, params.k_polymer_dryness)
-
-    # Speed penalty: running faster reduces both capture and cake dryness
     speed_excess = jnp.maximum(belt_speed - 0.5, 0.0)
     capture = jnp.clip(capture - params.speed_penalty * speed_excess, 0.0, 1.0)
     dryness = jnp.clip(dryness - params.dryness_speed_penalty * speed_excess, 0.0, params.max_dryness)
-
-    # No cake is made when the belt is idle, so there is no dryness to report.
-    dryness = jnp.where(q_actual > 1e-6, dryness, 0.0)
-
-    # Mass balance
-    solids_in = feed_tss * q_actual * dt / 1e3  # kg (feed_tss in g/m³)
-    solids_captured = solids_in * capture
-    solids_lost = solids_in - solids_captured
-
-    # Cake volumetric flow: dry-solids mass flow divided by (dryness fraction
-    # * cake bulk density), not multiplied — a cake at lower dryness carries
-    # more water per unit dry solids, so it takes a *larger* volume to remove
-    # the same captured mass. Bulk density approximated as water's (1e6 g/m³);
-    # filtrate is whatever volume isn't carried out in the cake.
-    q_cake = q_actual * feed_tss * capture / (dryness * 1e6 + 1e-10)
-    q_filtrate = jnp.maximum(q_actual - q_cake, 0.0)
+    # Captured solids mass flow divided by cake solids concentration gives cake volume flow.
+    cake_flow = q_actual * feed_tss * capture / (dryness * 1e6 + 1e-10)
+    filtrate_flow = jnp.maximum(q_actual - cake_flow, 0.0)
+    cake_tss = dryness * 1e6
     filtrate_tss = jnp.where(
-        q_filtrate > 0.0,
-        solids_lost * 1e3 / (q_filtrate * dt + 1e-10),  # g/m³
+        filtrate_flow > 0.0,
+        feed_tss * q_actual * (1.0 - capture) / (filtrate_flow + 1e-10),
         0.0,
     )
-
-    new_state = DewateringState(
-        cake_produced=state.cake_produced + solids_captured,
-        filtrate_volume=state.filtrate_volume + q_filtrate * dt,
-    )
-
-    return new_state, dryness, filtrate_tss, q_filtrate, bypass_flow
+    cake_flow = jnp.where(q_actual > 1e-6, cake_flow, 0.0)
+    cake_tss = jnp.where(q_actual > 1e-6, cake_tss, 0.0)
+    return PressOutputs(cake_flow, filtrate_flow, q_feed - q_actual, cake_tss, filtrate_tss)
