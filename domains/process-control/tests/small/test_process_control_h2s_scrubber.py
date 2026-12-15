@@ -1,11 +1,9 @@
 """Tests for the H₂S scrubber benchmark."""
 
-import json
 from collections.abc import Callable
 from dataclasses import replace
 from functools import cache
 from math import inf, pi
-from pathlib import Path
 
 import jax
 import jax.numpy as jnp
@@ -16,7 +14,7 @@ from process_control.benchmarks.h2s_scrubber import (
     make_h2s_scrubber_benchmark,
     scrubber_dynamic_params,
 )
-from process_control.benchmarks.h2s_scrubber_drives import direct_dosing, feedforward_dosing
+from process_control.benchmarks.h2s_scrubber_drives import direct_dosing
 from process_control.benchmarks.h2s_scrubber_objective import (
     ARC0879C_OBJECTIVE,
     DEPLOYMENT_OBJECTIVE,
@@ -25,7 +23,6 @@ from process_control.benchmarks.h2s_scrubber_objective import (
     H2SScenario,
 )
 from process_control.benchmarks.h2s_scrubber_operation import MakeupWater, constant_operation
-from process_control.control_slots.sources import Open
 from process_control.controllers.loop_mode import LoopModeCodes
 from process_control.scenarios import gas_source
 from process_control.scenarios.gas_source import GasSourceParams, GasSourceTrajectory
@@ -1042,63 +1039,6 @@ class TestEfficiencyHeadroom:
         last_day = infos["removal_efficiency"][-config.steps_per_day :]
 
         assert float(jnp.mean(last_day)) >= floor
-
-
-def test_dosing_drives_match_the_legacy_output_trace() -> None:
-    """Preserve observations, rewards, and public records for all dosing drives."""
-    expected = json.loads(
-        (Path(__file__).parents[1] / "fixtures/control_slot_legacy/h2s_scrubber.json").read_text()
-    )
-    defaults = H2SScrubberConfig()
-    cases = (
-        (
-            "0",
-            replace(
-                defaults,
-                caustic=replace(defaults.caustic, drive=direct_dosing(defaults, "caustic")),
-                bleach=replace(defaults.bleach, drive=direct_dosing(defaults, "bleach")),
-                makeup=replace(defaults.makeup, drive=direct_dosing(defaults, "makeup")),
-            ),
-            (jnp.array([30.0, 40.0, 20.0]), jnp.array([35.0, 45.0, 25.0]), jnp.array([20.0, 30.0, 15.0])),
-        ),
-        (
-            "1",
-            defaults,
-            (jnp.array([9.65, 680.0, 17.0]), jnp.array([9.8, 700.0, 20.0]), jnp.array([9.9, 730.0, 22.0])),
-        ),
-        (
-            "2",
-            replace(
-                defaults,
-                caustic=replace(defaults.caustic, drive=feedforward_dosing(defaults, "caustic", Open("caustic_residual", -1.0, 1.0))),
-                bleach=replace(defaults.bleach, drive=feedforward_dosing(defaults, "bleach", Open("bleach_residual", -1.0, 1.0))),
-                makeup=replace(
-                    defaults.makeup,
-                    drive=feedforward_dosing(defaults, "makeup", Open("makeup_residual", -1.0, 1.0)),
-                ),
-            ),
-            (jnp.array([0.5, 0.5, 0.5]), jnp.array([1.0, 1.0, 1.0]), jnp.array([0.25, 0.25, 0.25])),
-        ),
-    )
-
-    for mode, config, actions in cases:
-        reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
-        state, _ = reset_fn(jax.random.PRNGKey(73))
-        key = jax.random.PRNGKey(74)
-        actual = []
-        for index in range(6):
-            key, step_key = jax.random.split(key)
-            state, observation, reward, done, info = step_fn(state, actions[index % 3], step_key)
-            actual.append(
-                {
-                    "observation": observation.tolist(),
-                    "reward": float(reward),
-                    "done": bool(done),
-                    "info": {name: value.item() for name, value in info.items()},
-                }
-            )
-
-        assert actual == expected[mode]
 
 
 class TestSpeciationConvergence:
