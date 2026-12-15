@@ -4,6 +4,7 @@ from dataclasses import fields, replace
 import jax
 import jax.numpy as jnp
 import pytest
+from process_control.actuators.ramp_limited import RampLimitedActuatorState
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.controllers.loop_mode import LoopModeCodes
 from process_control.fields import EvaluationGroup, GroupResult, LocalField, Phase, PortSpec, PrescribedContext, StreamField
@@ -45,6 +46,7 @@ def _equalization_model(
     pump_max: float = 150.0,
     noise_period: float = 0.25,
     pump_ramp_rate: float = 100.0,
+    pump_stop_output: float = 0.0,
 ):
     schema = ComponentSchema(
         names=("inert",),
@@ -121,7 +123,10 @@ def _equalization_model(
             "level": sensor_params,
             "inlet_sensor": flow_sensor_params,
             "outlet_sensor": flow_sensor_params,
-            "pump": RampPumpParams(jnp.asarray(0.0), jnp.asarray(pump_max), jnp.asarray(pump_ramp_rate)),
+            "pump": RampPumpParams(
+                jnp.asarray(0.0), jnp.asarray(pump_max), jnp.asarray(pump_ramp_rate),
+                stop_output=jnp.asarray(pump_stop_output),
+            ),
         },
     )
     stream_fields = {
@@ -386,6 +391,20 @@ def test_bound_model_runs_under_jit_vmap_and_scan():
     assert isinstance(final, jax.Array)
     assert final.shape == (2,)
     assert "plant.tank" in model.inspect(next_handle)
+
+
+def test_actuator_realization_updates_output_and_plant_input() -> None:
+    """A stopped pump exposes zero realized output to both inspection and the plant flow."""
+    model = _equalization_model(pump_stop_output=1.0)
+    params = model.default_params()
+    handle, _, _ = model.init(jax.random.key(17), params, _inlet())
+
+    next_handle, sensors, _ = model.step(handle, {"outlet": jnp.asarray(0.8)}, _inlet(), jax.random.key(18), params)
+
+    actuator_state = next_handle._state.actuator_states["outlet"]
+    assert isinstance(actuator_state, RampLimitedActuatorState)
+    assert actuator_state.current_output == 0.0
+    assert sensors["outlet_flow"] == 0.0
 
 
 def test_batched_equalization_primal_matches_serial_lanes_bit_for_bit():

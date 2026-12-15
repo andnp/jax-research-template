@@ -192,6 +192,7 @@ class ActuatorBinding[S, P]:
     shape: tuple[int, ...]
     command_unit: str
     feedback: Callable[[object], jax.Array] | None = None
+    active_signal: str | None = None
 
 
 @dataclass(frozen=True)
@@ -261,12 +262,15 @@ class RampPumpParams:
     maximum: jax.Array
     ramp_rate: jax.Array
     initial_output: jax.Array = field(default_factory=lambda: jax.numpy.asarray(0.0))
+    stop_output: jax.Array = field(default_factory=lambda: jax.numpy.asarray(0.0))
+    active: jax.Array = field(default_factory=lambda: jax.numpy.asarray(True))
 
 
 @dataclass(frozen=True)
 class RampLimitedPump:
     def reset(self, params: RampPumpParams) -> RampLimitedActuatorState:
-        return RampLimitedActuatorState(current_output=params.initial_output)
+        output = jnp.where(params.active & (params.initial_output >= params.stop_output), params.initial_output, 0.0)
+        return RampLimitedActuatorState(current_output=output)
 
     def apply(
         self, state: RampLimitedActuatorState, command: jax.Array, params: RampPumpParams, dt: jax.Array
@@ -276,7 +280,9 @@ class RampLimitedPump:
             min_output=params.minimum,
             max_ramp_rate=params.ramp_rate,
         )
-        return ramp_limited_step(state, command, actuator_params, dt)
+        _, realized = ramp_limited_step(state, command, actuator_params, dt)
+        realized = jnp.where(jnp.logical_not(params.active) | (realized < params.stop_output), 0.0, realized)
+        return RampLimitedActuatorState(current_output=realized), realized
 
     def commit(
         self, state: RampLimitedActuatorState, realized: jax.Array, params: RampPumpParams

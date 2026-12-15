@@ -9,7 +9,14 @@ import numpy as np
 from process_control._jax_dataclass import jax_dataclass
 from process_control.fields import Phase
 from process_control.flowsheet import Flowsheet, Port
-from process_control.instrumentation import Instrumentation, PILevelLoop, PILevelLoopParams, actuator_output_signal
+from process_control.instrumentation import (
+    Instrumentation,
+    PILevelLoop,
+    PILevelLoopParams,
+    RampLimitedPump,
+    RampPumpParams,
+    actuator_output_signal,
+)
 from process_control.integration import DEFAULT_BUDGET, AdvanceBudget, Integrator
 from process_control.integration_records import AdvanceStatus, IntegrationContext
 from process_control.streams import Stream
@@ -198,10 +205,14 @@ class BoundModel:
         inlets, inputs, exogenous_valid = self._resolve_exogenous(exogenous)
         plant = self.initial_state(params, inlets)
         context = self.flowsheet.initial_context(self.initial_modes)
-        actuator_states = {
-            name: binding.adapter.reset(params.instruments[binding.params_name])
-            for name, binding in self.instrumentation.actuators.items()
-        }
+        actuator_states: dict[str, object] = {}
+        for name, binding in self.instrumentation.actuators.items():
+            actuator_params = params.instruments[binding.params_name]
+            if binding.active_signal is not None:
+                if not isinstance(binding.adapter, RampLimitedPump) or not isinstance(actuator_params, RampPumpParams):
+                    raise TypeError("active actuator signals require RampLimitedPump and RampPumpParams")
+                actuator_params = replace(actuator_params, active=inputs[binding.active_signal] >= 0.5)
+            actuator_states[name] = binding.adapter.reset(actuator_params)
         for name, binding in self.instrumentation.actuators.items():
             inputs[binding.signal] = binding.adapter.output(actuator_states[name])
         sensor_inputs = inputs | _actuator_output_values(self.instrumentation, actuator_states)
@@ -304,8 +315,15 @@ class BoundModel:
         actuator_states = dict(handle._state.actuator_states)
         for name, binding in self.instrumentation.actuators.items():
             command = commands.get(name, binding.adapter.output(actuator_states[name]))
+            actuator_params = params.instruments[binding.params_name]
+            if binding.active_signal is not None:
+                if not isinstance(binding.adapter, RampLimitedPump) or not isinstance(actuator_params, RampPumpParams):
+                    raise TypeError("active actuator signals require RampLimitedPump and RampPumpParams")
+                active = inputs[binding.active_signal] >= 0.5
+                command = jnp.where(active, command, jnp.zeros_like(command))
+                actuator_params = replace(actuator_params, active=active)
             new_state, realized = binding.adapter.apply(
-                actuator_states[name], command, params.instruments[binding.params_name], jnp.asarray(self.control_period)
+                actuator_states[name], command, actuator_params, jnp.asarray(self.control_period)
             )
             actuator_states[name] = new_state
             inputs[binding.signal] = realized
@@ -504,6 +522,14 @@ def bind(
     for name, binding in instrumentation.actuators.items():
         if binding.signal not in instrumentation.signals:
             raise ValueError(f"actuator {name!r} signal {binding.signal!r} must be declared in instrumentation.signals")
+        if binding.active_signal is not None:
+            active_spec = instrumentation.signals.get(binding.active_signal)
+            active_targets = {spec.target for spec in specs.exogenous if spec.fields is None}
+            if (
+                active_spec is None or active_spec.shape != () or active_spec.unit != "fraction"
+                or binding.active_signal not in active_targets
+            ):
+                raise ValueError(f"actuator {name!r} active_signal must be a declared scalar exogenous signal")
     for spec in specs.exogenous:
         if spec.fields is None:
             if spec.target not in instrumentation.signals:
