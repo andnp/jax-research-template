@@ -50,4 +50,6 @@ def write_report_plots(document: ReportDocument, output_dir: Path) -> ReportDocu
             case SliceHypersResult(name=name, group=group, report=report):
                 label = _file_stem(name, *(f"{axis}-{value}" for axis, value in group.items()))
                 plots[_file_stem(label, "sensitivity", report.vary)] = write_slice_plot(report, output_dir, label)
+            case _:
+                pass
     return replace(document, plots={key: path.relative_to(output_dir) for key, path in plots.items()})

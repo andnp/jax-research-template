@@ -201,7 +201,8 @@ class VariableHoldup:
                 return GroupResult((concentrations,) * len(self.outlets))
             case "context":
                 return self.context.evaluate(self.outlets, inputs)
-        raise ValueError(f"variable holdup has no group {group_name!r}")
+            case _:
+                raise ValueError(f"variable holdup has no group {group_name!r}")
 
     def derivatives(self, state: HoldupState, inlets: Mapping[str, Stream], inputs: Mapping[str, jax.Array], params: HoldupParams) -> HoldupState:
         inventory = reconstruct(self.chart, state)

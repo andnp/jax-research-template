@@ -127,7 +127,8 @@ class ReactiveCSTR:
                 return GroupResult((state,))
             case "context":
                 return self.context.evaluate(("out",), inputs)
-        raise ValueError(f"reactive CSTR has no group {group_name!r}")
+            case _:
+                raise ValueError(f"reactive CSTR has no group {group_name!r}")
 
     def derivatives(self, state: jax.Array, inlets: Mapping[str, Stream], inputs: Mapping[str, jax.Array], params: ReactiveCSTRParams) -> jax.Array:
         feed = inlets["in"]

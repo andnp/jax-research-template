@@ -102,7 +102,8 @@ class Mixer:
                 return GroupResult((mix_components(self.port.phase, flows, compositions),))
             case "context":
                 return self.context.evaluate(("out",), inputs)
-        raise ValueError(f"mixer has no group {group_name!r}")
+            case _:
+                raise ValueError(f"mixer has no group {group_name!r}")
 
     def derivatives(self, state: None, inlets: Mapping[str, Stream], inputs: Signals, params: None) -> None:
         return None
@@ -180,7 +181,8 @@ class Splitter:
                 return GroupResult((reads[LocalField("in", StreamField.TEMPERATURE)],) * len(self._outlets))
             case "pressure":
                 return GroupResult((reads[LocalField("in", StreamField.PRESSURE)],) * len(self._outlets))
-        raise ValueError(f"splitter has no group {group_name!r}")
+            case _:
+                raise ValueError(f"splitter has no group {group_name!r}")
 
     def derivatives(self, state: None, inlets: Mapping[str, Stream], inputs: Signals, params: None) -> None:
         return None

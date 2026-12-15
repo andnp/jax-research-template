@@ -156,7 +156,8 @@ class LayeredSettler:
                 return GroupResult(self._outlet_compositions(state, reads))
             case "context":
                 return self.context.evaluate(OUTLETS, inputs)
-        raise ValueError(f"layered settler has no group {group_name!r}")
+            case _:
+                raise ValueError(f"layered settler has no group {group_name!r}")
 
     def derivatives(self, state: jax.Array, inlets: Mapping[str, Stream], inputs: Mapping[str, jax.Array], params: SettlerParams) -> jax.Array:
         feed = inlets["feed"]

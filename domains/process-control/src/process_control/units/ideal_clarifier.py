@@ -75,7 +75,8 @@ class IdealClarifier:
                 return GroupResult((effluent, underflow, underflow))
             case "context":
                 return self.context.evaluate(OUTLETS, inputs)
-        raise ValueError(f"ideal clarifier has no group {group_name!r}")
+            case _:
+                raise ValueError(f"ideal clarifier has no group {group_name!r}")
 
     def derivatives(self, state: None, inlets: Mapping[str, Stream], inputs: Mapping[str, jax.Array], params: None) -> None:
         return None

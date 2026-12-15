@@ -70,6 +70,8 @@ def to_jsonable(value: object) -> JsonValue:
             return {str(key): to_jsonable(item) for key, item in value.items()}
         case tuple() | list():
             return [to_jsonable(item) for item in value]
+        case _:
+            pass
     if is_dataclass(value) and not isinstance(value, type):
         attributes = vars(value)
         data = {item.name: to_jsonable(attributes[item.name]) for item in fields(value)}
