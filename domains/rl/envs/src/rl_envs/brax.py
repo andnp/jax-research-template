@@ -101,7 +101,7 @@ def _action_bounds(env: _BraxEnv[_BraxState]) -> tuple[jax.Array | None, jax.Arr
 
     with jax.ensure_compile_time_eval():
         ctrl_range_array = jnp.asarray(ctrl_range, dtype=jnp.float32)
-        expected_shape = (int(env.action_size), 2)
+        expected_shape = (env.action_size, 2)
         if ctrl_range_array.shape != expected_shape:
             raise ValueError(
                 f"expected Brax actuator ctrl_range shape {expected_shape}, got {ctrl_range_array.shape}"
@@ -121,8 +121,8 @@ class BraxAdapter:
         action_low, action_high = _action_bounds(self._env)
         return EnvSpec(
             id=f"brax:{self.config.env_name}",
-            observation_shape=(int(self._env.observation_size),),
-            action_shape=(int(self._env.action_size),),
+            observation_shape=(self._env.observation_size,),
+            action_shape=(self._env.action_size,),
             observation_dtype=jnp.float32,
             action_dtype=jnp.float32,
             action_low=action_low,
