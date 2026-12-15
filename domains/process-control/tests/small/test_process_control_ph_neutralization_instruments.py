@@ -56,20 +56,20 @@ def test_ph_adapter_reset_applies_range_and_noise_uses_the_sample_key() -> None:
     first_state = adapter.reset(jnp.asarray(7.0), jax.random.key(1), params)
     assert adapter.reading(first_state) == 7.0
     _, ranged = adapter.sample(
-        first_state, jnp.asarray(15.0), params, jnp.asarray(0.25), jax.random.key(5)
+        first_state, jnp.asarray(15.0), params, 0.25, jax.random.key(5)
     )
     assert ranged == 14.0
 
     reset_state = adapter.reset(jnp.asarray(7.0), jax.random.key(2), params)
     first, first_reading = adapter.sample(
-        reset_state, jnp.asarray(7.0), params, jnp.asarray(0.25), jax.random.key(3)
+        reset_state, jnp.asarray(7.0), params, 0.25, jax.random.key(3)
     )
     repeated_state = adapter.reset(jnp.asarray(7.0), jax.random.key(2), params)
     repeated, repeated_reading = adapter.sample(
-        repeated_state, jnp.asarray(7.0), params, jnp.asarray(0.25), jax.random.key(3)
+        repeated_state, jnp.asarray(7.0), params, 0.25, jax.random.key(3)
     )
     _, distinct_reading = adapter.sample(
-        reset_state, jnp.asarray(7.0), params, jnp.asarray(0.25), jax.random.key(4)
+        reset_state, jnp.asarray(7.0), params, 0.25, jax.random.key(4)
     )
 
     assert jnp.array_equal(first.reading, repeated.reading)

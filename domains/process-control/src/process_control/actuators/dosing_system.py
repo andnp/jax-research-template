@@ -61,7 +61,7 @@ def sense(
     state: DosingSystemState,
     true_pv: jax.Array,
     params: DosingSystemParams,
-    dt: jax.Array,
+    dt: float,
     measured_pv: jax.Array | None = None,
 ) -> tuple[SensorState, jax.Array]:
     """Advance the dosing sensor, or accept a measurement supplied by the flowsheet."""

@@ -441,10 +441,10 @@ def make_combined_np_benchmark(config: CombinedNPConfig):
         pha_pao_ratio = new_aerobic[15] / (new_aerobic[14] + 1e-10)
 
         # 9. Sensors
-        new_po4_s, sensed_po4 = analyzer_step(state.po4_eff_sensor, final_po4, po4_analyzer, jnp.array(config.dt))
-        new_nh4_s, sensed_nh4 = analyzer_step(state.nh4_eff_sensor, eff_nh4, nh4_analyzer, jnp.array(config.dt))
-        new_no3_s, sensed_no3 = analyzer_step(state.no3_eff_sensor, eff_no3, no3_analyzer, jnp.array(config.dt))
-        new_po4a_s, sensed_ana_po4 = analyzer_step(state.po4_ana_sensor, ana_po4, po4_analyzer, jnp.array(config.dt))
+        new_po4_s, sensed_po4 = analyzer_step(state.po4_eff_sensor, final_po4, po4_analyzer, config.dt)
+        new_nh4_s, sensed_nh4 = analyzer_step(state.nh4_eff_sensor, eff_nh4, nh4_analyzer, config.dt)
+        new_no3_s, sensed_no3 = analyzer_step(state.no3_eff_sensor, eff_no3, no3_analyzer, config.dt)
+        new_po4a_s, sensed_ana_po4 = analyzer_step(state.po4_ana_sensor, ana_po4, po4_analyzer, config.dt)
 
         # 10. Observation
         obs = _observe(sensed_po4, sensed_nh4, sensed_no3, sensed_ana_po4, aerobic_do, pha_pao_ratio, q_in, fe_dose, carbon_dose)

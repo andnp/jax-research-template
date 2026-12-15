@@ -135,7 +135,7 @@ def step(
     state: SensorState,
     true_value: jax.Array,
     params: SensorParams,
-    dt: jax.Array,
+    dt: float,
     noise_key: jax.Array | None = None,
 ) -> tuple[SensorState, jax.Array]:
     """Advance the sensor over dt with the true value held, returning the reported measurement."""

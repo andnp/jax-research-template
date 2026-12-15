@@ -24,7 +24,7 @@ class SensorInstrument[S, P](Protocol):
 
     def reading(self, state: S) -> jax.Array: ...
 
-    def sample(self, state: S, value: jax.Array, params: P, dt: jax.Array, key: jax.Array) -> tuple[S, jax.Array]: ...
+    def sample(self, state: S, value: jax.Array, params: P, dt: float, key: jax.Array) -> tuple[S, jax.Array]: ...
 
 
 class ActuatorInstrument[S, P](Protocol):
@@ -66,7 +66,7 @@ class FlowMeterInstrument:
         state: flow_sensor.FlowSensorState,
         value: jax.Array,
         params: FlowMeterParams,
-        dt: jax.Array,
+        dt: float,
         key: jax.Array,
     ) -> tuple[flow_sensor.FlowSensorState, jax.Array]:
         del dt
@@ -112,7 +112,7 @@ class ResponseAnalyzerInstrument:
         state: SensorState,
         value: jax.Array,
         params: ResponseAnalyzerParams,
-        dt: jax.Array,
+        dt: float,
         key: jax.Array,
     ) -> tuple[SensorState, jax.Array]:
         return sensor_step(state, value, self._sensor_params(params), dt, key)
@@ -128,7 +128,7 @@ class PassthroughInstrument:
         return state
 
     def sample(
-        self, state: jax.Array, value: jax.Array, params: None, dt: jax.Array, key: jax.Array
+        self, state: jax.Array, value: jax.Array, params: None, dt: float, key: jax.Array
     ) -> tuple[jax.Array, jax.Array]:
         del state, params, dt, key
         return value, value
@@ -236,7 +236,7 @@ class LevelSensor:
         return sensor_reset(bounded, self._sensor_params(params), key)
 
     def sample(
-        self, state: SensorState, value: jax.Array, params: LevelSensorParams, dt: jax.Array, key: jax.Array
+        self, state: SensorState, value: jax.Array, params: LevelSensorParams, dt: float, key: jax.Array
     ) -> tuple[SensorState, jax.Array]:
         return sensor_step(state, value, self._sensor_params(params), dt, key)
 

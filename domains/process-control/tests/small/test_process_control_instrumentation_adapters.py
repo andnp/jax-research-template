@@ -21,8 +21,8 @@ def test_chlorine_residual_sensor_is_repeatable_for_a_fixed_key() -> None:
     key = jax.random.PRNGKey(5)
     state = instrument.reset(jnp.asarray(1.0), key, params)
 
-    next_a, value_a = instrument.sample(state, jnp.asarray(2.0), params, jnp.asarray(0.25), key)
-    next_b, value_b = instrument.sample(state, jnp.asarray(2.0), params, jnp.asarray(0.25), key)
+    next_a, value_a = instrument.sample(state, jnp.asarray(2.0), params, 0.25, key)
+    next_b, value_b = instrument.sample(state, jnp.asarray(2.0), params, 0.25, key)
 
     assert jnp.allclose(value_a, value_b)
     assert jnp.allclose(next_a.reading, next_b.reading)
@@ -37,7 +37,7 @@ def test_chlorine_flow_sensor_clips_the_measured_range() -> None:
     params = FlowMeterParams(jnp.asarray(0.0), jnp.asarray(100.0), jnp.asarray(0.0), jnp.asarray(0.0), jnp.asarray(0.0))
     state = instrument.reset(jnp.asarray(75.0), jax.random.PRNGKey(0), params)
 
-    next_state, measured = instrument.sample(state, jnp.asarray(120.0), params, jnp.asarray(0.25), jax.random.PRNGKey(1))
+    next_state, measured = instrument.sample(state, jnp.asarray(120.0), params, 0.25, jax.random.PRNGKey(1))
 
     assert measured == 100.0
     assert next_state.held_value == measured
@@ -100,7 +100,7 @@ def test_sampled_analyzer_holds_its_reading_between_samples() -> None:
 
     readings = []
     for value in (2.0, 3.0, 4.0, 5.0):
-        state, reading = instrument.sample(state, jnp.asarray(value), params, jnp.asarray(0.02), key)
+        state, reading = instrument.sample(state, jnp.asarray(value), params, 0.02, key)
         readings.append(float(reading))
 
     assert readings == [1.0, 1.0, 4.0, 4.0]

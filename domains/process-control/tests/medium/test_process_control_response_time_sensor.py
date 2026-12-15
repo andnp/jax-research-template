@@ -23,9 +23,9 @@ def _noiseless(sensor_class: SensorClass) -> SensorParams:
     return SensorParams(sensor_class, low=0.0, high=100.0, noise_std=0.0)
 
 
-def _run(params: SensorParams, values: jax.Array, dt: float | jax.Array, initial: float = 0.0, seed: int = 0) -> jax.Array:
+def _run(params: SensorParams, values: jax.Array, dt: float, initial: float = 0.0, seed: int = 0) -> jax.Array:
     def advance(state: SensorState, value: jax.Array) -> tuple[SensorState, jax.Array]:
-        return step(state, value, params, jnp.array(dt))
+        return step(state, value, params, dt)
 
     _, readings = jax.lax.scan(advance, reset(jnp.array(initial), params, jax.random.key(seed)), values)
     return readings
@@ -35,7 +35,7 @@ class TestContinuousSensors:
     @pytest.mark.parametrize("sensor_class", [BSM1_CLASS_A, BSM1_CLASS_B0])
     def test_step_is_ninety_percent_through_after_t90(self, sensor_class: SensorClass) -> None:
         """A noiseless sensor's reading crosses 90 % of a step exactly at its class T90."""
-        dt = sensor_class.t90 / 20
+        dt = float(sensor_class.t90) / 20
         readings = _run(_noiseless(sensor_class), jnp.full(20, 10.0), dt)
 
         assert jnp.allclose(readings[-1], 9.0, atol=1e-4)
@@ -51,7 +51,7 @@ class TestContinuousSensors:
         """An order-one sensor accepts a T90 supplied as a traced value."""
         def observe(t90: jax.Array) -> jax.Array:
             params = _noiseless(SensorClass(t90=t90, order=1))
-            return _run(params, jnp.array([10.0]), t90 / 2)[0]
+            return _run(params, jnp.array([10.0]), 1.0)[0]
 
         assert jax.jit(observe)(jnp.array(2.0)) == pytest.approx(10.0 * (1.0 - 10.0**-0.5))
 
@@ -151,7 +151,7 @@ class TestSensorDrift:
         )
         key = jax.random.key(18)
         def advance(state: SensorState) -> tuple[SensorState, jax.Array]:
-            return step(state, jnp.array(0.0), params, jnp.array(MINUTE))
+            return step(state, jnp.array(0.0), params, MINUTE)
 
         advance = jax.jit(advance)
         first_state, first_reading = advance(reset(jnp.array(0.0), params, key))
@@ -175,7 +175,7 @@ class TestSensorDrift:
 
         def walk(dt: float) -> jax.Array:
             state = reset(jnp.array(0.0), params, key)
-            next_state, _ = step(state, jnp.array(0.0), params, jnp.array(dt))
+            next_state, _ = step(state, jnp.array(0.0), params, dt)
             return next_state.drift_bias
 
         assert walk(0.25) == pytest.approx(0.5 * walk(1.0), abs=1e-6)

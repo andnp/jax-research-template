@@ -242,7 +242,7 @@ def make_membrane_fouling_benchmark(config: MembraneFoulingConfig):
         cip_remaining = new_mem.forced_cip_remaining
 
         # 4. TMP sensor
-        new_tmp_sensor, sensed_tmp = analyzer_step(state.tmp_sensor, tmp, tmp_analyzer_params, dt)
+        new_tmp_sensor, sensed_tmp = analyzer_step(state.tmp_sensor, tmp, tmp_analyzer_params, config.dt)
 
         # 5. Permeability ratio (clean vs current)
         perm_ratio = relative_permeability(new_mem, membrane_params)

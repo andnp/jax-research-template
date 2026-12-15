@@ -321,7 +321,7 @@ class BoundModel:
         for index, (name, binding) in enumerate(self.instrumentation.sensors.items()):
             truth = binding.read(report_state, inlets, sensor_inputs, report)
             new_sensor_state, reading = binding.adapter.sample(
-                sensor_states[name], truth, params.instruments[binding.params_name], jnp.asarray(self.control_period),
+                sensor_states[name], truth, params.instruments[binding.params_name], self.control_period,
                 jax.random.fold_in(key, index),
             )
             sensor_states[name] = new_sensor_state

@@ -655,10 +655,10 @@ def make_h2s_scrubber_benchmark(
         # ── 3. Dosing loops: process true PVs from sump ──────────
         liquor = sump_concentrations(state.sump, config.sulfate_fraction)
         true_ph, true_orp, sump_converged, orp_in_domain = liquor_readings(liquor, state.sump_temperature_c, dynamic.liquid.electrode)
-        new_ph_a, ph_a = sensor_step(state.ph_analyzer_a, true_ph, ph_sensor_params, dt)
-        new_ph_b, ph_b = sensor_step(state.ph_analyzer_b, true_ph, ph_sensor_params, dt)
-        new_orp_a, orp_a = sensor_step(state.orp_analyzer_a, true_orp, orp_sensor_params, dt)
-        new_orp_b, orp_b = sensor_step(state.orp_analyzer_b, true_orp, orp_sensor_params, dt)
+        new_ph_a, ph_a = sensor_step(state.ph_analyzer_a, true_ph, ph_sensor_params, config.dt)
+        new_ph_b, ph_b = sensor_step(state.ph_analyzer_b, true_ph, ph_sensor_params, config.dt)
+        new_orp_a, orp_a = sensor_step(state.orp_analyzer_a, true_orp, orp_sensor_params, config.dt)
+        new_orp_b, orp_b = sensor_step(state.orp_analyzer_b, true_orp, orp_sensor_params, config.dt)
         sensed_ph = select_redundant_measurement(jnp.stack((ph_a, ph_b)), config.analyzers.ph_selection)
         sensed_orp = select_redundant_measurement(jnp.stack((orp_a, orp_b)), config.analyzers.orp_selection)
         true_level = state.sump.volume_m3
@@ -675,9 +675,9 @@ def make_h2s_scrubber_benchmark(
         )
         true_makeup_flow = makeup_valve_model.deliver(true_makeup_position, 0).flow
 
-        caustic_sensor, sensed_ph = dosing_sense(state.caustic_loop, true_ph, dynamic.caustic, dt, sensed_ph)
-        bleach_sensor, sensed_orp = dosing_sense(state.bleach_loop, true_orp, dynamic.bleach, dt, sensed_orp)
-        makeup_sensor, sensed_makeup_flow = dosing_sense(state.makeup_loop, true_makeup_flow, dynamic.makeup, dt)
+        caustic_sensor, sensed_ph = dosing_sense(state.caustic_loop, true_ph, dynamic.caustic, config.dt, sensed_ph)
+        bleach_sensor, sensed_orp = dosing_sense(state.bleach_loop, true_orp, dynamic.bleach, config.dt, sensed_orp)
+        makeup_sensor, sensed_makeup_flow = dosing_sense(state.makeup_loop, true_makeup_flow, dynamic.makeup, config.dt)
         active_drives = runtime_drives(dynamic, running)
         active_bounds = {
             "caustic": (dynamic.caustic.output_min, dynamic.caustic.output_max),

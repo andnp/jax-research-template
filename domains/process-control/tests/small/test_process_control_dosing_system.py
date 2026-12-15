@@ -23,7 +23,7 @@ class TestDosingSensor:
             state,
             jnp.array(9.0),
             DosingSystemParams(sensor_noise_std=0.0),
-            jnp.array(0.1),
+            0.1,
             measured_pv=jnp.array(8.0),
         )
 
@@ -34,7 +34,7 @@ class TestDosingSensor:
         """A finite sensor response time attenuates a sudden process change."""
         params = DosingSystemParams(sensor_noise_std=0.0, sensor_t90=1.0)
         state = DosingSystemState.create(jax.random.PRNGKey(0), initial_pv=7.0)
-        _, measured = sense(state, jnp.array(10.0), params, jnp.array(0.02))
+        _, measured = sense(state, jnp.array(10.0), params, 0.02)
 
         assert float(measured) < 8.0
 

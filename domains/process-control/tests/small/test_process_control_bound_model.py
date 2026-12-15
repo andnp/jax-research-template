@@ -850,13 +850,13 @@ def test_sensor_noise_is_keyed_per_step_and_init():
     sensor_params = LevelSensorParams(jnp.asarray(0.25), jnp.asarray(-10.0), jnp.asarray(10.0), jnp.asarray(0.2))
     sensor_state = sensor.reset(jnp.asarray(2.0), initial_key, sensor_params)
     sensor_state, boundary_reading = sensor.sample(
-        sensor_state, jnp.asarray(2.0), sensor_params, jnp.asarray(0.25), jax.random.key(6)
+        sensor_state, jnp.asarray(2.0), sensor_params, 0.25, jax.random.key(6)
     )
     next_a = sensor.sample(
-        sensor_state, jnp.asarray(2.0), sensor_params, jnp.asarray(0.25), jax.random.key(2)
+        sensor_state, jnp.asarray(2.0), sensor_params, 0.25, jax.random.key(2)
     )
     next_b = sensor.sample(
-        sensor_state, jnp.asarray(2.0), sensor_params, jnp.asarray(0.25), jax.random.key(999)
+        sensor_state, jnp.asarray(2.0), sensor_params, 0.25, jax.random.key(999)
     )
     assert jnp.isfinite(boundary_reading)
     assert not jnp.array_equal(next_a[1], next_b[1])
@@ -864,10 +864,10 @@ def test_sensor_noise_is_keyed_per_step_and_init():
     partial_sensor = LevelSensor(noise_period=0.5)
     partial_state = partial_sensor.reset(jnp.asarray(2.0), initial_key, sensor_params)
     partial_state, partial_reading = partial_sensor.sample(
-        partial_state, jnp.asarray(2.0), sensor_params, jnp.asarray(0.2), jax.random.key(8)
+        partial_state, jnp.asarray(2.0), sensor_params, 0.2, jax.random.key(8)
     )
     _, resumed_reading = partial_sensor.sample(
-        partial_state, jnp.asarray(2.0), sensor_params, jnp.asarray(0.0), jax.random.key(9)
+        partial_state, jnp.asarray(2.0), sensor_params, 0.0, jax.random.key(9)
     )
     assert jnp.array_equal(partial_reading, resumed_reading)
 
@@ -878,11 +878,11 @@ def test_sensor_noise_state_uses_value_dtype_under_x64():
         params = LevelSensorParams(jnp.float32(0.25), jnp.float32(-10.0), jnp.float32(10.0), jnp.float32(0.2))
         sensor = LevelSensor(noise_period=0.25)
         state = sensor.reset(jnp.float32(2.0), jax.random.key(43), params)
-        next_state, reading = sensor.sample(state, jnp.float32(2.0), params, jnp.float32(0.25), jax.random.key(44))
+        next_state, reading = sensor.sample(state, jnp.float32(2.0), params, 0.25, jax.random.key(44))
 
         def scan_step(current: SensorState, index: jax.Array) -> tuple[SensorState, jax.Array]:
             next_value, _ = sensor.sample(
-                current, jnp.float32(2.0), params, jnp.float32(0.25), jax.random.fold_in(jax.random.key(45), index)
+                current, jnp.float32(2.0), params, 0.25, jax.random.fold_in(jax.random.key(45), index)
             )
             return next_value, next_value.noise_value
 

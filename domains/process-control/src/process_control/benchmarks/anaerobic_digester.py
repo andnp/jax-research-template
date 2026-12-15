@@ -173,7 +173,7 @@ def make_anaerobic_digester_benchmark(config: AnaerobicDigesterConfig):
     )
 
     dt = jnp.array(config.dt)
-    sensor_dt = dt * 24.0
+    sensor_dt = config.dt * 24.0
     q_max = jnp.array(config.q_feed_max)
     q_min = jnp.array(config.q_feed_min)
     t_max = jnp.array(config.t_max)

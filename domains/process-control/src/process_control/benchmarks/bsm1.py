@@ -669,7 +669,7 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
         measurements_by_name: dict[str, jax.Array] = {}
         for name, drive in loop_drives.items():
             controller_sensors[name], reading = response_time.step(
-                state.controller_sensors[name], controller_measures[name](plant_now), config.drive_sensors[name], dt
+                state.controller_sensors[name], controller_measures[name](plant_now), config.drive_sensors[name], config.control_interval
             )
             measurements_by_name[drive.measurement] = reading
 
@@ -710,7 +710,7 @@ def _make_bsm1_benchmark[P](config: BSM1Config, layout: ActivatedSludgeLayout[P]
             true_value = measure(plant_now)
             key = str(index)
             if key in sensed:
-                observation_sensors[key], true_value = response_time.step(state.observation_sensors[key], true_value, sensed[key], dt)
+                observation_sensors[key], true_value = response_time.step(state.observation_sensors[key], true_value, sensed[key], config.control_interval)
             readings.append(true_value)
 
         effluent = plant_now.effluent
