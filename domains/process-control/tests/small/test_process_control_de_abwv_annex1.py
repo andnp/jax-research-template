@@ -1,5 +1,4 @@
 import jax.numpy as jnp
-from process_control.benchmarks.bsm1 import BSM1_LAYOUT
 from process_control.feeds.bsm1_profiles import bsm1_influent_profiles
 from process_control.permits.de_abwv_annex1 import (
     ABWV_CLASS_4,
@@ -7,6 +6,7 @@ from process_control.permits.de_abwv_annex1 import (
     MIN_NITROGEN_ASSESSMENT_TEMPERATURE_C,
     size_class_from_raw_bod5_kg_d,
 )
+from process_control.plants.activated_sludge import BSM1_LAYOUT
 
 
 def test_abwv_class_and_limits_follow_raw_bsm1_bod5_load() -> None:

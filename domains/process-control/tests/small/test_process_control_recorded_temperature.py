@@ -1,8 +1,8 @@
 import jax.numpy as jnp
 import pytest
-from process_control.benchmarks.bsm1 import RecordedTemperature
 from process_control.feeds.air_temperature import air_temperature_record
 from process_control.scenarios.temperature import wastewater_temperature
+from process_control_benchmarks.bsm1.config import RecordedTemperature
 
 
 def _series() -> jnp.ndarray:
@@ -21,5 +21,5 @@ def test_recorded_temperature_rejects_start_day_outside_record(start_day: int) -
 
     Invalid day indices must not silently wrap to another weather date.
     """
-    with pytest.raises(ValueError, match="start_day must be in"):
+    with pytest.raises(ValueError, match="start_day must be within"):
         RecordedTemperature(_series(), start_day=start_day)

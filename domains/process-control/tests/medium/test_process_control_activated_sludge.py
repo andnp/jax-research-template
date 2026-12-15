@@ -4,16 +4,21 @@ from dataclasses import replace
 import jax
 import jax.numpy as jnp
 import pytest
-from process_control.benchmarks.bsm1 import bsm1_open_loop_state
 from process_control.feeds.bsm1_profiles import bsm1_influent_profiles
 from process_control.fields import Phase
 from process_control.flowsheet import FlowsheetReport, Port
 from process_control.integration_records import AdvanceStatus
 from process_control.kinetics import ZERO_CELSIUS
-from process_control.plants.activated_sludge import BSM1_LAYOUT, AdditionalFeedInlet, activated_sludge_flowsheet
+from process_control.plants.activated_sludge import (
+    BSM1_LAYOUT,
+    AdditionalFeedInlet,
+    activated_sludge_flowsheet,
+    settled_state,
+)
 from process_control.streams import Stream
 from process_control.units.asm1 import ASM1_SCHEMA
 from process_control.units.bsm1_oxygen import BSM1_PRESSURE_PA
+from process_control_benchmarks.bsm1.model import OPEN_LOOP_LAYER_TSS, OPEN_LOOP_REACTORS
 
 # Alex et al. (2008) open-loop operating point, converted to hours.
 OPEN_LOOP_SIGNALS = {
@@ -74,6 +79,13 @@ def _signals() -> dict[str, jax.Array]:
     return {name: jnp.array(value) for name, value in OPEN_LOOP_SIGNALS.items()}
 
 
+def _open_loop_state() -> dict[str, jax.Array]:
+    reactors = jnp.asarray(OPEN_LOOP_REACTORS)
+    layer_tss = jnp.asarray(OPEN_LOOP_LAYER_TSS)
+    state = dict(zip(BSM1_LAYOUT.reactors, reactors, strict=True))
+    return state | {"settler": settled_state(BSM1_LAYOUT, reactors, layer_tss)["settler"]}
+
+
 def _run(state: Mapping[str, object], days: float) -> Mapping[str, object]:
     steps = round(days * 24.0 / STEP_HOURS)
 
@@ -107,7 +119,7 @@ def test_additional_feed_is_mixed_at_its_named_reactor() -> None:
         schema=ASM1_SCHEMA,
         phase=Phase.LIQUID,
     )
-    report = flowsheet.report(bsm1_open_loop_state(), {**_inlets(), "carbon": carbon}, _signals())
+    report = flowsheet.report(_open_loop_state(), {**_inlets(), "carbon": carbon}, _signals())
     upstream = report.streams[Port("reactor_1", "out")]
     mixed = report.streams[Port("reactor_2_feed_mixer", "out")]
     expected_s_s = (upstream.flow * upstream.components[ASM1_SCHEMA.index("s_s")] + carbon.flow * 100.0) / mixed.flow
@@ -123,7 +135,7 @@ def test_default_layout_has_no_additional_external_inlets() -> None:
 
 @pytest.fixture(scope="module")
 def settled(float64: None) -> tuple[Mapping[str, object], FlowsheetReport]:
-    state = _run(bsm1_open_loop_state(), days=10.0)
+    state = _run(_open_loop_state(), days=10.0)
     return state, FLOWSHEET.report(state, _inlets(), _signals())
 
 

@@ -2,12 +2,20 @@ from dataclasses import dataclass, replace
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 import pytest
 from process_control.benchmarks.h2s_scrubber import H2SScrubberConfig, scrubber_dynamic_params
 from process_control.benchmarks.registry import BenchmarkEntry as LegacyBenchmarkEntry
 from process_control.chemistry.redox import ElectrodeCalibration
+from process_control.plants.activated_sludge import settled_state
 from process_control.scenarios.parameter_drift import SlowDrift, slow_drift
 from process_control_benchmarks.bsm1.config import bsm1_recycle_control
+from process_control_benchmarks.bsm1.model import OPEN_LOOP_LAYER_TSS
+from process_control_benchmarks.bsm1_avn.initial_state import (
+    BSM1AvNInitialState,
+    avn_layout_with_carbon,
+    seeded_reactors,
+)
 from process_control_benchmarks.registry import BenchmarkEntry, Provenance, ProvenanceKind
 from rl_components.action_normalization import make_action_normalization_wrapper
 from rl_components.env_protocol import EnvProtocol
@@ -141,6 +149,41 @@ def test_bsm1_needs_float64() -> None:
     """Building BSM1 without x64 fails loudly instead of stalling its slow states in float32."""
     with jax.enable_x64(False), pytest.raises(RuntimeError, match="float64"):
         make_process_control_env("bsm1")
+
+
+def test_bsm1_avn_uses_migrated_bridge_contract() -> None:
+    """The AvN bridge exposes bound action limits and advances ASMG1 state.
+
+    The supplied seeded state keeps this contract check independent of the long pre-run.
+    """
+    with jax.enable_x64(True):
+        reactors = jnp.asarray(seeded_reactors(), dtype=jnp.float64)
+        layer_tss = jnp.asarray(OPEN_LOOP_LAYER_TSS, dtype=jnp.float64)
+        layout = avn_layout_with_carbon()
+        settler = settled_state(layout, reactors, layer_tss)["settler"]
+        initial_state = BSM1AvNInitialState(
+            np.asarray(reactors),
+            np.asarray(layer_tss),
+            np.asarray(settler),
+            np.asarray(0.0),
+        )
+        environment = make_process_control_env(
+            "bsm1_avn",
+            initial_state=initial_state,
+            sensor_noise=False,
+        )
+        spec = environment.spec()
+        reset = environment.reset(jax.random.key(0))
+        step = environment.step(jax.random.key(1), reset.state, jnp.array([2.0, 1.0, 0.0]))
+
+    assert spec.observation_shape == (15,)
+    assert spec.action_shape == (3,)
+    assert spec.action_low is not None
+    assert spec.action_high is not None
+    assert jnp.allclose(spec.action_low, jnp.array([0.3, 0.3, 0.0]))
+    assert jnp.allclose(spec.action_high, jnp.array([3.0, 1.0, 5.0 / 24.0]))
+    assert jnp.all(jnp.isfinite(step.observation))
+    assert jnp.isfinite(step.reward)
 
 
 def test_chlorine_env_tracks_configured_action_bounds() -> None:

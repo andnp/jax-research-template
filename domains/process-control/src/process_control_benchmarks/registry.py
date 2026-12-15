@@ -150,6 +150,19 @@ BENCHMARK_REGISTRY: tuple[BenchmarkEntry, ...] = (
         ),
         requires_x64=True,
     ),
+    BenchmarkEntry(
+        "bsm1_avn",
+        "process_control_benchmarks.bsm1_avn.environment",
+        "BSM1AvNConfig",
+        "make_bsm1_avn_environment",
+        "Published BSM1 plant layout with ASMG1 AvN biology and carbon control",
+        Provenance(
+            ProvenanceKind.PUBLISHED_REFERENCE_PLANT,
+            "Alex et al. (2008), Benchmark Simulation Model no. 1; Guo (2014), ASMG1",
+            "BSM1 reactor volumes, recycles, settler and aeration; ASMG1 biology, gas exchanges and AvN compliance are explicit benchmark extensions",
+        ),
+        requires_x64=True,
+    ),
 )
 
 
