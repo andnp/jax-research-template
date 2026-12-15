@@ -145,10 +145,16 @@ class InspectionValue:
     unit: str | None
 
 
-class Model(Protocol):
-    specs: Interface
+@dataclass(frozen=True)
+class EstimationValue:
+    value: jax.Array
 
-    def default_params(self): ...
+
+class Model(Protocol):
+    @property
+    def specs(self) -> Interface: ...
+
+    def default_params(self) -> Params: ...
 
     def init(self, key: jax.Array, params: Params, exogenous: Mapping[str, object]) -> tuple[Handle, dict[str, jax.Array], StepStatus]: ...
 
@@ -162,6 +168,14 @@ class Model(Protocol):
     ) -> tuple[Handle, dict[str, jax.Array], StepStatus]: ...
 
     def inspect(self, handle: Handle) -> Mapping[str, InspectionValue]: ...
+
+
+class StateEstimationModel(Protocol):
+    def estimation_values(self, handle: Handle, params: Params) -> Mapping[str, EstimationValue]: ...
+
+    def replace_estimation_values(
+        self, handle: Handle, params: Params, updates: Mapping[str, jax.Array]
+    ) -> tuple[Handle, Params]: ...
 
 
 @dataclass(frozen=True, eq=False)
@@ -375,6 +389,28 @@ class BoundModel:
         inspected["step_count"] = InspectionValue(handle._state.step_count, None)
         return inspected
 
+    def estimation_values(self, handle: Handle, params: Params) -> Mapping[str, EstimationValue]:
+        values: dict[str, EstimationValue] = {}
+        for name, state in handle._state.plant.items():
+            values.update(_estimation_tree_values(f"plant.{name}", state))
+        values.update(_estimation_tree_values("params", params))
+        return values
+
+    def replace_estimation_values(
+        self, handle: Handle, params: Params, updates: Mapping[str, jax.Array]
+    ) -> tuple[Handle, Params]:
+        plant = dict(handle._state.plant)
+        remaining = dict(updates)
+        for name, state in plant.items():
+            prefix = f"plant.{name}"
+            plant[name], selected = _replace_estimation_tree(prefix, state, remaining)
+            remaining = selected
+        params, remaining = _replace_estimation_tree("params", params, remaining)
+        if remaining:
+            raise ValueError(f"unknown estimation coordinates: {sorted(remaining)}")
+        updated_state = replace(handle._state, plant=plant)
+        return Handle(updated_state), params
+
     def _validate_params(self, params: Params) -> None:
         if set(params.nodes) != set(self.flowsheet.nodes):
             raise ValueError(f"node params must be exactly {sorted(self.flowsheet.nodes)}, got {sorted(params.nodes)}")
@@ -555,6 +591,37 @@ def _actuator_output_values(instrumentation: Instrumentation, states: Mapping[st
         actuator_output_signal(name): binding.adapter.output(states[name])
         for name, binding in instrumentation.actuators.items()
     }
+
+
+def _estimation_tree_values(prefix: str, tree: object) -> dict[str, EstimationValue]:
+    path_leaves, _ = jax.tree_util.tree_flatten_with_path(tree)
+    values: dict[str, EstimationValue] = {}
+    for path, leaf in path_leaves:
+        suffix = jax.tree_util.keystr(path)
+        name = f"{prefix}{suffix}"
+        value = jnp.asarray(leaf)
+        values[name] = EstimationValue(value)
+    return values
+
+
+def _replace_estimation_tree[T](
+    prefix: str, tree: T, updates: Mapping[str, jax.Array]
+) -> tuple[T, dict[str, jax.Array]]:
+    path_leaves, treedef = jax.tree_util.tree_flatten_with_path(tree)
+    remaining = dict(updates)
+    leaves: list[object] = []
+    for path, leaf in path_leaves:
+        name = f"{prefix}{jax.tree_util.keystr(path)}"
+        replacement = remaining.pop(name, None)
+        if replacement is None:
+            leaves.append(leaf)
+            continue
+        value = jnp.asarray(replacement)
+        original = jnp.asarray(leaf)
+        if value.shape != original.shape:
+            raise ValueError(f"estimation coordinate {name!r} must have shape {original.shape}, got {value.shape}")
+        leaves.append(value.astype(original.dtype))
+    return jax.tree_util.tree_unflatten(treedef, leaves), remaining
 
 
 def _status(
