@@ -35,7 +35,7 @@ class _FakeALE:
         self._env._episode_start, self._env._episode_steps = state
 
 
-class _FakeGymALE(gymnasium.Env[np.ndarray, int]):
+class _FakeGymALE(gymnasium.Env[np.ndarray, np.int64]):
     """An ALE-shaped env whose observations encode which episode and step produced them.
 
     ``reset`` moves the episode base to ``10 * reset_count``, so the post-reset observation
@@ -64,7 +64,7 @@ class _FakeGymALE(gymnasium.Env[np.ndarray, int]):
         return np.array([self._episode_start], dtype=np.uint8), {}
 
     @override
-    def step(self, action: int) -> tuple[np.ndarray, float, bool, bool, dict[str, object]]:
+    def step(self, action: np.int64) -> tuple[np.ndarray, float, bool, bool, dict[str, object]]:
         self.step_count += 1
         self._episode_steps += 1
         observation = np.array([self._episode_start + self._episode_steps], dtype=np.uint8)
