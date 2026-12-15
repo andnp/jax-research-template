@@ -11,12 +11,15 @@ from process_control.benchmarks.h2s_scrubber_objective import H2SObjectiveProfil
 
 @dataclass(frozen=True)
 class H2SOperatingCosts:
-    """The reward's OPEX weight and the price of each delivered litre of caustic, bleach and makeup water."""
+    """OPEX weight and unit prices for reagents, makeup water, and electricity."""
 
     weight: float = 0.12  # Preserves the prior tradeoff for 5-minute steps after integrating $/h.
     caustic_per_l: float = 0.45  # $/L (pump A: 1.008 L/h per rpm)
     bleach_per_l: float = 0.83  # $/L (bleach pumps: 1.632 L/h per rpm)
     makeup_per_l: float = 0.0014  # $/L (plant OPEX tag coefficient, 0.084 $/h per L/min ÷ 60)
+    energy_per_kwh: float = 0.12  # $/kWh
+    recirc_kwh_per_m3: float = 0.4  # kWh/m³ circulated (synthetic pump estimate)
+    pump_kwh_per_l: float = 0.0001  # kWh/L dosed or added (synthetic pump estimate)
 
 
 class H2SRewardTerms(NamedTuple):

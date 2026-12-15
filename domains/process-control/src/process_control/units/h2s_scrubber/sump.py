@@ -155,9 +155,9 @@ def sump_concentrations(sump: HoldupState, sulfate_fraction: float) -> jax.Array
 def initial_sump(
     volume_m3: jax.Array | float,
     sulfate_fraction: float,
-    free_chlorine_mol_per_m3: float,
-    chloride_mol_per_m3: float,
-    excess_base_mol_per_m3: float,
+    free_chlorine_mol_per_m3: ArrayLike,
+    chloride_mol_per_m3: ArrayLike,
+    excess_base_mol_per_m3: ArrayLike,
 ) -> HoldupState:
     concentrations = {
         "sodium": free_chlorine_mol_per_m3 + chloride_mol_per_m3 + excess_base_mol_per_m3,
