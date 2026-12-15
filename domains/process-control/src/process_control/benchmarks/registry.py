@@ -46,13 +46,6 @@ BENCHMARK_REGISTRY: tuple[BenchmarkEntry, ...] = (
         "H₂S scrubber control",
     ),
     BenchmarkEntry(
-        "membrane_fouling",
-        "process_control.benchmarks.membrane_fouling",
-        "MembraneFoulingConfig",
-        "make_membrane_fouling_benchmark",
-        "Membrane fouling control",
-    ),
-    BenchmarkEntry(
         "anaerobic_digester",
         "process_control.benchmarks.anaerobic_digester",
         "AnaerobicDigesterConfig",

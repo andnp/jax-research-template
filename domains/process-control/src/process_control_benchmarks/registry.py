@@ -67,6 +67,18 @@ BENCHMARK_REGISTRY: tuple[BenchmarkEntry, ...] = (
         ),
     ),
     BenchmarkEntry(
+        "membrane_fouling",
+        "process_control_benchmarks.membrane_fouling.environment",
+        "MembraneFoulingConfig",
+        "make_membrane_fouling_environment",
+        "Synthetic membrane fouling filtration control",
+        Provenance(
+            ProvenanceKind.SYNTHETIC,
+            None,
+            "Assumed membrane operating envelope, feed, fouling coefficients, sensors, and costs; membrane equations cite literature",
+        ),
+    ),
+    BenchmarkEntry(
         "equalization_tank",
         "process_control_benchmarks.equalization_tank",
         "EqualizationTankConfig",

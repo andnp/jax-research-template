@@ -12,10 +12,6 @@ from process_control.benchmarks.drinking_water_train import (
     DrinkingWaterTrainConfig,
     make_drinking_water_train_benchmark,
 )
-from process_control.benchmarks.membrane_fouling import (
-    MembraneFoulingConfig,
-    make_membrane_fouling_benchmark,
-)
 from process_control.chemistry.coagulation import CoagulationParams, coagulate
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.feeds.asm2d_influent import ASM2D_INFLUENT
@@ -400,14 +396,6 @@ def _run_benchmark_suite(
         state_s, obs_s, reward_s, _, _ = step_fn(state_s, action, k)
     assert jnp.all(jnp.isfinite(obs_s)), f"NaN in obs after {n_stability_steps} steps"
     assert jnp.isfinite(reward_s)
-
-
-# ---------------------------------------------------------------------------
-# Benchmark: Membrane Fouling (3D action, 7D obs)
-# ---------------------------------------------------------------------------
-class TestMembraneFoulingBenchmark:
-    def test_shapes_jit_stability(self) -> None:
-        _run_benchmark_suite(make_membrane_fouling_benchmark, MembraneFoulingConfig(), action_dim=3, obs_dim=7)
 
 
 # ---------------------------------------------------------------------------
