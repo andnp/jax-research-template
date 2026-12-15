@@ -3,10 +3,6 @@ from typing import Any
 
 import jax
 import jax.numpy as jnp
-from process_control.benchmarks.anaerobic_digester import (
-    AnaerobicDigesterConfig,
-    make_anaerobic_digester_benchmark,
-)
 from process_control.benchmarks.drinking_water_train import (
     DrinkingWaterTrainConfig,
     make_drinking_water_train_benchmark,
@@ -16,9 +12,6 @@ from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.feeds.asm2d_influent import ASM2D_INFLUENT
 from process_control.fields import Phase, PrescribedContext
 from process_control.streams import Stream
-from process_control.units.anaerobic_digester import DigesterParams, DigesterState
-from process_control.units.anaerobic_digester import reset as digester_reset
-from process_control.units.anaerobic_digester import step as digester_step
 from process_control.units.asm2d import N_COMPONENTS_ASM2D, ASM2dParams, reactions_asm2d
 from process_control.units.contract import unit_outlets
 from process_control.units.dewatering import DewateringParams, DewateringPress
@@ -196,111 +189,6 @@ class TestCoagulation:
 
 
 # ---------------------------------------------------------------------------
-# Unit model: Anaerobic Digester
-# ---------------------------------------------------------------------------
-class TestDigesterUnit:
-    def test_biogas_production_positive(self) -> None:
-        params = DigesterParams()
-        state = digester_reset(30000.0, params, jax.random.PRNGKey(0))
-        state2, q_biogas, ch4_frac, ph = digester_step(
-            state, jnp.array(30000.0), jnp.array(150.0), jnp.array(35.0), params, jnp.array(0.04167),
-        )
-        assert float(q_biogas) > 0.0
-
-    def test_ch4_fraction_in_range(self) -> None:
-        params = DigesterParams()
-        state = digester_reset(30000.0, params, jax.random.PRNGKey(1))
-        _, _, ch4_frac, _ = digester_step(
-            state, jnp.array(30000.0), jnp.array(150.0), jnp.array(35.0), params, jnp.array(0.04167),
-        )
-        assert 0.3 < float(ch4_frac) < 0.9
-
-    def test_ph_in_operating_range(self) -> None:
-        params = DigesterParams()
-        state = digester_reset(30000.0, params, jax.random.PRNGKey(2))
-        _, _, _, ph = digester_step(
-            state, jnp.array(30000.0), jnp.array(150.0), jnp.array(35.0), params, jnp.array(0.04167),
-        )
-        assert 5.0 < float(ph) < 9.0
-
-    def test_vfa_stays_controlled_at_steady_feed(self) -> None:
-        params = DigesterParams()
-        state = digester_reset(30000.0, params, jax.random.PRNGKey(3))
-        dt = jnp.array(0.04167)
-        for _ in range(100):
-            state, _, _, _ = digester_step(state, jnp.array(30000.0), jnp.array(150.0), jnp.array(35.0), params, dt)
-        assert float(state.s_vfa) < 2000.0
-
-    def test_jit_compatible(self) -> None:
-        params = DigesterParams()
-        state = digester_reset(30000.0, params, jax.random.PRNGKey(4))
-        def step_fn(s: DigesterState):
-            return digester_step(s, jnp.array(30000.0), jnp.array(150.0), jnp.array(35.0), params, jnp.array(0.04167))
-
-        jit_step = jax.jit(step_fn)
-        s2, qb, ch4, ph = jit_step(state)
-        assert jnp.isfinite(qb)
-        assert jnp.isfinite(ph)
-
-
-def _digester_cod_pool(s: DigesterState) -> jax.Array:
-    # CO2 carries no COD; every other tracked pool is mg-COD/L.
-    return s.x_substrate + s.x_biomass + s.x_inert + s.s_vfa + s.s_ch4
-
-
-class TestDigesterCODConservation:
-    def test_cod_balance_over_multiple_steps(self) -> None:
-        """Input COD equals effluent + CH4-COD vented + storage change, within numerical tolerance."""
-        params = DigesterParams()
-        state = digester_reset(30000.0, params, jax.random.PRNGKey(5))
-        dt = jnp.array(0.04167)
-        feed_cod = jnp.array(30000.0)
-        q_feed = jnp.array(125.0)
-        temperature = jnp.array(35.0)
-        dilution = q_feed / params.volume
-
-        pool_before = _digester_cod_pool(state)
-
-        def body(state: DigesterState, _step: None):
-            pool_start = _digester_cod_pool(state)
-            state, q_biogas, ch4_frac, _ = digester_step(state, feed_cod, q_feed, temperature, params, dt)
-            ch4_vol = q_biogas * ch4_frac * dt
-            return state, (dilution * (feed_cod - pool_start) * dt, ch4_vol * 1000.0 / 22.4 * 64.0 / params.volume)
-
-        state, (net_dilution, ch4_cod_out) = jax.lax.scan(body, state, None, length=200)
-        net_dilution_total = net_dilution.sum()
-        ch4_cod_out_total = ch4_cod_out.sum()
-
-        delta_storage = _digester_cod_pool(state) - pool_before
-        residual = net_dilution_total - ch4_cod_out_total - delta_storage
-        assert abs(float(residual)) < 0.01 * abs(float(net_dilution_total))
-
-    def test_organic_overload_drops_ph(self) -> None:
-        """A hydraulic/organic overload accumulates VFA and drops pH (acid-crash failure mode)."""
-        params = DigesterParams()
-        state = digester_reset(30000.0, params, jax.random.PRNGKey(6))
-        dt = jnp.array(0.04167)
-        feed_cod = jnp.array(30000.0)
-        temperature = jnp.array(35.0)
-
-        def run(state: DigesterState, q_feed: float, n_steps: int):
-            def body(state: DigesterState, _step: None):
-                state, _, _, ph = digester_step(state, feed_cod, jnp.array(q_feed), temperature, params, dt)
-                return state, ph
-
-            return jax.lax.scan(body, state, None, length=n_steps)
-
-        state, baseline_ph = run(state, 125.0, 24 * 10)
-        ph_baseline = baseline_ph[-1]
-
-        # dilution rate far exceeds mu_max -> washout + VFA accumulation
-        _, overload_ph = run(state, 1500.0, 120)
-        ph_overload = overload_ph[-1]
-
-        assert float(ph_overload) < float(ph_baseline) - 0.5
-
-
-# ---------------------------------------------------------------------------
 # Unit model: ASM2d
 # ---------------------------------------------------------------------------
 class TestASM2dUnit:
@@ -395,14 +283,6 @@ def _run_benchmark_suite(
         state_s, obs_s, reward_s, _, _ = step_fn(state_s, action, k)
     assert jnp.all(jnp.isfinite(obs_s)), f"NaN in obs after {n_stability_steps} steps"
     assert jnp.isfinite(reward_s)
-
-
-# ---------------------------------------------------------------------------
-# Benchmark: Anaerobic Digester (2D action, 7D obs)
-# ---------------------------------------------------------------------------
-class TestAnaerobicDigesterBenchmark:
-    def test_shapes_jit_stability(self) -> None:
-        _run_benchmark_suite(make_anaerobic_digester_benchmark, AnaerobicDigesterConfig(), action_dim=2, obs_dim=7)
 
 
 # ---------------------------------------------------------------------------

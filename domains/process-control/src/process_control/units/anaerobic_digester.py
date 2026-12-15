@@ -20,8 +20,8 @@ Dynamics:
    pool (both species) dilutes with the effluent — alkalinity (net
    charge) and S_IC (carbon mass) are separately conserved quantities,
    each with its own dilution term, not one double-counted loss.
-4. Gas transfer: dissolved CH4 / CO2(aq) -> gas phase (Henry's law, exact
-   exponential relaxation — see `_relax_to_gas_equilibrium`)
+4. Gas transfer: dissolved CH4 / CO2(aq) moves to gas only when its
+   concentration exceeds Henry equilibrium.
 5. Biomass decay: X_bio -> X_sub (first-order)
 6. Alkalinity: consumed by net VFA (acid) accumulation, replenished by
    NH4+ release (AM2-style reduced charge balance)
@@ -74,13 +74,6 @@ from process_control.streams import Stream
 from process_control.temperature.theta_correction import theta_correction
 from process_control.units.contract import ContinuousUnit
 
-# Inner integration substeps per external call. The external step is ~1h
-# (dt~0.04 d) but the Monod growth term is stiff relative to that at
-# realistic mu_max/K_S values (explicit Euler over the full step can
-# overshoot S_vfa in a single substep); substepping keeps forward Euler
-# stable without switching to an implicit solver.
-_N_SUBSTEPS = 10
-
 # Alkalinity bookkeeping (AM2-style, mg CaCO3-equivalent/L): 1 eq of acid or
 # base neutralises 50 g CaCO3-equivalent. VFA is tracked as acetate-COD
 # (64 g COD/eq); inorganic-N is tracked as mg-N (14 g N/eq for NH4+).
@@ -105,8 +98,8 @@ class DigesterParams:
     # f_vfa_hyd + f_xi_hyd = 1.0 keeps hydrolysis COD-conserving)
     f_in_hyd: float = NITROGEN_RELEASE_MG_PER_MG_COD  # ~0.035 mg-N/mg-COD hydrolysed TO VFA
     # (a nitrogen yield, not a COD fraction, on the SAME `f_vfa_hyd`-scaled
-    # flux as the VFA/CH4/CO2 pathway below — see `step()` — not on gross
-    # r_hyd. Buswell releases 1 mol NH3 per mol C10H19O3N alongside its
+    # flux as the VFA/CH4/CO2 pathway below — never on gross r_hyd. Buswell
+    # releases 1 mol NH3 per mol C10H19O3N alongside its
     # 6.25 CH4 + 3.75 CO2; the `f_xi_hyd` share that instead becomes inert,
     # never-degraded particulate COD keeps its share of the original
     # molecule's nitrogen bound in that pool rather than releasing it as
@@ -124,8 +117,8 @@ class DigesterParams:
     # CH4 gets the COD-conserving remainder (1 - y_bio) of VFA-COD consumed
     # (COD is defined as O2-equivalent oxidising capacity, and CH4 is the
     # only anaerobic end product that carries any, so all degraded COD not
-    # routed to biomass ends up as CH4-COD regardless of substrate — see
-    # `step()`). CO2 carries no COD; its production instead follows the
+    # routed to biomass ends up as CH4-COD regardless of substrate. CO2
+    # carries no COD; its production instead follows the
     # substrate's carbon/oxidation-state stoichiometry, below.
 
     # CO2:CH4 molar production ratio from the Buswell equation applied to
@@ -153,10 +146,9 @@ class DigesterParams:
     kla_ch4: float = 200.0  # gas transfer coefficient CH4 (1/d)
     kla_co2: float = 200.0  # gas transfer coefficient CO2 (1/d)
     # Fixed nominal headspace composition used only for the Henry's-law
-    # equilibrium term below, not the reported (mass-balance-derived)
-    # gas_ch4_frac. Feeding back the actual, still-transient composition
-    # instead makes the two gases' equilibria couple through a state that
-    # is itself derived from them each substep, which is unstable; the
+    # equilibrium term below. Feeding back the still-transient gas
+    # composition would make the two equilibria couple through a state
+    # derived from them each step, which is unstable; the
     # equilibrium term is a small correction relative to the production
     # flux it is added to, so a fixed typical split (62.5% CH4 matches the
     # `co2_ch4_molar_ratio` default above, and is mid-range for anaerobic
@@ -168,7 +160,7 @@ class DigesterParams:
     # Biomass decay
     k_dec: float = 0.02  # decay rate (1/d) at t_ref
 
-    # Alkalinity (state, see `step()`) — initial value only
+    # Alkalinity and inorganic carbon — nominal initialization values
     alkalinity_init: float = 5000.0  # total alkalinity (mg CaCO3/L)
     ic_init: float = 5000.0  # total dissolved inorganic carbon (mg/L as CO2)
 
@@ -190,8 +182,6 @@ class DigesterState:
     s_ic: jax.Array  # total dissolved inorganic carbon, CO2(aq)+HCO3- (mg/L as CO2)
     s_in: jax.Array  # inorganic nitrogen (mg-N/L)
     alkalinity: jax.Array  # total alkalinity (mg CaCO3/L equivalent)
-    q_gas: jax.Array  # total biogas flow rate (m³/d)
-    gas_ch4_frac: jax.Array  # methane fraction in biogas
 
 
 def _ph_inhibition(ph: jax.Array, ph_ll: float, ph_ul: float):
@@ -211,7 +201,7 @@ def inorganic_carbon_state(s_ic: jax.Array, alkalinity: jax.Array, temperature_c
     for `alkalinity` itself, since VFA- and NH4+ dominate the rest of the
     charge balance and are tracked separately. CO2(aq) is the remainder of
     `s_ic`; pH follows from Henderson-Hasselbalch on their ratio. Only
-    CO2(aq) is subject to gas transfer in `step()`; `s_ic` as a whole still
+    CO2(aq) is subject to gas transfer; `s_ic` as a whole still
     dilutes with the effluent there (`alkalinity`'s own, separate dilution
     term tracks net charge, not this carbon mass a second time).
     """
@@ -225,30 +215,6 @@ def inorganic_carbon_state(s_ic: jax.Array, alkalinity: jax.Array, temperature_c
     return s_ic * co2_fraction, jnp.clip(equilibrium_ph, 5.0, 9.0)
 
 
-def _relax_to_gas_equilibrium(
-    s: jax.Array,
-    production_rate: jax.Array,
-    kla: float | jax.Array,
-    s_eq: jax.Array,
-    dt: jax.Array,
-):
-    """Exact solution of ds/dt = production_rate - kla*(s - s_eq) over `dt`.
-
-    Unconditionally stable for any kla*dt — the explicit-Euler form this
-    replaces (`kla * s * dt`) requires kla*dt << 1 to avoid diverging
-    (kla=200 1/d and dt~0.04 d gives kla*dt~8), and it ignores Henry's law
-    equilibrium entirely, so it can also both overshoot and pull the gas
-    volume above what mass balance allows. The mass transferred to gas is
-    read off this closed-form balance, not summed separately, so it can
-    never disagree with the change in dissolved concentration.
-    """
-    kla_safe = jnp.maximum(kla, 1e-8)
-    drive = s - s_eq - production_rate / kla_safe
-    s_new = s_eq + production_rate / kla_safe + drive * jnp.exp(-kla_safe * dt)
-    transferred_mass = production_rate * dt - (s_new - s)
-    return s_new, transferred_mass
-
-
 class DigesterRates(NamedTuple):
     substrate: jax.Array
     biomass: jax.Array
@@ -259,8 +225,6 @@ class DigesterRates(NamedTuple):
     inorganic_nitrogen: jax.Array
     alkalinity: jax.Array
     ph: jax.Array
-    methane_equilibrium: jax.Array
-    carbon_equilibrium: jax.Array
     methane_transfer: jax.Array
     carbon_transfer: jax.Array
 
@@ -314,8 +278,6 @@ def digester_rates(
         inorganic_nitrogen=nitrogen_release - dilution * state.s_in,
         alkalinity=alk_reaction - dilution * state.alkalinity,
         ph=ph,
-        methane_equilibrium=methane_equilibrium,
-        carbon_equilibrium=carbon_equilibrium,
         methane_transfer=methane_transfer,
         carbon_transfer=carbon_transfer,
     )
@@ -331,127 +293,7 @@ def _nominal_state() -> DigesterState:
         s_ic=jnp.asarray(2080.868),
         s_in=jnp.asarray(545.945),
         alkalinity=jnp.asarray(1853.625),
-        q_gas=jnp.asarray(2146.146),
-        gas_ch4_frac=jnp.asarray(0.71658),
     )
-
-
-def reset(
-    feed_cod: float,
-    params: DigesterParams,
-    rng_key: jax.Array,
-):
-    """Initialize at the stationary point of `step()` for feed_cod=30000 mg/L, q_feed=300 m3/d, 35 C.
-
-    Calibrated only at that default operating point with default params: the
-    arguments are not used, so other feed strengths, flows, temperatures or
-    parameters start away from equilibrium. Regenerate the literals if the
-    model or defaults change; a test checks one-step drift is zero.
-    """
-    return _nominal_state()
-
-
-def step(
-    state: DigesterState,
-    feed_cod: jax.Array,
-    q_feed: jax.Array,
-    temperature: jax.Array,
-    params: DigesterParams,
-    dt: jax.Array,
-):
-    """Advance digester by one timestep.
-
-    Args:
-        feed_cod: influent COD concentration (mg/L)
-        q_feed: feed flow rate (m³/d)
-        temperature: digester temperature (°C)
-        dt: timestep (d)
-
-    Returns:
-        (new_state, q_biogas, ch4_fraction, ph)
-    """
-    sub_dt = dt / _N_SUBSTEPS
-
-    s = state
-    ch4_frac = state.gas_ch4_frac
-    ch4_transferred_total = jnp.zeros_like(dt)
-    co2_transferred_total = jnp.zeros_like(dt)
-    _, ph = inorganic_carbon_state(state.s_ic, state.alkalinity, temperature)
-
-    for _ in range(_N_SUBSTEPS):
-        rates = digester_rates(s, feed_cod, q_feed, temperature, params)
-        ph = rates.ph
-        new_x_sub = jnp.maximum(params.min_x_sub, s.x_substrate + rates.substrate * sub_dt)
-        new_x_inert = jnp.maximum(0.0, s.x_inert + rates.inert * sub_dt)
-        new_x_bio = jnp.maximum(params.min_x_bio, s.x_biomass + rates.biomass * sub_dt)
-        new_s_vfa = jnp.maximum(params.min_vfa, s.s_vfa + rates.vfa * sub_dt)
-        new_s_in = jnp.maximum(0.0, s.s_in + rates.inorganic_nitrogen * sub_dt)
-        new_alk = jnp.maximum(params.min_alkalinity, s.alkalinity + rates.alkalinity * sub_dt)
-
-        # 6. Gas transfer: dissolved -> gas phase, at Henry's-law equilibrium.
-        # Only CO2(aq) (not HCO3-, which stays in solution as part of
-        # alkalinity) is subject to Henry's law, so the S_IC equilibrium
-        # target is offset by the bicarbonate pool implied by `new_alk` —
-        # this is the mechanism by which CO2 produced by fermentation is
-        # retained in solution (as HCO3-, or exported with the effluent)
-        # rather than vented, raising the gas-phase CH4 fraction above the
-        # raw Buswell production ratio. p_ch4/p_co2 use the fixed nominal
-        # split (see DigesterParams.p_ch4_typical), not the still-settling
-        # `ch4_frac` below — see that field's docstring.
-        s_ch4_eq, s_ic_eq = _gas_equilibrium(new_alk, temperature, params)
-
-        new_s_ch4, transferred_ch4 = _relax_to_gas_equilibrium(
-            s.s_ch4, rates.methane, params.kla_ch4, s_ch4_eq, sub_dt
-        )
-        new_s_ic, transferred_co2 = _relax_to_gas_equilibrium(
-            s.s_ic, rates.inorganic_carbon, params.kla_co2, s_ic_eq, sub_dt
-        )
-        new_s_ch4 = jnp.maximum(0.0, new_s_ch4)
-        new_s_ic = jnp.maximum(params.min_ic, new_s_ic)
-        transferred_ch4 = jnp.maximum(0.0, transferred_ch4)
-        transferred_co2 = jnp.maximum(0.0, transferred_co2)
-
-        ch4_frac = jnp.where(
-            (transferred_ch4 + transferred_co2) > 0.0,
-            transferred_ch4 / (transferred_ch4 + transferred_co2 + 1e-10),
-            ch4_frac,
-        )
-        ch4_transferred_total = ch4_transferred_total + transferred_ch4
-        co2_transferred_total = co2_transferred_total + transferred_co2
-
-        s = DigesterState(
-            x_substrate=new_x_sub,
-            x_biomass=new_x_bio,
-            x_inert=new_x_inert,
-            s_vfa=new_s_vfa,
-            s_ch4=new_s_ch4,
-            s_ic=new_s_ic,
-            s_in=new_s_in,
-            alkalinity=new_alk,
-            q_gas=s.q_gas,
-            gas_ch4_frac=ch4_frac,
-        )
-
-    # Biogas production (volume conversion at STP: mg-COD or mg -> mol -> L -> m³)
-    ch4_vol = ch4_transferred_total * params.volume / 1e3 / 64.0 * 22.4
-    co2_vol = co2_transferred_total * params.volume / 1e3 / 44.0 * 22.4
-    q_biogas = (ch4_vol + co2_vol) / (dt + 1e-10)
-    ch4_frac_out = jnp.where(q_biogas > 0.0, ch4_vol / (ch4_vol + co2_vol + 1e-10), ch4_frac)
-
-    new_state = DigesterState(
-        x_substrate=s.x_substrate,
-        x_biomass=s.x_biomass,
-        x_inert=s.x_inert,
-        s_vfa=s.s_vfa,
-        s_ch4=s.s_ch4,
-        s_ic=s.s_ic,
-        s_in=s.s_in,
-        alkalinity=s.alkalinity,
-        q_gas=q_biogas,
-        gas_ch4_frac=ch4_frac_out,
-    )
-
-    return new_state, q_biogas, ch4_frac_out, ph
 
 
 def digester_feed_schema() -> ComponentSchema:
@@ -557,7 +399,11 @@ class AnaerobicDigesterUnit(ContinuousUnit[DigesterState, DigesterParams]):
                 methane = rates.methane_transfer * params.volume / 1e3 / 64.0 * 22.4
                 carbon = rates.carbon_transfer * params.volume / 1e3 / 44.0 * 22.4
                 total = methane + carbon
-                fraction = jnp.where(total > 0.0, methane / jnp.maximum(total, 1e-12), state.gas_ch4_frac)
+                fraction = jnp.where(
+                    total > 0.0,
+                    methane / jnp.maximum(total, 1e-12),
+                    1.0 / (1.0 + params.co2_ch4_molar_ratio),
+                )
                 return GroupResult((total, jnp.stack((fraction, 1.0 - fraction))))
             case "context":
                 temperature_k = inputs["temperature"] + 273.15
@@ -587,8 +433,6 @@ class AnaerobicDigesterUnit(ContinuousUnit[DigesterState, DigesterParams]):
             s_ic=rates.inorganic_carbon - rates.carbon_transfer,
             s_in=rates.inorganic_nitrogen,
             alkalinity=rates.alkalinity,
-            q_gas=jnp.zeros_like(state.q_gas),
-            gas_ch4_frac=jnp.zeros_like(state.gas_ch4_frac),
         )
 
     def project(self, state: DigesterState, params: DigesterParams) -> DigesterState:
@@ -601,6 +445,4 @@ class AnaerobicDigesterUnit(ContinuousUnit[DigesterState, DigesterParams]):
             s_ic=jnp.maximum(params.min_ic, state.s_ic),
             s_in=jnp.maximum(0.0, state.s_in),
             alkalinity=jnp.maximum(params.min_alkalinity, state.alkalinity),
-            q_gas=state.q_gas,
-            gas_ch4_frac=jnp.clip(state.gas_ch4_frac, 0.0, 1.0),
         )

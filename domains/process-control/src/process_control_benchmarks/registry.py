@@ -100,6 +100,19 @@ BENCHMARK_REGISTRY: tuple[BenchmarkEntry, ...] = (
         ),
     ),
     BenchmarkEntry(
+        "anaerobic_digester",
+        "process_control_benchmarks.anaerobic_digester.environment",
+        "AnaerobicDigesterConfig",
+        "make_anaerobic_digester_environment",
+        "Synthetic reduced-order anaerobic digester control (not ADM1)",
+        Provenance(
+            ProvenanceKind.SYNTHETIC,
+            None,
+            "Reduced-order digestion equations and benchmark parameters are synthetic; cited sources support only "
+            "carbonate chemistry, gas constants, Buswell stoichiometry, and the sludge substrate formula",
+        ),
+    ),
+    BenchmarkEntry(
         "combined_np",
         "process_control_benchmarks.combined_np.environment",
         "CombinedNPConfig",
