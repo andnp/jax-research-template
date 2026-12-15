@@ -7,7 +7,6 @@ from process_control.benchmarks.anaerobic_digester import (
     AnaerobicDigesterConfig,
     make_anaerobic_digester_benchmark,
 )
-from process_control.benchmarks.combined_np import CombinedNPConfig, make_combined_np_benchmark
 from process_control.benchmarks.drinking_water_train import (
     DrinkingWaterTrainConfig,
     make_drinking_water_train_benchmark,
@@ -412,25 +411,3 @@ class TestAnaerobicDigesterBenchmark:
 class TestDrinkingWaterTrainBenchmark:
     def test_shapes_jit_stability(self) -> None:
         _run_benchmark_suite(make_drinking_water_train_benchmark, DrinkingWaterTrainConfig(), action_dim=3, obs_dim=8)
-
-
-# ---------------------------------------------------------------------------
-# Benchmark: Combined N+P (4D action, 9D obs)
-# ---------------------------------------------------------------------------
-class TestCombinedNPBenchmark:
-    def test_shapes_jit_stability(self) -> None:
-        _run_benchmark_suite(make_combined_np_benchmark, CombinedNPConfig(), action_dim=4, obs_dim=9)
-
-    def test_flowsheet_exposes_effluent_and_recycle_results(self) -> None:
-        """One coupled plant step returns bounded effluent, successful integration and finite cost."""
-        reset_fn, step_fn = make_combined_np_benchmark(CombinedNPConfig())
-        state, _ = reset_fn(jax.random.PRNGKey(7))
-        _, observation, reward, done, info = step_fn(
-            state, jnp.array([0.4, 0.3, 0.1, 0.2]), jax.random.PRNGKey(8)
-        )
-
-        assert not bool(done)
-        assert int(info["integration_status"]) == 0
-        assert observation.shape == (9,)
-        assert bool(jnp.isfinite(reward))
-        assert bool(jnp.all(jnp.isfinite(jnp.array([info["po4_eff"], info["nh4_eff"], info["no3_eff"]]))))

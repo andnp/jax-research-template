@@ -99,6 +99,19 @@ BENCHMARK_REGISTRY: tuple[BenchmarkEntry, ...] = (
             "motivates response dependencies but equations and constants are synthetic assumptions",
         ),
     ),
+    BenchmarkEntry(
+        "combined_np",
+        "process_control_benchmarks.combined_np.environment",
+        "CombinedNPConfig",
+        "make_combined_np_environment",
+        "Synthetic ASM2d combined nitrogen and phosphorus control",
+        Provenance(
+            ProvenanceKind.SYNTHETIC,
+            None,
+            "Assumed influent profile, reactor volumes, recycle ratios, dosing ranges, electricity prices and compliance fines; "
+            "ASM2d kinetics, Szabó et al. (2008)/WEF ferric chemistry, and Alex et al. (2008) BSM1 energy coefficients",
+        ),
+    ),
 )
 
 

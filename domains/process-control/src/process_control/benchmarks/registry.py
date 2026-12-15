@@ -59,13 +59,6 @@ BENCHMARK_REGISTRY: tuple[BenchmarkEntry, ...] = (
         "make_drinking_water_train_benchmark",
         "Drinking water treatment train",
     ),
-    BenchmarkEntry(
-        "combined_np",
-        "process_control.benchmarks.combined_np",
-        "CombinedNPConfig",
-        "make_combined_np_benchmark",
-        "Combined N+P control",
-    ),
 )
 
 
