@@ -52,5 +52,8 @@ def test_compliance_resets_annual_levy_counters_at_calendar_year(float64: None) 
     )
     assert state.nh4_violation_count == 2
     assert state.nges_violation_count == 2
+    assert state.composite_count == 2
+    assert state.assessed_composite_count == 2
     assert state.annual_nges_violation_count == 1
+    assert state.annual_maximum_nges_exceedance_percent > 0.0
     assert state.levy_assessment_year == 2025
