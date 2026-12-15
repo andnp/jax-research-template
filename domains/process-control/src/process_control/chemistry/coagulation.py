@@ -17,9 +17,8 @@ reduced-order engineering assumptions (qualitatively consistent with
 charge-neutralization dose-response curves reported in coagulation
 literature, e.g. Edwards, "Predicting DOC Removal During Enhanced
 Coagulation", JAWWA 89:5:78, 1997), not fit to a specific plant or water.
-NOM/DOC is not yet a tracked state here, so dose_opt only responds to
-turbidity; a DOC-driven optimal dose would need a DOC signal upstream
-(see benchmarks/drinking_water_train.py for where DOC is tracked).
+NOM/DOC is tracked separately for drinking-water chlorine demand; this
+reduced-order dose-response law still responds to turbidity only.
 """
 
 from dataclasses import dataclass

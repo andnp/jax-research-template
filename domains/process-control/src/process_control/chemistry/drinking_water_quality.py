@@ -1,4 +1,8 @@
-"""Benchmark NTU:TSS and DOC relations; DOC removal follows Edwards (1997), JAWWA 89(5):78."""
+"""Drinking-water TSS, DOC, and chlorine-demand relations.
+
+DOC removal is a reduced-order assumption informed by Edwards (1997), JAWWA
+89(5):78; it is not calibrated to a particular water source.
+"""
 
 import jax
 import jax.numpy as jnp
@@ -14,7 +18,17 @@ def coagulated_tss(
     params: CoagulationParams,
 ) -> tuple[jax.Array, jax.Array]:
     raw_tss = turbidity * tss_per_turbidity
-    return coagulate(raw_tss, turbidity, dose, params)
+    return coagulate_tss(raw_tss, turbidity, dose, params)
+
+
+def coagulate_tss(
+    feed_tss: jax.Array,
+    turbidity: jax.Array,
+    dose: jax.Array,
+    params: CoagulationParams,
+) -> tuple[jax.Array, jax.Array]:
+    """Apply the shared dose response to a measured feed TSS concentration."""
+    return coagulate(feed_tss, turbidity, dose, params)
 
 
 def permeate_doc(
@@ -29,3 +43,13 @@ def permeate_doc(
     doc_removal = removal_max * monod(coag_dose, removal_half_dose)
     raw_doc_now = jnp.clip(raw_doc + doc_per_ntu * (turbidity - mean_turbidity), 2.0, 10.0)
     return raw_doc_now * (1.0 - doc_removal)
+
+
+def chlorine_demand(
+    permeate_tss: jax.Array,
+    permeate_doc: jax.Array,
+    demand_per_tss: float,
+    demand_per_doc: float,
+) -> jax.Array:
+    """Estimate chlorine demand from the membrane permeate quality."""
+    return permeate_tss * demand_per_tss + permeate_doc * demand_per_doc

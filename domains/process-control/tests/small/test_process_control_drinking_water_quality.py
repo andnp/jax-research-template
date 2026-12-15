@@ -1,6 +1,6 @@
 import jax.numpy as jnp
 from process_control.chemistry.coagulation import CoagulationParams, coagulate
-from process_control.chemistry.drinking_water_quality import coagulated_tss, permeate_doc
+from process_control.chemistry.drinking_water_quality import chlorine_demand, coagulated_tss, permeate_doc
 
 
 def test_coagulated_tss_matches_the_benchmark_conversion() -> None:
@@ -31,3 +31,33 @@ def test_permeate_doc_tracks_turbidity_with_source_water_bounds() -> None:
 
     assert float(low) == 2.0
     assert float(high) == 10.0
+
+
+def test_coagulation_removal_peaks_at_optimal_dose() -> None:
+    """The shared dose response removes less TSS below and above its optimum."""
+    params = CoagulationParams()
+    feed_tss = jnp.asarray(100.0)
+    turbidity = jnp.asarray(10.0)
+    _, at_optimum = coagulate(feed_tss, turbidity, jnp.asarray(params.dose_opt_base), params)
+    _, underdosed = coagulate(feed_tss, turbidity, jnp.asarray(params.dose_opt_base * 0.3), params)
+    _, overdosed = coagulate(feed_tss, turbidity, jnp.asarray(params.dose_opt_base * 3.0), params)
+
+    assert at_optimum > underdosed
+    assert at_optimum > overdosed
+
+
+def test_high_turbidity_shifts_optimal_coagulant_dose() -> None:
+    """At fixed dose, higher turbidity shifts the optimum upward and lowers removal."""
+    params = CoagulationParams()
+    feed_tss = jnp.asarray(200.0)
+    _, low_turbidity_removal = coagulate(feed_tss, jnp.asarray(5.0), jnp.asarray(30.0), params)
+    _, high_turbidity_removal = coagulate(feed_tss, jnp.asarray(30.0), jnp.asarray(30.0), params)
+
+    assert high_turbidity_removal < low_turbidity_removal
+
+
+def test_chlorine_demand_uses_permeate_tss_and_dissolved_doc() -> None:
+    """Chlorine demand includes membrane-passing TSS and all dissolved DOC."""
+    demand = chlorine_demand(jnp.asarray(0.1), jnp.asarray(3.0), 0.02, 0.4)
+
+    assert jnp.allclose(demand, 1.202)
