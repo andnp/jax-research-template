@@ -37,12 +37,6 @@ class DewateringParams:
     dryness_speed_penalty: float = 0.05
 
 
-@jax_dataclass
-class DewateringState:
-    cake_produced: jax.Array
-    filtrate_volume: jax.Array
-
-
 @dataclass(frozen=True)
 class DewateringPress:
     """Separate sludge into cake and filtrate using an assumed reduced-order response.
@@ -120,34 +114,6 @@ class DewateringPress:
     def project(self, state: None, params: DewateringParams) -> None:
         del params
         return None
-
-
-def reset(params: DewateringParams, rng_key: jax.Array) -> DewateringState:
-    del params, rng_key
-    return DewateringState(cake_produced=jnp.array(0.0), filtrate_volume=jnp.array(0.0))
-
-
-def step(
-    state: DewateringState,
-    feed_tss: jax.Array,
-    q_feed: jax.Array,
-    polymer_dose: jax.Array,
-    belt_speed: jax.Array,
-    params: DewateringParams,
-    dt: jax.Array,
-) -> tuple[DewateringState, jax.Array, jax.Array, jax.Array, jax.Array]:
-    """Legacy caller-driven API, retained only until its benchmark is removed."""
-    values = _press_result(
-        feed_tss,
-        q_feed,
-        {"polymer_dose": polymer_dose, "belt_flow": belt_speed * params.max_throughput, "polymer_demand": jnp.asarray(1.0)},
-        params,
-    )
-    cake_flow, filtrate_flow, cake_tss, filtrate_tss = values.cake_flow, values.filtrate_flow, values.cake_tss, values.filtrate_tss
-    cake_solids = cake_flow * cake_tss / 1e3 * dt
-    state = DewateringState(state.cake_produced + cake_solids, state.filtrate_volume + filtrate_flow * dt)
-    dryness = cake_tss / 1e6
-    return state, dryness, filtrate_tss, filtrate_flow, values.bypass_flow
 
 
 class PressOutputs(NamedTuple):

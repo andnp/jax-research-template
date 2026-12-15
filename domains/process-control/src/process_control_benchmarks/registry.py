@@ -74,6 +74,19 @@ BENCHMARK_REGISTRY: tuple[BenchmarkEntry, ...] = (
         "Flow equalization",
         Provenance(ProvenanceKind.SYNTHETIC, None, "Declared equalization tank benchmark assumptions"),
     ),
+    BenchmarkEntry(
+        "dewatering",
+        "process_control_benchmarks.dewatering.environment",
+        "DewateringConfig",
+        "make_dewatering_environment",
+        "Synthetic sludge dewatering belt-press control",
+        Provenance(
+            ProvenanceKind.SYNTHETIC,
+            None,
+            "Assumed press response, tank, influent, analyzer, and reward values; Kholisa et al. (2018) "
+            "motivates response dependencies but equations and constants are synthetic assumptions",
+        ),
+    ),
 )
 
 

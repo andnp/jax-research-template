@@ -46,13 +46,6 @@ BENCHMARK_REGISTRY: tuple[BenchmarkEntry, ...] = (
         "H₂S scrubber control",
     ),
     BenchmarkEntry(
-        "dewatering",
-        "process_control.benchmarks.dewatering",
-        "DewateringConfig",
-        "make_dewatering_benchmark",
-        "Sludge dewatering",
-    ),
-    BenchmarkEntry(
         "membrane_fouling",
         "process_control.benchmarks.membrane_fouling",
         "MembraneFoulingConfig",

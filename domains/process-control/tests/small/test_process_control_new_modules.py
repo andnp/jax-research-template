@@ -26,9 +26,7 @@ from process_control.units.anaerobic_digester import reset as digester_reset
 from process_control.units.anaerobic_digester import step as digester_step
 from process_control.units.asm2d import N_COMPONENTS_ASM2D, ASM2dParams, reactions_asm2d
 from process_control.units.contract import unit_outlets
-from process_control.units.dewatering import DewateringParams, DewateringPress, DewateringState
-from process_control.units.dewatering import reset as dw_reset
-from process_control.units.dewatering import step as dw_step
+from process_control.units.dewatering import DewateringParams, DewateringPress
 from process_control.units.membrane import MembraneParams, MembraneState, compute_tmp
 from process_control.units.membrane import reset as mem_reset
 from process_control.units.membrane import step as mem_step
@@ -90,73 +88,10 @@ class TestDewateringUnit:
         high = output(jnp.asarray(10.0))
         assert high["cake"].components[0] > low["cake"].components[0]
         assert high["filtrate"].components[0] < low["filtrate"].components[0]
-        assert jnp.isfinite(jax.jit(lambda dose: output(dose)["filtrate"].components[0])(jnp.asarray(5.0)))
+        def compiled_output(dose: jax.Array) -> jax.Array:
+            return output(dose)["filtrate"].components[0]
 
-    def test_polymer_increases_capture_and_dryness(self) -> None:
-        params = DewateringParams()
-        state = dw_reset(params, jax.random.PRNGKey(0))
-        feed_tss = jnp.array(10000.0)
-        q_feed = jnp.array(30.0)
-        dt = jnp.array(0.05)
-
-        _, dry_lo, filt_lo, _, _ = dw_step(state, feed_tss, q_feed, jnp.array(0.0), jnp.array(0.5), params, dt)
-        _, dry_hi, filt_hi, _, _ = dw_step(state, feed_tss, q_feed, jnp.array(10.0), jnp.array(0.5), params, dt)
-
-        assert float(dry_hi) > float(dry_lo)
-        assert float(filt_hi) < float(filt_lo)
-
-    def test_outputs_positive(self) -> None:
-        params = DewateringParams()
-        state = dw_reset(params, jax.random.PRNGKey(1))
-        state2, dryness, filt_tss, q_filt, _ = dw_step(
-            state, jnp.array(10000.0), jnp.array(30.0), jnp.array(5.0), jnp.array(0.5), params, jnp.array(0.05),
-        )
-        assert float(dryness) > 0.0
-        assert float(filt_tss) >= 0.0
-        assert float(q_filt) >= 0.0
-
-    def test_cumulative_cake_increases(self) -> None:
-        params = DewateringParams()
-        state = dw_reset(params, jax.random.PRNGKey(2))
-        state2, _, _, _, _ = dw_step(
-            state, jnp.array(10000.0), jnp.array(30.0), jnp.array(5.0), jnp.array(0.5), params, jnp.array(0.05),
-        )
-        assert float(state2.cake_produced) > 0.0
-
-    def test_jit_compatible(self) -> None:
-        params = DewateringParams()
-        state = dw_reset(params, jax.random.PRNGKey(3))
-        def step_fn(s: DewateringState):
-            return dw_step(s, jnp.array(10000.0), jnp.array(30.0), jnp.array(5.0), jnp.array(0.5), params, jnp.array(0.05))
-
-        jit_step = jax.jit(step_fn)
-        s2, dry, filt, q, _ = jit_step(state)
-        assert jnp.isfinite(dry)
-
-    def test_water_and_solids_mass_balance(self) -> None:
-        """Cake + filtrate flow must reconstruct the actual throughput, and
-        captured + lost solids must reconstruct solids fed in — catches the
-        cake-volume formula silently destroying or creating mass."""
-        params = DewateringParams()
-        state = dw_reset(params, jax.random.PRNGKey(0))
-        feed_tss = jnp.array(10000.0)
-        q_feed = jnp.array(30.0)
-        belt_speed = jnp.array(0.8)
-        dt = jnp.array(0.05)
-
-        new_state, dryness, filtrate_tss, q_filtrate, _ = dw_step(
-            state, feed_tss, q_feed, jnp.array(5.0), belt_speed, params, dt,
-        )
-
-        q_actual = jnp.minimum(q_feed, belt_speed * params.max_throughput)
-        cake_mass_flow = (new_state.cake_produced - state.cake_produced) / dt  # kg/h
-        implied_q_cake = cake_mass_flow / (dryness * 1000.0)  # kg/h / (kg/m3)
-        assert jnp.allclose(implied_q_cake + q_filtrate, q_actual, rtol=1e-5)
-
-        solids_in = feed_tss * q_actual * dt / 1e3
-        solids_lost = filtrate_tss * q_filtrate * dt / 1e3
-        assert jnp.allclose((new_state.cake_produced - state.cake_produced) + solids_lost, solids_in, rtol=1e-5)
-
+        assert jnp.isfinite(jax.jit(compiled_output)(jnp.asarray(5.0)))
 
 # ---------------------------------------------------------------------------
 # Unit model: Membrane
