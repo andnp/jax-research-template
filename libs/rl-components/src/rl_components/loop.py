@@ -129,59 +129,15 @@ class LoopState[EnvStateT, AgentStateT, ObservationT]:
     key: chex.PRNGKey
 
 
-def run[ObsT, EnvStateT, ActT, ParamsT, AgentStateT](
+def start[ObsT, EnvStateT, ActT, ParamsT, AgentStateT](
     agent: AgentProtocol[AgentStateT, ObsT, ActT],
     env: EnvProtocol[ObsT, EnvStateT, ActT, ParamsT],
     key: chex.PRNGKey,
     *,
-    steps: int,
-    gamma: float | jax.Array,
-    episode_cutoff: int = -1,
-    truncation_policy: TruncationPolicy | None = None,
     env_params: ParamsT | None = None,
-) -> tuple[LoopState[EnvStateT, AgentStateT, ObsT], dict[str, jax.Array]]:
-    """Drive one agent through one environment for a fixed horizon.
-
-    Args:
-        agent: The agent to drive. A static Python object, closed over by the scan
-            body rather than passed as a traced value.
-        env: The environment to drive it through. Also static.
-        key: PRNG key. The only traced argument.
-        steps: Number of scan iterations. The agent closes ``steps - 1`` transitions.
-        gamma: Discount factor, used as the bootstrap coefficient wherever the
-            bootstrap survives. This is its only home.
-        episode_cutoff: Loop-imposed episode length limit, reported as a truncation.
-            Any value ``<= 0`` disables it. A static Python int, so the branch on it
-            resolves at trace time.
-        truncation_policy: Overrides the environment spec's own policy. ``None``
-            defers to ``env.spec(env_params).truncation_policy``.
-        env_params: Environment parameters, forwarded to every ``env`` call.
-
-    Returns:
-        The final :class:`LoopState` and the scan-stacked metrics, whose leaves each
-        have leading axis ``steps``. Metric keys beginning ``loop/`` are the loop's;
-        the rest are the agent's.
-
-    Raises:
-        ValueError: If the resolved truncation policy is neither ``"bootstrap"`` nor
-            ``"terminate"``, or if an agent metric key begins with ``loop/``.
-    """
+) -> LoopState[EnvStateT, AgentStateT, ObsT]:
+    """The loop state before step ``0``: a fresh agent and a reset environment."""
     spec = env.spec(env_params)
-    policy: TruncationPolicy = spec.truncation_policy if truncation_policy is None else truncation_policy
-
-    boundary_reset: Callable[[chex.PRNGKey, EnvStateT, ParamsT | None], EnvReset[ObsT, EnvStateT]]
-    if isinstance(env, BoundaryResetProtocol):
-        boundary_reset = env.reset_after_episode
-    else:
-        def reset_after_boundary(
-            reset_key: chex.PRNGKey,
-            previous_state: EnvStateT,
-            params: ParamsT | None,
-        ) -> EnvReset[ObsT, EnvStateT]:
-            del previous_state
-            return env.reset(reset_key, params)
-
-        boundary_reset = reset_after_boundary
 
     key, agent_key, initial_reset_key = jax.random.split(key, 3)
     agent_state = agent.init(agent_key, spec)
@@ -208,6 +164,42 @@ def run[ObsT, EnvStateT, ActT, ParamsT, AgentStateT](
         episode_return=jnp.zeros((), jnp.float32),
         key=key,
     )
+    return initial
+
+
+def advance[ObsT, EnvStateT, ActT, ParamsT, AgentStateT](
+    agent: AgentProtocol[AgentStateT, ObsT, ActT],
+    env: EnvProtocol[ObsT, EnvStateT, ActT, ParamsT],
+    loop_state: LoopState[EnvStateT, AgentStateT, ObsT],
+    first_step: int | jax.Array,
+    *,
+    steps: int,
+    gamma: float | jax.Array,
+    episode_cutoff: int = -1,
+    truncation_policy: TruncationPolicy | None = None,
+    env_params: ParamsT | None = None,
+) -> tuple[LoopState[EnvStateT, AgentStateT, ObsT], dict[str, jax.Array]]:
+    """Continue a run for ``steps`` iterations, numbering them from ``first_step``.
+
+    Advancing a :func:`start` state in pieces, each from where the last ended, gives the same
+    states and metrics as one :func:`run` of their total length. Arguments are as for :func:`run`.
+    """
+    spec = env.spec(env_params)
+    policy: TruncationPolicy = spec.truncation_policy if truncation_policy is None else truncation_policy
+
+    boundary_reset: Callable[[chex.PRNGKey, EnvStateT, ParamsT | None], EnvReset[ObsT, EnvStateT]]
+    if isinstance(env, BoundaryResetProtocol):
+        boundary_reset = env.reset_after_episode
+    else:
+        def reset_after_boundary(
+            reset_key: chex.PRNGKey,
+            previous_state: EnvStateT,
+            params: ParamsT | None,
+        ) -> EnvReset[ObsT, EnvStateT]:
+            del previous_state
+            return env.reset(reset_key, params)
+
+        boundary_reset = reset_after_boundary
 
     def _body(
         loop_state: LoopState[EnvStateT, AgentStateT, ObsT],
@@ -281,4 +273,56 @@ def run[ObsT, EnvStateT, ActT, ParamsT, AgentStateT](
             metrics[f"{ENV_METRIC_PREFIX}{info_key}"] = jnp.asarray(info_value)
         return next_state, metrics
 
-    return jax.lax.scan(_body, initial, jnp.arange(steps, dtype=jnp.int32))
+    step_indices = jnp.asarray(first_step, jnp.int32) + jnp.arange(steps, dtype=jnp.int32)
+    return jax.lax.scan(_body, loop_state, step_indices)
+
+
+def run[ObsT, EnvStateT, ActT, ParamsT, AgentStateT](
+    agent: AgentProtocol[AgentStateT, ObsT, ActT],
+    env: EnvProtocol[ObsT, EnvStateT, ActT, ParamsT],
+    key: chex.PRNGKey,
+    *,
+    steps: int,
+    gamma: float | jax.Array,
+    episode_cutoff: int = -1,
+    truncation_policy: TruncationPolicy | None = None,
+    env_params: ParamsT | None = None,
+) -> tuple[LoopState[EnvStateT, AgentStateT, ObsT], dict[str, jax.Array]]:
+    """Drive one agent through one environment for a fixed horizon.
+
+    Args:
+        agent: The agent to drive. A static Python object, closed over by the scan
+            body rather than passed as a traced value.
+        env: The environment to drive it through. Also static.
+        key: PRNG key. The only traced argument.
+        steps: Number of scan iterations. The agent closes ``steps - 1`` transitions.
+        gamma: Discount factor, used as the bootstrap coefficient wherever the
+            bootstrap survives. This is its only home.
+        episode_cutoff: Loop-imposed episode length limit, reported as a truncation.
+            Any value ``<= 0`` disables it. A static Python int, so the branch on it
+            resolves at trace time.
+        truncation_policy: Overrides the environment spec's own policy. ``None``
+            defers to ``env.spec(env_params).truncation_policy``.
+        env_params: Environment parameters, forwarded to every ``env`` call.
+
+    Returns:
+        The final :class:`LoopState` and the scan-stacked metrics, whose leaves each
+        have leading axis ``steps``. Metric keys beginning ``loop/`` are the loop's;
+        the rest are the agent's.
+
+    Raises:
+        ValueError: If the resolved truncation policy is neither ``"bootstrap"`` nor
+            ``"terminate"``, or if an agent metric key begins with ``loop/``.
+    """
+    initial = start(agent, env, key, env_params=env_params)
+    return advance(
+        agent,
+        env,
+        initial,
+        0,
+        steps=steps,
+        gamma=gamma,
+        episode_cutoff=episode_cutoff,
+        truncation_policy=truncation_policy,
+        env_params=env_params,
+    )
