@@ -82,6 +82,8 @@ def test_normalized_flux_action_meets_demand_and_reports_permeate_quality() -> N
     assert not bool(done)
     assert float(info["permeate_flow"]) == pytest.approx(config.flux_max * config.membrane.area)
     assert float(low_info["permeate_flow"]) == pytest.approx(config.flux_min * config.membrane.area)
+    assert float(info["permeate_volume_m3"]) == pytest.approx(config.flux_max * config.membrane.area * config.dt_h)
+    assert float(info["pumping_energy_kwh"]) > 0.0
     assert float(info["permeate_tss"]) == pytest.approx(
         config.feed_tss_mean * (1.0 - config.membrane.rejection), abs=1e-5
     )
@@ -130,14 +132,22 @@ def test_backwash_reduces_operating_tmp_after_offline_production() -> None:
     def advance(current: EnvState[Handle, MembraneEnvironmentScenario], inputs: tuple[jax.Array, jax.Array]):
         action, step_key = inputs
         _, next_state, _, _, info = environment.step(step_key, current, action, params)
-        return next_state, (info["tmp"], info["permeate_flow"], info["cip_remaining"])
+        return next_state, (
+            info["tmp"],
+            info["permeate_flow"],
+            info["cip_remaining"],
+            info["permeate_volume_m3"],
+            info["pumping_energy_kwh"],
+        )
 
-    _, (tmp, flow, cip_remaining) = jax.lax.scan(
+    _, (tmp, flow, cip_remaining, volume, energy) = jax.lax.scan(
         advance, state, (actions, jax.random.split(jax.random.key(6), len(actions)))
     )
 
     assert float(tmp[19]) > float(tmp[23])
     assert float(flow[20]) == pytest.approx(0.0)
+    assert float(volume[20]) == pytest.approx(0.0)
+    assert float(energy[20]) == pytest.approx(0.0)
     assert float(flow[23]) > 0.0
     assert float(jnp.max(cip_remaining)) == pytest.approx(0.0)
 
@@ -167,9 +177,14 @@ def test_forced_cip_takes_unit_offline_then_production_resumes_at_lower_flux() -
     def advance(current: EnvState[Handle, MembraneEnvironmentScenario], inputs: tuple[jax.Array, jax.Array]):
         action, step_key = inputs
         _, next_state, _, _, info = environment.step(step_key, current, action, params)
-        return next_state, (info["cip_remaining"], info["permeate_flow"])
+        return next_state, (
+            info["cip_remaining"],
+            info["permeate_flow"],
+            info["permeate_volume_m3"],
+            info["pumping_energy_kwh"],
+        )
 
-    _, (remaining, flow) = jax.lax.scan(
+    _, (remaining, flow, volume, energy) = jax.lax.scan(
         advance,
         state,
         (actions, jax.random.split(jax.random.key(8), len(actions))),
@@ -177,4 +192,6 @@ def test_forced_cip_takes_unit_offline_then_production_resumes_at_lower_flux() -
 
     assert float(remaining[0]) > 0.0
     assert float(flow[0]) == pytest.approx(0.0)
+    assert float(volume[0]) == pytest.approx(0.0)
+    assert float(energy[0]) == pytest.approx(0.0)
     assert float(flow[-1]) > 0.0

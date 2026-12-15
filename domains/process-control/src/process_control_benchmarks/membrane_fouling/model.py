@@ -1,4 +1,5 @@
 from collections.abc import Mapping
+from dataclasses import replace
 
 import jax
 import jax.numpy as jnp
@@ -43,7 +44,13 @@ def build_membrane_model(config: MembraneFoulingConfig) -> BoundModel:
     schema = membrane_schema()
     unit = MembraneFiltration(schema)
     flowsheet = build_flowsheet(
-        {"membrane": Node(unit, config.membrane, policy=membrane_policy(unit))},
+        {
+            "membrane": Node(
+                unit,
+                replace(config.membrane, pump_efficiency=config.pump_efficiency),
+                policy=membrane_policy(unit),
+            )
+        },
         (),
         {"feed": Port("membrane", "feed")},
         {"permeate": Port("membrane", "permeate"), "retentate": Port("membrane", "retentate")},
@@ -75,6 +82,22 @@ def build_membrane_model(config: MembraneFoulingConfig) -> BoundModel:
             ),
             "cip_time": SensorBinding(
                 PassthroughInstrument(), "membrane.cip_time_h", "cip_time", (), "h", _diagnostic_read("cip_time_h")
+            ),
+            "permeate_volume": SensorBinding(
+                PassthroughInstrument(),
+                "membrane.permeate_volume_m3",
+                "permeate_volume",
+                (),
+                "m3",
+                _diagnostic_read("permeate_volume_m3"),
+            ),
+            "pumping_energy": SensorBinding(
+                PassthroughInstrument(),
+                "membrane.pumping_energy_kwh",
+                "pumping_energy",
+                (),
+                "kWh",
+                _diagnostic_read("pumping_energy_kwh"),
             ),
             "flux": SensorBinding(
                 PassthroughInstrument(), actuator_output_signal(FLUX_INPUT), "flux", (), "m/h", _actuator_read(FLUX_INPUT)
@@ -108,6 +131,8 @@ def build_membrane_model(config: MembraneFoulingConfig) -> BoundModel:
             "permeate_tss": None,
             "backwash_time": None,
             "cip_time": None,
+            "permeate_volume": None,
+            "pumping_energy": None,
             "flux": RampPumpParams(jnp.asarray(config.flux_min), jnp.asarray(config.flux_max), jnp.asarray(1e6)),
             "air_scour": RampPumpParams(jnp.asarray(0.0), jnp.asarray(1.0), jnp.asarray(1e6)),
             "backwash": RampPumpParams(jnp.asarray(0.0), jnp.asarray(1.0), jnp.asarray(1e6)),
@@ -144,6 +169,8 @@ def build_membrane_model(config: MembraneFoulingConfig) -> BoundModel:
                 SensorSpec("permeate_tss", (), "g/m3", 0.0, tss_high, "permeate_tss"),
                 SensorSpec("backwash_time", (), "h", 0.0, 1e6, "backwash_time"),
                 SensorSpec("cip_time", (), "h", 0.0, 1e6, "cip_time"),
+                SensorSpec("permeate_volume", (), "m3", 0.0, 1e9, "permeate_volume"),
+                SensorSpec("pumping_energy", (), "kWh", 0.0, 1e9, "pumping_energy"),
                 SensorSpec("flux", (), "m/h", config.flux_min, config.flux_max, "flux"),
                 SensorSpec("air_scour", (), "dimensionless", 0.0, 1.0, "air_scour"),
             ),

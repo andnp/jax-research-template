@@ -31,6 +31,7 @@ from process_control.streams import Stream
 @jax_dataclass
 class MembraneParams:
     area: float = 100.0  # membrane area (m²)
+    pump_efficiency: float = 0.7
     # Measured clean UF/NF membrane resistances run ~1e12-1e14 1/m depending on
     # pore size (tighter membranes resist more): 2.2e13-9.0e13 1/m for 300-8000 Da
     # UF/NF membranes, https://pmc.ncbi.nlm.nih.gov/articles/PMC5618119/. This
@@ -99,6 +100,7 @@ class MembraneUnitState:
     cip_time: jax.Array
     elapsed_time: jax.Array
     permeate_volume: jax.Array
+    pumping_energy_kwh: jax.Array
 
 
 BACKWASH_ACTIVE = "backwash_active"
@@ -126,7 +128,7 @@ def membrane_schema() -> ComponentSchema:
 
 def initial_unit_state(dtype: jnp.dtype = jnp.float32) -> MembraneUnitState:
     zero = jnp.zeros((), dtype=dtype)
-    return MembraneUnitState(zero, zero, zero, zero, zero, zero)
+    return MembraneUnitState(zero, zero, zero, zero, zero, zero, zero)
 
 
 @dataclass(frozen=True)
@@ -151,7 +153,13 @@ class MembraneFiltration:
                 outputs=(LocalField("permeate", StreamField.FLOW), LocalField("retentate", StreamField.FLOW)),
                 reads=(LocalField("feed", StreamField.FLOW),),
                 input_names=(FLUX_INPUT, BACKWASH_ACTIVE, CIP_ACTIVE),
-                diagnostic_names=("tmp_pa", "backwash_time_h", "cip_time_h"),
+                diagnostic_names=(
+                    "tmp_pa",
+                    "backwash_time_h",
+                    "cip_time_h",
+                    "permeate_volume_m3",
+                    "pumping_energy_kwh",
+                ),
             ),
             EvaluationGroup(
                 "composition",
@@ -204,7 +212,7 @@ class MembraneFiltration:
                 tmp = _unit_tmp(state, inputs, params)
                 return GroupResult(
                     (permeate_flow, feed_flow - permeate_flow),
-                    (tmp, state.backwash_time, state.cip_time),
+                    (tmp, state.backwash_time, state.cip_time, state.permeate_volume, state.pumping_energy_kwh),
                 )
             case "composition":
                 feed_flow = reads[LocalField("feed", StreamField.FLOW)]
@@ -240,6 +248,7 @@ class MembraneFiltration:
         cip_decay = _decay_rate(params.cip_reversible_recovery, cip_duration)
         cip_irreversible_decay = _decay_rate(params.cip_recovery, cip_duration)
         permeate_flow = _permeate_flow(feed.flow, inputs, params)
+        tmp = _unit_tmp(state, inputs, params)
         return MembraneUnitState(
             r_reversible=deposition * depositing - wash_decay * state.r_reversible * washing - cip_decay * state.r_reversible * cleaning,
             r_irreversible=(params.irr_fraction * deposition * depositing - cip_irreversible_decay * state.r_irreversible * cleaning),
@@ -247,6 +256,7 @@ class MembraneFiltration:
             cip_time=inputs[CIP_ACTIVE].astype(state.cip_time.dtype),
             elapsed_time=jnp.ones_like(state.elapsed_time),
             permeate_volume=permeate_flow,
+            pumping_energy_kwh=tmp * permeate_flow / (3.6e6 * params.pump_efficiency),
         )
 
     def project(self, state: MembraneUnitState, params: MembraneParams) -> MembraneUnitState:
@@ -258,6 +268,7 @@ class MembraneFiltration:
             cip_time=jnp.maximum(state.cip_time, 0.0),
             elapsed_time=jnp.maximum(state.elapsed_time, 0.0),
             permeate_volume=jnp.maximum(state.permeate_volume, 0.0),
+            pumping_energy_kwh=jnp.maximum(state.pumping_energy_kwh, 0.0),
         )
 
 
@@ -275,7 +286,12 @@ def membrane_policy(
     ):
         del inputs, params, modes
         finite = jnp.all(jnp.stack(tuple(jnp.isfinite(value).all() for value in jax.tree.leaves(state))))
-        nonnegative = (state.r_reversible >= -resistance_tolerance) & (state.r_irreversible >= -resistance_tolerance)
+        nonnegative = (
+            (state.r_reversible >= -resistance_tolerance)
+            & (state.r_irreversible >= -resistance_tolerance)
+            & (state.permeate_volume >= 0.0)
+            & (state.pumping_energy_kwh >= 0.0)
+        )
         return check_result((~finite, ~nonnegative))
 
     def wash_start(state: MembraneUnitState, params: MembraneParams, modes: Modes, inputs: Mapping[str, jax.Array], fields: Mapping[LocalField, jax.Array]) -> jax.Array:

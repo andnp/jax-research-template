@@ -36,6 +36,10 @@ class MembraneMetrics:
     tmp: jax.Array
     sensed_tmp: jax.Array
     permeate_flow: jax.Array
+    permeate_volume_total_m3: jax.Array
+    pumping_energy_total_kwh: jax.Array
+    permeate_volume_m3: jax.Array
+    pumping_energy_kwh: jax.Array
     feed_tss: jax.Array
     permeate_tss: jax.Array
     demand: jax.Array
@@ -51,7 +55,26 @@ class MembraneMetrics:
     @classmethod
     def zeros(cls, dtype: jnp.dtype) -> MembraneMetrics:
         zero = jnp.zeros((), dtype=dtype)
-        return cls(zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero)
+        return cls(
+            zero,
+            zero,
+            zero,
+            zero,
+            zero,
+            zero,
+            zero,
+            zero,
+            zero,
+            zero,
+            zero,
+            zero,
+            zero,
+            zero,
+            zero,
+            zero,
+            zero,
+            zero,
+        )
 
 
 @jax_dataclass
@@ -77,7 +100,6 @@ class MembraneFoulingEnvironment:
                 "q_capacity": jnp.asarray(self.config.flux_max * self.config.membrane.area),
                 "water_value": jnp.asarray(self.config.water_value),
                 "electricity_price": jnp.asarray(self.config.electricity_price),
-                "pump_efficiency": jnp.asarray(self.config.pump_efficiency),
                 "scour_kw_per_m2": jnp.asarray(self.config.scour_kw_per_m2),
                 "backwash_water_price": jnp.asarray(self.config.backwash_water_price),
                 "cip_chemical_cost": jnp.asarray(self.config.cip_chemical_cost),
@@ -197,6 +219,8 @@ def _metrics(
 ) -> MembraneMetrics:
     backwash_delta = jnp.maximum(sensors["backwash_time"] - previous.backwash_time, 0.0)
     cip_delta = jnp.maximum(sensors["cip_time"] - previous.cip_time, 0.0)
+    permeate_volume = jnp.maximum(sensors["permeate_volume"] - previous.permeate_volume_total_m3, 0.0)
+    pumping_energy = jnp.maximum(sensors["pumping_energy"] - previous.pumping_energy_total_kwh, 0.0)
     cip_duration = config.membrane.forced_cip_duration or 1.0
     backwash_age = jnp.where(backwash_delta > 0.0, 0.0, previous.backwash_age + config.dt_h)
     cip_remaining = jnp.where(cip_delta > 0.0, jnp.maximum(cip_duration - cip_delta, 0.0), jnp.maximum(previous.cip_remaining - config.dt_h, 0.0))
@@ -204,6 +228,10 @@ def _metrics(
         sensors["tmp_ideal"].astype(dtype),
         sensors["tmp"].astype(dtype),
         sensors["permeate_flow"].astype(dtype),
+        sensors["permeate_volume"].astype(dtype),
+        sensors["pumping_energy"].astype(dtype),
+        permeate_volume.astype(dtype),
+        pumping_energy.astype(dtype),
         sensors["feed_tss"].astype(dtype),
         sensors["permeate_tss"].astype(dtype),
         previous.demand,
@@ -247,13 +275,17 @@ def _observation(metrics: MembraneMetrics, config: MembraneFoulingConfig, dtype:
 def _reward(metrics: MembraneMetrics, constants: Mapping[str, jax.Array], config: MembraneFoulingConfig) -> jax.Array:
     capacity = constants["q_capacity"]
     reference_value = constants["water_value"] * capacity * config.dt_h
-    pump_power = metrics.tmp * metrics.permeate_flow / (3.6e6 * constants["pump_efficiency"])
     scour_power = constants["scour_kw_per_m2"] * config.membrane.area * metrics.air_scour
     backwash_water = config.membrane.bw_flux_ratio * capacity * metrics.backwash_active_h
     cip_cost = constants["cip_chemical_cost"] * metrics.cip_active_h / constants["cip_duration"]
-    operating_cost = constants["electricity_price"] * config.dt_h * (pump_power + scour_power)
+    operating_cost = (
+        constants["electricity_price"] * metrics.pumping_energy_kwh
+        + constants["electricity_price"] * config.dt_h * scour_power
+    )
     water_cost = constants["backwash_water_price"] * backwash_water
-    shortfall = constants["water_value"] * jnp.maximum(metrics.demand - metrics.permeate_flow, 0.0) * config.dt_h
+    shortfall = constants["water_value"] * jnp.maximum(
+        metrics.demand * config.dt_h - metrics.permeate_volume_m3, 0.0
+    )
     tmp_violation = jnp.maximum(metrics.tmp - constants["tmp_target"], 0.0)
     tmp_penalty = config.reward_w_tmp * reference_value * jnp.square(
         tmp_violation / (constants["tmp_max"] - constants["tmp_target"])
@@ -266,6 +298,8 @@ def _step_info(metrics: MembraneMetrics, done: jax.Array) -> dict[str, jax.Array
         "tmp": metrics.tmp,
         "tmp_sensed": metrics.sensed_tmp,
         "permeate_flow": metrics.permeate_flow,
+        "permeate_volume_m3": metrics.permeate_volume_m3,
+        "pumping_energy_kwh": metrics.pumping_energy_kwh,
         "feed_tss": metrics.feed_tss,
         "permeate_tss": metrics.permeate_tss,
         "demand": metrics.demand,

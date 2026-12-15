@@ -281,6 +281,25 @@ def test_flowsheet_membrane_balances_feed_flow_and_solids() -> None:
     assert float(permeate.components[0]) == pytest.approx(0.05, abs=1e-6)
 
 
+def test_flowsheet_accumulates_permeate_volume_and_pumping_energy() -> None:
+    """Check unit accumulators integrate production and hydraulic work.
+
+    Constant clean-state TMP makes the interval energy integral exact.
+    """
+    params = MembraneParams(alpha_cake=0.0)
+    flowsheet, context = _bound_membrane(params)
+
+    state, _, report, result = _advance_membrane(flowsheet, initial_unit_state(), context, 0.01, 0.0)
+    permeate_flow = report.outlets["permeate"].flow
+    tmp = report.diagnostics[("filter", "tmp_pa")]
+
+    assert int(result.status) == AdvanceStatus.SUCCESS
+    assert float(state.permeate_volume) == pytest.approx(float(permeate_flow) * 0.01)
+    assert float(state.pumping_energy_kwh) == pytest.approx(
+        float(tmp * permeate_flow) * 0.01 / (3.6e6 * params.pump_efficiency), rel=2e-6
+    )
+
+
 def test_backwash_event_restarts_from_cumulative_time_for_a_second_wash() -> None:
     """Check repeated timer completion without resetting cumulative state.
 
@@ -294,6 +313,8 @@ def test_backwash_event_restarts_from_cumulative_time_for_a_second_wash() -> Non
     assert int(context.modes[f"filter.{BACKWASH_ACTIVE}"]) == 1
     assert int(context.modes[f"filter.{BACKWASH_COUNT}"]) == 1
     assert int(first.status) == AdvanceStatus.SUCCESS
+    assert float(state.permeate_volume) == pytest.approx(0.0)
+    assert float(state.pumping_energy_kwh) == pytest.approx(0.0)
 
     state, context, _, second = _advance_membrane(flowsheet, state, context, 0.011, 1.0)
     assert int(context.modes[f"filter.{BACKWASH_ACTIVE}"]) == 0, (
