@@ -7,6 +7,9 @@ dependencies = [
     "chex~=0.1",
     "jax~=0.9",
     "brax~=0.14",
+    # brax 0.14 reads MjModel fields that mujoco 4 removed.
+    "mujoco<4",
+    "mujoco-mjx<4",
     "ale-py>=0.10",
     "gymnasium[atari]>=1.0",
     "opencv-python-headless>=4.0",
@@ -18,7 +21,7 @@ dependencies = [
 
 [project.optional-dependencies]
 playground = [
-    "playground>=0.2.0",
+    "playground>=0.2.0,<1",
 ]
 
 [build-system]
