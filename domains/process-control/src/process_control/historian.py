@@ -311,7 +311,7 @@ def load_historian(
         actuators=_replace_channel_values(trace, filled, SignalRole.ACTUATOR),
         in_bounds=_replace_bounds(trace, bounds_by_name),
         masks=masks,
-        exogenous=exogenous,
+        exogenous=dict(exogenous),
         sensors=sensors,
         actions=actions,
     )
@@ -363,7 +363,7 @@ def _target_keys(binding: TagBinding, field: FieldSpec) -> tuple[str, ...]:
         if field.shape != ():
             raise ValueError(f"historian target {binding.target!r} needs element_index for shape {field.shape}")
         return (binding.target,)
-    expected = tuple(int(index) for index in binding.element_index)
+    expected = tuple(binding.element_index)
     if _format_index("", expected) not in suffixes:
         raise ValueError(f"historian target {binding.target!r} has an invalid element_index")
     return (_format_index(binding.target, expected),)
@@ -392,6 +392,8 @@ def _exogenous_fields(spec: ExogenousSpec) -> tuple[tuple[str | None, FieldSpec]
 def _signal_field(spec: ExogenousSpec) -> FieldSpec:
     if spec.shape is None:
         raise ValueError("stream exogenous specs do not have a signal field")
+    if spec.low is None or spec.high is None:
+        raise ValueError("signal exogenous specs need low and high bounds")
     return FieldSpec(spec.shape, spec.unit or "", spec.low, spec.high)
 
 
@@ -450,7 +452,7 @@ def _replace_bounds(trace: UniformTrace, bounds: dict[str, jnp.ndarray]) -> jnp.
 def _target_values(
     bindings: tuple[_ResolvedBinding, ...],
     channels: dict[str, jnp.ndarray],
-) -> tuple[dict[str, object], dict[str, jnp.ndarray], dict[str, jnp.ndarray]]:
+) -> tuple[Mapping[str, object], dict[str, jnp.ndarray], dict[str, jnp.ndarray]]:
     collected: dict[str, dict[tuple[int, ...] | None, jnp.ndarray]] = {}
     categories: dict[str, tuple[str, str, str | None, tuple[int, ...]]] = {}
     for resolved in bindings:
@@ -489,7 +491,7 @@ def _target_values(
             sensors[spec_name] = value
         else:
             actions[spec_name] = value
-    return exogenous_signals | exogenous_streams, sensors, actions
+    return {**exogenous_signals, **exogenous_streams}, sensors, actions
 
 
 def _index_tuples(shape: tuple[int, ...]) -> tuple[tuple[int, ...], ...]:
@@ -515,14 +517,18 @@ def evaluate_masks(
                 raise ValueError(f"predicate {predicate.name!r} refers to an unknown channel")
             raw_values = channels[predicate.channel]
             values = raw_values
-            if predicate.operation == "gt":
-                result = values > predicate.threshold
-            elif predicate.operation == "ge":
-                result = values >= predicate.threshold
-            elif predicate.operation == "lt":
-                result = values < predicate.threshold
-            elif predicate.operation == "le":
-                result = values <= predicate.threshold
+            if predicate.operation in {"gt", "ge", "lt", "le"}:
+                threshold = predicate.threshold
+                if threshold is None:
+                    raise ValueError(f"mask operation {predicate.operation!r} requires a threshold")
+                if predicate.operation == "gt":
+                    result = values > threshold
+                elif predicate.operation == "ge":
+                    result = values >= threshold
+                elif predicate.operation == "lt":
+                    result = values < threshold
+                else:
+                    result = values <= threshold
             else:
                 values = modes.get(predicate.channel, values)
                 result = jnp.isin(values, jnp.asarray(predicate.values))
