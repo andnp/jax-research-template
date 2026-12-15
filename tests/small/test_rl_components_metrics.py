@@ -76,6 +76,15 @@ class TestEpisodeReturnCurve:
         curve = episode_return_curve(metrics)
         assert jnp.allclose(curve, jnp.array([0.0, 2.0, 2.0, 9.0]))
 
+    def test_holds_the_initial_value_before_the_first_episode_end(self) -> None:
+        """A run advanced in pieces continues its curve from the previous piece's last value."""
+        metrics = {
+            "loop/episode_return": jnp.array([[0.0, 3.0, 0.0], [0.0, 0.0, 5.0]]),
+            "loop/episode_end": jnp.array([[False, True, False], [False, False, True]]),
+        }
+        curve = episode_return_curve(metrics, initial=jnp.array([7.0, 8.0]))
+        assert jnp.allclose(curve, jnp.array([[7.0, 3.0, 3.0], [8.0, 8.0, 5.0]]))
+
     def test_output_shape_matches_input_shape(self) -> None:
         """The curve has the same shape as the input, unlike a `flatnonzero` mask."""
         metrics = {

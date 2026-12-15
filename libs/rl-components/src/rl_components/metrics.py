@@ -45,16 +45,17 @@ def project_metrics(
     return projected
 
 
-def episode_return_curve(metrics: Mapping[str, jax.Array], *, axis: int = -1) -> jax.Array:
+def episode_return_curve(metrics: Mapping[str, jax.Array], *, axis: int = -1, initial: float | jax.Array = 0.0) -> jax.Array:
     """Forward-fill ``loop/episode_return``'s sparse impulse into a dense return curve.
 
     ``loop/episode_return`` carries a completed episode's return only on the step it
     ends and zero elsewhere, because a fixed key schema under ``lax.scan`` cannot emit
     a value on some iterations only. This holds the most recently completed episode's
-    return across every following step, and is zero before the first episode ends.
+    return across every following step, and is ``initial`` before the first episode ends:
+    zero for a whole run, the previous piece's last value when a run is advanced in pieces.
     `axis` names the time axis and defaults to the last one, so a single run's
     ``(steps,)`` and a batched ``(seeds, steps)`` input both work unchanged; the
-    result has the same shape as the input.
+    result has the same shape as the input, and a batched ``initial`` has one value per run.
     """
     episode_return = jnp.moveaxis(metrics["loop/episode_return"], axis, 0)
     episode_end = jnp.moveaxis(metrics["loop/episode_end"], axis, 0)
@@ -64,5 +65,5 @@ def episode_return_curve(metrics: Mapping[str, jax.Array], *, axis: int = -1) ->
     steps = jnp.arange(episode_end.shape[0]).reshape((-1,) + (1,) * (episode_end.ndim - 1))
     last_end = jax.lax.cummax(jnp.where(episode_end, steps, -1), axis=0)
     held = jnp.take_along_axis(episode_return, jnp.maximum(last_end, 0), axis=0)
-    curve = jnp.where(last_end >= 0, held, jnp.zeros_like(held))
+    curve = jnp.where(last_end >= 0, held, jnp.asarray(initial, held.dtype))
     return jnp.moveaxis(curve, 0, axis)
