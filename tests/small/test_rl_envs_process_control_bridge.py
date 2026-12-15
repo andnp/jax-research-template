@@ -3,11 +3,11 @@ from dataclasses import dataclass, replace
 import jax
 import jax.numpy as jnp
 import pytest
-from process_control.benchmarks.bsm1 import bsm1_recycle_control
 from process_control.benchmarks.h2s_scrubber import H2SScrubberConfig, scrubber_dynamic_params
 from process_control.benchmarks.registry import BenchmarkEntry as LegacyBenchmarkEntry
 from process_control.chemistry.redox import ElectrodeCalibration
 from process_control.scenarios.parameter_drift import SlowDrift, slow_drift
+from process_control_benchmarks.bsm1.config import bsm1_recycle_control
 from process_control_benchmarks.registry import BenchmarkEntry, Provenance, ProvenanceKind
 from rl_components.action_normalization import make_action_normalization_wrapper
 from rl_components.env_protocol import EnvProtocol
@@ -127,9 +127,7 @@ def test_bsm1_exposes_its_configured_action_space() -> None:
     with jax.enable_x64(True):
         default = make_process_control_env("bsm1").spec()
         config = bsm1_recycle_control()
-        recycle = make_process_control_env(
-            "bsm1", drives=config.drives, drive_sensors=config.drive_sensors
-        ).spec()
+        recycle = make_process_control_env("bsm1", drives=config.drives).spec()
 
     assert default.action_shape == (3,)
     assert default.action_low is not None

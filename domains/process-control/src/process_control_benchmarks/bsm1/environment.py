@@ -189,6 +189,7 @@ class BSM1Environment:
 
         final_status = jax.tree.map(last_row, statuses)
         info.update(status_info(final_status, jnp.asarray(False)))
+        info["terminal_observation"] = observation
         return observation, next_state, reward.astype(jnp.float32), done, info
 
 

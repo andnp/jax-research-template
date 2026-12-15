@@ -11,6 +11,8 @@ from process_control.streams import Stream
 from process_control.units.asm2d import N_COMPONENTS_ASM2D, ASM2dParams, reactions_asm2d
 from process_control.units.contract import unit_outlets
 from process_control.units.dewatering import DewateringParams, DewateringPress
+from process_control_benchmarks.bsm1.environment import BSM1Environment
+from process_control_benchmarks.registry import ProvenanceKind, create_environment, get_benchmark_entry
 
 
 # ---------------------------------------------------------------------------
@@ -212,3 +214,17 @@ def _run_benchmark_suite(
         state_s, obs_s, reward_s, _, _ = step_fn(state_s, action, k)
     assert jnp.all(jnp.isfinite(obs_s)), f"NaN in obs after {n_stability_steps} steps"
     assert jnp.isfinite(reward_s)
+
+
+def test_bsm1_registry_selects_its_published_bound_environment() -> None:
+    """The stable BSM1 name resolves to the x64 published bound benchmark."""
+    entry = get_benchmark_entry("bsm1")
+
+    assert entry.module == "process_control_benchmarks.bsm1.environment"
+    assert entry.config_cls == "BSM1Config"
+    assert entry.factory == "make_bsm1_environment"
+    assert entry.provenance.kind is ProvenanceKind.PUBLISHED_REFERENCE_PLANT
+    assert entry.requires_x64
+    with jax.enable_x64(True):
+        environment = create_environment(entry, {})
+    assert isinstance(environment, BSM1Environment)

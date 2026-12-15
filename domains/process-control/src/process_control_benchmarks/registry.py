@@ -137,6 +137,19 @@ BENCHMARK_REGISTRY: tuple[BenchmarkEntry, ...] = (
             "ASM2d kinetics, Szabó et al. (2008)/WEF ferric chemistry, and Alex et al. (2008) BSM1 energy coefficients",
         ),
     ),
+    BenchmarkEntry(
+        "bsm1",
+        "process_control_benchmarks.bsm1.environment",
+        "BSM1Config",
+        "make_bsm1_environment",
+        "Published BSM1 activated sludge plant (ASM1, layered settler)",
+        Provenance(
+            ProvenanceKind.PUBLISHED_REFERENCE_PLANT,
+            "Alex et al. (2008), Benchmark Simulation Model no. 1",
+            "Published BSM1 plant, influent, controller and performance references",
+        ),
+        requires_x64=True,
+    ),
 )
 
 

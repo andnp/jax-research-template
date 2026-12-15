@@ -2,24 +2,25 @@ from dataclasses import replace
 
 import jax.numpy as jnp
 import pytest
-from process_control.benchmarks.bsm1 import BSM1Config, bsm1_recycle_control
 from process_control.benchmarks.bsm1_avn import BSM1AvNBenchmarkConfig
 from process_control.benchmarks.h2s_scrubber import H2SScrubberConfig
 from process_control.benchmarks.registry import get_action_bounds, get_action_dim, get_benchmark_entry
 
 
 def test_get_benchmark_entry_returns_known_metadata() -> None:
-    entry = get_benchmark_entry("bsm1")
+    entry = get_benchmark_entry("bsm1_avn")
 
-    assert entry.name == "bsm1"
-    assert entry.module == "process_control.benchmarks.bsm1"
+    assert entry.name == "bsm1_avn"
+    assert entry.module == "process_control.benchmarks.bsm1_avn"
 
 
 def test_get_benchmark_entry_reports_available_names() -> None:
     with pytest.raises(ValueError, match="Unknown benchmark 'missing'") as error:
         get_benchmark_entry("missing")
 
-    assert "bsm1" in str(error.value)
+    assert "bsm1_avn" in str(error.value)
+    with pytest.raises(ValueError, match="Unknown benchmark 'bsm1'"):
+        get_benchmark_entry("bsm1")
 
 
 def test_get_action_bounds_reads_vector_configured_values() -> None:
@@ -34,19 +35,6 @@ def test_get_action_bounds_reads_vector_configured_values() -> None:
     low, high = get_action_bounds(entry, config)
     assert jnp.array_equal(low, jnp.array([8.5, 450.0, 12.0]))
     assert jnp.array_equal(high, jnp.array([10.5, 750.0, 28.0]))
-
-
-def test_bsm1_action_space_follows_its_handle_configuration() -> None:
-    """BSM1 bounds and dimension come from its handles, so a preset with other agent handles changes both."""
-    entry = get_benchmark_entry("bsm1")
-    recycle = bsm1_recycle_control()
-
-    assert entry.requires_x64
-    assert get_action_dim(entry, BSM1Config()) == 3
-    assert get_action_dim(entry, recycle) == 2
-    low, high = get_action_bounds(entry, recycle)
-    assert jnp.array_equal(low, jnp.array([0.0, 0.0]))
-    assert jnp.array_equal(high, jnp.array([92230.0 / 24.0, 36892.0 / 24.0]))
 
 
 def test_bsm1_avn_registers_its_three_physical_actions() -> None:

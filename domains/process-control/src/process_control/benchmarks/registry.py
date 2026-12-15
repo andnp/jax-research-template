@@ -23,14 +23,6 @@ class BenchmarkEntry:
 
 BENCHMARK_REGISTRY: tuple[BenchmarkEntry, ...] = (
     BenchmarkEntry(
-        "bsm1",
-        "process_control.benchmarks.bsm1",
-        "BSM1Config",
-        "make_bsm1_benchmark",
-        "BSM1 activated sludge plant (ASM1, layered settler)",
-        requires_x64=True,
-    ),
-    BenchmarkEntry(
         "bsm1_avn",
         "process_control.benchmarks.bsm1_avn",
         "BSM1AvNBenchmarkConfig",
@@ -65,8 +57,6 @@ def get_observation_dim(reset_fn: Callable[[jax.Array], tuple[object, jax.Array]
 def get_action_space(entry: BenchmarkEntry, config: object) -> ActionSpace:
     module = importlib.import_module(entry.module)
     module_symbols = vars(module)
-    if entry.name == "bsm1":
-        return module_symbols["bsm1_action_space"](config)
     if entry.name == "bsm1_avn":
         return module_symbols["_avn_action_space"](config)
     return module_symbols["get_action_space"](config)
