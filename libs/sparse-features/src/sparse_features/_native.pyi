@@ -1,0 +1,3 @@
+from types import CapsuleType
+
+def targets() -> dict[str, CapsuleType]: ...

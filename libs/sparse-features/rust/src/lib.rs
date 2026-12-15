@@ -8,6 +8,9 @@ mod fused;
 use boxes::Boxes;
 use ffi::*;
 use pyo3::prelude::*;
+use pyo3::types::{PyCapsule, PyDict};
+use std::ffi::{c_void, CStr};
+use std::ptr::NonNull;
 use std::ptr::null_mut;
 use std::slice;
 
@@ -57,8 +60,7 @@ fn boxes_shape(head: &Buf, z: &Buf) -> Option<(usize, usize, usize, usize, usize
 ///
 /// # Safety
 /// XLA calls it with a valid call frame whose buffers match their declared shapes.
-#[no_mangle]
-pub unsafe extern "C" fn boxes_read(frame: *mut XLA_FFI_CallFrame) -> *mut XLA_FFI_Error {
+unsafe extern "C" fn boxes_read(frame: *mut XLA_FFI_CallFrame) -> *mut XLA_FFI_Error {
     if metadata(frame) {
         return null_mut();
     }
@@ -92,8 +94,7 @@ pub unsafe extern "C" fn boxes_read(frame: *mut XLA_FFI_CallFrame) -> *mut XLA_F
 ///
 /// # Safety
 /// XLA calls it with a valid call frame whose buffers match their declared shapes.
-#[no_mangle]
-pub unsafe extern "C" fn boxes_read_grad(frame: *mut XLA_FFI_CallFrame) -> *mut XLA_FFI_Error {
+unsafe extern "C" fn boxes_read_grad(frame: *mut XLA_FFI_CallFrame) -> *mut XLA_FFI_Error {
     if metadata(frame) {
         return null_mut();
     }
@@ -128,7 +129,25 @@ pub unsafe extern "C" fn boxes_read_grad(frame: *mut XLA_FFI_CallFrame) -> *mut 
     null_mut()
 }
 
+type Handler = unsafe extern "C" fn(*mut XLA_FFI_CallFrame) -> *mut XLA_FFI_Error;
+
+/// The XLA FFI targets by name, each as the bare function pointer in a capsule, as jax.ffi.pycapsule makes.
+#[pyfunction]
+fn targets(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
+    let handlers: [(&str, Handler, &'static CStr); 2] = [
+        ("sparse_features_boxes_read", boxes_read, c"sparse_features_boxes_read"),
+        ("sparse_features_boxes_read_grad", boxes_read_grad, c"sparse_features_boxes_read_grad"),
+    ];
+    let out = PyDict::new(py);
+    for (name, handler, tag) in handlers {
+        let pointer = NonNull::new(handler as *mut c_void).expect("a function pointer is never null");
+        // SAFETY: the pointer is a static function, valid for the life of the process.
+        out.set_item(name, unsafe { PyCapsule::new_with_pointer(py, pointer, tag) }?)?;
+    }
+    Ok(out)
+}
+
 #[pymodule]
-fn _native(_m: &Bound<'_, PyModule>) -> PyResult<()> {
-    Ok(())
+fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(targets, m)?)
 }
