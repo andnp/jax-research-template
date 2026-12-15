@@ -1,11 +1,33 @@
 """Focused tests for membrane backwash timing."""
 
+from collections.abc import Mapping
 from dataclasses import replace
 
 import jax
 import jax.numpy as jnp
 import pytest
-from process_control.units.membrane import MembraneParams, MembraneState, compute_tmp, relative_permeability
+from process_control.fields import Phase
+from process_control.flowsheet import Flowsheet, FlowsheetReport, Node, Port, build_flowsheet
+from process_control.integration_records import AdvanceResult, AdvanceStatus, IntegrationContext
+from process_control.streams import Stream
+from process_control.units.membrane import (
+    BACKWASH_ACTIVE,
+    BACKWASH_COUNT,
+    BACKWASH_INPUT,
+    CIP_ACTIVE,
+    CIP_COUNT,
+    FLUX_INPUT,
+    SCOUR_INPUT,
+    MembraneFiltration,
+    MembraneParams,
+    MembraneState,
+    MembraneUnitState,
+    compute_tmp,
+    initial_unit_state,
+    membrane_policy,
+    membrane_schema,
+    relative_permeability,
+)
 from process_control.units.membrane import reset as membrane_reset
 from process_control.units.membrane import step as membrane_step
 
@@ -190,3 +212,131 @@ def test_partial_wash_step_reports_operating_tmp() -> None:
     assert float(tmp_full_wash) == pytest.approx(0.0)
     assert float(flow) == pytest.approx(0.03 * params.area / 2.0)
     assert float(tmp_partial) == pytest.approx(float(compute_tmp(jnp.array(0.03 / 3600.0), state, params)), rel=1e-6)
+
+
+def _bound_membrane(params: MembraneParams) -> tuple[Flowsheet, IntegrationContext]:
+    unit = MembraneFiltration(membrane_schema())
+    flowsheet = build_flowsheet(
+        {"filter": Node(unit, params, policy=membrane_policy(unit))},
+        [],
+        {"feed": Port("filter", "feed")},
+        {"permeate": Port("filter", "permeate"), "retentate": Port("filter", "retentate")},
+    )
+    modes = {f"filter.{name}": 0 for name in unit.mode_ports}
+    return flowsheet, flowsheet.initial_context(modes)
+
+
+def _feed() -> Stream:
+    schema = membrane_schema()
+    return Stream(
+        flow=jnp.asarray(10.0),
+        components=jnp.asarray([50.0]),
+        temperature_k=jnp.asarray(293.15),
+        pressure_pa=jnp.asarray(101_325.0),
+        schema=schema,
+        phase=Phase.LIQUID,
+    )
+
+
+def _advance_membrane(
+    flowsheet: Flowsheet,
+    state: MembraneUnitState,
+    context: IntegrationContext,
+    dt: float,
+    trigger: float,
+) -> tuple[MembraneUnitState, IntegrationContext, FlowsheetReport, AdvanceResult[Mapping[str, object]]]:
+    inputs = {
+        FLUX_INPUT: jnp.asarray(0.03),
+        SCOUR_INPUT: jnp.asarray(0.0),
+        BACKWASH_INPUT: jnp.asarray(trigger),
+    }
+    inlets = {"feed": _feed()}
+    result = flowsheet.advance(
+        {"filter": state}, inlets, inputs, dt, 16, context, integrator="rk4"
+    )
+    filter_state = result.state["filter"]
+    if not isinstance(filter_state, MembraneUnitState):
+        raise TypeError("membrane advance returned an unexpected filter state")
+    report = flowsheet.report(result.state, inlets, inputs | result.context.modes)
+    return filter_state, result.context, report, result
+
+
+def test_flowsheet_membrane_balances_feed_flow_and_solids() -> None:
+    """Check the complete filtration stream balance.
+
+    Total feed flow and TSS leave through permeate and retentate.
+    """
+    params = MembraneParams()
+    flowsheet, context = _bound_membrane(params)
+    state, _, report, result = _advance_membrane(flowsheet, initial_unit_state(), context, 0.01, 0.0)
+    del state
+
+    assert int(result.status) == AdvanceStatus.SUCCESS
+    permeate = report.outlets["permeate"]
+    retentate = report.outlets["retentate"]
+    assert float(permeate.flow + retentate.flow) == pytest.approx(10.0)
+    assert float(permeate.flow * permeate.components[0] + retentate.flow * retentate.components[0]) == pytest.approx(
+        500.0
+    )
+    assert float(permeate.components[0]) == pytest.approx(0.05, abs=1e-6)
+
+
+def test_backwash_event_restarts_from_cumulative_time_for_a_second_wash() -> None:
+    """Check repeated timer completion without resetting cumulative state.
+
+    A second backwash uses the next integer-count duration threshold.
+    """
+    params = MembraneParams(bw_duration=0.02, bw_recovery=0.75, alpha_cake=0.0, cip_interval=1e6)
+    flowsheet, context = _bound_membrane(params)
+    state = replace(initial_unit_state(), r_reversible=jnp.asarray(100.0))
+
+    state, context, _, first = _advance_membrane(flowsheet, state, context, 0.01, 1.0)
+    assert int(context.modes[f"filter.{BACKWASH_ACTIVE}"]) == 1
+    assert int(context.modes[f"filter.{BACKWASH_COUNT}"]) == 1
+    assert int(first.status) == AdvanceStatus.SUCCESS
+
+    state, context, _, second = _advance_membrane(flowsheet, state, context, 0.011, 1.0)
+    assert int(context.modes[f"filter.{BACKWASH_ACTIVE}"]) == 0, (
+        f"time={float(state.backwash_time)}, status={int(second.status)}, context={context.modes}, "
+        f"check={second.checks}"
+    )
+    assert float(state.r_reversible) == pytest.approx(25.0, rel=3e-5)
+    assert int(second.status) == AdvanceStatus.SUCCESS
+
+    state, context, _, _ = _advance_membrane(flowsheet, state, context, 0.01, 0.0)
+    state, context, _, third = _advance_membrane(flowsheet, state, context, 0.01, 1.0)
+    assert int(context.modes[f"filter.{BACKWASH_ACTIVE}"]) == 1
+    assert int(context.modes[f"filter.{BACKWASH_COUNT}"]) == 2
+    assert float(state.r_reversible) == pytest.approx(12.5, rel=3e-5)
+    assert int(third.status) == AdvanceStatus.SUCCESS
+
+
+def test_forced_cip_uses_event_duration_and_continuous_recovery_rates() -> None:
+    """Check the TMP trip and full-duration CIP recovery.
+
+    Reversible and irreversible resistance approach their configured targets continuously.
+    """
+    params = MembraneParams(
+        alpha_cake=0.0,
+        max_tmp=13_000.0,
+        forced_cip_duration=0.02,
+        cip_recovery=0.8,
+        cip_reversible_recovery=0.999,
+    )
+    flowsheet, context = _bound_membrane(params)
+    state = replace(initial_unit_state(), r_reversible=jnp.asarray(1e12), r_irreversible=jnp.asarray(1e12))
+
+    state, context, report, first = _advance_membrane(flowsheet, state, context, 0.01, 0.0)
+    assert int(context.modes[f"filter.{CIP_ACTIVE}"]) == 1
+    assert int(context.modes[f"filter.{CIP_COUNT}"]) == 1
+    assert float(report.outlets["permeate"].flow) == 0.0
+    assert int(first.status) == AdvanceStatus.SUCCESS
+
+    state, context, _, second = _advance_membrane(flowsheet, state, context, 0.011, 0.0)
+    assert int(context.modes[f"filter.{CIP_ACTIVE}"]) == 0, (
+        f"time={float(state.cip_time)}, status={int(second.status)}, context={context.modes}, "
+        f"check={second.checks}"
+    )
+    assert float(state.r_reversible) == pytest.approx(1e9, rel=1e-4)
+    assert float(state.r_irreversible) == pytest.approx(2e11, rel=3e-5)
+    assert int(second.status) == AdvanceStatus.SUCCESS
