@@ -1,3 +1,5 @@
+mod ffi;
+
 use pyo3::prelude::*;
 
 #[pymodule]
