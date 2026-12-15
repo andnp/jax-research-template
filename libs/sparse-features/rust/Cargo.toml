@@ -12,4 +12,5 @@ lto = true
 codegen-units = 1
 
 [dependencies]
+pulp = { version = "0.22.3", features = ["x86-v4"] }
 pyo3 = "0.30"

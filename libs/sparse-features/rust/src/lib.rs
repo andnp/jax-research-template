@@ -1,6 +1,92 @@
-mod ffi;
+// Index loops over the fixed window and action counts read like the maths they implement.
+#![allow(clippy::needless_range_loop)]
 
+mod boxes;
+mod ffi;
+mod fused;
+
+use boxes::Boxes;
+use ffi::*;
 use pyo3::prelude::*;
+use std::ptr::null_mut;
+use std::slice;
+
+/// Monomorphises a kernel over the actions A and the window W, which fix its loop bounds.
+macro_rules! simd_dispatch {
+    ($a:expr, $w:expr, $op:ident { $($field:ident: $val:expr),* }) => {
+        match ($a, $w) {
+            (1, 1) => fused::run(fused::$op::<1, 1> { $($field: $val),* }),
+            (1, 3) => fused::run(fused::$op::<1, 3> { $($field: $val),* }),
+            (1, _) => fused::run(fused::$op::<1, 5> { $($field: $val),* }),
+            (2, 1) => fused::run(fused::$op::<2, 1> { $($field: $val),* }),
+            (2, 3) => fused::run(fused::$op::<2, 3> { $($field: $val),* }),
+            (2, _) => fused::run(fused::$op::<2, 5> { $($field: $val),* }),
+            (3, 1) => fused::run(fused::$op::<3, 1> { $($field: $val),* }),
+            (3, 3) => fused::run(fused::$op::<3, 3> { $($field: $val),* }),
+            (3, _) => fused::run(fused::$op::<3, 5> { $($field: $val),* }),
+            (4, 1) => fused::run(fused::$op::<4, 1> { $($field: $val),* }),
+            (4, 3) => fused::run(fused::$op::<4, 3> { $($field: $val),* }),
+            (4, _) => fused::run(fused::$op::<4, 5> { $($field: $val),* }),
+            (5, 1) => fused::run(fused::$op::<5, 1> { $($field: $val),* }),
+            (5, 3) => fused::run(fused::$op::<5, 3> { $($field: $val),* }),
+            (5, _) => fused::run(fused::$op::<5, 5> { $($field: $val),* }),
+            (6, 1) => fused::run(fused::$op::<6, 1> { $($field: $val),* }),
+            (6, 3) => fused::run(fused::$op::<6, 3> { $($field: $val),* }),
+            (6, _) => fused::run(fused::$op::<6, 5> { $($field: $val),* }),
+            (7, 1) => fused::run(fused::$op::<7, 1> { $($field: $val),* }),
+            (7, 3) => fused::run(fused::$op::<7, 3> { $($field: $val),* }),
+            (7, _) => fused::run(fused::$op::<7, 5> { $($field: $val),* }),
+            (_, 1) => fused::run(fused::$op::<8, 1> { $($field: $val),* }),
+            (_, 3) => fused::run(fused::$op::<8, 3> { $($field: $val),* }),
+            (_, _) => fused::run(fused::$op::<8, 5> { $($field: $val),* }),
+        }
+    };
+}
+
+/// Leading dims, B, U from z (..., B, U); N, A from head (..., N, A).
+fn boxes_shape(head: &Buf, z: &Buf) -> Option<(usize, usize, usize, usize, usize)> {
+    let (h, zd) = (&head.dims, &z.dims);
+    if h.len() < 2 || h.len() != zd.len() || h[..h.len() - 2] != zd[..zd.len() - 2] {
+        return None;
+    }
+    let runs: i64 = h[..h.len() - 2].iter().product();
+    Some((runs as usize, zd[zd.len() - 2] as usize, zd[zd.len() - 1] as usize, h[h.len() - 2] as usize, h[h.len() - 1] as usize))
+}
+
+/// q = sparse head read through the fuzzy boxes of z. Args: head, z, config. Returns q (..., B, A).
+///
+/// # Safety
+/// XLA calls it with a valid call frame whose buffers match their declared shapes.
+#[no_mangle]
+pub unsafe extern "C" fn boxes_read(frame: *mut XLA_FFI_CallFrame) -> *mut XLA_FFI_Error {
+    if metadata(frame) {
+        return null_mut();
+    }
+    if (*frame).args.size != 3 || (*frame).rets.size != 1 {
+        return error(frame, b"boxes_read takes head, z, config and returns q\0");
+    }
+    let (head, z, config, q) = (arg(frame, 0), arg(frame, 1), arg(frame, 2), ret(frame, 0));
+    if [&head, &z, &config].iter().any(|buf| buf.dtype != XLA_FFI_DataType_F32) {
+        return error(frame, b"boxes_read: head, z and config must be float32\0");
+    }
+    let Some((runs, b, u, n, a)) = boxes_shape(&head, &z) else {
+        return error(frame, b"boxes_read: head and z disagree on leading dims\0");
+    };
+    let Some(bx) = Boxes::from(config.data as *const f32) else {
+        return error(frame, b"boxes_read: only pairs, with windows of at most 5 bins\0");
+    };
+    if a > 8 || u % 2 != 0 || n != u / 2 * bx.tilings * bx.cells() {
+        return error(frame, b"boxes_read: head rows must be units/2 * tilings * (bins+1)^2, at most 8 actions\0");
+    }
+    let (head, z, q) = (head.data as *const f32, z.data as *const f32, q.data as *mut f32);
+    for run in 0..runs {
+        let table = slice::from_raw_parts(head.add(run * n * a), n * a);
+        let zs = slice::from_raw_parts(z.add(run * b * u), b * u);
+        let out = slice::from_raw_parts_mut(q.add(run * b * a), b * a);
+        simd_dispatch!(a, bx.window, Read { bx: &bx, table: table, z: zs, q: out, b: b, u: u });
+    }
+    null_mut()
+}
 
 #[pymodule]
 fn _native(_m: &Bound<'_, PyModule>) -> PyResult<()> {
