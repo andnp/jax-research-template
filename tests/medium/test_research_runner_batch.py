@@ -10,6 +10,7 @@ from experiment_definition.experiment import Experiment
 from experiment_definition.metric import MetricSpec
 from research_runner.batch import _run_batch
 from research_runner.config import _build_config, traced
+from research_runner.types import ChunkedTrain
 
 
 @dataclass(frozen=True)
@@ -241,3 +242,65 @@ def test_a_uniform_pytree_choice_reaches_train_with_concrete_arrays() -> None:
 
     assert seen and not any(seen)
     np.testing.assert_array_equal(output, [6.0, 6.0])
+
+
+def _start(config: _Toy, key: jax.Array):
+    del config
+    return key, jnp.zeros((), jnp.float32)
+
+
+def _advance_by(steps: int):
+    def advance(config: _Toy, state: tuple[jax.Array, jax.Array], first_step: jax.Array):
+        def body(carry: tuple[jax.Array, jax.Array], step: jax.Array):
+            key, total = carry
+            key, draw = jax.random.split(key)
+            total = total + step * config.scale + jax.random.uniform(draw)
+            return (key, total), total
+
+        state, curve = jax.lax.scan(body, state, first_step + jnp.arange(steps))
+        return state, {"curve": curve, "count": jnp.asarray(config.count)}
+
+    return advance
+
+
+def _whole(config: _Toy, key: jax.Array):
+    return _advance_by(config.steps)(config, _start(config, key), jnp.zeros((), jnp.int32))
+
+
+def _chunked(chunk: int):
+    return ChunkedTrain(start=_start, advance=_advance_by(chunk), steps=lambda config: config.steps, chunk=chunk)
+
+
+class TestChunkedTrain:
+    def test_chunks_reproduce_the_one_call_run(self) -> None:
+        """Carried state, step numbering, thinning and per-run metrics match one uninterrupted call exactly."""
+        experiment = Experiment("batch")
+        experiment.add_metric("curve", every=2)
+        experiment.add_metric("count")
+        configs = [_Toy(scale=1.0, count=2, steps=8), _Toy(scale=3.0, count=5, steps=8)]
+
+        whole = _run_batch(_whole, experiment.metrics, configs, [0, 1])
+        chunked = _run_batch(_chunked(4), experiment.metrics, configs, [0, 1])
+
+        assert chunked["curve"].shape == (2, 4)
+        np.testing.assert_array_equal(chunked["curve"], whole["curve"])
+        np.testing.assert_array_equal(chunked["count"], whole["count"])
+
+    def test_a_chunk_must_divide_the_run(self) -> None:
+        """A run that ends partway through a chunk is refused rather than silently cut short."""
+        with pytest.raises(ValueError, match="a chunk of 3 steps must divide the run's 8 steps"):
+            _run_batch(_chunked(3), _metrics("curve"), [_Toy(steps=8)], [0])
+
+    def test_a_kept_step_interval_must_divide_the_chunk(self) -> None:
+        """Thinning restarts at each chunk, so an interval that straddles chunks would keep the wrong steps."""
+        experiment = Experiment("batch")
+        experiment.add_metric("curve", every=3)
+        with pytest.raises(ValueError, match="'curve' keeps every 3 steps, which must divide the 4-step chunk"):
+            _run_batch(_chunked(4), experiment.metrics, [_Toy(steps=8)], [0])
+
+    def test_a_smoothed_metric_is_refused(self) -> None:
+        """Each chunk would restart the moving average from zero."""
+        experiment = Experiment("batch")
+        experiment.add_metric("curve", ema=0.9)
+        with pytest.raises(ValueError, match="'curve' takes no ema in a chunked train"):
+            _run_batch(_chunked(4), experiment.metrics, [_Toy(steps=8)], [0])
