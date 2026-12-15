@@ -90,14 +90,15 @@ def _settled_rollout(scenario: H2SScenario, action: tuple[float, float, float]) 
     return float(opex), float(jnp.mean(post_event))
 
 
-@pytest.fixture
+@pytest.fixture(scope="module")
 def config() -> H2SScrubberConfig:
     return H2SScrubberConfig()
 
 
-@pytest.fixture
+@pytest.fixture(scope="module")
 def scrubber_benchmark(config: H2SScrubberConfig) -> tuple[_H2SResetFn, _H2SStepFn]:
-    return make_h2s_scrubber_benchmark(config)
+    reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
+    return jax.jit(reset_fn), jax.jit(step_fn)
 
 
 @pytest.fixture
@@ -364,6 +365,7 @@ class TestActions:
         """Setting all setpoints high should increase pump outputs over time."""
         config = H2SScrubberConfig()
         reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
+        step_fn = jax.jit(step_fn)
         state, _ = reset_fn(rng)
 
         high_action = jnp.array([config.caustic.setpoint.high, config.bleach.setpoint.high, config.makeup.setpoint.high])
@@ -399,6 +401,7 @@ class TestActions:
             makeup=replace(H2SScrubberConfig.makeup, sensor_noise=0.0, sensor_drift_std_per_sqrt_h=0.0),
         )
         reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
+        step_fn = jax.jit(step_fn)
 
         def run(flow_setpoint: float) -> dict[str, jax.Array]:
             state, _ = reset_fn(rng)
@@ -833,6 +836,7 @@ class TestReward:
         # High oxidant = better removal = less penalty
         good_config = H2SScrubberConfig()
         reset_good, step_good = make_h2s_scrubber_benchmark(good_config)
+        step_good = jax.jit(step_good)
 
         state, _ = reset_good(rng)
         # Run a few steps to let things stabilize
@@ -1010,6 +1014,7 @@ class TestStability:
         """Random extreme actions should not cause numerical issues."""
         config = H2SScrubberConfig()
         reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
+        step_fn = jax.jit(step_fn)
         state, _ = reset_fn(rng)
 
         for i in range(100):
@@ -1050,31 +1055,6 @@ class TestSpeciationConvergence:
         _, _, _, _, info = step_fn(state, jnp.zeros(3), rng)
 
         assert bool(info["speciation_converged"])
-
-
-class TestJIT:
-    def test_jit_step(self, rng: jax.Array) -> None:
-        """Step function should be JIT-compilable."""
-        config = H2SScrubberConfig()
-        reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
-        state, _ = reset_fn(rng)
-
-        jit_step = jax.jit(step_fn)
-        new_state, obs, reward, done, info = jit_step(state, jnp.zeros(3), rng)
-
-        assert jnp.all(jnp.isfinite(obs))
-        assert jnp.isfinite(reward)
-
-    def test_jit_reset(self, rng: jax.Array) -> None:
-        """Reset function should be JIT-compilable."""
-        config = H2SScrubberConfig()
-        reset_fn, _ = make_h2s_scrubber_benchmark(config)
-
-        jit_reset = jax.jit(reset_fn)
-        state, obs = jit_reset(rng)
-
-        assert jnp.all(jnp.isfinite(obs))
-        assert isinstance(state, H2SScrubberState)
 
 
 @pytest.mark.parametrize("censors_low", [True, False])
