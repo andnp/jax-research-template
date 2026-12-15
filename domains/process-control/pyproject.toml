@@ -26,4 +26,5 @@ process_control = ["data/bsm1/*.csv", "data/air_temperature/*.csv"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
+testpaths = ["tests/small", "tests/medium"]
 addopts = "-n 8 --dist loadscope"
