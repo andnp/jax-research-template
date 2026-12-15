@@ -1,0 +1,21 @@
+[project]
+name = "sparse-features"
+version = "0.1.0"
+description = "Classic RL feature layers for deep networks, with fused CPU kernels"
+requires-python = ">=3.13"
+dependencies = [
+    "jax~=0.9",
+]
+
+[build-system]
+requires = ["maturin>=1.7,<2"]
+build-backend = "maturin"
+
+[tool.maturin]
+manifest-path = "rust/Cargo.toml"
+python-source = "src"
+module-name = "sparse_features._native"
+features = ["pyo3/extension-module"]
+
+[tool.uv]
+cache-keys = [{ file = "pyproject.toml" }, { file = "rust/Cargo.toml" }, { file = "rust/src/**/*.rs" }]

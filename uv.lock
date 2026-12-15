@@ -28,6 +28,7 @@ members = [
     "rl-components",
     "rl-envs",
     "rl-networks",
+    "sparse-features",
 ]
 
 [[package]]
@@ -1670,6 +1671,7 @@ dependencies = [
     { name = "rl-envs", extra = ["playground"] },
     { name = "rl-networks" },
     { name = "scipy" },
+    { name = "sparse-features" },
 ]
 
 [package.dev-dependencies]
@@ -1719,6 +1721,7 @@ requires-dist = [
     { name = "rl-envs", extras = ["playground"], editable = "domains/rl/envs" },
     { name = "rl-networks", editable = "domains/rl/networks" },
     { name = "scipy", specifier = ">=1.14" },
+    { name = "sparse-features", editable = "libs/sparse-features" },
 ]
 
 [package.metadata.requires-dev]
@@ -2013,6 +2016,17 @@ sdist = { url = "https://files.pythonhosted.org/packages/94/e7/b2c673351809dca68
 wheels = [
     { url = "https://files.pythonhosted.org/packages/b7/ce/149a00dd41f10bc29e5921b496af8b574d8413afcd5e30dfa0ed46c2cc5e/six-1.17.0-py2.py3-none-any.whl", hash = "sha256:4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274", size = 11050, upload-time = "2024-12-04T17:35:26.475Z" },
 ]
+
+[[package]]
+name = "sparse-features"
+version = "0.1.0"
+source = { editable = "libs/sparse-features" }
+dependencies = [
+    { name = "jax" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "jax", specifier = "~=0.9" }]
 
 [[package]]
 name = "stack-data"
