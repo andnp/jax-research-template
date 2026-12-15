@@ -58,6 +58,9 @@ def build_membrane_model(config: MembraneFoulingConfig) -> BoundModel:
                 "Pa",
                 _diagnostic_read("tmp_pa"),
             ),
+            "tmp_ideal": SensorBinding(
+                PassthroughInstrument(), "membrane.tmp_pa", "tmp_ideal", (), "Pa", _diagnostic_read("tmp_pa")
+            ),
             "permeate_flow": SensorBinding(
                 PassthroughInstrument(), "permeate.flow", "permeate_flow", (), "m3/h", _outlet_flow("permeate")
             ),
@@ -99,6 +102,7 @@ def build_membrane_model(config: MembraneFoulingConfig) -> BoundModel:
                 jnp.asarray(config.tmp_noise_std),
                 jnp.asarray(0.0),
             ),
+            "tmp_ideal": None,
             "permeate_flow": None,
             "feed_tss": None,
             "permeate_tss": None,
@@ -134,6 +138,7 @@ def build_membrane_model(config: MembraneFoulingConfig) -> BoundModel:
             ),
             sensors=(
                 SensorSpec("tmp", (), "Pa", 0.0, config.membrane.max_tmp * 2.0, "tmp"),
+                SensorSpec("tmp_ideal", (), "Pa", 0.0, config.membrane.max_tmp * 2.0, "tmp_ideal"),
                 SensorSpec("permeate_flow", (), "m3/h", 0.0, flow_high, "permeate_flow"),
                 SensorSpec("feed_tss", (), "g/m3", config.feed_tss_min, tss_high, "feed_tss"),
                 SensorSpec("permeate_tss", (), "g/m3", 0.0, tss_high, "permeate_tss"),
