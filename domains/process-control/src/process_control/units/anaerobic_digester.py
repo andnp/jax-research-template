@@ -53,6 +53,7 @@ References:
 """
 
 from dataclasses import dataclass
+from typing import NamedTuple
 
 import jax
 import jax.numpy as jnp
@@ -65,8 +66,12 @@ from process_control.chemistry.constants.batstone_2002 import (
     METHANE_HENRY_LOG10_MOL_L_ATM,
 )
 from process_control.chemistry.speciation import fractions
+from process_control.components import ComponentBasis, ComponentSchema, Quantity
+from process_control.fields import EvaluationGroup, GroupResult, LocalField, Phase, PortSpec, StreamField
 from process_control.rate_laws.monod import monod
+from process_control.streams import Stream
 from process_control.temperature.theta_correction import theta_correction
+from process_control.units.contract import ContinuousUnit
 
 # Inner integration substeps per external call. The external step is ~1h
 # (dt~0.04 d) but the Monod growth term is stiff relative to that at
@@ -81,7 +86,7 @@ _N_SUBSTEPS = 10
 _ALK_PER_COD = 50.0 / 64.0
 _ALK_PER_N = 50.0 / 14.0
 
-@dataclass(frozen=True)
+@jax_dataclass
 class DigesterParams:
     volume: float = 3400.0  # digester volume (m³)
     headspace: float = 300.0  # gas headspace volume (m³)
@@ -243,6 +248,93 @@ def _relax_to_gas_equilibrium(
     return s_new, transferred_mass
 
 
+class DigesterRates(NamedTuple):
+    substrate: jax.Array
+    biomass: jax.Array
+    inert: jax.Array
+    vfa: jax.Array
+    methane: jax.Array
+    inorganic_carbon: jax.Array
+    inorganic_nitrogen: jax.Array
+    alkalinity: jax.Array
+    ph: jax.Array
+    methane_equilibrium: jax.Array
+    carbon_equilibrium: jax.Array
+    methane_transfer: jax.Array
+    carbon_transfer: jax.Array
+
+
+def _gas_equilibrium(
+    alkalinity: jax.Array, temperature: jax.Array, params: DigesterParams
+) -> tuple[jax.Array, jax.Array]:
+    temperature_k = temperature + 273.15
+    hco3_as_co2 = (alkalinity / 50.0) * 44.0
+    methane = 10.0 ** METHANE_HENRY_LOG10_MOL_L_ATM(temperature_k) * params.p_ch4_typical * 64000.0
+    carbon = hco3_as_co2 + 10.0 ** CARBON_DIOXIDE_HENRY_LOG10_MOL_L_ATM(temperature_k) * (1.0 - params.p_ch4_typical) * 44000.0
+    return methane, carbon
+
+
+def digester_rates(
+    state: DigesterState,
+    feed_cod: jax.Array,
+    q_feed: jax.Array,
+    temperature: jax.Array,
+    params: DigesterParams,
+) -> DigesterRates:
+    """Return the shared biological, dilution, buffer, and gas-transfer rates."""
+    _, ph = inorganic_carbon_state(state.s_ic, state.alkalinity, temperature)
+    inhibition = _ph_inhibition(ph, params.ph_ll, params.ph_ul)
+    k_hyd = theta_correction(params.k_hyd, params.theta_hyd, temperature, params.t_ref)
+    mu_max = theta_correction(params.mu_max, params.theta_met, temperature, params.t_ref)
+    k_dec = theta_correction(params.k_dec, params.theta_dec, temperature, params.t_ref)
+    dilution = q_feed / params.volume
+
+    hydrolysis = k_hyd * state.x_substrate
+    vfa_hydrolysis = hydrolysis * params.f_vfa_hyd
+    nitrogen_release = vfa_hydrolysis * params.f_in_hyd
+    growth = mu_max * monod(state.s_vfa, params.k_s_vfa) * inhibition * state.x_biomass
+    vfa_consumption = growth / params.y_bio
+    methane_production = vfa_consumption * (1.0 - params.y_bio)
+    carbon_production = methane_production * params.co2_ch4_molar_ratio * (44.0 / 64.0)
+    decay = k_dec * state.x_biomass
+    alk_reaction = -(vfa_hydrolysis - vfa_consumption) * _ALK_PER_COD + nitrogen_release * _ALK_PER_N
+
+    methane_equilibrium, carbon_equilibrium = _gas_equilibrium(state.alkalinity, temperature, params)
+    methane_transfer = jnp.maximum(params.kla_ch4 * (state.s_ch4 - methane_equilibrium), 0.0)
+    carbon_transfer = jnp.maximum(params.kla_co2 * (state.s_ic - carbon_equilibrium), 0.0)
+
+    return DigesterRates(
+        substrate=-hydrolysis + decay + dilution * (feed_cod - state.x_substrate),
+        biomass=growth - decay - dilution * state.x_biomass,
+        inert=hydrolysis * params.f_xi_hyd - dilution * state.x_inert,
+        vfa=vfa_hydrolysis - vfa_consumption - dilution * state.s_vfa,
+        methane=methane_production - dilution * state.s_ch4,
+        inorganic_carbon=carbon_production - dilution * state.s_ic,
+        inorganic_nitrogen=nitrogen_release - dilution * state.s_in,
+        alkalinity=alk_reaction - dilution * state.alkalinity,
+        ph=ph,
+        methane_equilibrium=methane_equilibrium,
+        carbon_equilibrium=carbon_equilibrium,
+        methane_transfer=methane_transfer,
+        carbon_transfer=carbon_transfer,
+    )
+
+
+def _nominal_state() -> DigesterState:
+    return DigesterState(
+        x_substrate=jnp.asarray(7863.557),
+        x_biomass=jnp.asarray(630.763),
+        x_inert=jnp.asarray(6683.360),
+        s_vfa=jnp.asarray(122.930),
+        s_ch4=jnp.asarray(52.938),
+        s_ic=jnp.asarray(2080.868),
+        s_in=jnp.asarray(545.945),
+        alkalinity=jnp.asarray(1853.625),
+        q_gas=jnp.asarray(2146.146),
+        gas_ch4_frac=jnp.asarray(0.71658),
+    )
+
+
 def reset(
     feed_cod: float,
     params: DigesterParams,
@@ -255,18 +347,7 @@ def reset(
     parameters start away from equilibrium. Regenerate the literals if the
     model or defaults change; a test checks one-step drift is zero.
     """
-    return DigesterState(
-        x_substrate=jnp.array(7863.557),
-        x_biomass=jnp.array(630.763),
-        x_inert=jnp.array(6683.360),
-        s_vfa=jnp.array(122.930),
-        s_ch4=jnp.array(52.938),
-        s_ic=jnp.array(2080.868),
-        s_in=jnp.array(545.945),
-        alkalinity=jnp.array(1853.625),
-        q_gas=jnp.array(2146.146),
-        gas_ch4_frac=jnp.array(0.71658),
-    )
+    return _nominal_state()
 
 
 def step(
@@ -290,15 +371,6 @@ def step(
     """
     sub_dt = dt / _N_SUBSTEPS
 
-    # Temperature-corrected rates (constant across substeps).
-    k_hyd = theta_correction(params.k_hyd, params.theta_hyd, temperature, params.t_ref)
-    mu_max = theta_correction(params.mu_max, params.theta_met, temperature, params.t_ref)
-    k_dec = theta_correction(params.k_dec, params.theta_dec, temperature, params.t_ref)
-    temperature_k = temperature + 273.15
-    kh_ch4 = 10.0 ** METHANE_HENRY_LOG10_MOL_L_ATM(temperature_k)
-    kh_co2 = 10.0 ** CARBON_DIOXIDE_HENRY_LOG10_MOL_L_ATM(temperature_k)
-    dilution = q_feed / params.volume
-
     s = state
     ch4_frac = state.gas_ch4_frac
     ch4_transferred_total = jnp.zeros_like(dt)
@@ -306,74 +378,14 @@ def step(
     _, ph = inorganic_carbon_state(state.s_ic, state.alkalinity, temperature)
 
     for _ in range(_N_SUBSTEPS):
-        _, ph = inorganic_carbon_state(s.s_ic, s.alkalinity, temperature)
-        i_ph = _ph_inhibition(ph, params.ph_ll, params.ph_ul)
-
-        # 1. Hydrolysis: X_sub -> S_VFA + X_inert + S_IN
-        r_hyd = k_hyd * s.x_substrate
-        d_x_sub_hyd = -r_hyd
-        d_s_vfa_hyd = r_hyd * params.f_vfa_hyd
-        d_x_inert_hyd = r_hyd * params.f_xi_hyd
-        # N release is tied to the VFA-forming (degraded) share only — see
-        # DigesterParams.f_in_hyd — not gross r_hyd, since the f_xi_hyd share
-        # never reaches the CH4/CO2-producing pathway either.
-        d_s_in_hyd = r_hyd * params.f_vfa_hyd * params.f_in_hyd
-
-        # 2. Methanogenesis: S_VFA -> biomass + CH4 + CO2
-        mu = mu_max * monod(s.s_vfa, params.k_s_vfa) * i_ph
-        r_growth = mu * s.x_biomass
-        r_vfa_consumed = r_growth / params.y_bio
-        d_s_vfa_met = -r_vfa_consumed
-        d_x_bio_growth = r_growth
-        # COD balance: y_bio of consumed COD becomes biomass, the
-        # COD-conserving remainder becomes CH4 (CO2 carries no COD).
-        d_s_ch4_met = r_vfa_consumed * (1.0 - params.y_bio)
-        # Buswell substrate stoichiometry (independent of the COD split
-        # above — see DigesterParams.co2_ch4_molar_ratio): CO2 production
-        # scales with CH4 production at the substrate's CO2:CH4 molar ratio.
-        d_s_ic_met = d_s_ch4_met * params.co2_ch4_molar_ratio * (44.0 / 64.0)
-
-        # 3. Biomass decay: X_bio -> X_sub
-        r_dec = k_dec * s.x_biomass
-        d_x_bio_dec = -r_dec
-        d_x_sub_dec = r_dec
-
-        # 4. Dilution from feed
-        d_x_sub_dil = dilution * (feed_cod - s.x_substrate)
-        d_x_inert_dil = -dilution * s.x_inert
-        d_s_vfa_dil = -dilution * s.s_vfa
-        d_s_ch4_dil = -dilution * s.s_ch4
-        # The effluent carries ALL dissolved inorganic carbon out (CO2(aq)
-        # and HCO3- together — S_IC is one conserved carbon pool), so this
-        # term dilutes the whole pool. Alkalinity's own dilution term below
-        # (`d_alk_dil`) tracks a DIFFERENT conserved quantity (net charge),
-        # not a second copy of this carbon; diluting only the free-CO2(aq)
-        # share here (a change briefly tried and reverted) undercounts
-        # effluent carbon and overcounts vented CO2, artificially lowering
-        # the gas-phase CH4 fraction.
-        d_s_ic_dil = -dilution * s.s_ic
-        d_s_in_dil = -dilution * s.s_in
-        d_x_bio_dil = -dilution * s.x_biomass
-        d_alk_dil = -dilution * s.alkalinity
-
-        # 5. Alkalinity (AM2-style): net VFA (acid) accumulation consumes
-        # buffering capacity; NH4+ release from ammonification replenishes it.
-        d_alk_reaction = -(d_s_vfa_hyd + d_s_vfa_met) * _ALK_PER_COD + d_s_in_hyd * _ALK_PER_N
-
-        new_x_sub = jnp.maximum(
-            params.min_x_sub, s.x_substrate + (d_x_sub_hyd + d_x_sub_dec + d_x_sub_dil) * sub_dt
-        )
-        new_x_inert = jnp.maximum(0.0, s.x_inert + (d_x_inert_hyd + d_x_inert_dil) * sub_dt)
-        new_x_bio = jnp.maximum(
-            params.min_x_bio, s.x_biomass + (d_x_bio_growth + d_x_bio_dec + d_x_bio_dil) * sub_dt
-        )
-        new_s_vfa = jnp.maximum(
-            params.min_vfa, s.s_vfa + (d_s_vfa_hyd + d_s_vfa_met + d_s_vfa_dil) * sub_dt
-        )
-        new_s_in = jnp.maximum(0.0, s.s_in + (d_s_in_hyd + d_s_in_dil) * sub_dt)
-        new_alk = jnp.maximum(
-            params.min_alkalinity, s.alkalinity + (d_alk_reaction + d_alk_dil) * sub_dt
-        )
+        rates = digester_rates(s, feed_cod, q_feed, temperature, params)
+        ph = rates.ph
+        new_x_sub = jnp.maximum(params.min_x_sub, s.x_substrate + rates.substrate * sub_dt)
+        new_x_inert = jnp.maximum(0.0, s.x_inert + rates.inert * sub_dt)
+        new_x_bio = jnp.maximum(params.min_x_bio, s.x_biomass + rates.biomass * sub_dt)
+        new_s_vfa = jnp.maximum(params.min_vfa, s.s_vfa + rates.vfa * sub_dt)
+        new_s_in = jnp.maximum(0.0, s.s_in + rates.inorganic_nitrogen * sub_dt)
+        new_alk = jnp.maximum(params.min_alkalinity, s.alkalinity + rates.alkalinity * sub_dt)
 
         # 6. Gas transfer: dissolved -> gas phase, at Henry's-law equilibrium.
         # Only CO2(aq) (not HCO3-, which stays in solution as part of
@@ -385,15 +397,13 @@ def step(
         # raw Buswell production ratio. p_ch4/p_co2 use the fixed nominal
         # split (see DigesterParams.p_ch4_typical), not the still-settling
         # `ch4_frac` below — see that field's docstring.
-        hco3_as_co2 = (new_alk / 50.0) * 44.0  # mg CaCO3/L -> meq/L -> mg/L as CO2
-        s_ch4_eq = kh_ch4 * params.p_ch4_typical * 64000.0  # mol/L -> mg-COD/L (64 g-COD/mol CH4)
-        s_ic_eq = hco3_as_co2 + kh_co2 * (1.0 - params.p_ch4_typical) * 44000.0  # mg/L as CO2
+        s_ch4_eq, s_ic_eq = _gas_equilibrium(new_alk, temperature, params)
 
         new_s_ch4, transferred_ch4 = _relax_to_gas_equilibrium(
-            s.s_ch4, d_s_ch4_met + d_s_ch4_dil, params.kla_ch4, s_ch4_eq, sub_dt
+            s.s_ch4, rates.methane, params.kla_ch4, s_ch4_eq, sub_dt
         )
         new_s_ic, transferred_co2 = _relax_to_gas_equilibrium(
-            s.s_ic, d_s_ic_met + d_s_ic_dil, params.kla_co2, s_ic_eq, sub_dt
+            s.s_ic, rates.inorganic_carbon, params.kla_co2, s_ic_eq, sub_dt
         )
         new_s_ch4 = jnp.maximum(0.0, new_s_ch4)
         new_s_ic = jnp.maximum(params.min_ic, new_s_ic)
@@ -441,3 +451,155 @@ def step(
     )
 
     return new_state, q_biogas, ch4_frac_out, ph
+
+
+def digester_feed_schema() -> ComponentSchema:
+    return ComponentSchema(
+        names=("cod",),
+        particulate=(False,),
+        tss_factor=(0.0,),
+        bases=(ComponentBasis("mg-COD/L", Quantity.PROXY, "COD"),),
+    )
+
+
+def digester_liquid_schema() -> ComponentSchema:
+    names = ("substrate", "biomass", "inert", "vfa", "methane", "inorganic_carbon", "inorganic_nitrogen", "alkalinity")
+    basis = ("mg-COD/L", "mg-COD/L", "mg-COD/L", "mg-COD/L", "mg-COD/L", "mg-CO2/L", "mg-N/L", "mg-CaCO3/L")
+    return ComponentSchema(
+        names=names,
+        particulate=(True, True, True, False, False, False, False, False),
+        tss_factor=(1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+        bases=tuple(ComponentBasis(unit, Quantity.PROXY, name) for name, unit in zip(names, basis, strict=True)),
+    )
+
+
+def digester_gas_schema() -> ComponentSchema:
+    return ComponentSchema(
+        names=("methane", "carbon_dioxide"),
+        particulate=(False, False),
+        tss_factor=(0.0, 0.0),
+        bases=(ComponentBasis("mol/mol", Quantity.SPECIES, "gas"),) * 2,
+    )
+
+
+@dataclass(frozen=True)
+class AnaerobicDigesterUnit(ContinuousUnit[DigesterState, DigesterParams]):
+    """Reduced-order continuous digester with explicit effluent and biogas streams."""
+
+    feed_schema: ComponentSchema
+    liquid_schema: ComponentSchema
+    gas_schema: ComponentSchema
+
+    def initial_state(self, feed_cod: float, params: DigesterParams) -> DigesterState:
+        """Return the nominal stationary state retained from the legacy benchmark calibration."""
+        del feed_cod, params
+        return _nominal_state()
+
+    @property
+    def inlet_ports(self) -> dict[str, PortSpec]:
+        return {"feed": PortSpec(self.feed_schema, Phase.LIQUID)}
+
+    @property
+    def outlet_ports(self) -> dict[str, PortSpec]:
+        return {
+            "effluent": PortSpec(self.liquid_schema, Phase.LIQUID),
+            "biogas": PortSpec(self.gas_schema, Phase.GAS),
+        }
+
+    @property
+    def evaluation_groups(self) -> tuple[EvaluationGroup, ...]:
+        return (
+            EvaluationGroup("flow", outputs=(LocalField("effluent", StreamField.FLOW),), reads=(LocalField("feed", StreamField.FLOW),)),
+            EvaluationGroup("liquid", outputs=(LocalField("effluent", StreamField.COMPONENTS),), reads=(), reads_state=True),
+            EvaluationGroup(
+                "gas",
+                outputs=(LocalField("biogas", StreamField.FLOW), LocalField("biogas", StreamField.COMPONENTS)),
+                reads=(),
+                reads_state=True,
+                input_names=("temperature",),
+            ),
+            EvaluationGroup(
+                "context",
+                outputs=tuple(
+                    LocalField(port, field)
+                    for port in ("effluent", "biogas")
+                    for field in (StreamField.TEMPERATURE, StreamField.PRESSURE)
+                ),
+                reads=(),
+                input_names=("temperature",),
+            ),
+        )
+
+    @property
+    def input_ports(self) -> tuple[str, ...]:
+        return ("temperature",)
+
+    @property
+    def stateful(self) -> bool:
+        return True
+
+    def evaluate_group(
+        self,
+        group_name: str,
+        state: DigesterState,
+        reads: dict[LocalField, jax.Array],
+        inputs: dict[str, jax.Array],
+        params: DigesterParams,
+    ) -> GroupResult:
+        match group_name:
+            case "flow":
+                return GroupResult((reads[LocalField("feed", StreamField.FLOW)],))
+            case "liquid":
+                return GroupResult((jnp.stack((state.x_substrate, state.x_biomass, state.x_inert, state.s_vfa, state.s_ch4, state.s_ic, state.s_in, state.alkalinity)),))
+            case "gas":
+                rates = digester_rates(state, jnp.zeros(()), jnp.zeros(()), inputs["temperature"], params)
+                methane = rates.methane_transfer * params.volume / 1e3 / 64.0 * 22.4
+                carbon = rates.carbon_transfer * params.volume / 1e3 / 44.0 * 22.4
+                total = methane + carbon
+                fraction = jnp.where(total > 0.0, methane / jnp.maximum(total, 1e-12), state.gas_ch4_frac)
+                return GroupResult((total, jnp.stack((fraction, 1.0 - fraction))))
+            case "context":
+                temperature_k = inputs["temperature"] + 273.15
+                values = tuple(
+                    temperature_k if field is StreamField.TEMPERATURE else jnp.asarray(101_325.0)
+                    for _port in ("effluent", "biogas")
+                    for field in (StreamField.TEMPERATURE, StreamField.PRESSURE)
+                )
+                return GroupResult(values)
+            case _:
+                raise ValueError(f"anaerobic digester has no group {group_name!r}")
+
+    def derivatives(
+        self,
+        state: DigesterState,
+        inlets: dict[str, Stream],
+        inputs: dict[str, jax.Array],
+        params: DigesterParams,
+    ) -> DigesterState:
+        rates = digester_rates(state, inlets["feed"].components[0], inlets["feed"].flow, inputs["temperature"], params)
+        return DigesterState(
+            x_substrate=rates.substrate,
+            x_biomass=rates.biomass,
+            x_inert=rates.inert,
+            s_vfa=rates.vfa,
+            s_ch4=rates.methane - rates.methane_transfer,
+            s_ic=rates.inorganic_carbon - rates.carbon_transfer,
+            s_in=rates.inorganic_nitrogen,
+            alkalinity=rates.alkalinity,
+            q_gas=jnp.zeros_like(state.q_gas),
+            gas_ch4_frac=jnp.zeros_like(state.gas_ch4_frac),
+        )
+
+    def project(self, state: DigesterState, params: DigesterParams) -> DigesterState:
+        return DigesterState(
+            x_substrate=jnp.maximum(params.min_x_sub, state.x_substrate),
+            x_biomass=jnp.maximum(params.min_x_bio, state.x_biomass),
+            x_inert=jnp.maximum(0.0, state.x_inert),
+            s_vfa=jnp.maximum(params.min_vfa, state.s_vfa),
+            s_ch4=jnp.maximum(0.0, state.s_ch4),
+            s_ic=jnp.maximum(params.min_ic, state.s_ic),
+            s_in=jnp.maximum(0.0, state.s_in),
+            alkalinity=jnp.maximum(params.min_alkalinity, state.alkalinity),
+            q_gas=state.q_gas,
+            gas_ch4_frac=jnp.clip(state.gas_ch4_frac, 0.0, 1.0),
+        )
