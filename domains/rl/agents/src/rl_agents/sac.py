@@ -105,7 +105,7 @@ class Actor(nn.Module):
 
 
 def _critic_apply(module: Critic, variables: VariableDict, x: jax.Array, a: jax.Array) -> jax.Array:
-    return cast(jax.Array, module.apply(variables, x, a))
+    return module.apply(variables, x, a)
 
 
 def _actor_apply(module: Actor, variables: VariableDict, x: jax.Array) -> tuple[jax.Array, jax.Array]:

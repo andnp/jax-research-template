@@ -18,7 +18,7 @@ class TanhNormalDiag:
 
     def sample(self, seed: jax.Array) -> jax.Array:
         raw_action = self._base_distribution().sample(seed=seed)
-        return cast(jax.Array, jnp.tanh(raw_action))
+        return jnp.tanh(raw_action)
 
     def sample_and_log_prob(self, seed: jax.Array) -> tuple[jax.Array, jax.Array]:
         raw_action = self._base_distribution().sample(seed=seed)
