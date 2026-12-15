@@ -79,6 +79,18 @@ BENCHMARK_REGISTRY: tuple[BenchmarkEntry, ...] = (
         ),
     ),
     BenchmarkEntry(
+        "drinking_water_train",
+        "process_control_benchmarks.drinking_water_train.environment",
+        "DrinkingWaterTrainConfig",
+        "make_drinking_water_environment",
+        "Synthetic drinking-water coagulation, membrane filtration, and chlorine contact train",
+        Provenance(
+            ProvenanceKind.SYNTHETIC,
+            None,
+            "Assumed water profile, train sizing, treatment response, sensors, and reward; cited equations do not validate benchmark values",
+        ),
+    ),
+    BenchmarkEntry(
         "equalization_tank",
         "process_control_benchmarks.equalization_tank",
         "EqualizationTankConfig",

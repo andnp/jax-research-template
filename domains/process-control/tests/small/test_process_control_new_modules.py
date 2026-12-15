@@ -3,10 +3,6 @@ from typing import Any
 
 import jax
 import jax.numpy as jnp
-from process_control.benchmarks.drinking_water_train import (
-    DrinkingWaterTrainConfig,
-    make_drinking_water_train_benchmark,
-)
 from process_control.chemistry.coagulation import CoagulationParams, coagulate
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.feeds.asm2d_influent import ASM2D_INFLUENT
@@ -283,11 +279,3 @@ def _run_benchmark_suite(
         state_s, obs_s, reward_s, _, _ = step_fn(state_s, action, k)
     assert jnp.all(jnp.isfinite(obs_s)), f"NaN in obs after {n_stability_steps} steps"
     assert jnp.isfinite(reward_s)
-
-
-# ---------------------------------------------------------------------------
-# Benchmark: Drinking Water Train (3D action, 8D obs)
-# ---------------------------------------------------------------------------
-class TestDrinkingWaterTrainBenchmark:
-    def test_shapes_jit_stability(self) -> None:
-        _run_benchmark_suite(make_drinking_water_train_benchmark, DrinkingWaterTrainConfig(), action_dim=3, obs_dim=8)

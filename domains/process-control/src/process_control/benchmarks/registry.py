@@ -45,13 +45,6 @@ BENCHMARK_REGISTRY: tuple[BenchmarkEntry, ...] = (
         "make_h2s_scrubber_benchmark",
         "H₂S scrubber control",
     ),
-    BenchmarkEntry(
-        "drinking_water_train",
-        "process_control.benchmarks.drinking_water_train",
-        "DrinkingWaterTrainConfig",
-        "make_drinking_water_train_benchmark",
-        "Drinking water treatment train",
-    ),
 )
 
 
