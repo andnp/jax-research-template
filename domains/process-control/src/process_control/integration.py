@@ -773,7 +773,28 @@ def _attempt[S](
             return _locate_and_split(system, budget, current, h, surfaces, crossing, integrator, diagonal)
 
         branch = jnp.where(jnp.any(zero_time), 1, jnp.where(jnp.any(crossing), 2, 0))
-        return jax.lax.switch(branch, (ordinary, at_once, split), segment)
+        normal = ordinary(segment)
+
+        # Under vmap, switch lowers to selects; this loop skips event work when no lane needs it.
+        def condition(carry: tuple[jax.Array, _Segment[S]]) -> jax.Array:
+            iteration, _ = carry
+            return (iteration == 0) & (branch != 0)
+
+        def event_branch(carry: tuple[jax.Array, _Segment[S]]) -> tuple[jax.Array, _Segment[S]]:
+            iteration, current = carry
+
+            def preserve(current: _Segment[S]) -> _Segment[S]:
+                return current
+
+            updated = jax.lax.switch(branch, (preserve, at_once, split), current)
+            return iteration + 1, updated
+
+        _, event_result = jax.lax.while_loop(
+            condition,
+            event_branch,
+            (jnp.zeros((), jnp.int32), segment),
+        )
+        return _tree_where(branch == 0, normal, event_result)
 
     def run(segment: _Segment[S]) -> _Segment[S]:
         segment = replace(segment, segments=segment.segments + 1)
