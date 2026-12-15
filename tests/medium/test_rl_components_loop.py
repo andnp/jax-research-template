@@ -23,7 +23,7 @@ import numpy as np
 import pytest
 from rl_components.agent_protocol import AgentStep
 from rl_components.env_protocol import EnvReset, EnvSpec, EnvStep, TruncationPolicy
-from rl_components.loop import run
+from rl_components.loop import LoopState, advance, run, start
 from rl_components.structs import chex_struct
 from rl_components.timestep import Timestep
 from rl_components.timestep_pipeline import PreprocessedAgent
@@ -286,6 +286,12 @@ def _metric(metrics: dict[str, jax.Array], key: str) -> np.ndarray:
     return np.asarray(metrics[key])
 
 
+def _host(leaf: jax.Array) -> np.ndarray:
+    if jnp.issubdtype(leaf.dtype, jax.dtypes.prng_key):
+        return np.asarray(jax.random.key_data(leaf))
+    return np.asarray(leaf)
+
+
 class TestBoundaryObservations:
     def test_termination_delivers_the_true_final_observation(self) -> None:
         _, metrics = run(RecordAgent(), ToyEnv(terminate_at=3), jax.random.key(0), steps=9, gamma=GAMMA)
@@ -441,6 +447,34 @@ class TestBatching:
         first_boundary_index = np.argmax(boundaries, axis=1)
         assert boundaries.any(axis=1).all()
         assert len(set(first_boundary_index.tolist())) > 1
+
+
+class TestChunking:
+    def test_advancing_in_separate_calls_reproduces_one_run(self) -> None:
+        """Two jitted pieces from start() give the same metrics and final state as one run.
+
+        The 4-step split lands mid-episode, and the env echoes key draws into its
+        observations, so a slip in the step numbering or key stream changes the metrics.
+        """
+        env = KeyEchoEnv(terminate_at=3)
+        key = jax.random.key(0)
+        whole_state, whole = run(RecordAgent(), env, key, steps=9, gamma=GAMMA)
+
+        def piece(state: LoopState, first_step: jax.Array, steps: int):
+            return advance(RecordAgent(), env, state, first_step, steps=steps, gamma=GAMMA)
+
+        def begin(run_key: jax.Array):
+            return start(RecordAgent(), env, run_key)
+
+        state = jax.jit(begin)(key)
+        state, first = jax.jit(piece, static_argnums=2)(state, jnp.asarray(0), 4)
+        state, second = jax.jit(piece, static_argnums=2)(state, jnp.asarray(4), 5)
+
+        assert set(first) == set(whole)
+        for name in whole:
+            np.testing.assert_array_equal(np.concatenate([_metric(first, name), _metric(second, name)]), _metric(whole, name), name)
+        for chunked_leaf, whole_leaf in zip(jax.tree.leaves(state), jax.tree.leaves(whole_state), strict=True):
+            np.testing.assert_array_equal(_host(chunked_leaf), _host(whole_leaf))
 
 
 class TestKeyStream:
