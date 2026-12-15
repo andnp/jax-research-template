@@ -273,7 +273,7 @@ def make_dewatering_benchmark(config: DewateringConfig):
             state.filtrate_sensor,
             filtrate_tss,
             filtrate_analyzer_params,
-            dt,
+            config.dt,
         )
         new_filt_sensor = jax.tree.map(_select_if(running), new_filt_sensor, state.filtrate_sensor)
         sensed_filtrate = jnp.where(running, sensed_filtrate, state.filtrate_sensor.reading)
@@ -284,7 +284,7 @@ def make_dewatering_benchmark(config: DewateringConfig):
             state.dryness_sensor,
             dryness,
             dryness_analyzer_params,
-            dt,
+            config.dt,
         )
         new_dryness_sensor = jax.tree.map(_select_if(running), new_dryness_sensor, state.dryness_sensor)
         sensed_dryness = jnp.where(running, sensed_dryness, 0.0)

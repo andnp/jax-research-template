@@ -12,12 +12,14 @@ from dataclasses import dataclass
 
 import jax
 import jax.numpy as jnp
+from jax.extend.random import threefry_2x32
 
 from process_control._jax_dataclass import jax_dataclass
 from process_control.lag_chain import advance_lag_chain, time_constant_for_t90
-from process_control.scenarios.drift import random_walk_step
 
 _MINUTE = 1.0 / 60.0
+_KNOT_STREAM = 0
+_DRIFT_STREAM = 0xD21F
 
 
 @dataclass(frozen=True)
@@ -125,7 +127,7 @@ def reset(value: float | jax.Array, params: SensorParams, rng_key: jax.Array) ->
         noise_knot=jnp.zeros((), dtype=jnp.int32),
         noise_phase=jnp.zeros_like(value),
         noise_key=rng_key,
-        noise_value=jnp.asarray(jax.random.normal(jax.random.fold_in(rng_key, 0)), dtype=value.dtype),
+        noise_value=jnp.asarray(_keyed_normals(rng_key, jnp.zeros(1, jnp.int32), _KNOT_STREAM)[0], dtype=value.dtype),
         drift_bias=jnp.zeros_like(value),
         drift_step=jnp.zeros((), dtype=jnp.int32),
     )
@@ -141,16 +143,20 @@ def step(
     """Advance the sensor over dt with the true value held, returning the reported measurement."""
     sensor = params.sensor_class
     step_key = state.noise_key if noise_key is None else noise_key
-    drift_root = jax.random.fold_in(step_key, 0xD21F)
-    drift_key = jax.random.fold_in(drift_root, state.drift_step)
+    window = math.ceil(dt / params.noise_period) + 1
+    draws = _keyed_normals(
+        step_key,
+        jnp.concatenate([state.noise_knot + 1 + jnp.arange(window), state.drift_step[None]]),
+        jnp.concatenate([jnp.full(window, _KNOT_STREAM, jnp.uint32), jnp.full(1, _DRIFT_STREAM, jnp.uint32)]),
+    )
+    knots, drift_draw = draws[:window], draws[window]
     drift_bias = jnp.asarray(
-        random_walk_step(state.drift_bias, drift_key, params.drift_std_per_sqrt_h, jnp.sqrt(dt)),
-        dtype=state.drift_bias.dtype,
+        state.drift_bias + drift_draw * params.drift_std_per_sqrt_h * math.sqrt(dt), dtype=state.drift_bias.dtype
     )
     true_value = true_value + drift_bias
     knots_passed = jnp.floor((state.noise_phase + dt) / params.noise_period)
     new_knot = state.noise_knot + knots_passed.astype(jnp.int32)
-    noise_value = jnp.asarray(_noise_value_at(state, params, dt, step_key), dtype=state.noise_value.dtype)
+    end_noise = _noise_at(state, params, knots, dt)
     advanced = dataclasses.replace(
         state,
         stages=jnp.asarray(
@@ -158,12 +164,12 @@ def step(
         ),
         noise_knot=new_knot,
         noise_phase=state.noise_phase + dt - knots_passed * params.noise_period,
-        noise_value=noise_value,
+        noise_value=jnp.asarray(end_noise, dtype=state.noise_value.dtype),
         drift_bias=drift_bias,
         drift_step=state.drift_step + 1,
     )
     if not sensor.sample_interval:
-        measured = jnp.asarray(_measure(state, true_value, params, dt, step_key), dtype=state.reading.dtype)
+        measured = jnp.asarray(_measure(state, true_value, params, dt, end_noise), dtype=state.reading.dtype)
         return dataclasses.replace(advanced, reading=measured, pending=measured), measured
 
     # Every sample time crossed during the step counts; only the last two can still be reported.
@@ -171,12 +177,14 @@ def step(
     elapsed = state.since_sample + dt
     crossed = jnp.floor(elapsed / interval + 1e-6)
     last_offset = jnp.clip(crossed * interval - state.since_sample, 0.0, dt)
-    sample_value = jnp.asarray(_measure(state, true_value, params, last_offset, step_key), dtype=state.pending.dtype)
+    sample_noise = _noise_at(state, params, knots, last_offset)
+    sample_value = jnp.asarray(_measure(state, true_value, params, last_offset, sample_noise), dtype=state.pending.dtype)
     pending = jnp.where(crossed >= 1, sample_value, state.pending)
     if sensor.report_previous_sample:
+        previous_offset = jnp.maximum(last_offset - interval, 0.0)
+        previous_noise = _noise_at(state, params, knots, previous_offset)
         previous = jnp.asarray(
-            _measure(state, true_value, params, jnp.maximum(last_offset - interval, 0.0), step_key),
-            dtype=state.reading.dtype,
+            _measure(state, true_value, params, previous_offset, previous_noise), dtype=state.reading.dtype
         )
         reading = jnp.where(crossed >= 2, previous, jnp.where(crossed >= 1, state.pending, state.reading))
     else:
@@ -186,31 +194,31 @@ def step(
 
 
 def _measure(
-    state: SensorState, true_value: jax.Array, params: SensorParams, offset: jax.Array, noise_key: jax.Array
+    state: SensorState, true_value: jax.Array, params: SensorParams, offset: jax.Array | float, noise: jax.Array
 ) -> jax.Array:
     """What the sensor would report `offset` into the current step, before any sample-and-hold."""
     sensor = params.sensor_class
     delayed = advance_lag_chain(state.stages, true_value, sensor.time_constant, offset)[-1] if sensor.order else jnp.asarray(true_value)
-    return jnp.clip(delayed + _keyed_noise(state, params, offset, noise_key), params.low, params.high)
+    return jnp.clip(delayed + params.noise_std * noise, params.low, params.high)
 
 
-def _keyed_knot(key: jax.Array, index: jax.Array) -> jax.Array:
-    return jax.random.normal(jax.random.fold_in(key, index))
+def _keyed_normals(key: jax.Array, indices: jax.Array, streams: jax.Array | int) -> jax.Array:
+    """Standard normals fixed by key, index and stream, one threefry hash each; same transform as `jax.random.normal`."""
+    words = jax.random.key_data(key) if jax.dtypes.issubdtype(key.dtype, jax.dtypes.prng_key) else key
+    counters = jnp.broadcast_arrays(indices.astype(jnp.uint32), jnp.asarray(streams, jnp.uint32))
+    bits = threefry_2x32(words, jnp.concatenate(counters))[: indices.shape[0]]
+    unit = jax.lax.bitcast_convert_type((bits >> 9) | jnp.uint32(0x3F800000), jnp.float32) - 1.0
+    centred = jnp.maximum(2.0 * unit - 1.0, jnp.nextafter(jnp.float32(-1.0), jnp.float32(0.0)))
+    return math.sqrt(2.0) * jax.lax.erf_inv(centred)
 
 
-def _keyed_noise(state: SensorState, params: SensorParams, offset: jax.Array, key: jax.Array) -> jax.Array:
-    return params.noise_std * _noise_value_at(state, params, offset, key)
-
-
-def _noise_value_at(state: SensorState, params: SensorParams, offset: jax.Array, key: jax.Array) -> jax.Array:
+def _noise_at(state: SensorState, params: SensorParams, knots: jax.Array, offset: jax.Array | float) -> jax.Array:
+    """Unit noise `offset` into the step, linear between the carried value and the window's knots."""
     position = (state.noise_phase + offset) / params.noise_period
     segment = jnp.floor(position).astype(jnp.int32)
-    segment_weight = position - segment
-    before_index = state.noise_knot + segment
     first_span = params.noise_period - state.noise_phase
     first_weight = offset / jnp.maximum(first_span, jnp.finfo(state.noise_phase.dtype).tiny)
-    weight = jnp.where(segment == 0, first_weight, segment_weight)
-    before = jnp.where(segment == 0, state.noise_value, _keyed_knot(key, before_index))
-    after_index = before_index + 1
-    after = _keyed_knot(key, after_index)
+    weight = jnp.where(segment == 0, first_weight, position - segment)
+    before = jnp.where(segment == 0, state.noise_value, knots[jnp.maximum(segment - 1, 0)])
+    after = knots[jnp.minimum(segment, knots.shape[0] - 1)]
     return (1.0 - weight) * before + weight * after
