@@ -1,6 +1,12 @@
+from collections.abc import Mapping
+
 import jax
 import jax.numpy as jnp
+from process_control.event_registry import compile_registry
+from process_control.events import CrossingDirection, EventSpec, EventTolerance
+from process_control.fields import LocalField
 from process_control.integration import GuardedSystem, StageResult, advance, full_jvp_diagonal, state_check
+from process_control.integration_policy import IntegrationPolicy, legacy_policy
 from process_control.integration_records import AdvanceStatus, IntegrationContext, check_result
 
 
@@ -40,3 +46,85 @@ def test_vmapped_advance_matches_unbatched_lanes_with_mixed_retries() -> None:
     assert batched.status.tolist() == [AdvanceStatus.SUCCESS] * 3
     assert batched.checks.retries[0] > 0
     assert batched.checks.retries[1:].tolist() == [0, 0]
+
+
+def test_located_event_transitions_before_the_next_substep() -> None:
+    """A located crossing changes mode before the next substep, including inside a mixed batch.
+
+    A lane without a crossing keeps its state and mode while the other lane transitions.
+    """
+    def surface(
+        state: jax.Array,
+        _params: object,
+        _modes: Mapping[str, jax.Array],
+        _inputs: Mapping[str, jax.Array],
+        _fields: Mapping[LocalField, jax.Array],
+    ) -> jax.Array:
+        return state
+
+    def active(modes: Mapping[str, jax.Array]) -> jax.Array:
+        return modes["active"] == 0
+
+    def transition(_modes: Mapping[str, jax.Array]) -> Mapping[str, jax.Array]:
+        return {"active": jnp.array(1, dtype=jnp.int32)}
+
+    event = EventSpec(
+        "trip",
+        surface,
+        "state",
+        CrossingDirection.DOWN,
+        active,
+        EventTolerance(time_h=1e-4, surface=1e-4),
+        transition,
+        ("active",),
+    )
+    policy = IntegrationPolicy((), legacy_policy().check_state, modes={"active": "active"}, events=(event,))
+
+    def stage(state: jax.Array, context: IntegrationContext) -> StageResult[jax.Array]:
+        direction = jnp.where(context.modes["unit.active"] == 0, -1.0, 1.0)
+        return StageResult(jnp.asarray(direction), {}, state_check(check_result(()), ()))
+
+    def check(_state: jax.Array, _context: IntegrationContext):
+        return state_check(check_result(()), ())
+
+    def project(state: jax.Array) -> jax.Array:
+        return state
+
+    def diagonal(_state: jax.Array, _context: IntegrationContext) -> jax.Array:
+        return jnp.zeros((1,))
+
+    def surfaces(state: jax.Array, _context: IntegrationContext) -> jax.Array:
+        return jnp.asarray([state])
+
+    system = GuardedSystem(
+        stage=stage,
+        check=check,
+        project=project,
+        diagonal=diagonal,
+        registry=compile_registry({"unit": policy}),
+        surfaces=surfaces,
+    )
+
+    def run(state: jax.Array):
+        return advance(
+            system,
+            state,
+            IntegrationContext({"unit.active": jnp.asarray(0, jnp.int32)}),
+            2.0,
+            substeps=2,
+            integrator="euler",
+        )
+
+    result = jax.jit(run)(jnp.asarray(0.5))
+
+    assert jnp.isclose(result.state, 1.5, atol=1e-4)
+    assert int(result.context.modes["unit.active"]) == 1
+    assert int(result.checks.transitions) == 1
+    assert int(result.status) == AdvanceStatus.SUCCESS
+
+    batched = jax.jit(jax.vmap(run))(jnp.asarray([0.5, 4.0]))
+
+    assert jnp.allclose(batched.state, jnp.asarray([1.5, 2.0]), atol=1e-4)
+    assert batched.context.modes["unit.active"].tolist() == [1, 0]
+    assert batched.checks.transitions.tolist() == [1, 0]
+    assert batched.status.tolist() == [AdvanceStatus.SUCCESS, AdvanceStatus.SUCCESS]
