@@ -2,36 +2,24 @@ import jax
 import jax.numpy as jnp
 from process_control.integration_records import AdvanceStatus
 from process_control_benchmarks.dewatering.config import DewateringConfig
-from process_control_benchmarks.dewatering.model import ATMOSPHERIC_PRESSURE_PA, TEMPERATURE_K, build_dewatering_model
+from process_control_benchmarks.dewatering.environment import make_dewatering_environment
 
 
-def test_dewatering_bound_model_advances_with_declared_sensors() -> None:
-    """A bound press step succeeds and returns its outlet measurements as sensors."""
+def test_dewatering_environment_step_returns_process_metrics() -> None:
+    """A bounded controller action advances the press and returns finite reward metrics."""
     config = DewateringConfig(filtrate_noise_std=0.0, dryness_noise_std=0.0)
-    model = build_dewatering_model(config)
-    params = model.default_params()
-    exogenous = {
-        "feed": {
-            "flow": jnp.asarray(config.q_in_mean),
-            "components": jnp.asarray([config.feed_tss_mean]),
-            "temperature_k": jnp.asarray(TEMPERATURE_K),
-            "pressure_pa": jnp.asarray(ATMOSPHERIC_PRESSURE_PA),
-        },
-        "polymer_demand": jnp.asarray(1.0),
-        "temperature": jnp.asarray(TEMPERATURE_K),
-    }
-    handle, _, initial_status = model.init(jax.random.PRNGKey(0), params, exogenous)
+    environment = make_dewatering_environment(config)
+    params = environment.default_params()
+    observation, state = environment.reset(jax.random.PRNGKey(0), params)
 
-    _, sensors, status = model.step(
-        handle,
-        {"polymer_dose": jnp.asarray(90.0), "belt_flow": jnp.asarray(25.0)},
-        exogenous,
-        jax.random.PRNGKey(1),
-        params,
+    next_observation, _, reward, done, info = environment.step(
+        jax.random.PRNGKey(1), state, jnp.asarray([0.6, 0.55]), params
     )
 
-    assert initial_status.integration_status == AdvanceStatus.SUCCESS
-    assert status.integration_status == AdvanceStatus.SUCCESS
-    assert sensors["throughput"] > 0.0
-    assert sensors["filtrate_ideal"] >= 0.0
-    assert jnp.isfinite(sensors["tank_volume"])
+    assert observation.shape == (6,)
+    assert next_observation.shape == (6,)
+    assert jnp.isfinite(reward)
+    assert not done
+    assert info["integration_status"] == AdvanceStatus.SUCCESS
+    assert info["throughput"] > 0.0
+    assert info["filtrate_ideal"] >= 0.0
