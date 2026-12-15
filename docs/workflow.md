@@ -161,12 +161,13 @@ To run a hyperparameter sweep instead of a single training script, define it dec
 
    To use several cores, give the run a thread budget: `uv run research experiment run sweep.py --spec my_sweep --workers 8`. The supervisor starts one worker process per pending group (runs sharing a static config), gives each an `NPROC` so the workers' threads sum to at most the budget, and starts a worker only when free memory fits it. `--max-runs N` splits each group into vmapped batches of N, so a kill loses at most one batch. Cancelling the one command stops every worker, and a worker that dies has its unfinished executions marked FAILED, so the next launch retries them. See [the spec](specs/parallel-experiment-runner.md) for the policy.
 
-   To run on an AMD GPU, overlay the ROCm plugin for the workspace's JAX version without changing the shared environment, and pass `--gpu` (which cannot be combined with `--workers`):
+   To run on an AMD GPU, launch through `scripts/rocm-run.sh` and pass `--gpu` (which cannot be combined with `--workers`):
    ```bash
-   ROCR_VISIBLE_DEVICES=0 XLA_FLAGS=--xla_gpu_enable_command_buffer= \
-     uv run --with "jax[rocm7-local]==0.11.1" research experiment run sweep.py --spec my_sweep --gpu
+   core/scripts/rocm-run.sh research experiment run sweep.py --spec my_sweep --gpu --max-runs 50
    ```
-   `ROCR_VISIBLE_DEVICES` hides an unsupported integrated GPU. XLA command buffers (HIP graphs) abort with `Stream ID wasn't initialized` on ROCm 7.2, so the flag turns them off. Never compute a metric with a run-length `lax.scan` whose body is trivial: ROCm aborts on it with an `AqlPacket` assertion, so use `associative_scan` or a cumulative reduction. Run one GPU job at a time: concurrent jobs fail with `HIP_ERROR_NoBinaryForGpu` or autotuning errors.
+   The script overlays AMD's ROCm pip wheels and the matching JAX plugin without changing the shared environment. JAX 0.12's ROCm plugin links libraries that only AMD's builds bundle, not a system ROCm; the 0.12.1 plugin also needs `rocm` 7.14 or later, which AMD has not yet published for gfx110X, so the script pins JAX 0.12.0 with ROCm 7.13. Override `ROCM_JAX_VERSION`, `ROCM_SDK_VERSION` or `ROCM_INDEX` when that changes. It sets `ROCR_VISIBLE_DEVICES=0` to hide an unsupported integrated GPU, and turns off XLA command buffers (HIP graphs), which abort with `Stream ID wasn't initialized` on ROCm 7.2.
+
+   A GPU's cost per call grows slowly with batch width, so give it wide batches: on a small network, 25 or more runs per call cost each run a small fraction of what one CPU core does, while a batch of 5 wastes most of the GPU. GPU and CPU runs of the same seed diverge numerically but agree statistically. Concurrent runners claim batches atomically, so a GPU runner and CPU workers can share one spec and results root. Never compute a metric with a run-length `lax.scan` whose body is trivial: ROCm aborts on it with an `AqlPacket` assertion, so use `associative_scan` or a cumulative reduction. Run one GPU job at a time: concurrent jobs fail with `HIP_ERROR_NoBinaryForGpu` or autotuning errors.
 
 4. **Resume after a failure:**
    Re-running the same `run` command re-plans only the unsatisfied runs — those without a linked `COMPLETED` execution — so an interrupted sweep picks back up without repeating finished work. Check progress with:
