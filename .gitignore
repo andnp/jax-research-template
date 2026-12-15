@@ -25,3 +25,6 @@ build/
 .codannaignore
 .fastembed_cache
 results/
+
+# Agent scratch space
+.claude/
