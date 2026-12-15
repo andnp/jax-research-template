@@ -393,7 +393,7 @@ def _summarize_cell(
         )
         tolerance = (float(interval.ci_low), float(interval.ci_high))
     summary = CellSummary(
-        n=int(array.size),
+        n=array.size,
         estimate=None,
         ci=None,
         confidence=spec.confidence_level,

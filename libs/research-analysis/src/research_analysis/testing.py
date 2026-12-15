@@ -200,4 +200,4 @@ class SyntheticExperiment:
         database.conn.commit()
         if cursor.lastrowid is None:
             raise RuntimeError("Insert failed: no component version ID returned.")
-        return int(cursor.lastrowid)
+        return cursor.lastrowid

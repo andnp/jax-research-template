@@ -27,7 +27,7 @@ def add_execution(
     )
     if cur.lastrowid is None:
         raise RuntimeError("Insert failed: no execution ID returned.")
-    return int(cur.lastrowid)
+    return cur.lastrowid
 
 
 def record_execution_git_metadata(

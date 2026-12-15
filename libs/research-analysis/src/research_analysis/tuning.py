@@ -257,6 +257,6 @@ def _build_hyper_matrix(
     seeds_sorted = sorted(common_seeds)
 
     matrix = np.array([[groups[key][s] for s in seeds_sorted] for key in keys_sorted], dtype=np.float64)
-    run_seeds = {int(run_id): seed for (_key, seed), run_id in run_ids.items()}
+    run_seeds = {run_id: seed for (_key, seed), run_id in run_ids.items()}
     return HyperMatrix(matrix, keys_sorted, seeds_sorted, run_seeds)
 

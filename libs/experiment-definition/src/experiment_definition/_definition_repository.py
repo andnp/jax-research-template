@@ -74,7 +74,7 @@ def _upsert_experiment(cur: sqlite3.Cursor, name: str, description: str | None) 
     )
     if cur.lastrowid is None:
         raise RuntimeError("Insert failed: no experiment ID returned.")
-    return int(cur.lastrowid)
+    return cur.lastrowid
 
 
 def sync_runs(
@@ -156,7 +156,7 @@ def add_component(conn: sqlite3.Connection, name: str, component_type: str) -> i
     )
     if cur.lastrowid is None:
         raise RuntimeError("Insert failed: no component ID returned.")
-    return int(cur.lastrowid)
+    return cur.lastrowid
 
 
 def get_component(conn: sqlite3.Connection, name: str) -> ComponentRow | None:
@@ -182,7 +182,7 @@ def add_component_version(
     )
     if cur.lastrowid is None:
         raise RuntimeError("Insert failed: no component version ID returned.")
-    return int(cur.lastrowid)
+    return cur.lastrowid
 
 
 
@@ -262,7 +262,7 @@ def add_run(
     )
     if cur.lastrowid is None:
         raise RuntimeError("Insert failed: no run ID returned.")
-    return int(cur.lastrowid)
+    return cur.lastrowid
 
 
 def list_runs(conn: sqlite3.Connection, experiment_id: int) -> list[RunRow]:

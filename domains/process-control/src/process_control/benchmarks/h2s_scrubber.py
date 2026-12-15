@@ -428,7 +428,7 @@ def validate_config(config: H2SScrubberConfig) -> None:
     ):
         raise ValueError("objective profile values must be finite and within their physical ranges")
     period_steps_float = config.supervisory_period_hours / config.dt
-    supervisory_period_steps = int(round(period_steps_float))
+    supervisory_period_steps = round(period_steps_float)
     if not isclose(period_steps_float, supervisory_period_steps):
         raise ValueError("supervisory period must be a multiple of the process step")
     if config.caustic.device not in PUMP_DEVICE_NAMES or config.bleach.device not in PUMP_DEVICE_NAMES:

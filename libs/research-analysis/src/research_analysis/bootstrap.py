@@ -92,7 +92,7 @@ def circular_moving_block_resample(
         raise ValueError("residuals must be a non-empty one-dimensional array")
     if not np.isfinite(values).all():
         raise ValueError("residuals must contain only finite values")
-    chosen_block_size = resolve_block_size(int(values.size), block_size)
+    chosen_block_size = resolve_block_size(values.size, block_size)
     centered = values - np.mean(values)
     n_blocks = math.ceil(values.size / chosen_block_size)
     starts = rng.integers(0, values.size, size=n_blocks)
