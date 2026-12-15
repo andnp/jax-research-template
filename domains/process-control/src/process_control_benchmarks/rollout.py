@@ -31,7 +31,7 @@ def split_step_keys(key: jax.Array) -> tuple[jax.Array, jax.Array]:
     return first, second
 
 
-def interval_key(root: jax.Array, index: jax.Array) -> jax.Array:
+def interval_key(root: jax.Array, index: int | jax.Array) -> jax.Array:
     return jax.random.fold_in(root, index)
 
 
@@ -66,11 +66,14 @@ def scan_intervals[HandleT, ScenarioStateT, MetricsT](
         IntervalProposal[HandleT, ScenarioStateT, MetricsT],
     ],
 ):
-    def interval(current, index):
-        def advance(current):
+    def interval(current: IntervalCarry[HandleT, ScenarioStateT, MetricsT], index: jax.Array):
+        def advance(current: IntervalCarry[HandleT, ScenarioStateT, MetricsT]):
             return commit_interval(current, transition(current, index))
 
-        next_carry = jax.lax.cond(current.active, advance, lambda current: current, current)
+        def hold(current: IntervalCarry[HandleT, ScenarioStateT, MetricsT]):
+            return current
+
+        next_carry = jax.lax.cond(current.active, advance, hold, current)
         return next_carry, None
 
     final, _ = jax.lax.scan(interval, carry, indices)

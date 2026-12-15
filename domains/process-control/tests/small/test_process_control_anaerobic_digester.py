@@ -22,6 +22,13 @@ from process_control.units.contract import unit_outlets
 type CompiledAdvance = Callable[[DigesterState, jax.Array], tuple[DigesterState, jax.Array, jax.Array]]
 
 
+def _euler_step(state: DigesterState, derivative: DigesterState, dt: jax.Array):
+    def advance_value(value: jax.Array, rate: jax.Array):
+        return value + dt * rate
+
+    return jax.tree.map(advance_value, state, derivative)
+
+
 @pytest.fixture(scope="module")
 def compiled_advance() -> CompiledAdvance:
     """Share one compiled continuous-unit step across digester contract tests."""
@@ -41,7 +48,7 @@ def compiled_advance() -> CompiledAdvance:
         )
         inputs = {"temperature": jnp.asarray(35.0)}
         derivative = unit.derivatives(state, {"feed": feed}, inputs, params)
-        next_state = unit.project(jax.tree.map(lambda value, rate: value + 0.001 * rate, state, derivative), params)
+        next_state = unit.project(_euler_step(state, derivative, jnp.asarray(0.001)), params)
         gas = unit_outlets(unit, state, {"feed": feed}, inputs, params)["biogas"]
         return next_state, gas.flow, gas.components[0]
 
@@ -126,13 +133,16 @@ def test_digester_unit_closes_short_cod_balance_with_gas_outflow() -> None:
         inputs = {"temperature": jnp.asarray(35.0)}
         derivative = unit.derivatives(state, {"feed": feed}, inputs, params)
         gas = unit_outlets(unit, state, {"feed": feed}, inputs, params)["biogas"]
-        next_state = unit.project(jax.tree.map(lambda value, rate: value + dt * rate, state, derivative), params)
+        next_state = unit.project(_euler_step(state, derivative, dt), params)
         pool = state.x_substrate + state.x_biomass + state.x_inert + state.s_vfa + state.s_ch4
         net_feed = flow / params.volume * (cod - pool) * dt
         methane_cod = gas.flow * gas.components[0] * 1e3 / 22.4 * 64.0 / params.volume * dt
         return next_state, net_feed - methane_cod
 
-    final, residuals = jax.jit(lambda state: jax.lax.scan(advance, state, jnp.arange(8)))(initial)
+    def scan(initial_state: DigesterState):
+        return jax.lax.scan(advance, initial_state, jnp.arange(8))
+
+    final, residuals = jax.jit(scan)(initial)
     initial_pool = initial.x_substrate + initial.x_biomass + initial.x_inert + initial.s_vfa + initial.s_ch4
     final_pool = final.x_substrate + final.x_biomass + final.x_inert + final.s_vfa + final.s_ch4
     net_input = jnp.sum(residuals)
@@ -153,11 +163,14 @@ def test_digester_unit_overload_lowers_ph_on_short_scan() -> None:
 
     def advance(current: DigesterState, _index: jax.Array) -> tuple[DigesterState, jax.Array]:
         derivative = unit.derivatives(current, {"feed": feed}, {"temperature": jnp.asarray(35.0)}, params)
-        next_state = unit.project(jax.tree.map(lambda value, rate: value + dt * rate, current, derivative), params)
+        next_state = unit.project(_euler_step(current, derivative, dt), params)
         _, ph = inorganic_carbon_state(next_state.s_ic, next_state.alkalinity, jnp.asarray(35.0))
         return next_state, ph
 
-    final, ph = jax.jit(lambda initial: jax.lax.scan(advance, initial, jnp.arange(48)))(state)
+    def scan(initial_state: DigesterState):
+        return jax.lax.scan(advance, initial_state, jnp.arange(48))
+
+    final, ph = jax.jit(scan)(state)
     _, initial_ph = inorganic_carbon_state(state.s_ic, state.alkalinity, jnp.asarray(35.0))
 
     assert final.s_vfa > state.s_vfa

@@ -121,7 +121,10 @@ def euler_trial[S](system: GuardedSystem[S], state: S, context: IntegrationConte
     """
     e1 = system.stage(state, context)
     raw = jax.lax.optimization_barrier(_tree_add(state, _tree_scale(e1.derivative, h)))
-    increments = jax.tree.map(lambda rate: rate * h, e1.rates)
+    def scale_rate(rate: jax.Array):
+        return rate * h
+
+    increments = jax.tree.map(scale_rate, e1.rates)
     checks = _first_failure((e1.check, system.check(raw, context)))
     return TrialResult(raw, increments, checks, e1.check.hard)
 

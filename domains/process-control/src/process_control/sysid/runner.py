@@ -158,7 +158,10 @@ def replay_bound_model(
         if values.shape[0] != trace.n_steps:
             raise ValueError(f"action {name!r} must have one value per trace row")
 
-    first_exogenous = jax.tree.map(lambda value: value[0], exogenous)
+    def first_row(value: jax.Array):
+        return value[0]
+
+    first_exogenous = jax.tree.map(first_row, exogenous)
     handle, _, _ = model.init(jax.random.fold_in(key, 0), params, first_exogenous)
     indices = jnp.arange(trace.n_steps, dtype=jnp.int32)
 
@@ -179,7 +182,7 @@ def replay_bound_model(
     final_handle, (predicted, status) = jax.lax.scan(
         scan_step,
         handle,
-        (indices, exogenous, selected_actions),
+        (indices, exogenous, dict(selected_actions)),
     )
     arrays = BoundReplayArrays(
         time=trace.arrays.time,

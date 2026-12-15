@@ -60,9 +60,15 @@ def auto_reset[ObservationT, StateT](
     reset_observation: ObservationT,
     reset_state: StateT,
 ):
+    def reset(_: None):
+        return reset_observation, reset_state
+
+    def preserve(_: None):
+        return step_observation, step_state
+
     return jax.lax.cond(
         done,
-        lambda _: (reset_observation, reset_state),
-        lambda _: (step_observation, step_state),
+        reset,
+        preserve,
         operand=None,
     )

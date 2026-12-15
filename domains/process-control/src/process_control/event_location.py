@@ -214,7 +214,13 @@ def run_zero_time_chain(
         pending = firing(current)
         clash = incompatible | registry.conflicts(pending)
         go = jnp.any(pending) & ~clash
-        advanced = jax.lax.cond(go, lambda c: registry.apply(jnp.argmax(pending), c), lambda c: c, current)
+        def apply(current: IntegrationContext):
+            return registry.apply(jnp.argmax(pending), current)
+
+        def preserve(current: IntegrationContext):
+            return current
+
+        advanced = jax.lax.cond(go, apply, preserve, current)
         return advanced, count + go.astype(jnp.int32), clash, ~go
 
     start = (context, jnp.zeros((), jnp.int32), jnp.zeros((), bool), jnp.zeros((), bool))
