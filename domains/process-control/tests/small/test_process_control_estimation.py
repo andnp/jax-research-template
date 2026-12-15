@@ -129,7 +129,7 @@ def test_bound_model_estimation_surface_selects_only_plant_and_params():
     values = model.estimation_values(handle, params)
     volume_name = next(name for name in values if name.startswith("params.nodes"))
 
-    assert values["plant.reactor"].value.shape == (1,)
+    assert values["plant.reactor"].shape == (1,)
     assert volume_name == "params.nodes['reactor'].volume"
     updated_handle, updated_params = model.replace_estimation_values(
         handle,

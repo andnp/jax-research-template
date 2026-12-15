@@ -13,7 +13,6 @@ from process_control.estimation.types import (
     UpdateTransform,
 )
 from process_control.model import (
-    EstimationValue,
     Handle,
     Model,
     Params,
@@ -58,8 +57,8 @@ def make_ensemble(
     for name in config.coordinates:
         value = first_values[name]
         transform = config.transforms.get(name, UpdateTransform.IDENTITY)
-        size = value.value.size
-        blocks.append(CoordinateBlock(name, value.value.shape, offset, offset + size, transform))
+        size = value.size
+        blocks.append(CoordinateBlock(name, value.shape, offset, offset + size, transform))
         offset += size
     layout = EstimationLayout(tuple(blocks), offset)
     if config.process_noise_covariance.shape != (offset, offset):
@@ -233,10 +232,10 @@ def _etkf_update(
     return analysis_mean + analysis_anomalies
 
 
-def _pack_state(values: Mapping[str, EstimationValue], layout: EstimationLayout) -> jax.Array:
+def _pack_state(values: Mapping[str, jax.Array], layout: EstimationLayout) -> jax.Array:
     parts: list[jax.Array] = []
     for block in layout.blocks:
-        value = jnp.asarray(values[block.name].value)
+        value = jnp.asarray(values[block.name])
         if value.shape != block.shape:
             raise ValueError(f"estimation coordinate {block.name!r} changed shape")
         if block.transform is UpdateTransform.LOG:

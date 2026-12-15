@@ -145,11 +145,6 @@ class InspectionValue:
     unit: str | None
 
 
-@dataclass(frozen=True)
-class EstimationValue:
-    value: jax.Array
-
-
 class Model(Protocol):
     @property
     def specs(self) -> Interface: ...
@@ -171,7 +166,7 @@ class Model(Protocol):
 
 
 class StateEstimationModel(Protocol):
-    def estimation_values(self, handle: Handle, params: Params) -> Mapping[str, EstimationValue]: ...
+    def estimation_values(self, handle: Handle, params: Params) -> Mapping[str, jax.Array]: ...
 
     def replace_estimation_values(
         self, handle: Handle, params: Params, updates: Mapping[str, jax.Array]
@@ -389,8 +384,8 @@ class BoundModel:
         inspected["step_count"] = InspectionValue(handle._state.step_count, None)
         return inspected
 
-    def estimation_values(self, handle: Handle, params: Params) -> Mapping[str, EstimationValue]:
-        values: dict[str, EstimationValue] = {}
+    def estimation_values(self, handle: Handle, params: Params) -> Mapping[str, jax.Array]:
+        values: dict[str, jax.Array] = {}
         for name, state in handle._state.plant.items():
             values.update(_estimation_tree_values(f"plant.{name}", state))
         values.update(_estimation_tree_values("params", params))
@@ -593,14 +588,14 @@ def _actuator_output_values(instrumentation: Instrumentation, states: Mapping[st
     }
 
 
-def _estimation_tree_values(prefix: str, tree: object) -> dict[str, EstimationValue]:
+def _estimation_tree_values(prefix: str, tree: object) -> dict[str, jax.Array]:
     path_leaves, _ = jax.tree_util.tree_flatten_with_path(tree)
-    values: dict[str, EstimationValue] = {}
+    values: dict[str, jax.Array] = {}
     for path, leaf in path_leaves:
         suffix = jax.tree_util.keystr(path)
         name = f"{prefix}{suffix}"
         value = jnp.asarray(leaf)
-        values[name] = EstimationValue(value)
+        values[name] = value
     return values
 
 
