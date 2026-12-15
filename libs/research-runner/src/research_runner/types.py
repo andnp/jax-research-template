@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import KW_ONLY, dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from experiment_definition.experiment import Experiment
 from experiment_definition.parameter import ParameterValue
@@ -16,17 +16,39 @@ if TYPE_CHECKING:
 
 
 @dataclass(frozen=True, slots=True)
-class ExperimentSpec[C: DataclassInstance]:
+class ChunkedTrain[C, S]:
+    """A ``train`` the runner drives as separate jitted calls, ``chunk`` steps at a time.
+
+    ``start(config, key)`` builds the state before step ``0``; ``advance(config, state,
+    first_step)`` runs the next ``chunk`` steps and returns ``(state, metrics)``, whose
+    per-step metrics the runner joins in order. Per-run metrics are read from the last
+    chunk. ``steps(config)`` is the run's length. XLA's CPU runtime frees some
+    per-iteration memory only when a call returns, so a long scan in one call grows
+    without bound.
+    """
+
+    start: Callable[[C, jax.Array], S]
+    advance: Callable[[C, S, jax.Array], tuple[S, Mapping[str, jax.Array]]]
+    steps: Callable[[C], int]
+    chunk: int
+
+    def __post_init__(self) -> None:
+        if self.chunk < 1:
+            raise ValueError(f"chunk must be at least 1, got {self.chunk}")
+
+
+@dataclass(frozen=True, slots=True)
+class ExperimentSpec[C: DataclassInstance, S = Any]:
     """An experiment, its base config with named choices, its JAX ``train`` and the results tree it writes.
 
     ``train(config, key)`` returns ``(state, metrics)``; the runner records the declared
-    metrics and discards the state.
+    metrics and discards the state. A :class:`ChunkedTrain` runs the same way in pieces.
     """
 
     experiment: Experiment
     _: KW_ONLY
     config: C
-    train: Callable[[C, jax.Array], tuple[object, Mapping[str, jax.Array]]]
+    train: Callable[[C, jax.Array], tuple[object, Mapping[str, jax.Array]]] | ChunkedTrain[C, S]
     results_root: Path
     choices: Mapping[str, Mapping[str, object]] = field(default_factory=dict)
     max_runs_per_batch: int | None = None

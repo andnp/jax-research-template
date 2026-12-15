@@ -16,6 +16,7 @@ from research_instrument.thinning import thin_metric
 
 from .compilation_cache import configure_persistent_cache
 from .config import _merge_traced, _split_traced, _walk
+from .types import ChunkedTrain
 
 configure_persistent_cache(os.environ)
 
@@ -28,10 +29,13 @@ _DTYPES: dict[type, jax.typing.DTypeLike] = {bool: jnp.bool_, int: jnp.int32, fl
 _RUNNER_METRICS = ("runner/compile_seconds", "runner/execute_seconds")
 
 
-def _run_batch[C: DataclassInstance](
-    train: _Train[C], metrics: Sequence[MetricSpec], configs: Sequence[C], seeds: Sequence[int]
+def _run_batch[C: DataclassInstance, S](
+    train: _Train[C] | ChunkedTrain[C, S], metrics: Sequence[MetricSpec], configs: Sequence[C], seeds: Sequence[int]
 ) -> dict[str, np.ndarray]:
     """Run every config with its seed in one ``jit(vmap(train))``; return each declared metric, run-major.
+
+    A :class:`ChunkedTrain` runs as one ``jit(vmap(start))`` and then one ``jit(vmap(advance))``
+    call per chunk.
 
     The batch's own ``runner/compile_seconds`` and ``runner/execute_seconds`` are returned as
     scalars when declared.
@@ -63,6 +67,8 @@ def _run_batch[C: DataclassInstance](
     for metric in metrics:
         if metric.name in _RUNNER_METRICS and (metric.every != 1 or metric.ema is not None):
             raise ValueError(f"metric {metric.name!r} is one value per batch, so it takes neither every nor ema")
+    if isinstance(train, ChunkedTrain):
+        return _run_chunked(train, metrics, static, stacked, keys)
 
     def one(traced: dict[str, jax.Array], key: jax.Array) -> dict[str, jax.Array]:
         _, emitted = train(_merge_traced(static, traced), key)
@@ -72,8 +78,53 @@ def _run_batch[C: DataclassInstance](
     compiled = jax.jit(jax.vmap(one)).lower(stacked, keys).compile()
     compiled_at = time.perf_counter()
     outputs = {name: np.asarray(value) for name, value in jax.device_get(compiled(stacked, keys)).items()}
-    timings = {"runner/compile_seconds": compiled_at - start, "runner/execute_seconds": time.perf_counter() - compiled_at}
-    return outputs | {metric.name: np.asarray(timings[metric.name]) for metric in metrics if metric.name in timings}
+    return outputs | _timings(metrics, compiled_at - start, time.perf_counter() - compiled_at)
+
+
+def _run_chunked[C: DataclassInstance, S](
+    train: ChunkedTrain[C, S], metrics: Sequence[MetricSpec], static: C, stacked: dict[str, object], keys: jax.Array
+) -> dict[str, np.ndarray]:
+    steps = train.steps(static)
+    if steps % train.chunk:
+        raise ValueError(f"a chunk of {train.chunk} steps must divide the run's {steps} steps")
+    recorded = [metric for metric in metrics if metric.name not in _RUNNER_METRICS]
+    for metric in recorded:
+        if metric.ema is not None:
+            raise ValueError(f"metric {metric.name!r} takes no ema in a chunked train, since each chunk would restart it")
+        if train.chunk % metric.every:
+            raise ValueError(f"metric {metric.name!r} keeps every {metric.every} steps, which must divide the {train.chunk}-step chunk")
+
+    def begin(traced: dict[str, jax.Array], key: jax.Array):
+        return train.start(_merge_traced(static, traced), key)
+
+    def piece(traced: dict[str, jax.Array], state: S, first_step: jax.Array):
+        state, emitted = train.advance(_merge_traced(static, traced), state, first_step)
+        return state, {metric.name: _record(metric, emitted) for metric in recorded}
+
+    start = time.perf_counter()
+    state = jax.jit(jax.vmap(begin))(stacked, keys)
+    # Donating the state lets each chunk reuse its buffers, so a large replay buffer is held once.
+    advance = jax.jit(jax.vmap(piece, in_axes=(0, 0, None)), donate_argnums=1)
+    compiled = advance.lower(stacked, state, jnp.zeros((), jnp.int32)).compile()
+    compiled_at = time.perf_counter()
+    pieces = []
+    for first_step in range(0, steps, train.chunk):
+        state, outputs = compiled(stacked, state, jnp.asarray(first_step, jnp.int32))
+        pieces.append(jax.device_get(outputs))
+    joined = {name: _join([np.asarray(piece[name]) for piece in pieces]) for name in pieces[0]}
+    return joined | _timings(metrics, compiled_at - start, time.perf_counter() - compiled_at)
+
+
+def _join(pieces: Sequence[np.ndarray]) -> np.ndarray:
+    """Per-step metrics, shaped (runs, steps), joined in time; a per-run metric, shaped (runs,), from the last chunk."""
+    if pieces[0].ndim == 1:
+        return pieces[-1]
+    return np.concatenate(pieces, axis=1)
+
+
+def _timings(metrics: Sequence[MetricSpec], compile_seconds: float, execute_seconds: float) -> dict[str, np.ndarray]:
+    timings = {"runner/compile_seconds": compile_seconds, "runner/execute_seconds": execute_seconds}
+    return {metric.name: np.asarray(timings[metric.name]) for metric in metrics if metric.name in timings}
 
 
 def _check_traced_values(values: Sequence[object], path: str) -> None:
