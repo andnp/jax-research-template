@@ -1,5 +1,5 @@
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, replace
 from typing import Protocol
 
 import jax
@@ -9,7 +9,7 @@ import numpy as np
 from process_control._jax_dataclass import jax_dataclass
 from process_control.fields import Phase
 from process_control.flowsheet import Flowsheet, Port
-from process_control.instrumentation import Instrumentation, actuator_output_signal
+from process_control.instrumentation import Instrumentation, PILevelLoop, PILevelLoopParams, actuator_output_signal
 from process_control.integration import DEFAULT_BUDGET, AdvanceBudget, Integrator
 from process_control.integration_records import AdvanceStatus, IntegrationContext
 from process_control.streams import Stream
@@ -278,11 +278,19 @@ class BoundModel:
                 if binding.setpoint_action is not None
                 else jnp.zeros(binding.setpoint_shape)
             )
+            controller_params = params.instruments[binding.params_name]
+            if binding.param_signals:
+                if not isinstance(binding.adapter, PILevelLoop) or not isinstance(controller_params, PILevelLoopParams):
+                    raise TypeError("dynamic loop signals require PILevelLoop and PILevelLoopParams")
+                controller_params = replace(
+                    controller_params,
+                    **{parameter: inputs[signal] for parameter, signal in binding.param_signals.items()},
+                )
             new_state, command = binding.adapter.update(
                 controller_states[name],
                 handle._state.sensors[binding.sensor],
                 setpoint,
-                params.instruments[binding.params_name],
+                controller_params,
                 jnp.asarray(self.control_period),
             )
             controller_states[name] = new_state
@@ -543,6 +551,28 @@ def bind(
                 raise ValueError(
                     f"loop {name!r} setpoint_action {binding.setpoint_action!r} must resolve to an action targeting loop.{name}"
                 )
+        exogenous_by_target = {spec.target: spec for spec in specs.exogenous if spec.fields is None}
+        parameter_fields = {parameter.name for parameter in fields(PILevelLoopParams)}
+        parameter_units = {
+            "mode": "code",
+            "local_setpoint": binding.setpoint_unit,
+            "manual_output": instrumentation.actuators[binding.actuator].command_unit,
+            "setpoint_weight": "dimensionless",
+        }
+        for parameter, signal in binding.param_signals.items():
+            if parameter not in parameter_fields:
+                raise ValueError(f"loop {name!r} parameter {parameter!r} is not a PILevelLoopParams field")
+            if parameter not in parameter_units:
+                raise ValueError(f"loop {name!r} parameter {parameter!r} does not accept an exogenous signal")
+            if signal not in instrumentation.signals or signal not in exogenous_by_target:
+                raise ValueError(f"loop {name!r} parameter {parameter!r} signal {signal!r} must be a declared exogenous signal")
+            signal_spec = instrumentation.signals[signal]
+            exogenous_spec = exogenous_by_target[signal]
+            if signal_spec.shape != () or exogenous_spec.shape != ():
+                raise ValueError(f"loop {name!r} parameter {parameter!r} signal {signal!r} must be scalar")
+            expected_unit = parameter_units[parameter]
+            if signal_spec.unit != expected_unit or exogenous_spec.unit != expected_unit:
+                raise ValueError(f"loop {name!r} parameter {parameter!r} signal {signal!r} must use unit {expected_unit!r}")
     loop_actuators = {binding.actuator for binding in instrumentation.loops.values()}
     for spec in specs.actions:
         if spec.target.startswith("actuator."):

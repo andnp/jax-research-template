@@ -1,11 +1,12 @@
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import fields, replace
 
 import jax
 import jax.numpy as jnp
+import pytest
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.controllers.loop_mode import LoopModeCodes
-from process_control.fields import Phase, PrescribedContext
+from process_control.fields import EvaluationGroup, GroupResult, LocalField, Phase, PortSpec, PrescribedContext, StreamField
 from process_control.flowsheet import FlowsheetReport, Node, Port, build_flowsheet
 from process_control.instrumentation import (
     ActuatorBinding,
@@ -14,19 +15,22 @@ from process_control.instrumentation import (
     LevelSensor,
     LevelSensorParams,
     LoopBinding,
+    PassthroughInstrument,
     PILevelLoop,
     PILevelLoopParams,
     RampLimitedPump,
     RampPumpParams,
     SensorBinding,
     actuator_output_signal,
+    input_signal_read,
 )
 from process_control.integration import _advance_impl, _replay_accepted_path, advance_ode
 from process_control.integration_records import AdvanceStatus
 from process_control.inventory import HoldupState, IdentityChart
-from process_control.model import ActionSpec, ExogenousSpec, FieldSpec, Handle, Interface, Params, SensorSpec, bind
+from process_control.model import ActionSpec, BoundModel, ExogenousSpec, FieldSpec, Handle, Interface, Params, SensorSpec, StepStatus, bind
 from process_control.sensors.response_time import SensorState
 from process_control.streams import Stream
+from process_control.units.contract import ContinuousUnit
 from process_control.units.holdup import CAPACITY_ACTIVE, DRAW_INTERLOCK, HoldupParams, OverflowLaw, VariableHoldup, holdup_policy
 
 
@@ -169,6 +173,181 @@ def _inlet(flow: float | jax.Array = 75.0) -> dict[str, object]:
         },
         "temperature": jnp.asarray(293.15),
     }
+
+
+class _LoopProbeUnit(ContinuousUnit[jax.Array, None]):
+    @property
+    def inlet_ports(self) -> Mapping[str, PortSpec]:
+        return {}
+
+    @property
+    def outlet_ports(self) -> Mapping[str, PortSpec]:
+        return {"out": PortSpec(_LOOP_SCHEMA, Phase.LIQUID)}
+
+    @property
+    def evaluation_groups(self) -> tuple[EvaluationGroup, ...]:
+        return (
+            EvaluationGroup(
+                "outlet",
+                tuple(LocalField("out", field) for field in StreamField),
+                (),
+                input_names=("q_outlet", "mode", "local_setpoint", "manual_output", "setpoint_weight", "temperature"),
+            ),
+        )
+
+    @property
+    def input_ports(self) -> tuple[str, ...]:
+        return ("q_outlet", "mode", "local_setpoint", "manual_output", "setpoint_weight", "temperature")
+
+    @property
+    def stateful(self) -> bool:
+        return True
+
+    def evaluate_group(
+        self, group_name: str, state: jax.Array, reads: Mapping[LocalField, jax.Array],
+        inputs: Mapping[str, jax.Array], params: None,
+    ) -> GroupResult:
+        del state, reads, params
+        if group_name != "outlet":
+            raise ValueError(f"unknown probe group {group_name!r}")
+        return GroupResult(
+            (inputs["q_outlet"], jnp.asarray((1.0,)), inputs["temperature"], jnp.asarray(101_325.0)),
+            (),
+        )
+
+    def derivatives(
+        self, state: jax.Array, inlets: Mapping[str, Stream], inputs: Mapping[str, jax.Array], params: None
+    ) -> jax.Array:
+        del inlets, inputs, params
+        return jnp.zeros_like(state)
+
+    def project(self, state: jax.Array, params: None) -> jax.Array:
+        del params
+        return state
+
+
+_LOOP_SCHEMA = ComponentSchema(
+    names=("inert",),
+    particulate=(False,),
+    tss_factor=(0.0,),
+    bases=(ComponentBasis("kg/m3", Quantity.PROXY, "inert"),),
+)
+
+
+def _dynamic_loop_model():
+    unit = _LoopProbeUnit()
+    signals = {
+        "q_outlet": InputSignalSpec((), "m3/h"),
+        "mode": InputSignalSpec((), "code"),
+        "local_setpoint": InputSignalSpec((), "m3/h"),
+        "manual_output": InputSignalSpec((), "m3/h"),
+        "setpoint_weight": InputSignalSpec((), "dimensionless"),
+        "temperature": InputSignalSpec((), "K"),
+    }
+    loop_modes = LoopModeCodes(remote=1, local=2, manual=(3,))
+
+    def output_sensor(
+        plant: Mapping[str, object], inlets: Mapping[str, object],
+        inputs: Mapping[str, jax.Array], report: FlowsheetReport,
+    ) -> jax.Array:
+        del plant, inlets, inputs
+        del report
+        return jnp.asarray(0.0)
+
+    instrumentation = Instrumentation(
+        sensors={
+            "pv": SensorBinding(PassthroughInstrument(), "out.flow", "pv", (), "m3/h", output_sensor),
+            "output": SensorBinding(
+                PassthroughInstrument(), "q_outlet", "output", (), "m3/h", input_signal_read("q_outlet")
+            ),
+        },
+        actuators={"outlet": ActuatorBinding(RampLimitedPump(), "q_outlet", "pump", (), "m3/h")},
+        loops={
+            "control": LoopBinding(
+                PILevelLoop(loop_modes), "pv", "outlet", "setpoint", "loop", (), "m3/h",
+                param_signals={
+                    "mode": "mode",
+                    "local_setpoint": "local_setpoint",
+                    "manual_output": "manual_output",
+                    "setpoint_weight": "setpoint_weight",
+                },
+            )
+        },
+        signals=signals,
+        default_params={
+            "pv": None,
+            "output": None,
+            "pump": RampPumpParams(jnp.asarray(0.0), jnp.asarray(100.0), jnp.asarray(1000.0)),
+            "loop": PILevelLoopParams(
+                jnp.asarray(1.0), jnp.asarray(0.0), jnp.asarray(0.0), jnp.asarray(0.0), jnp.asarray(100.0),
+                jnp.asarray(1), jnp.asarray(0.0),
+            ),
+        },
+    )
+    flowsheet = build_flowsheet(
+        {"probe": Node(unit, None, {name: name for name in signals})},
+        (),
+        {},
+        {"out": Port("probe", "out")},
+    )
+    specs = Interface(
+        actions=(ActionSpec("setpoint", (), "m3/h", 0.0, 100.0, "loop.control"),),
+        exogenous=(
+            ExogenousSpec("mode", "mode", (), "code", 1.0, 3.0),
+            ExogenousSpec("local_setpoint", "local_setpoint", (), "m3/h", 0.0, 100.0),
+            ExogenousSpec("manual_output", "manual_output", (), "m3/h", 0.0, 100.0),
+            ExogenousSpec("setpoint_weight", "setpoint_weight", (), "dimensionless", 0.0, 1.0),
+            ExogenousSpec("temperature", "temperature", (), "K", 273.0, 330.0),
+        ),
+        sensors=(
+            SensorSpec("pv", (), "m3/h", 0.0, 100.0, "pv"),
+            SensorSpec("output", (), "m3/h", 0.0, 100.0, "output"),
+        ),
+    )
+
+    def initial_state(params: Params, inlets: Mapping[str, Stream]) -> Mapping[str, object]:
+        del params, inlets
+        return {"probe": jnp.asarray(0.0)}
+
+    return bind(flowsheet, instrumentation, specs, 0.25, 1, initial_state, {})
+
+
+type DynamicLoopCase = tuple[
+    BoundModel,
+    Params,
+    dict[str, jax.Array],
+    Handle,
+    Callable[..., tuple[Handle, dict[str, jax.Array], StepStatus]],
+]
+
+
+@pytest.fixture(scope="module")
+def dynamic_loop_case() -> DynamicLoopCase:
+    model = _dynamic_loop_model()
+    params = model.default_params()
+    exogenous = {
+        "mode": jnp.asarray(1),
+        "local_setpoint": jnp.asarray(20.0),
+        "manual_output": jnp.asarray(7.0),
+        "setpoint_weight": jnp.asarray(0.5),
+        "temperature": jnp.asarray(293.15),
+    }
+    handle, _, status = model.init(jax.random.key(81), params, exogenous)
+    assert status.integration_status == AdvanceStatus.SUCCESS
+    return model, params, exogenous, handle, jax.jit(model.step)
+
+
+def test_bound_model_routes_dynamic_loop_mode_setpoint_and_manual_output(dynamic_loop_case: DynamicLoopCase):
+    """One compiled minimal plant selects remote, local, and manual operation per step."""
+    _, params, exogenous, handle, compiled_step = dynamic_loop_case
+    expectations = ((1, 5.0), (2, 10.0), (3, 7.0))
+    for mode, expected in expectations:
+        next_exogenous = exogenous | {"mode": jnp.asarray(mode)}
+        handle, sensors, status = compiled_step(
+            handle, {"setpoint": jnp.asarray(10.0)}, next_exogenous, jax.random.key(mode), params
+        )
+        assert status.integration_status == AdvanceStatus.SUCCESS
+        assert jnp.allclose(sensors["output"], expected)
 
 
 def test_bound_model_runs_under_jit_vmap_and_scan():

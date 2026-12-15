@@ -1,7 +1,8 @@
 import jax
 import jax.numpy as jnp
 from process_control.controllers.loop_mode import LoopModeCodes
-from process_control.controllers.pi_controller import PIControllerState
+from process_control.controllers.pi_controller import PIControllerParams, PIControllerState, track_output
+from process_control.controllers.pi_controller import step as pi_step
 from process_control.instrumentation import (
     LevelSensor,
     LevelSensorParams,
@@ -62,3 +63,32 @@ def test_pi_level_loop_uses_traced_mode_and_holds_manual_integral():
     )
     _, remote_command = jax.jit(adapter.update)(state, jnp.array(0.0), jnp.array(8.0), remote_params, jnp.array(1.0))
     assert remote_command == 8.0
+
+
+def test_pi_level_loop_tracks_manual_output_for_bumpless_transfer():
+    """Manual output tracking matches the legacy PI state before returning to remote control."""
+    modes = LoopModeCodes(remote=1, local=2, manual=(3,))
+    adapter = PILevelLoop(modes)
+    params = PILevelLoopParams(
+        jnp.asarray(2.0), jnp.asarray(0.5), jnp.asarray(4.0), jnp.asarray(0.0), jnp.asarray(20.0),
+        jnp.asarray(3), jnp.asarray(6.0), jnp.asarray(9.0),
+    )
+    state = PIControllerState(integral=jnp.asarray(1.5))
+    controller_params = PIControllerParams(2.0, 0.5, 4.0, 0.0, 20.0)
+    expected_tracked = track_output(state, jnp.asarray(3.0), jnp.asarray(6.0), jnp.asarray(9.0), controller_params)
+
+    manual_state, manual_command = adapter.update(state, jnp.asarray(3.0), jnp.asarray(12.0), params, jnp.asarray(0.25))
+
+    assert manual_command == 9.0
+    assert manual_state.integral == expected_tracked.integral
+    remote_params = PILevelLoopParams(
+        params.kp, params.ki, params.ff, params.low, params.high, jnp.asarray(1), params.local_setpoint,
+    )
+    next_state, remote_command = adapter.update(
+        manual_state, jnp.asarray(3.0), jnp.asarray(7.0), remote_params, jnp.asarray(0.25)
+    )
+    expected_state, expected_command = pi_step(
+        manual_state, jnp.asarray(3.0), jnp.asarray(7.0), controller_params, jnp.asarray(0.25)
+    )
+    assert remote_command == expected_command
+    assert next_state.integral == expected_state.integral
