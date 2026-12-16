@@ -9,12 +9,19 @@ from functools import partial
 import jax
 import jax.numpy as jnp
 import pytest
-from sparse_features.fta import FuzzyBoxes, FuzzyTiling
+from sparse_features.fta import FuzzyBoxes, FuzzyTiling, Membership
 from sparse_features.fused import read_boxes
 
 Read = Callable[[FuzzyBoxes, jax.Array, jax.Array], jax.Array]
 
-PAIRS = FuzzyBoxes(FuzzyTiling(bins=16, tilings=4, fuzziness=1.0), members=2)
+MEMBERSHIPS: list[Membership] = ["cliff", "ramp"]
+
+
+def _pairs(membership: Membership = "cliff") -> FuzzyBoxes:
+    return FuzzyBoxes(FuzzyTiling(bins=16, tilings=4, fuzziness=1.0, membership=membership), members=2)
+
+
+PAIRS = _pairs()
 
 
 def _reference(boxes: FuzzyBoxes, head: jax.Array, z: jax.Array):
@@ -48,36 +55,45 @@ def _assert_matches(boxes: FuzzyBoxes, head: jax.Array, z: jax.Array):
 
 
 class TestMatchesEinsum:
-    def test_interior_inputs(self):
+    @pytest.mark.parametrize("membership", MEMBERSHIPS)
+    def test_interior_inputs(self, membership: Membership):
         """A batch of units well inside [-1, 1] reads and backpropagates as the einsum does."""
-        _assert_matches(PAIRS, _head(PAIRS, 16, 3), _units((64, 16)))
+        boxes = _pairs(membership)
+        _assert_matches(boxes, _head(boxes, 16, 3), _units((64, 16)))
 
+    @pytest.mark.parametrize("membership", MEMBERSHIPS)
     @pytest.mark.parametrize("edge", [-1.0, 1.0, -0.999, 0.999])
-    def test_edges_of_the_grid(self, edge: float):
+    def test_edges_of_the_grid(self, membership: Membership, edge: float):
         """Units on and next to ±1, where windows are clipped by the grid, still match."""
+        boxes = _pairs(membership)
         z = _units((16, 16)).at[::2].set(edge)
-        _assert_matches(PAIRS, _head(PAIRS, 16, 3), z)
+        _assert_matches(boxes, _head(boxes, 16, 3), z)
 
+    @pytest.mark.parametrize("membership", MEMBERSHIPS)
     @pytest.mark.parametrize("fuzziness", [0.5, 1.0, 2.0])
-    def test_every_window_width(self, fuzziness: float):
+    def test_every_window_width(self, membership: Membership, fuzziness: float):
         """Windows of 3 and 5 bins, and the narrowest fuzziness, take the kernel and match."""
-        boxes = FuzzyBoxes(FuzzyTiling(bins=8, tilings=3, fuzziness=fuzziness), members=2)
+        boxes = FuzzyBoxes(FuzzyTiling(bins=8, tilings=3, fuzziness=fuzziness, membership=membership), members=2)
         _assert_matches(boxes, _head(boxes, 8, 4), _units((40, 8)))
 
-    def test_single_sample(self):
+    @pytest.mark.parametrize("membership", MEMBERSHIPS)
+    def test_single_sample(self, membership: Membership):
         """Units without a batch axis give one row of action values."""
-        _assert_matches(PAIRS, _head(PAIRS, 16, 3), _units((16,)))
+        boxes = _pairs(membership)
+        _assert_matches(boxes, _head(boxes, 16, 3), _units((16,)))
 
-    def test_vmapped_runs(self):
+    @pytest.mark.parametrize("membership", MEMBERSHIPS)
+    def test_vmapped_runs(self, membership: Membership):
         """Independent runs, each with its own head, read through one vmapped call."""
+        boxes = _pairs(membership)
         runs = 5
-        heads = jnp.stack([_head(PAIRS, 16, 3, seed) for seed in range(runs)])
+        heads = jnp.stack([_head(boxes, 16, 3, seed) for seed in range(runs)])
         z = _units((runs, 32, 16))
-        q = jax.jit(jax.vmap(partial(read_boxes, PAIRS)))(heads, z)
-        assert jnp.allclose(q, jax.vmap(partial(_reference, PAIRS))(heads, z), rtol=1e-5, atol=1e-4)
+        q = jax.jit(jax.vmap(partial(read_boxes, boxes)))(heads, z)
+        assert jnp.allclose(q, jax.vmap(partial(_reference, boxes))(heads, z), rtol=1e-5, atol=1e-4)
 
-        grads = jax.jit(jax.vmap(jax.grad(partial(_loss, read_boxes, PAIRS), argnums=(0, 1))))(heads, z)
-        expected = jax.vmap(jax.grad(partial(_loss, _reference, PAIRS), argnums=(0, 1)))(heads, z)
+        grads = jax.jit(jax.vmap(jax.grad(partial(_loss, read_boxes, boxes), argnums=(0, 1))))(heads, z)
+        expected = jax.vmap(jax.grad(partial(_loss, _reference, boxes), argnums=(0, 1)))(heads, z)
         for got, want in zip(grads, expected, strict=True):
             assert jnp.allclose(got, want, rtol=1e-4, atol=1e-3)
 
@@ -85,8 +101,13 @@ class TestMatchesEinsum:
 class TestJaxPath:
     @pytest.mark.parametrize(
         ("boxes", "actions"),
-        [(FuzzyBoxes(FuzzyTiling(bins=8, tilings=2), members=1), 3), (PAIRS, 9)],
-        ids=["single-members", "nine-actions"],
+        [
+            (FuzzyBoxes(FuzzyTiling(bins=8, tilings=2), members=1), 3),
+            (PAIRS, 9),
+            (FuzzyBoxes(FuzzyTiling(bins=8, tilings=2, fuzziness=0.0), members=2), 3),
+            (FuzzyBoxes(FuzzyTiling(bins=8, tilings=2, fuzziness=2.0, membership="hat"), members=2), 3),
+        ],
+        ids=["single-members", "nine-actions", "crisp", "hat"],
     )
     def test_configurations_the_kernel_lacks(self, boxes: FuzzyBoxes, actions: int):
         """Configurations outside the kernel's support still read correctly, through JAX."""
