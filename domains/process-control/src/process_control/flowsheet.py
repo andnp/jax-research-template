@@ -2,7 +2,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from math import prod
 from numbers import Number
-from typing import NamedTuple, cast
+from typing import NamedTuple, Protocol, cast
 
 import jax
 import jax.numpy as jnp
@@ -51,6 +51,16 @@ class Port(NamedTuple):
 
     def __str__(self) -> str:
         return f"{self.node}.{self.port}"
+
+
+class StepInputSampler[S, P](Protocol):
+    def sample(
+        self,
+        state: S,
+        inlets: Mapping[str, Stream],
+        inputs: Signals,
+        params: P,
+    ) -> Mapping[str, jax.Array]: ...
 
 
 FLOW = StreamField.FLOW
@@ -250,13 +260,16 @@ class Node[S, P]:
     """A unit placed in a flowsheet, with its parameters and the plant signals routed to its input ports.
 
     Input ports missing from `inputs` read the plant signal of the same name. `policy` declares the node's
-    numerical domain; the default declares none.
+    numerical domain. A step sampler computes `sampled_inputs` once from the boundary state and holds them
+    through the next advance.
     """
 
     unit: ContinuousUnit[S, P]
     params: P
     inputs: Mapping[str, str] = field(default_factory=dict)
     policy: IntegrationPolicy[S, P] = field(default_factory=legacy_policy)
+    step_sampler: StepInputSampler[S, P] | None = None
+    sampled_inputs: tuple[str, ...] = ()
 
 
 @jax_dataclass
@@ -352,21 +365,24 @@ class Flowsheet:
         integrator: Integrator = "rk4",
         observe_projection: Callable[[Mapping[str, object], Mapping[str, object]], Mapping[str, jax.Array]] | None = None,
     ) -> AdvanceResult[Mapping[str, object]]:
-        """Advance the whole plant over dt with the guarded integrator, holding external inlets and input signals constant.
+        """Advance the whole plant over dt with the guarded integrator, holding external inlets and signals constant.
 
         `context` carries the persistent modes, which reach their units' input ports and stay frozen within
-        each smooth segment; pass the returned context to the next call. `report` and `derivatives` read
-        the same modes when given `inputs | context.modes`.
+        each smooth segment; step-sampled inputs are also frozen from the boundary state. Pass the returned
+        context to the next call. `report` and `derivatives` read the same modes when given `inputs | context.modes`.
         """
         if set(context.modes) != set(self.mode_ports):
             raise ValueError(f"context must hold exactly the modes {sorted(self.mode_ports)}, got {sorted(context.modes)}")
         clash = sorted(set(inputs) & set(self.mode_ports))
         if clash:
             raise ValueError(f"signals {clash} collide with persistent modes")
+        sampled: dict[str, jax.Array] = {}
+        if any(node.step_sampler is not None for node in self.nodes.values()):
+            _, _, sampled = self._resolve_impl(state, inlets, inputs, sample_step_inputs=True)
         return advance_system(
             self._guarded_system(
                 inlets,
-                inputs,
+                {**inputs, **sampled},
                 observe_projection,
             ),
             state,
@@ -378,7 +394,10 @@ class Flowsheet:
         )
 
     def report(self, state: Mapping[str, object], inlets: Mapping[str, Stream], inputs: Signals) -> FlowsheetReport:
-        streams, diagnostics = self._resolve(state, inlets, inputs)
+        if any(node.step_sampler is not None for node in self.nodes.values()):
+            streams, diagnostics, _ = self._resolve_impl(state, inlets, inputs, sample_step_inputs=True)
+        else:
+            streams, diagnostics = self._resolve(state, inlets, inputs)
         return FlowsheetReport(
             outlets={name: streams[port] for name, port in self.external_outlets.items()},
             streams=streams,
@@ -389,6 +408,17 @@ class Flowsheet:
     def _resolve(
         self, state: Mapping[str, object], inlets: Mapping[str, Stream], inputs: Signals, gated: bool = False
     ) -> tuple[dict[Port, Stream], dict[tuple[str, str], jax.Array]]:
+        streams, diagnostics, _ = self._resolve_impl(state, inlets, inputs, gated)
+        return streams, diagnostics
+
+    def _resolve_impl(
+        self,
+        state: Mapping[str, object],
+        inlets: Mapping[str, Stream],
+        inputs: Signals,
+        gated: bool = False,
+        sample_step_inputs: bool = False,
+    ) -> tuple[dict[Port, Stream], dict[tuple[str, str], jax.Array], dict[str, jax.Array]]:
         if set(state) != set(self.stateful_nodes):
             raise ValueError(f"plant state must hold exactly the nodes {sorted(self.stateful_nodes)}, got {sorted(state)}")
         for name, port in self.external_inlets.items():
@@ -402,13 +432,44 @@ class Flowsheet:
 
         values: dict[str, dict[LocalField, jax.Array]] = {name: {} for name in self.nodes}
         diagnostics: dict[tuple[str, str], jax.Array] = {}
+        current_inputs = dict(inputs)
+        sampled_signals: dict[str, jax.Array] = {}
+        sampled_nodes: set[str] = set()
         for gid in self.plan.order:
             node, group = self.nodes[gid.node], self.groups[gid]
+            if sample_step_inputs and gid.node not in sampled_nodes and node.step_sampler is not None:
+                local_inputs = {
+                    port: current_inputs[signal]
+                    for port, signal in self.routes[gid.node].items()
+                    if port not in node.sampled_inputs
+                }
+                local_inlets: dict[str, Stream] = {}
+                for port in node.unit.inlet_ports:
+                    source = self.sources[Port(gid.node, port)]
+                    if isinstance(source, str):
+                        local_inlets[port] = inlets[source]
+                    else:
+                        source_node = self.nodes[source.node]
+                        local_inlets[port] = outlet_streams(
+                            {source.port: source_node.unit.outlet_ports[source.port]}, values[source.node]
+                        )[source.port]
+                sampled = node.step_sampler.sample(
+                    state[gid.node], local_inlets, local_inputs, node.params
+                )
+                if set(sampled) != set(node.sampled_inputs):
+                    raise ValueError(
+                        f"node {gid.node!r} sampler returned {sorted(sampled)}; expected {sorted(node.sampled_inputs)}"
+                    )
+                for port in node.sampled_inputs:
+                    signal = self.routes[gid.node][port]
+                    sampled_signals[signal] = sampled[port]
+                current_inputs.update(sampled_signals)
+                sampled_nodes.add(gid.node)
             reads = {
                 read: self._source_value(source, values, inlets)
                 for read, source in zip(group.reads, self.plan.sources[gid], strict=True)
             }
-            group_inputs = {name: inputs[self.routes[gid.node][name]] for name in group.input_names}
+            group_inputs = {name: current_inputs[self.routes[gid.node][name]] for name in group.input_names}
             result = evaluate(node.unit, group, state.get(gid.node), reads, group_inputs, node.params)
             outputs = result.values
             for requirement in node.policy.validity if gated else ():
@@ -423,7 +484,7 @@ class Flowsheet:
             for name, node in self.nodes.items()
             for port, stream in outlet_streams(node.unit.outlet_ports, values[name]).items()
         }
-        return streams, diagnostics
+        return streams, diagnostics, sampled_signals
 
     def _source_value(self, source: Source, values: Mapping[str, Mapping[LocalField, jax.Array]], inlets: Mapping[str, Stream]) -> jax.Array:
         if isinstance(source, External):
@@ -684,6 +745,13 @@ def _check_groups(name: str, node: Node) -> None:
         unknown = sorted(set(group.input_names) - set(unit.input_ports))
         if unknown:
             raise ValueError(f"node {name!r}: group {group.name!r} reads undeclared input ports {unknown}")
+    if bool(node.sampled_inputs) != (node.step_sampler is not None):
+        raise ValueError(f"node {name!r}: sampled inputs require exactly one step sampler")
+    unknown_sampled = sorted(set(node.sampled_inputs) - set(unit.input_ports))
+    if unknown_sampled:
+        raise ValueError(f"node {name!r}: sampler names undeclared input ports {unknown_sampled}")
+    if len(set(node.sampled_inputs)) != len(node.sampled_inputs):
+        raise ValueError(f"node {name!r}: sampled input ports must be unique")
 
 
 def _check_policy(name: str, node: Node) -> None:

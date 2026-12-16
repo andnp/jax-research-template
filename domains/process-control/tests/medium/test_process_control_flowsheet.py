@@ -1,6 +1,7 @@
 import dataclasses
 from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import override
 
 import jax
 import jax.numpy as jnp
@@ -119,6 +120,25 @@ class SampledTank:
 
     def project(self, state: jax.Array, params: None) -> jax.Array:
         return state
+
+
+@dataclass(frozen=True)
+class BoundarySampler:
+    def sample(
+        self, state: jax.Array, inlets: Mapping[str, Stream], inputs: Mapping[str, jax.Array], params: None
+    ) -> Mapping[str, jax.Array]:
+        del inlets, inputs, params
+        return {"held": state[0]}
+
+
+@dataclass(frozen=True)
+class SampledRateTank(DecayTank):
+    @override
+    def derivatives(
+        self, state: jax.Array, inlets: Mapping[str, Stream], inputs: Mapping[str, jax.Array], params: DecayParams
+    ) -> jax.Array:
+        del state, inlets, params
+        return inputs["held"][None]
 
 
 def _liquid(flow: float, components: list[float], schema: ComponentSchema = SCHEMA) -> Stream:
@@ -387,6 +407,29 @@ class TestStandaloneUnit:
 
         assert int(result.status) == AdvanceStatus.SUCCESS
         assert jnp.allclose(result.state, steady * (1.0 - jnp.exp(-rate)), rtol=1e-5)
+
+
+class TestStepSampler:
+    def test_sampled_input_is_held_for_the_whole_advance(self) -> None:
+        """A sampler reads the boundary state once and its value stays fixed through all RK stages."""
+        tank = SampledRateTank(input_ports=("held",))
+        plant = build_flowsheet(
+            {"tank": Node(tank, TANK_PARAMS, step_sampler=BoundarySampler(), sampled_inputs=("held",))},
+            [],
+            {"influent": Port("tank", "in")},
+            {"effluent": Port("tank", "out")},
+        )
+
+        result = plant.advance(
+            {"tank": jnp.array([1.0])},
+            _feed(),
+            {},
+            jnp.array(1.0),
+            8,
+            plant.initial_context({}),
+        )
+
+        assert jnp.allclose(_array(result.state["tank"]), jnp.array([2.0]), atol=1e-6)
 
 
 class TestBuildValidation:
