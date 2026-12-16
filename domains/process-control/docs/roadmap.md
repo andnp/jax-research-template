@@ -213,9 +213,16 @@ Acceptance: every benchmark runs within 3× of the last recorded legacy throughp
    - scorecard metrics (setpoint-move responses, cost log ratios, loop statistics, dynamics);
    - a fidelity report.
 2. Make near-optimal sets and randomization ranges standard outputs.
-3. Rewire 015 onto it.
+3. Make historian replay follow the plant's operation: logged setpoints apply at their timestamps, manual
+   outputs force from their logged values, input clips are explicit and counted, and held, sensor-invalid and
+   exogenous-invalid steps count as failures.
+4. Add paired-trace diagnostics to the fidelity report, comparing a model with the historian: the first
+   departure in float64, the state term that departs, and an intervention test that makes one suspected cause
+   match and checks the gap closes.
+5. Rewire 015 onto it, and re-identify H₂S on the rebuilt model.
 
-Acceptance: 015 reproduces r1's comparison table.
+Acceptance (revised 2026-12-15): the re-identified H₂S model passes Rule 1 against the historian on every 015
+span. The original "015 reproduces r1's comparison table" compared against unvalidated code that is now deleted.
 
 ### M7 — State estimation
 
