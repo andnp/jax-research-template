@@ -14,7 +14,6 @@ where J = flux (m/s), mu = viscosity, R = resistance.
 
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from typing import Protocol
 
 import jax
 import jax.numpy as jnp
@@ -23,7 +22,7 @@ from process_control._jax_dataclass import jax_dataclass
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.events import CrossingDirection, EventSpec, EventTolerance, Modes
 from process_control.fields import EvaluationGroup, GroupResult, LocalField, Phase, PortSpec, StreamField
-from process_control.flowsheet import Port
+from process_control.flowsheet import Port, RhsEvaluation
 from process_control.fluids.water_viscosity import water_viscosity
 from process_control.integration_policy import IntegrationPolicy
 from process_control.integration_records import check_result
@@ -90,15 +89,10 @@ class MembraneUnitState:
     cip_time: jax.Array
 
 
-class _RhsEvaluation(Protocol):
-    streams: Mapping[Port, Stream]
-    diagnostics: Mapping[tuple[str, str], jax.Array]
-
-
-def membrane_ledger() -> LedgerSpec[Mapping[str, object], _RhsEvaluation]:
+def membrane_ledger() -> LedgerSpec[Mapping[str, object], RhsEvaluation]:
     def rates(
         state: Mapping[str, object],
-        evaluation: _RhsEvaluation,
+        evaluation: RhsEvaluation,
         inputs: Mapping[str, jax.Array],
         context: object,
     ) -> Mapping[str, jax.Array]:
