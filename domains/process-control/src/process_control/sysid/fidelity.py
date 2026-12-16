@@ -3,6 +3,10 @@
 from dataclasses import dataclass
 from math import isfinite
 
+import numpy as np
+
+from process_control.sysid.trace import UniformTrace
+from process_control.sysid.windows import TraceWindow
 
 @dataclass(frozen=True, slots=True)
 class Rule1Tolerance:
@@ -40,3 +44,55 @@ class BlockCheckResult:
     maximum_absolute_error: float
     maximum_relative_error: float
     passed: bool
+
+
+def check_rule1_block(
+    reference: UniformTrace,
+    candidate: UniformTrace,
+    window: TraceWindow,
+    spec: BlockCheckSpec,
+    masks: tuple[str, ...] = (),
+) -> tuple[BlockCheckResult, ...]:
+    """Check named candidate signals against measured ground-truth tolerances."""
+    if reference.sample_period != candidate.sample_period or reference.n_steps != candidate.n_steps:
+        raise ValueError("Rule 1 traces must share a time grid")
+    if not np.array_equal(np.asarray(reference.time), np.asarray(candidate.time)):
+        raise ValueError("Rule 1 timestamps must match")
+    if not 0 <= window.start < window.stop <= reference.n_steps:
+        raise ValueError("Rule 1 window must lie within both traces")
+    if set(masks) - reference.arrays.masks.keys() or set(masks) - candidate.arrays.masks.keys():
+        raise ValueError("Rule 1 masks must exist in both traces")
+    reference_specs = {item.spec.name: item.spec for item in reference.schema.signals}
+    candidate_specs = {item.spec.name: item.spec for item in candidate.schema.signals}
+    results = []
+    for tolerance in spec.tolerances:
+        if tolerance.signal not in reference_specs or tolerance.signal not in candidate_specs:
+            raise ValueError(f"Rule 1 signal {tolerance.signal!r} must exist in both traces")
+        if reference_specs[tolerance.signal].unit != candidate_specs[tolerance.signal].unit:
+            raise ValueError(f"Rule 1 signal {tolerance.signal!r} units must match")
+        reference_values = np.asarray(reference.channels[tolerance.signal])[window.start : window.stop]
+        candidate_values = np.asarray(candidate.channels[tolerance.signal])[window.start : window.stop]
+        ref_column = next(item.offset for item in reference.schema.signals if item.spec.name == tolerance.signal)
+        candidate_column = next(item.offset for item in candidate.schema.signals if item.spec.name == tolerance.signal)
+        valid = np.asarray(reference.arrays.valid[window.start : window.stop, ref_column]).copy()
+        valid &= np.asarray(candidate.arrays.valid[window.start : window.stop, candidate_column])
+        for name in masks:
+            reference_mask = np.asarray(reference.arrays.masks[name])
+            candidate_mask = np.asarray(candidate.arrays.masks[name])
+            if reference_mask.shape != (reference.n_steps,) or not np.array_equal(reference_mask, candidate_mask):
+                raise ValueError(f"Rule 1 mask {name!r} must be aligned in both traces")
+            valid &= reference_mask[window.start : window.stop]
+        valid &= np.isfinite(reference_values) & np.isfinite(candidate_values)
+        absolute = np.abs(candidate_values[valid] - reference_values[valid])
+        limits = tolerance.absolute + tolerance.relative * np.abs(reference_values[valid])
+        relative = absolute / np.maximum(np.abs(reference_values[valid]), np.finfo(float).tiny)
+        results.append(
+            BlockCheckResult(
+                signal=tolerance.signal,
+                valid_count=int(valid.sum()),
+                maximum_absolute_error=float(absolute.max(initial=0.0)),
+                maximum_relative_error=float(relative.max(initial=0.0)),
+                passed=bool(valid.any() and np.all(absolute <= limits)),
+            )
+        )
+    return tuple(results)
