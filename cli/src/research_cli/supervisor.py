@@ -26,9 +26,12 @@ from experiment_definition.db import DatabaseManager, RunBatch
 from experiment_definition.ownership import OwnerState, local_owner, local_owner_state
 from experiment_definition.records import ExecutionArtifactRow
 from experiment_definition.status import ExecutionStatus
-from research_runner.types import ExperimentSpec
+from research_runner.runtime_model import fit_runtime_model
+from research_runner.simulate import PendingJob
+from research_runner.types import ChunkedTrain, ExperimentSpec
 
 from research_cli.devices import Device
+from research_cli.estimate import pending_jobs, read_host_observations
 from research_cli.parallel_policy import (
     Admission,
     MemInfo,
@@ -39,6 +42,7 @@ from research_cli.parallel_policy import (
     worker_projection,
     worker_threads,
 )
+from research_cli.probing import unmeasured
 from research_cli.reclaim import reclaim_dead
 
 SUPERVISOR_PID_ENV = "RESEARCH_SUPERVISOR_PID"
@@ -100,6 +104,9 @@ def next_device(gpu_enabled: bool, gpu_running: bool, cpu_enabled: bool) -> Devi
     return "cpu" if cpu_enabled else None
 
 
+SupervisorStrategy = Literal["pull", "auto"]
+
+
 @dataclass(frozen=True)
 class SupervisorSettings:
     spec_file: Path
@@ -114,6 +121,8 @@ class SupervisorSettings:
     cpu: bool
     gpu: bool
     gpu_max_runs: int | None
+    strategy: SupervisorStrategy
+    probe_chunks: int
 
 
 @dataclass(frozen=True)
@@ -176,7 +185,118 @@ def supervise(experiment_spec: ExperimentSpec, settings: SupervisorSettings) -> 
     experiment_id = _prepare(experiment_spec, settings)
     with DatabaseManager(experiment_spec.db_path) as database:
         batches = database.list_unsatisfied_run_batches(experiment_id, only=settings.only_clauses)
+        jobs = _auto_jobs(database, experiment_spec, batches) if settings.strategy == "auto" else None
+    if jobs is not None:
+        _probe_unmeasured(experiment_spec, settings, jobs)
     return _Supervisor(experiment_spec, settings, experiment_id).run(pending_groups(batches))
+
+
+def _auto_jobs(
+    database: DatabaseManager, experiment_spec: ExperimentSpec, batches: Sequence[RunBatch]
+) -> dict[str, PendingJob]:
+    train = experiment_spec.train
+    if not isinstance(train, ChunkedTrain):
+        raise ValueError("--strategy auto needs a chunked train: a probe times the first chunks of a run")
+    return pending_jobs(database, experiment_spec, train, batches)
+
+
+def _probe_unmeasured(experiment_spec: ExperimentSpec, settings: SupervisorSettings, jobs: Mapping[str, PendingJob]) -> None:
+    devices: list[Device] = []
+    if settings.cpu:
+        devices.append("cpu")
+    if settings.gpu:
+        devices.append("gpu")
+    model = fit_runtime_model(read_host_observations(os.environ))
+    probes = unmeasured(model, jobs, devices)
+    _log(f"supervisor: probing {len(probes)} (group, device) pair(s)")
+    run_probes(experiment_spec, settings, jobs, probes)
+
+
+@dataclass(frozen=True)
+class _Probe:
+    group: str
+    device: Device
+    process: subprocess.Popen[bytes]
+
+
+def run_probes(
+    experiment_spec: ExperimentSpec,
+    settings: SupervisorSettings,
+    jobs: Mapping[str, PendingJob],
+    probes: Sequence[tuple[str, Device]],
+) -> None:
+    """Run one probe per pair: GPU probes one at a time, beside CPU probes sharing the thread budget."""
+    stop = _StopRequest()
+    owner = local_owner()
+    gpu_waiting = [probe for probe in probes if probe[1] == "gpu"]
+    cpu_waiting = [probe for probe in probes if probe[1] == "cpu"]
+    running: list[_Probe] = []
+    while (gpu_waiting or cpu_waiting or running) and stop.signal is None:
+        for probe in [probe for probe in running if probe.process.poll() is not None]:
+            running.remove(probe)
+            _log_probe_exit(probe)
+        if gpu_waiting and not _device_busy(running, "gpu"):
+            group, device = gpu_waiting.pop(0)
+            started = _start_probe(experiment_spec, settings, jobs, group, device, owner)
+            if started is not None:
+                running.append(started)
+        cpu_capacity = settings.budget - (1 if _device_busy(running, "gpu") else 0)
+        while cpu_waiting and _device_count(running, "cpu") < cpu_capacity:
+            group, device = cpu_waiting.pop(0)
+            started = _start_probe(experiment_spec, settings, jobs, group, device, owner)
+            if started is not None:
+                running.append(started)
+        time.sleep(_TICK_SECONDS)
+
+    if stop.signal is not None:
+        _log(f"supervisor: received {signal.Signals(stop.signal).name}, stopping {len(running)} probe(s)")
+        _terminate_processes([probe.process for probe in running])
+        raise SystemExit(128 + stop.signal)
+
+
+def _start_probe(
+    experiment_spec: ExperimentSpec,
+    settings: SupervisorSettings,
+    jobs: Mapping[str, PendingJob],
+    group: str,
+    device: Device,
+    owner: str,
+) -> _Probe | None:
+    runs = jobs[group].runs
+    if device == "gpu":
+        width = runs
+    else:
+        width = min(runs, settings.max_runs or experiment_spec.max_runs_per_batch or runs)
+    command = _launch_prefix(device) + [
+        "-m", "research_cli.main", "experiment", "probe", str(settings.spec_file.resolve()),
+        "--spec", settings.spec_name, "--group", group, "--width", str(width),
+        "--chunks", str(settings.probe_chunks), "--device", device,
+    ]
+    if settings.results_root is not None:
+        command += ["--results-root", settings.results_root]
+    try:
+        process = subprocess.Popen(command, env=_worker_env(device, 1, owner), process_group=0)
+    except OSError as error:
+        _log(f"probe start failed group={group} device={device}: {error}", err=True)
+        return None
+    _log(f"probe start group={group} device={device} width={width} pid={process.pid}")
+    return _Probe(group, device, process)
+
+
+def _log_probe_exit(probe: _Probe) -> None:
+    returncode = probe.process.returncode
+    _log(
+        f"probe exit group={probe.group} device={probe.device} status={_describe_exit(returncode)}",
+        err=returncode != 0,
+    )
+
+
+def _device_busy(running: Sequence[_Probe], device: Device) -> bool:
+    return _device_count(running, device) > 0
+
+
+def _device_count(running: Sequence[_Probe], device: Device) -> int:
+    return sum(probe.device == device for probe in running)
 
 
 def _prepare(experiment_spec: ExperimentSpec, settings: SupervisorSettings) -> int:

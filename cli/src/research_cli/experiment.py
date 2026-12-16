@@ -39,7 +39,7 @@ from research_cli.estimate import (
     read_host_observations,
 )
 from research_cli.reclaim import reclaim_dead
-from research_cli.supervisor import GIB, SupervisorSettings, supervise
+from research_cli.supervisor import GIB, SupervisorSettings, SupervisorStrategy, supervise
 
 experiment_app = typer.Typer(help="Manage experiments.")
 
@@ -456,6 +456,10 @@ def run(
     gpu_max_runs: int | None = typer.Option(
         None, "--gpu-max-runs", help="GPU batch width with --devices cpu,gpu; default the whole group."
     ),
+    strategy: SupervisorStrategy = typer.Option(
+        "pull", "--strategy", help="With --workers: pull batches as slots free, or auto: probe unmeasured groups first."
+    ),
+    probe_chunks: int = typer.Option(2, "--probe-chunks", help="With --strategy auto: chunks each probe times, at least 2."),
 ):
     from research_runner.runner import run_experiment
 
@@ -474,6 +478,13 @@ def run(
         raise typer.Exit(code=1)
     if gpu_max_runs is not None and gpu_max_runs < 1:
         typer.echo(f"Error: --gpu-max-runs must be at least 1, got {gpu_max_runs}.", err=True)
+        raise typer.Exit(code=1)
+    if strategy == "auto":
+        if workers is None:
+            typer.echo("Error: --strategy auto runs through the supervisor; pass --workers.", err=True)
+            raise typer.Exit(code=1)
+    if probe_chunks < 2:
+        typer.echo(f"Error: --probe-chunks must be at least 2, got {probe_chunks}.", err=True)
         raise typer.Exit(code=1)
 
     only_clauses = _parse_key_value_options(only, "--only") if only else None
@@ -508,6 +519,8 @@ def run(
             cpu=True,
             gpu=cpu_and_gpu,
             gpu_max_runs=gpu_max_runs,
+            strategy=strategy,
+            probe_chunks=probe_chunks,
         )
         raise typer.Exit(code=supervise(experiment_spec, settings))
 
