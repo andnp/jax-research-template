@@ -4,7 +4,15 @@ import math
 
 import pytest
 from research_runner.runtime_model import DeviceFit, RuntimeModel
-from research_runner.simulate import PendingJob, Strategy, simulate
+from research_runner.simulate import (
+    Objective,
+    PendingJob,
+    Projection,
+    Strategy,
+    best_projection,
+    candidate_strategies,
+    simulate,
+)
 
 _ALGORITHM = "algo"
 
@@ -157,3 +165,87 @@ def test_strategy_labels_name_each_device_and_width() -> None:
     assert Strategy(12, 5, True, None).label == "cpu 12×w5 + gpu w∞"
     assert Strategy(12, None, False, None).label == "cpu 12×w∞"
     assert Strategy(0, None, True, 10).label == "gpu w10"
+
+
+def test_cpu_candidates_without_a_gpu_vary_only_the_cpu_width() -> None:
+    """Without a GPU, the candidates are CPU-only strategies at widths 1, 2, 5 and the whole group."""
+    assert candidate_strategies(12, gpu=False) == [
+        Strategy(12, 1, False, None),
+        Strategy(12, 2, False, None),
+        Strategy(12, 5, False, None),
+        Strategy(12, None, False, None),
+    ]
+
+
+def test_gpu_candidates_add_gpu_only_and_gpu_with_cpu_at_each_width() -> None:
+    """With a GPU, the GPU-only strategy comes first, then CPU+GPU at each CPU width, all on the whole GPU group."""
+    assert candidate_strategies(12, gpu=True) == [
+        Strategy(12, 1, False, None),
+        Strategy(12, 2, False, None),
+        Strategy(12, 5, False, None),
+        Strategy(12, None, False, None),
+        Strategy(0, None, True, None),
+        Strategy(11, 1, True, None),
+        Strategy(11, 2, True, None),
+        Strategy(11, 5, True, None),
+        Strategy(11, None, True, None),
+    ]
+
+
+def test_the_gpu_slot_takes_a_thread_from_the_budget_of_cpu_plus_gpu_candidates() -> None:
+    """CPU+GPU candidates never exceed the budget: the GPU worker holds one thread, so they have budget - 1 CPU workers."""
+    gpu_candidates = [strategy for strategy in candidate_strategies(4, gpu=True) if strategy.gpu and strategy.cpu_workers]
+
+    assert {strategy.cpu_workers + 1 for strategy in gpu_candidates} == {4}
+
+
+def test_a_budget_of_one_leaves_no_room_for_cpu_plus_gpu_candidates() -> None:
+    """With one thread the GPU slot takes it all, so only the CPU-only and GPU-only strategies remain."""
+    assert candidate_strategies(1, gpu=True) == [
+        Strategy(1, 1, False, None),
+        Strategy(1, 2, False, None),
+        Strategy(1, 5, False, None),
+        Strategy(1, None, False, None),
+        Strategy(0, None, True, None),
+    ]
+
+
+def _projection(finish_seconds: float, cpu_core_seconds: float) -> Projection:
+    return Projection(
+        strategy=Strategy(1, None, False, None),
+        finish_seconds=finish_seconds,
+        cpu_core_seconds=cpu_core_seconds,
+        batches=(),
+        borrowed=False,
+    )
+
+
+def test_time_objective_picks_the_fastest_finish() -> None:
+    """The time objective ignores CPU work and takes the smallest finish."""
+    fastest = _projection(100.0, cpu_core_seconds=50.0)
+    cheap = _projection(120.0, cpu_core_seconds=5.0)
+
+    assert best_projection([cheap, fastest], "time") is fastest
+
+
+def test_cores_objective_accepts_a_slower_projection_within_ten_percent() -> None:
+    """Among projections within 10 % of the fastest finish, the cores objective takes the least CPU work."""
+    fastest = _projection(100.0, cpu_core_seconds=50.0)
+    frugal = _projection(105.0, cpu_core_seconds=20.0)
+
+    assert best_projection([fastest, frugal], "cores") is frugal
+
+
+def test_cores_objective_ignores_a_cheaper_projection_beyond_ten_percent() -> None:
+    """A projection more than 10 % slower than the fastest is never picked, however little CPU work it needs."""
+    fastest = _projection(100.0, cpu_core_seconds=50.0)
+    frugal = _projection(105.0, cpu_core_seconds=20.0)
+    too_slow = _projection(120.0, cpu_core_seconds=5.0)
+
+    assert best_projection([fastest, frugal, too_slow], "cores") is frugal
+
+
+@pytest.mark.parametrize("objective", ["time", "cores"])
+def test_no_projections_have_no_best(objective: Objective) -> None:
+    """With nothing to choose from, there is no best projection."""
+    assert best_projection([], objective) is None

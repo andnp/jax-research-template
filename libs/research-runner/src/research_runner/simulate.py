@@ -3,8 +3,14 @@
 import heapq
 from collections.abc import Sequence
 from dataclasses import dataclass
+from operator import attrgetter
+from typing import Literal
 
 from research_runner.runtime_model import RuntimeModel
+
+Objective = Literal["time", "cores"]
+_CPU_WIDTHS: tuple[int | None, ...] = (1, 2, 5, None)
+_CORE_SECONDS_TOLERANCE = 1.1
 
 
 @dataclass(frozen=True)
@@ -129,6 +135,32 @@ def simulate(
         batches=tuple(batches),
         borrowed=any(batch.borrowed for batch in batches),
     )
+
+
+def candidate_strategies(budget: int, *, gpu: bool) -> list[Strategy]:
+    """The CPU-only strategies at each width, then the GPU-only and CPU+GPU ones when a GPU is available.
+
+    The budget counts threads, and the GPU slot holds one of them, so CPU+GPU candidates have one CPU worker fewer.
+    """
+    candidates = [Strategy(budget, width, False, None) for width in _CPU_WIDTHS]
+    if gpu:
+        candidates.append(Strategy(0, None, True, None))
+        if budget > 1:
+            candidates.extend(Strategy(budget - 1, width, True, None) for width in _CPU_WIDTHS)
+    return candidates
+
+
+def best_projection(projections: Sequence[Projection], objective: Objective) -> Projection | None:
+    """The fastest projection, or for `cores` the least CPU work among those near the fastest finish."""
+    if not projections:
+        return None
+    if objective == "time":
+        return min(projections, key=attrgetter("finish_seconds"))
+    fastest = min(projection.finish_seconds for projection in projections)
+    near_fastest = [
+        projection for projection in projections if projection.finish_seconds <= fastest * _CORE_SECONDS_TOLERANCE
+    ]
+    return min(near_fastest, key=attrgetter("cpu_core_seconds"))
 
 
 def _next_job(remaining: Sequence[int]) -> int | None:
