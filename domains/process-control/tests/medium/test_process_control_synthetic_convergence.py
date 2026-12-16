@@ -2,16 +2,29 @@
 
 from dataclasses import replace
 from math import log2
+from typing import Protocol, runtime_checkable
 
 import jax
 import numpy as np
 import pytest
+from process_control.integration import Integrator
+from process_control.model import Handle
+from process_control_benchmarks.anaerobic_digester.environment import AnaerobicDigesterEnvironment
+from process_control_benchmarks.chlorine.environment import ChlorineEnvironment
+from process_control_benchmarks.combined_np.environment import CombinedNPEnvironment
+from process_control_benchmarks.dewatering.environment import DewateringEnvironment
+from process_control_benchmarks.drinking_water_train.environment import DrinkingWaterTrainEnvironment
+from process_control_benchmarks.environment import Environment
+from process_control_benchmarks.equalization_tank import EqualizationTankEnvironment
+from process_control_benchmarks.membrane_fouling.environment import MembraneFoulingEnvironment
+from process_control_benchmarks.ph_neutralization.environment import PhNeutralizationEnvironment
 from process_control_benchmarks.registry import (
     BENCHMARK_REGISTRY,
     BenchmarkEntry,
     ProvenanceKind,
     create_environment,
 )
+from process_control_benchmarks.reject_water.environment import RejectWaterEnvironment
 
 SYNTHETIC_BENCHMARKS = tuple(
     entry for entry in BENCHMARK_REGISTRY if entry.provenance.kind == ProvenanceKind.SYNTHETIC
@@ -22,6 +35,22 @@ KNOWN_ORDER_FAILURES = {
     "ph_neutralization": "stage_2 half-step error reached the fine-reference floor before order four",
     "combined_np": "anaerobic node errors plateaued at the reference floor instead of refining at order four",
 }
+SYNTHETIC_ENVIRONMENT_CLASSES = (
+    ChlorineEnvironment,
+    PhNeutralizationEnvironment,
+    RejectWaterEnvironment,
+    MembraneFoulingEnvironment,
+    DrinkingWaterTrainEnvironment,
+    EqualizationTankEnvironment,
+    DewateringEnvironment,
+    AnaerobicDigesterEnvironment,
+    CombinedNPEnvironment,
+)
+
+
+@runtime_checkable
+class _ValidationState(Protocol):
+    handle: Handle
 
 
 def _plant_groups(plant: dict[str, object]) -> dict[str, np.ndarray]:
@@ -33,33 +62,52 @@ def _plant_groups(plant: dict[str, object]) -> dict[str, np.ndarray]:
     return groups
 
 
-def _make_environment(entry: BenchmarkEntry, integrator: str, substeps: int):
+def _make_environment(entry: BenchmarkEntry, integrator: Integrator, substeps: int):
     environment = create_environment(entry, {})
+    assert isinstance(environment, SYNTHETIC_ENVIRONMENT_CLASSES)
     model = replace(environment.model, integrator=integrator, substeps=substeps)
-    return replace(environment, model=model)
+    configured = replace(environment, model=model)
+    return configured
 
 
-def _matched_starts(entry: BenchmarkEntry, substeps: int):
+def _matched_starts(
+    entry: BenchmarkEntry, substeps: int
+) -> tuple[_ValidationState, jax.Array, jax.Array, jax.Array]:
     environment = _make_environment(entry, "rk4", substeps)
+    assert isinstance(environment, Environment)
     params = environment.default_params()
     action = (environment.action_space.low + environment.action_space.high) / 2
     _, initial_state = environment.reset(jax.random.PRNGKey(31), params)
+    assert isinstance(initial_state, _ValidationState)
     keys = jax.random.split(jax.random.PRNGKey(33), MATCHED_STARTS)
 
-    def advance(state, key):
+    def advance(state: _ValidationState, key: jax.Array) -> tuple[_ValidationState, tuple[_ValidationState, jax.Array]]:
         _, next_state, _, _, info = environment.step(key, state, action, params)
+        assert isinstance(next_state, _ValidationState)
         return next_state, (next_state, info["transitions"])
 
-    _, (starts, transitions) = jax.jit(lambda state: jax.lax.scan(advance, state, keys))(initial_state)
+    def run(state: _ValidationState) -> tuple[_ValidationState, tuple[_ValidationState, jax.Array]]:
+        return jax.lax.scan(advance, state, keys)
+
+    _, (starts, transitions) = jax.jit(run)(initial_state)
     return starts, transitions, keys, action
 
 
-def _advance_starts(entry, integrator, substeps, starts, keys, action):
+def _advance_starts(
+    entry: BenchmarkEntry,
+    integrator: Integrator,
+    substeps: int,
+    starts: _ValidationState,
+    keys: jax.Array,
+    action: jax.Array,
+) -> tuple[dict[str, np.ndarray], np.ndarray, np.ndarray]:
     environment = _make_environment(entry, integrator, substeps)
+    assert isinstance(environment, Environment)
     params = environment.default_params()
 
-    def advance(state, key):
+    def advance(state: _ValidationState, key: jax.Array) -> tuple[object, jax.Array, jax.Array]:
         _, next_state, _, _, info = environment.step(key, state, action, params)
+        assert isinstance(next_state, _ValidationState)
         return next_state.handle._state.plant, info["transitions"], info["integration_status"]
 
     plants, transitions, statuses = jax.jit(jax.vmap(advance))(starts, keys)
@@ -84,6 +132,7 @@ def test_synthetic_configured_integrator_has_its_theoretical_order(entry: Benchm
     """
     with jax.enable_x64(entry.requires_x64):
         original = create_environment(entry, {})
+        assert isinstance(original, SYNTHETIC_ENVIRONMENT_CLASSES)
         method = original.model.integrator
         base_substeps = original.model.substeps
         fine_substeps = max(128, base_substeps * 16)
