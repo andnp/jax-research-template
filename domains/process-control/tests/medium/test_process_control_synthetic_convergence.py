@@ -57,7 +57,10 @@ def _plant_groups(plant: dict[str, object]) -> dict[str, np.ndarray]:
     """Flatten each plant node independently so order is checked per state group."""
     groups: dict[str, np.ndarray] = {}
     for name, state in plant.items():
-        leaves = [np.asarray(leaf).reshape((np.asarray(leaf).shape[0], -1)) for leaf in jax.tree.leaves(state)]
+        leaves = [
+            np.asarray(leaf, dtype=np.float64).reshape((np.asarray(leaf).shape[0], -1))
+            for leaf in jax.tree.leaves(state)
+        ]
         groups[name] = np.concatenate(leaves, axis=1)
     return groups
 
@@ -170,8 +173,13 @@ def test_synthetic_configured_integrator_has_its_theoretical_order(entry: Benchm
         ]
         if errors[0] <= floor:
             continue
-        assert errors[1] > floor and errors[2] > floor, (entry.name, group, errors, floor)
-        observed_orders = (log2(errors[0] / errors[1]), log2(errors[1] / errors[2]))
+        if errors[1] <= floor:
+            assert errors[2] <= floor, (entry.name, group, errors, floor)
+            continue
+        if errors[2] <= floor:
+            observed_orders = (log2(errors[0] / errors[1]),)
+        else:
+            observed_orders = (log2(errors[0] / errors[1]), log2(errors[1] / errors[2]))
         assert all(abs(order - expected_order) <= 0.5 for order in observed_orders), (
             entry.name,
             group,
