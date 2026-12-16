@@ -5,15 +5,20 @@ tiling t shifted left by t * delta / tilings. Bin j of tiling t covers [c, c + d
 c = -1 - t * delta / tilings + j * delta, for j in 0..bins, so every tiling covers [-1, 1].
 
 A bin's value is 1 - d when z is a distance d < eta from it, and 0 otherwise, with
-eta = fuzziness * delta. The test is strict, so z excites exactly the 2r + 1 bins around its own,
+eta = fuzziness * delta (the cliff). The ramp shape is 1 - d / eta over the same support, continuous at eta.
+With fuzziness 0 the tiling is crisp: 1 for z's own bin and 0 for the rest, whatever the shape.
+The test is strict, so z excites exactly the 2r + 1 bins around its own,
 r = ceil(fuzziness), and the layer can be read by gathering those bins instead of all of them.
 """
 
 import math
 from dataclasses import dataclass
+from typing import Literal
 
 import jax
 import jax.numpy as jnp
+
+Membership = Literal['cliff', 'ramp']
 
 
 @dataclass(frozen=True)
@@ -21,6 +26,7 @@ class FuzzyTiling:
     bins: int
     tilings: int = 1
     fuzziness: float = 1.0
+    membership: Membership = 'cliff'
 
     @property
     def delta(self):
@@ -40,7 +46,12 @@ class FuzzyTiling:
         return -1.0 - offsets + jnp.arange(self.bins + 1) * self.delta
 
     def value(self, distance: jax.Array):
-        return jnp.where(distance < self.fuzziness * self.delta, 1.0 - distance, 0.0)
+        if self.fuzziness == 0:
+            return jnp.where(distance == 0.0, 1.0, 0.0)
+        eta = self.fuzziness * self.delta
+        if self.membership == 'ramp':
+            return jnp.where(distance < eta, 1.0 - distance / eta, 0.0)
+        return jnp.where(distance < eta, 1.0 - distance, 0.0)
 
     def active(self, z: jax.Array, shift: jax.Array | None = None):
         """Bin indices and values of the bins z excites: each of shape z.shape + (tilings, window)."""

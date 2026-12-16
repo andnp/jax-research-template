@@ -24,7 +24,14 @@ def read_boxes(boxes: FuzzyBoxes, head: jax.Array, z: jax.Array):
 
 
 def _fits(boxes: FuzzyBoxes, head: jax.Array):
-    return boxes.members == 2 and boxes.tiling.window <= 5 and head.shape[-1] <= 8
+    tiling = boxes.tiling
+    return (
+        boxes.members == 2
+        and tiling.membership == 'cliff'
+        and tiling.fuzziness > 0
+        and tiling.window <= 5
+        and head.shape[-1] <= 8
+    )
 
 
 def _einsum(boxes: FuzzyBoxes, head: jax.Array, z: jax.Array):
