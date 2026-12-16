@@ -4,6 +4,7 @@ from research_cli.supervisor import (
     next_device,
     next_group,
     pending_groups,
+    requeue,
     waiting_batches,
     worker_guard,
 )
@@ -36,6 +37,28 @@ class TestPendingGroups:
         """Groups are ordered by descending pending runs, keeping listing order for ties."""
         batches = [_batch("small", 1), _batch("tie-1", 2), _batch("big", 3), _batch("tie-2", 2)]
         assert [group.key for group in pending_groups(batches)] == ["big", "tie-1", "tie-2", "small"]
+
+
+class TestRequeue:
+    def test_runs_join_the_waiting_group_with_the_same_key(self) -> None:
+        """A requeued batch adds its runs to the waiting group of the same key."""
+        assert requeue([PendingGroup("a", 3), PendingGroup("b", 1)], PendingGroup("a", 2)) == [
+            PendingGroup("a", 5),
+            PendingGroup("b", 1),
+        ]
+
+    def test_key_not_waiting_is_appended_as_a_new_group(self) -> None:
+        """A requeued batch whose group is no longer waiting is appended as a group of its own."""
+        assert requeue([PendingGroup("a", 3)], PendingGroup("b", 2)) == [PendingGroup("a", 3), PendingGroup("b", 2)]
+
+    def test_requeue_into_an_empty_list_holds_just_the_batch(self) -> None:
+        """With nothing waiting, the requeued batch is the only waiting group."""
+        assert requeue([], PendingGroup("a", 2)) == [PendingGroup("a", 2)]
+
+    def test_other_groups_are_left_untouched(self) -> None:
+        """Groups whose key differs from the requeued batch keep their pending runs and order."""
+        groups = [PendingGroup("x", 4), PendingGroup("a", 1), PendingGroup("y", 2)]
+        assert requeue(groups, PendingGroup("a", 1)) == [PendingGroup("x", 4), PendingGroup("a", 2), PendingGroup("y", 2)]
 
 
 class TestWaitingBatches:

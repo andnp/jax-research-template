@@ -67,6 +67,16 @@ def pending_groups(batches: Sequence[RunBatch]) -> list[PendingGroup]:
     return sorted((PendingGroup(key, runs) for key, runs in runs_by_key.items()), key=_most_pending_first)
 
 
+def requeue(waiting: Sequence[PendingGroup], group: PendingGroup) -> list[PendingGroup]:
+    """The waiting groups with a batch's runs put back: added to the waiting group of its key, or appended."""
+    if not any(item.key == group.key for item in waiting):
+        return [*waiting, group]
+    return [
+        PendingGroup(item.key, item.pending_runs + group.pending_runs) if item.key == group.key else item
+        for item in waiting
+    ]
+
+
 def waiting_batches(groups: Sequence[PendingGroup], width: int | None) -> int:
     """Batches left if each group is cut into batches of at most width runs; one per group when width is None."""
     if width is None:
@@ -185,6 +195,8 @@ class _Supervisor:
         self._settings = settings
         self._experiment_id = experiment_id
         self._running: list[_Worker] = []
+        self._waiting: list[PendingGroup] = []
+        self._gpu_open = True
         self._failed = 0
         self._waiting_on_others = False
         self._projection = self._read_projection()
@@ -195,12 +207,12 @@ class _Supervisor:
             f"supervisor: {len(groups)} group(s), {sum(g.pending_runs for g in groups)} pending run(s), "
             f"budget {self._settings.budget}, gpu slot {gpu_slot}"
         )
-        waiting = list(groups)
+        self._waiting = list(groups)
         stop = _StopRequest()
         reserve = self._settings.memory_reserve_bytes
 
-        while (waiting or self._running) and stop.signal is None:
-            admission = self._admit(waiting, reserve)
+        while (self._waiting or self._running) and stop.signal is None:
+            admission = self._admit(reserve)
             if admission is Admission.IMPOSSIBLE:
                 return 1
             if not self._reap() and admission is not Admission.ADMIT:
@@ -213,10 +225,10 @@ class _Supervisor:
         _log(f"supervisor: done, {self._failed} worker(s) failed")
         return 1 if self._failed else 0
 
-    def _admit(self, waiting: list[PendingGroup], reserve: int) -> Admission | None:
+    def _admit(self, reserve: int) -> Admission | None:
         """Start a worker for the next waiting group if threads and memory allow; None when the thread budget is spent."""
         gpu_running = any(worker.device == "gpu" for worker in self._running)
-        device = next_device(self._settings.gpu and bool(waiting), gpu_running)
+        device = next_device(self._settings.gpu and self._gpu_open and bool(self._waiting), gpu_running)
         running_threads = [worker.threads for worker in self._running]
         if device == "gpu":
             threads = worker_threads(self._settings.budget, running_threads, 1, fixed=1)
@@ -224,7 +236,7 @@ class _Supervisor:
             threads = worker_threads(
                 self._settings.budget,
                 running_threads,
-                waiting_batches(waiting, self._max_runs_per_batch),
+                waiting_batches(self._waiting, self._max_runs_per_batch),
                 fixed=self._settings.cores_per_worker,
             )
         if threads is None:
@@ -245,15 +257,15 @@ class _Supervisor:
             )
         self._waiting_on_others = admission is Admission.WAIT and not self._running
         if admission is Admission.ADMIT:
-            worker = self._start(waiting, device, threads)
+            worker = self._start(device, threads)
             if worker is not None:
                 self._running.append(worker)
         return admission
 
-    def _start(self, waiting: list[PendingGroup], device: Device, threads: int) -> _Worker | None:
+    def _start(self, device: Device, threads: int) -> _Worker | None:
         settings = self._settings
-        group = next_group(waiting)
-        position = waiting.index(group)
+        group = next_group(self._waiting)
+        position = self._waiting.index(group)
         max_runs = settings.gpu_max_runs if device == "gpu" else self._max_runs_per_batch
         with DatabaseManager(self._db_path) as database:
             planned = database.plan_next_execution_batch(
@@ -265,15 +277,15 @@ class _Supervisor:
                 owner=self._owner,
             )
         if planned is None:
-            del waiting[position]
+            del self._waiting[position]
             _log(f"worker skip group={group.key}: nothing left to plan")
             return None
         batch_runs = len(planned.run_ids)
         remaining = group.pending_runs - batch_runs
         if remaining > 0:
-            waiting[position] = PendingGroup(group.key, remaining)
+            self._waiting[position] = PendingGroup(group.key, remaining)
         else:
-            del waiting[position]
+            del self._waiting[position]
         execution_ids = [planned.execution_id]
 
         command = self._command(device, execution_ids)
@@ -282,8 +294,11 @@ class _Supervisor:
         try:
             process = subprocess.Popen(command, env=self._env(device, threads), process_group=0)
         except OSError as error:
-            self._failed += 1
             _log(f"worker start failed group={group.key}: {error}; {self._fail(execution_ids)}", err=True)
+            if device == "gpu":
+                self._replan_on_cpu(PendingGroup(group.key, batch_runs), f"failed to start: {error}")
+            else:
+                self._failed += 1
             return None
         _log(f"worker start group={group.key} pending={batch_runs} nproc={threads} pid={process.pid} device={device}")
         return _Worker(PendingGroup(group.key, batch_runs), threads, process, execution_ids, device)
@@ -323,7 +338,7 @@ class _Supervisor:
         finished = [worker for worker in self._running if worker.process.poll() is not None]
         for worker in finished:
             self._running.remove(worker)
-            self._finish(worker)
+            self._finish(worker, replan=True)
         if finished:
             self._projection = self._read_projection()
         return bool(finished)
@@ -339,19 +354,29 @@ class _Supervisor:
                 _signal_group(worker, signal.SIGKILL)
                 worker.process.wait()
         for worker in self._running:
-            self._finish(worker)
+            self._finish(worker, replan=False)
         self._running.clear()
 
-    def _finish(self, worker: _Worker) -> None:
+    def _finish(self, worker: _Worker, *, replan: bool) -> None:
         returncode = worker.process.returncode
         line = (
             f"worker exit group={worker.group.key} pending={worker.group.pending_runs} "
             f"nproc={worker.threads} pid={worker.process.pid} status={_describe_exit(returncode)}"
         )
-        if returncode != 0:
-            self._failed += 1
-            line += f" {self._fail(worker.execution_ids)}"
+        if returncode == 0:
+            _log(f"{line} device={worker.device}")
+            return
+        line += f" {self._fail(worker.execution_ids)}"
         _log(f"{line} device={worker.device}")
+        if replan and worker.device == "gpu":
+            self._replan_on_cpu(worker.group, f"failed (status {_describe_exit(returncode)})")
+        else:
+            self._failed += 1
+
+    def _replan_on_cpu(self, batch: PendingGroup, cause: str) -> None:
+        self._gpu_open = False
+        self._waiting = requeue(self._waiting, batch)
+        _log(f"supervisor: gpu worker {cause}; gpu slot closed, replanning {batch.pending_runs} run(s) on cpu")
 
     def _fail(self, execution_ids: list[int]) -> str:
         with DatabaseManager(self._db_path) as database:
