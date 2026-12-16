@@ -16,8 +16,10 @@ from process_control.sysid.trace import UniformTrace
 class BoundReplayArrays:
     """JAX pytree of aligned bound-model replay inputs and outputs.
 
-    Predicted sensors are end-of-interval readings; recorded sensors summarize
-    the corresponding half-open historian bucket starting at the trace time.
+    `time` marks each interval's start boundary. Exogenous row i drives the interval beginning there,
+    and its predicted sensor is sampled at the interval end. Recorded sensor row i remains at its
+    historian timestamp, so a point sample at the end boundary aligns with prediction row i-1. The last
+    prediction extends beyond the final trace timestamp and has no matching point sample.
     """
 
     time: jax.Array
@@ -123,7 +125,13 @@ def replay_bound_model(
     policy: ReplayPolicy | None = None,
     exogenous: Mapping[str, object] | None = None,
 ) -> BoundReplayResult:
-    """Initialize and scan a bound model over every aligned trace interval."""
+    """Scan one model interval per trace row using that row's exogenous values.
+
+    Predicted sensors are sampled after each interval. Recorded sensor values remain attached to the
+    historian boundary timestamps, so compare a point-sampled prediction at row i with recorded sensor
+    row i + 1. The final prediction has no corresponding point sample unless the historian includes the
+    next boundary.
+    """
     selected_exogenous = trace.arrays.exogenous if exogenous is None else exogenous
     expected_exogenous = {spec.name for spec in model.specs.exogenous}
     if set(selected_exogenous) != expected_exogenous:

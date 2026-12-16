@@ -58,6 +58,22 @@ def test_rule1_fails_when_the_block_has_no_measured_rows() -> None:
     assert not result[0].passed
 
 
+def test_rule1_relative_error_uses_a_safe_zero_reference_denominator() -> None:
+    """Keep relative error finite when a valid reference sample is zero."""
+    reference = _trace([0.0, 1.0])
+    candidate = _trace([0.5, 1.0])
+
+    result = check_rule1_block(
+        reference,
+        candidate,
+        TraceWindow(0, 2, 2, 2),
+        BlockCheckSpec((Rule1Tolerance("y", absolute=0.0, relative=0.0),)),
+    )
+
+    assert np.isfinite(result[0].maximum_relative_error)
+    assert result[0].maximum_relative_error < 3e15
+
+
 def test_rule1_aggregate_estimate_accepts_interval_or_practical_tolerance() -> None:
     """Apply the existing OR rule to aggregate estimates and bootstrap intervals."""
     tolerance = Rule1Tolerance("penetration", absolute=0.15, relative=0.0)

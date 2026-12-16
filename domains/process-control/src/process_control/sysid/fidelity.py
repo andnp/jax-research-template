@@ -269,7 +269,7 @@ def check_rule1_block(
         valid &= np.isfinite(reference_values) & np.isfinite(candidate_values)
         absolute = np.abs(candidate_values[valid] - reference_values[valid])
         limits = tolerance.absolute + tolerance.relative * np.abs(reference_values[valid])
-        relative = absolute / np.maximum(np.abs(reference_values[valid]), np.finfo(float).tiny)
+        relative = absolute / np.maximum(np.abs(reference_values[valid]), np.finfo(float).eps)
         results.append(
             BlockCheckResult(
                 signal=tolerance.signal,
