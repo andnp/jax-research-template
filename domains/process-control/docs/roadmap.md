@@ -235,6 +235,9 @@ span. The original "015 reproduces r1's comparison table" compared against unval
 
 Acceptance: matches the exact Kalman filter on a linear-Gaussian model; the H₂S validation is recorded.
 
+Status (2026-12-15): the filter and the bound model's estimation surface landed during M5; the H₂S validation
+experiment has not started.
+
 ### M8 — Unit library quality and validation
 
 1. Add structured citation metadata on every unit and law.
