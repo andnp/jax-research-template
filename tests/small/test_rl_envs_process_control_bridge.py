@@ -1,12 +1,10 @@
-from dataclasses import dataclass, replace
+from dataclasses import replace
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from process_control.benchmarks.registry import BenchmarkEntry as LegacyBenchmarkEntry
 from process_control.plants.activated_sludge import settled_state
-from process_control.scenarios.parameter_drift import SlowDrift, slow_drift
 from process_control_benchmarks.bsm1.config import bsm1_recycle_control
 from process_control_benchmarks.bsm1.model import OPEN_LOOP_LAYER_TSS
 from process_control_benchmarks.bsm1_avn.initial_state import (
@@ -14,13 +12,11 @@ from process_control_benchmarks.bsm1_avn.initial_state import (
     avn_layout_with_carbon,
     seeded_reactors,
 )
-from process_control_benchmarks.equalization_tank import EqualizationTankConfig
 from process_control_benchmarks.h2s_scrubber.config import H2SScrubberConfig
-from process_control_benchmarks.registry import BenchmarkEntry, Provenance, ProvenanceKind
+from process_control_benchmarks.registry import BenchmarkEntry, ProvenanceKind
 from rl_components.action_normalization import make_action_normalization_wrapper
 from rl_components.env_protocol import EnvProtocol
 from rl_envs.process_control_bridge import (
-    _resolve_benchmark_entry,
     get_process_control_benchmark_entry,
     make_process_control_env,
 )
@@ -86,27 +82,6 @@ def test_h2s_environment_supports_normalized_reset_and_step() -> None:
     assert jnp.array_equal(spec.action_high, jnp.ones((3,), dtype=jnp.float32))
     assert jnp.all(jnp.isfinite(step.observation))
     assert jnp.isfinite(step.reward)
-
-
-@dataclass(frozen=True)
-class _LegacyRandomization:
-    drift: SlowDrift = slow_drift([10.0])
-
-    def draw(self, key: jax.Array):
-        return jax.random.uniform(key, minval=-30.0, maxval=30.0)
-
-    def params(self, config: EqualizationTankConfig, run: jax.Array, excursion: jax.Array):
-        del run, excursion
-        return config
-
-
-def test_h2s_environment_rejects_legacy_randomization() -> None:
-    """Reject the legacy RunRandomization interface.
-
-    Bound environments use EnvParams as their randomization boundary.
-    """
-    with pytest.raises(ValueError, match="EnvParams randomization"):
-        make_process_control_env("h2s_scrubber", _LegacyRandomization())
 
 
 def test_h2s_normalized_extremes_reach_distinct_physical_controls() -> None:
@@ -241,25 +216,6 @@ def test_process_control_env_conforms_to_env_protocol() -> None:
     assert isinstance(make_process_control_env("chlorine"), EnvProtocol)
 
 
-def test_bridge_resolves_each_package_registry_independently() -> None:
-    """Migrated entries win by package ownership while legacy entries remain resolvable."""
-    migrated = BenchmarkEntry(
-        "migrated",
-        "process_control_benchmarks.example",
-        "ExampleConfig",
-        "make_example",
-        "example",
-        Provenance(ProvenanceKind.SYNTHETIC, None, "declared assumptions"),
-    )
-    legacy = LegacyBenchmarkEntry("legacy", "process_control.benchmarks.example", "ExampleConfig", "make_example", "example")
-
-    migrated_result = _resolve_benchmark_entry("migrated", (migrated,), (legacy,))
-    legacy_result = _resolve_benchmark_entry("legacy", (migrated,), (legacy,))
-
-    assert migrated_result == (migrated, True)
-    assert legacy_result == (legacy, False)
-
-
 def test_bridge_metadata_lookup_uses_migrated_registry() -> None:
     """Metadata lookup resolves chlorine through its migrated package registry."""
     entry = get_process_control_benchmark_entry("chlorine")
@@ -267,31 +223,6 @@ def test_bridge_metadata_lookup_uses_migrated_registry() -> None:
     assert isinstance(entry, BenchmarkEntry)
     assert entry.name == "chlorine"
     assert entry.provenance.kind is ProvenanceKind.SYNTHETIC
-
-
-def test_bridge_rejects_duplicate_names_across_package_registries() -> None:
-    """A benchmark name cannot resolve to two different implementations."""
-    migrated = BenchmarkEntry(
-        "same",
-        "process_control_benchmarks.example",
-        "ExampleConfig",
-        "make_example",
-        "example",
-        Provenance(ProvenanceKind.SYNTHETIC, None, "declared assumptions"),
-    )
-    legacy = LegacyBenchmarkEntry("same", "process_control.benchmarks.example", "ExampleConfig", "make_example", "example")
-
-    with pytest.raises(ValueError, match="registered in both"):
-        _resolve_benchmark_entry("same", (migrated,), (legacy,))
-
-
-def test_migrated_environment_rejects_legacy_randomization() -> None:
-    """Migrated environments reject the legacy randomizer at the public bridge.
-
-    EnvParams scenario draws remain the single randomization path for equalization.
-    """
-    with pytest.raises(ValueError, match="EnvParams randomization"):
-        make_process_control_env("equalization_tank", _LegacyRandomization())
 
 
 def test_migrated_time_limit_maps_to_truncation() -> None:

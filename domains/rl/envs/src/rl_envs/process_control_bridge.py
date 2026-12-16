@@ -1,6 +1,6 @@
 """Process control benchmark environment bridge.
 
-Wraps a ``make_*_benchmark(config) -> (reset, step)`` function pair into the
+Wraps a migrated ``process_control_benchmarks`` ``Environment`` into the
 canonical ``rl_components.env_protocol.EnvProtocol`` interface.
 
 Usage::
@@ -20,18 +20,6 @@ from typing import Any
 import chex
 import jax
 import jax.numpy as jnp
-from process_control.benchmarks.registry import (
-    BENCHMARK_REGISTRY as LEGACY_BENCHMARK_REGISTRY,
-)
-from process_control.benchmarks.registry import (
-    BenchmarkEntry as LegacyBenchmarkEntry,
-)
-from process_control.benchmarks.registry import (
-    get_action_space,
-    get_benchmark_entry,
-    get_observation_dim,
-)
-from process_control.scenarios.run_randomization import RunRandomization, randomize
 from process_control_benchmarks.environment import Environment
 from process_control_benchmarks.registry import (
     BENCHMARK_REGISTRY as MIGRATED_BENCHMARK_REGISTRY,
@@ -140,65 +128,20 @@ class ProcessControlEnv[StateT]:
         )
 
 
-def _build_benchmark(
-    name: str,
-    config_overrides: dict[str, Any],
-    randomization: RunRandomization | None = None,
-) -> tuple[LegacyBenchmarkEntry, Callable, Callable, int, jax.Array | float | tuple[float, ...] | None, jax.Array | float | tuple[float, ...] | None]:
-    """Resolve a registry entry into its ``(reset, step)`` pair, action dimension and action bounds."""
-    import importlib
-
-    entry = get_benchmark_entry(name)
-    mod = importlib.import_module(entry.module)
-    config_cls = getattr(mod, entry.config_cls)
-    make_fn = getattr(mod, entry.make_fn)
-
-    config = config_cls(**config_overrides) if config_overrides else config_cls()
-    reset_fn, step_fn = make_fn(config)
-    if randomization is not None:
-        reset_fn, step_fn = randomize(reset_fn, step_fn, config, randomization)
-    action_space = get_action_space(entry, config)
-    return entry, reset_fn, step_fn, len(action_space.actions), action_space.low, action_space.high
-
-
-def _resolve_benchmark_entry(
-    name: str,
-    migrated_entries: tuple[MigratedBenchmarkEntry, ...],
-    legacy_entries: tuple[LegacyBenchmarkEntry, ...],
-) -> tuple[MigratedBenchmarkEntry | LegacyBenchmarkEntry, bool]:
-    migrated = tuple(entry for entry in migrated_entries if entry.name == name)
-    legacy = tuple(entry for entry in legacy_entries if entry.name == name)
-    if migrated and legacy:
-        raise ValueError(f"benchmark {name!r} is registered in both benchmark packages")
-    if migrated:
-        return migrated[0], True
-    if legacy:
-        return legacy[0], False
-    available = tuple(entry.name for entry in (*migrated_entries, *legacy_entries))
-    raise ValueError(f"Unknown process-control benchmark {name!r}. Available: {available}")
-
-
-def get_process_control_benchmark_entry(name: str) -> MigratedBenchmarkEntry | LegacyBenchmarkEntry:
-    """Resolve benchmark metadata using the same package ownership as the environment factory."""
-    entry, _ = _resolve_benchmark_entry(
-        name,
-        MIGRATED_BENCHMARK_REGISTRY,
-        LEGACY_BENCHMARK_REGISTRY,
-    )
-    return entry
+def get_process_control_benchmark_entry(name: str) -> MigratedBenchmarkEntry:
+    """Resolve benchmark metadata from the migrated registry."""
+    matches = tuple(entry for entry in MIGRATED_BENCHMARK_REGISTRY if entry.name == name)
+    if not matches:
+        available = tuple(entry.name for entry in MIGRATED_BENCHMARK_REGISTRY)
+        raise ValueError(f"Unknown process-control benchmark {name!r}. Available: {available}")
+    return matches[0]
 
 
 def _build_migrated_benchmark(
     entry: MigratedBenchmarkEntry,
     config_overrides: dict[str, Any],
-    randomization: RunRandomization | None,
 ) -> tuple[Callable, Callable, int, jax.Array, jax.Array, int]:
     environment_config = {name: value for name, value in config_overrides.items() if name != "scenario"}
-    if randomization is not None:
-        raise ValueError(
-            f"migrated benchmark {entry.name!r} uses EnvParams randomization; "
-            "RunRandomization is supported only for legacy benchmarks"
-        )
     environment = create_environment(entry, environment_config)
     if not isinstance(environment, Environment):
         raise TypeError(f"benchmark {entry.name!r} factory must return an Environment")
@@ -217,34 +160,21 @@ def _build_migrated_benchmark(
     return reset, step, prod(action_space.shape), action_space.low.reshape(-1), action_space.high.reshape(-1), prod(observation_space.shape)
 
 
-def make_process_control_env(name: str, randomization: RunRandomization | None = None, /, **config_overrides: Any) -> ProcessControlEnv[object]:
+def make_process_control_env(name: str, /, **config_overrides: Any) -> ProcessControlEnv[object]:
     """Create an ``EnvProtocol`` process-control environment by benchmark name.
 
     Args:
         name: benchmark name (e.g. "bsm1", "chlorine", "membrane_fouling")
-        randomization: legacy-only per-run draws with slow parameter drift; migrated benchmarks use EnvParams
         **config_overrides: keyword overrides for the benchmark config
 
     Returns:
         ProcessControlEnv wrapping the named benchmark.
     """
-    entry, migrated = _resolve_benchmark_entry(name, MIGRATED_BENCHMARK_REGISTRY, LEGACY_BENCHMARK_REGISTRY)
-    if migrated:
-        if not isinstance(entry, MigratedBenchmarkEntry):
-            raise TypeError("migrated registry resolution returned a legacy entry")
-        reset_fn, step_fn, action_dim, action_low, action_high, observation_dim = _build_migrated_benchmark(
-            entry,
-            config_overrides,
-            randomization,
-        )
-        name = entry.name
-    else:
-        if not isinstance(entry, LegacyBenchmarkEntry):
-            raise TypeError("legacy registry resolution returned a migrated entry")
-        entry, reset_fn, step_fn, action_dim, action_low, action_high = _build_benchmark(
-            name, config_overrides, randomization
-        )
-        observation_dim = get_observation_dim(reset_fn)
+    entry = get_process_control_benchmark_entry(name)
+    reset_fn, step_fn, action_dim, action_low, action_high, observation_dim = _build_migrated_benchmark(
+        entry,
+        config_overrides,
+    )
 
     scenario = config_overrides.get("scenario")
     env_id = f"process_control:{entry.name}"
