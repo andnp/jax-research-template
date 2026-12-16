@@ -8,11 +8,12 @@ from process_control.actuators.ramp_limited import RampLimitedActuatorState
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.controllers.loop_mode import LoopModeCodes
 from process_control.fields import EvaluationGroup, GroupResult, LocalField, Phase, PortSpec, PrescribedContext, StreamField
-from process_control.flowsheet import FlowsheetReport, Node, Port, build_flowsheet
+from process_control.flowsheet import FlowsheetReport, Node, Port, RhsEvaluation, build_flowsheet
 from process_control.instrumentation import (
     ActuatorBinding,
     InputSignalSpec,
     Instrumentation,
+    IntervalIntegral,
     LevelSensor,
     LevelSensorParams,
     LoopBinding,
@@ -26,8 +27,9 @@ from process_control.instrumentation import (
     input_signal_read,
 )
 from process_control.integration import _advance_impl, _replay_accepted_path, advance_ode
-from process_control.integration_records import AdvanceStatus
+from process_control.integration_records import AdvanceStatus, IntegrationContext
 from process_control.inventory import HoldupState, IdentityChart
+from process_control.ledger import LedgerSpec
 from process_control.model import ActionSpec, BoundModel, ExogenousSpec, FieldSpec, Handle, Interface, Params, SensorSpec, StepStatus, bind
 from process_control.sensors.response_time import SensorState
 from process_control.streams import Stream
@@ -1009,6 +1011,85 @@ def test_bind_rejects_ambiguous_or_unresolved_routes():
     else:
         raise AssertionError("direct signal action was accepted")
 
+
+def test_interval_integral_sensor_resets_per_step_and_differentiates() -> None:
+    """Accepted state-dependent quadratures are zero at init and independent per interval."""
+    base = _equalization_model(control_period=0.25, substeps=1, initial_volume=150.0)
+
+    def rates(
+        state: Mapping[str, object],
+        evaluation: RhsEvaluation,
+        inputs: Mapping[str, jax.Array],
+        context: IntegrationContext,
+    ) -> Mapping[str, jax.Array]:
+        del evaluation, inputs, context
+        tank = state["tank"]
+        if not isinstance(tank, HoldupState):
+            raise TypeError("tank state must be a HoldupState")
+        return {"volume": tank.volume_m3}
+
+    flowsheet = replace(base.flowsheet, ledgers=(LedgerSpec("plant", {"volume": "m3/h"}, rates),))
+    binding = SensorBinding(
+        PassthroughInstrument(), "ledger.plant.volume", "volume_integral", (), "m3", IntervalIntegral("plant", "volume")
+    )
+    instrumentation = replace(
+        base.instrumentation,
+        sensors={**base.instrumentation.sensors, "volume_integral": binding},
+        default_params={**base.instrumentation.default_params, "volume_integral": None},
+    )
+    specs = replace(
+        base.specs,
+        sensors=(*base.specs.sensors, SensorSpec("volume_integral", (), "m3", 0.0, 100.0, "volume_integral")),
+    )
+    model = bind(
+        flowsheet,
+        instrumentation,
+        specs,
+        base.control_period,
+        base.substeps,
+        base.initial_state,
+        base.initial_modes,
+        base.budget,
+        base.integrator,
+    )
+    invalid_binding = replace(binding, read=IntervalIntegral("missing", "volume"))
+    invalid_instrumentation = replace(
+        instrumentation,
+        sensors={**instrumentation.sensors, "volume_integral": invalid_binding},
+    )
+    with pytest.raises(ValueError, match="unknown ledger"):
+        bind(
+            flowsheet,
+            invalid_instrumentation,
+            specs,
+            base.control_period,
+            base.substeps,
+            base.initial_state,
+            base.initial_modes,
+            base.budget,
+            base.integrator,
+        )
+    params = model.default_params()
+    inlet = _inlet(60.0)
+    handle, sensors, _ = model.init(jax.random.key(51), params, inlet)
+    assert float(sensors["volume_integral"]) == 0.0
+
+    step = jax.jit(model.step)
+    handle, first, status = step(handle, {"outlet": jnp.asarray(0.0)}, inlet, jax.random.key(52), params)
+    assert status.integration_status == AdvanceStatus.SUCCESS
+    assert float(first["volume_integral"]) == pytest.approx(39.375, abs=1e-6)
+    _, second, _ = step(handle, {"outlet": jnp.asarray(0.0)}, inlet, jax.random.key(53), params)
+    assert float(second["volume_integral"]) == pytest.approx(43.125, abs=1e-6)
+
+    def interval_amount(flow: jax.Array) -> jax.Array:
+        local_inlet = _inlet(flow)
+        local_handle, _, _ = model.init(jax.random.key(54), params, local_inlet)
+        _, result, _ = model.step(
+            local_handle, {"outlet": jnp.asarray(0.0)}, local_inlet, jax.random.key(55), params
+        )
+        return result["volume_integral"]
+
+    assert float(jax.grad(interval_amount)(jnp.asarray(60.0))) == pytest.approx(0.03125, abs=1e-6)
 
 def test_sensor_noise_is_keyed_per_step_and_init():
     """Sensor noise follows explicit init and step keys.
