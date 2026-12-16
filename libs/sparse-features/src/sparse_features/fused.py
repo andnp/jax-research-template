@@ -30,7 +30,6 @@ def _fits(boxes: FuzzyBoxes, head: jax.Array):
         and tiling.membership in ('cliff', 'ramp')
         and tiling.fuzziness > 0
         and tiling.window <= 5
-        and head.shape[-1] <= 8
     )
 
 
