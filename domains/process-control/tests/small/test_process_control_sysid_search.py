@@ -1,0 +1,53 @@
+"""Contracts for Sobol and cross-entropy parameter search."""
+
+import jax
+import jax.numpy as jnp
+from process_control.model import Params
+from process_control.sysid.parameter_space import ParameterCoordinate, ParameterSpace
+from process_control.sysid.search import (
+    score_candidates,
+    sobol_candidates,
+)
+from process_control.sysid.search_refine import cross_entropy_search, near_optimal_parameters
+
+
+def _space_and_params() -> tuple[ParameterSpace, Params]:
+    params = Params(nodes={"n": {"gain": jnp.array(2.0)}}, instruments={})
+    space = ParameterSpace((ParameterCoordinate("gain", ".nodes['n']['gain']", 0.0, 4.0),))
+    return space, params
+
+
+def _objective(params: Params) -> jax.Array:
+    node = params.nodes["n"]
+    assert isinstance(node, dict)
+    gain = node["gain"]
+    assert isinstance(gain, jax.Array)
+    return (gain - 1.0) ** 2
+
+
+def test_sobol_candidates_and_batched_scores_are_bounded() -> None:
+    """Generate repeatable in-bounds candidates and score each Params pytree."""
+    space, params = _space_and_params()
+    candidates = sobol_candidates(space, 8, seed=7)
+
+    scores = score_candidates(space, params, candidates, _objective)
+
+    assert candidates.shape == (8, 1)
+    assert jnp.all((candidates >= 0.0) & (candidates <= 4.0))
+    assert scores.shape == (8,)
+    assert jnp.array_equal(candidates, sobol_candidates(space, 8, seed=7))
+
+
+def test_cross_entropy_returns_near_optimal_ranges_from_scored_sets() -> None:
+    """Keep search candidates bounded and derive ranges from explicit selection."""
+    space, params = _space_and_params()
+    result = cross_entropy_search(space, params, _objective, jax.random.key(3), 16, 0.25, 3)
+
+    selected = near_optimal_parameters(result, space, score_excess=0.1, quantiles=(0.0, 1.0))
+
+    assert result.candidates.shape == (48, 1)
+    assert result.scores.shape == (48,)
+    assert jnp.all((result.candidates >= 0.0) & (result.candidates <= 4.0))
+    assert selected.vectors.shape[0] > 0
+    assert selected.ranges[0].sample_count == selected.vectors.shape[0]
+    assert selected.ranges[0].lower <= selected.ranges[0].upper
