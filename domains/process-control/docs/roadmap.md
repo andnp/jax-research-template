@@ -249,7 +249,8 @@ experiment has not started.
    - published plants check their published reference values; find out whether the anaerobic digester has a
      published ADM1 reference to check as well;
    - synthetic plants check conservation of mass and charge, physical states, substep convergence and their
-     qualitative behaviour;
+     qualitative behaviour; dewatering's single explicit Euler substep already fails substep convergence: on a 2,400-step
+     trace the RK4 references reach its terminal condition and Euler does not;
    - identified plants check Rule 1 against their historian (M6).
 
 Acceptance: the citation test passes for the whole package, and every benchmark's validation suite passes.
