@@ -23,11 +23,9 @@ from process_control.model import ActionSpec, BoundModel, ExogenousSpec, FieldSp
 from process_control.streams import Stream
 from process_control.units.membrane import (
     BACKWASH_ACTIVE,
-    BACKWASH_COUNT,
     BACKWASH_INPUT,
     BACKWASH_LATCHED,
     CIP_ACTIVE,
-    CIP_COUNT,
     FLUX_INPUT,
     SCOUR_INPUT,
     MembraneFiltration,
@@ -186,9 +184,7 @@ def build_membrane_model(config: MembraneFoulingConfig) -> BoundModel:
         initial_modes={
             f"membrane.{BACKWASH_ACTIVE}": 0,
             f"membrane.{BACKWASH_LATCHED}": 0,
-            f"membrane.{BACKWASH_COUNT}": 0,
             f"membrane.{CIP_ACTIVE}": 0,
-            f"membrane.{CIP_COUNT}": 0,
         },
     )
 

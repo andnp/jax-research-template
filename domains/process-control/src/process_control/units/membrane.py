@@ -13,7 +13,7 @@ where J = flux (m/s), mu = viscosity, R = resistance.
 """
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Protocol
 
 import jax
@@ -88,7 +88,6 @@ class MembraneUnitState:
     r_irreversible: jax.Array
     backwash_time: jax.Array
     cip_time: jax.Array
-    elapsed_time: jax.Array
 
 
 class _RhsEvaluation(Protocol):
@@ -126,9 +125,7 @@ def membrane_ledger() -> LedgerSpec[Mapping[str, object], _RhsEvaluation]:
 
 BACKWASH_ACTIVE = "backwash_active"
 BACKWASH_LATCHED = "backwash_latched"
-BACKWASH_COUNT = "backwash_count"
 CIP_ACTIVE = "cip_active"
-CIP_COUNT = "cip_count"
 FLUX_INPUT = "flux_m_per_h"
 SCOUR_INPUT = "air_scour"
 BACKWASH_INPUT = "backwash_trigger"
@@ -149,7 +146,7 @@ def membrane_schema() -> ComponentSchema:
 
 def initial_unit_state(dtype: jax.typing.DTypeLike = jnp.float32) -> MembraneUnitState:
     zero = jnp.zeros((), dtype=dtype)
-    return MembraneUnitState(zero, zero, zero, zero, zero)
+    return MembraneUnitState(zero, zero, zero, zero)
 
 
 @dataclass(frozen=True)
@@ -212,9 +209,7 @@ class MembraneFiltration:
         return {
             BACKWASH_ACTIVE: BACKWASH_ACTIVE,
             BACKWASH_LATCHED: BACKWASH_LATCHED,
-            BACKWASH_COUNT: BACKWASH_COUNT,
             CIP_ACTIVE: CIP_ACTIVE,
-            CIP_COUNT: CIP_COUNT,
         }
 
     def evaluate_group(
@@ -274,7 +269,6 @@ class MembraneFiltration:
             r_irreversible=(params.irr_fraction * deposition * depositing - cip_irreversible_decay * state.r_irreversible * cleaning),
             backwash_time=inputs[BACKWASH_ACTIVE].astype(state.backwash_time.dtype),
             cip_time=inputs[CIP_ACTIVE].astype(state.cip_time.dtype),
-            elapsed_time=jnp.ones_like(state.elapsed_time),
         )
 
     def project(self, state: MembraneUnitState, params: MembraneParams) -> MembraneUnitState:
@@ -284,7 +278,6 @@ class MembraneFiltration:
             r_irreversible=jnp.maximum(state.r_irreversible, 0.0),
             backwash_time=jnp.maximum(state.backwash_time, 0.0),
             cip_time=jnp.maximum(state.cip_time, 0.0),
-            elapsed_time=jnp.maximum(state.elapsed_time, 0.0),
         )
 
 
@@ -316,15 +309,16 @@ def membrane_policy(
         return (modes[BACKWASH_ACTIVE] == 0) & (modes[BACKWASH_LATCHED] == 0) & (modes[CIP_ACTIVE] == 0)
 
     def enter_wash(modes: Modes) -> Modes:
-        return {
-            BACKWASH_ACTIVE: jnp.asarray(1),
-            BACKWASH_LATCHED: jnp.asarray(1),
-            BACKWASH_COUNT: modes[BACKWASH_COUNT] + 1,
-        }
+        del modes
+        return {BACKWASH_ACTIVE: jnp.asarray(1), BACKWASH_LATCHED: jnp.asarray(1)}
+
+    def reset_wash_clock(state: MembraneUnitState) -> MembraneUnitState:
+        return replace(state, backwash_time=jnp.zeros_like(state.backwash_time))
 
     def wash_complete(state: MembraneUnitState, params: MembraneParams, modes: Modes, inputs: Mapping[str, jax.Array], fields: Mapping[LocalField, jax.Array]) -> jax.Array:
         del inputs, fields
-        return state.backwash_time - modes[BACKWASH_COUNT] * params.bw_duration
+        del modes
+        return state.backwash_time - params.bw_duration
 
     def wash_is_active(modes: Modes) -> jax.Array:
         return modes[BACKWASH_ACTIVE] != 0
@@ -345,20 +339,25 @@ def membrane_policy(
     def cip_start(state: MembraneUnitState, params: MembraneParams, modes: Modes, inputs: Mapping[str, jax.Array], fields: Mapping[LocalField, jax.Array]) -> jax.Array:
         del fields
         if params.forced_cip_duration is None:
-            return jnp.asarray(-1.0, dtype=state.elapsed_time.dtype)
+            return jnp.asarray(-1.0, dtype=state.backwash_time.dtype)
         return _unit_tmp(state, {**inputs, **modes}, params) - params.max_tmp
 
     def cip_is_ready(modes: Modes) -> jax.Array:
         return (modes[CIP_ACTIVE] == 0) & (modes[BACKWASH_ACTIVE] == 0)
 
     def enter_cip(modes: Modes) -> Modes:
-        return {CIP_ACTIVE: jnp.asarray(1), CIP_COUNT: modes[CIP_COUNT] + 1}
+        del modes
+        return {CIP_ACTIVE: jnp.asarray(1)}
+
+    def reset_cip_clock(state: MembraneUnitState) -> MembraneUnitState:
+        return replace(state, cip_time=jnp.zeros_like(state.cip_time))
 
     def cip_complete(state: MembraneUnitState, params: MembraneParams, modes: Modes, inputs: Mapping[str, jax.Array], fields: Mapping[LocalField, jax.Array]) -> jax.Array:
         del inputs, fields
         if params.forced_cip_duration is None:
-            return jnp.asarray(-1.0, dtype=state.elapsed_time.dtype)
-        return state.cip_time - modes[CIP_COUNT] * params.forced_cip_duration
+            return jnp.asarray(-1.0, dtype=state.backwash_time.dtype)
+        del modes
+        return state.cip_time - params.forced_cip_duration
 
     def cip_is_active(modes: Modes) -> jax.Array:
         return modes[CIP_ACTIVE] != 0
@@ -369,15 +368,25 @@ def membrane_policy(
     events = (
         EventSpec(
             "backwash_start", wash_start, "trigger fraction", CrossingDirection.UP, wash_is_ready,
-            EventTolerance(tolerance_h, 1e-6), enter_wash, (BACKWASH_ACTIVE, BACKWASH_LATCHED, BACKWASH_COUNT),
+            EventTolerance(tolerance_h, 1e-6), enter_wash, (BACKWASH_ACTIVE, BACKWASH_LATCHED),
+            reset_state=reset_wash_clock,
         ),
-        EventSpec("backwash_complete", wash_complete, "h", CrossingDirection.UP, wash_is_active, BACKWASH_END_TOLERANCE, exit_wash, (BACKWASH_ACTIVE,)),
+        EventSpec(
+            "backwash_complete", wash_complete, "h", CrossingDirection.UP, wash_is_active,
+            BACKWASH_END_TOLERANCE, exit_wash, (BACKWASH_ACTIVE,), reset_state=reset_wash_clock,
+        ),
         EventSpec(
             "backwash_rearm", release_trigger, "trigger fraction", CrossingDirection.DOWN, trigger_is_latched,
             EventTolerance(tolerance_h, 1e-6), rearm_trigger, (BACKWASH_LATCHED,),
         ),
-        EventSpec("forced_cip_start", cip_start, "Pa", CrossingDirection.UP, cip_is_ready, PRESSURE_TOLERANCE, enter_cip, (CIP_ACTIVE, CIP_COUNT)),
-        EventSpec("forced_cip_complete", cip_complete, "h", CrossingDirection.UP, cip_is_active, CIP_END_TOLERANCE, exit_cip, (CIP_ACTIVE,)),
+        EventSpec(
+            "forced_cip_start", cip_start, "Pa", CrossingDirection.UP, cip_is_ready,
+            PRESSURE_TOLERANCE, enter_cip, (CIP_ACTIVE,), reset_state=reset_cip_clock,
+        ),
+        EventSpec(
+            "forced_cip_complete", cip_complete, "h", CrossingDirection.UP, cip_is_active,
+            CIP_END_TOLERANCE, exit_cip, (CIP_ACTIVE,), reset_state=reset_cip_clock,
+        ),
     )
     return IntegrationPolicy(("finite", "nonnegative_resistance"), check_state, modes=unit.mode_ports, events=events)
 

@@ -12,10 +12,8 @@ from process_control.integration_records import AdvanceResult, AdvanceStatus, In
 from process_control.streams import Stream
 from process_control.units.membrane import (
     BACKWASH_ACTIVE,
-    BACKWASH_COUNT,
     BACKWASH_INPUT,
     CIP_ACTIVE,
-    CIP_COUNT,
     FLUX_INPUT,
     SCOUR_INPUT,
     MembraneFiltration,
@@ -168,18 +166,14 @@ def test_membrane_exposes_pumping_power_using_live_efficiency() -> None:
     )
 
 
-def test_backwash_event_restarts_from_cumulative_time_for_a_second_wash() -> None:
-    """Check repeated timer completion without resetting cumulative state.
-
-    A second backwash uses the next integer-count duration threshold.
-    """
+def test_backwash_event_resets_its_clock_for_repeated_washes() -> None:
+    """A wash starts and completes with a cycle-local clock, then can run again."""
     params = MembraneParams(bw_duration=0.02, bw_recovery=0.75, alpha_cake=0.0, cip_interval=1e6)
     flowsheet, context = _bound_membrane(params)
     state = replace(initial_unit_state(), r_reversible=jnp.asarray(100.0))
 
     state, context, _, first = _advance_membrane(flowsheet, state, context, 0.01, 1.0)
     assert int(context.modes[f"filter.{BACKWASH_ACTIVE}"]) == 1
-    assert int(context.modes[f"filter.{BACKWASH_COUNT}"]) == 1
     assert int(first.status) == AdvanceStatus.SUCCESS
 
     state, context, report, second = _advance_membrane(flowsheet, state, context, 0.011, 1.0)
@@ -187,6 +181,7 @@ def test_backwash_event_restarts_from_cumulative_time_for_a_second_wash() -> Non
         f"time={float(state.backwash_time)}, status={int(second.status)}, context={context.modes}, "
         f"check={second.checks}"
     )
+    assert float(state.backwash_time) == pytest.approx(0.0, abs=2e-6)
     assert float(state.r_reversible) == pytest.approx(25.0, rel=3e-5)
     assert float(report.outlets["permeate"].flow) == pytest.approx(3.0)
     assert float(report.diagnostics[("filter", "tmp_pa")]) == pytest.approx(
@@ -202,7 +197,7 @@ def test_backwash_event_restarts_from_cumulative_time_for_a_second_wash() -> Non
     state, context, _, _ = _advance_membrane(flowsheet, state, context, 0.01, 0.0)
     state, context, _, third = _advance_membrane(flowsheet, state, context, 0.01, 1.0)
     assert int(context.modes[f"filter.{BACKWASH_ACTIVE}"]) == 1
-    assert int(context.modes[f"filter.{BACKWASH_COUNT}"]) == 2
+    assert float(state.backwash_time) == pytest.approx(0.01, abs=2e-6)
     assert float(state.r_reversible) == pytest.approx(12.5, rel=3e-5)
     assert int(third.status) == AdvanceStatus.SUCCESS
 
@@ -249,7 +244,6 @@ def test_forced_cip_uses_event_duration_and_continuous_recovery_rates() -> None:
 
     state, context, report, first = _advance_membrane(flowsheet, state, context, 0.01, 0.0)
     assert int(context.modes[f"filter.{CIP_ACTIVE}"]) == 1
-    assert int(context.modes[f"filter.{CIP_COUNT}"]) == 1
     assert float(report.outlets["permeate"].flow) == 0.0
     assert int(first.status) == AdvanceStatus.SUCCESS
 
@@ -260,4 +254,5 @@ def test_forced_cip_uses_event_duration_and_continuous_recovery_rates() -> None:
     )
     assert float(state.r_reversible) == pytest.approx(1e9, rel=1e-4)
     assert float(state.r_irreversible) == pytest.approx(2e11, rel=3e-5)
+    assert float(state.cip_time) == pytest.approx(0.0, abs=2e-6)
     assert int(second.status) == AdvanceStatus.SUCCESS
