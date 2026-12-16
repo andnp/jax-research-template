@@ -97,6 +97,19 @@ class BlockCheckResult:
 
 
 @dataclass(frozen=True, slots=True)
+class Rule1EstimateResult:
+    """Rule 1 result for one aggregate estimate and its ground-truth interval."""
+
+    signal: str
+    reference: float
+    candidate: float
+    interval: tuple[float, float] | None
+    absolute_error: float
+    practical_limit: float
+    passed: bool
+
+
+@dataclass(frozen=True, slots=True)
 class FidelityMetric:
     """One named measured metric included in a fidelity report."""
 
@@ -267,6 +280,35 @@ def check_rule1_block(
             )
         )
     return tuple(results)
+
+
+def check_rule1_estimate(
+    tolerance: Rule1Tolerance,
+    reference: float,
+    candidate: float,
+    interval: tuple[float, float] | None,
+) -> Rule1EstimateResult:
+    """Pass an aggregate estimate inside its ground-truth interval or practical band."""
+    if not isfinite(reference) or not isfinite(candidate):
+        raise ValueError("Rule 1 estimates must be finite")
+    if interval is not None and (
+        not all(isfinite(value) for value in interval) or interval[0] > interval[1]
+    ):
+        raise ValueError("Rule 1 interval must be finite and ordered")
+    error = abs(candidate - reference)
+    practical_limit = tolerance.absolute + tolerance.relative * abs(reference)
+    within_interval = interval is not None and interval[0] <= candidate <= interval[1]
+    has_practical_band = tolerance.absolute > 0.0 or tolerance.relative > 0.0
+    passed = within_interval or (has_practical_band and error <= practical_limit)
+    return Rule1EstimateResult(
+        tolerance.signal,
+        reference,
+        candidate,
+        interval,
+        error,
+        practical_limit,
+        passed,
+    )
 
 
 def first_paired_departure(

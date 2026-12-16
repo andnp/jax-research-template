@@ -11,6 +11,7 @@ from process_control.sysid.fidelity import (
     Rule2Tolerance,
     assess_intervention,
     check_rule1_block,
+    check_rule1_estimate,
     compare_regression,
     first_paired_departure,
     render_fidelity_report,
@@ -55,6 +56,26 @@ def test_rule1_fails_when_the_block_has_no_measured_rows() -> None:
 
     assert result[0].valid_count == 0
     assert not result[0].passed
+
+
+def test_rule1_aggregate_estimate_accepts_interval_or_practical_tolerance() -> None:
+    """Apply the existing OR rule to aggregate estimates and bootstrap intervals."""
+    tolerance = Rule1Tolerance("penetration", absolute=0.15, relative=0.0)
+
+    interval_result = check_rule1_estimate(tolerance, 0.0, 0.2, (0.1, 0.3))
+    tolerance_result = check_rule1_estimate(tolerance, 0.0, 0.15, (0.2, 0.3))
+    failed_result = check_rule1_estimate(tolerance, 0.0, 0.16, (0.2, 0.3))
+
+    assert interval_result.passed
+    assert tolerance_result.passed
+    assert not failed_result.passed
+
+
+def test_rule1_interval_only_estimate_requires_an_interval() -> None:
+    """Do not let exact equality manufacture evidence for an interval-only block."""
+    result = check_rule1_estimate(Rule1Tolerance("loop_gain", 0.0, 0.0), 2.0, 2.0, None)
+
+    assert not result.passed
 
 
 def test_rule1_excludes_rows_outside_the_declared_operating_mask() -> None:
