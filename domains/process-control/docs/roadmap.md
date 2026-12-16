@@ -283,3 +283,10 @@ environment.
   independent review before the next milestone starts.
 - **Commits** follow the repository rules: about 20 changed lines, conventional subjects, fixes folded into the
   commits they fix, and every number-changing commit isolated and measured.
+- **Lessons from M5 (2026-12-15):**
+  - Measure throughput alongside accuracy before choosing a numerical scheme.
+  - Every agent brief keeps a "Settled decisions" list, re-read after each context compaction and before each
+    gate run.
+  - A fixup targets the commit that introduced the code it changes, and carries nothing else.
+  - No test is deleted until each behaviour it checks is ported or named as dropped.
+  - Before acting on a suspected cause of a discrepancy, make that one difference match and check the gap closes.
