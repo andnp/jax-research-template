@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import signal
 import sqlite3
 import sys
@@ -22,11 +23,21 @@ from research_analysis.report_files import report_directory, write_report_docume
 from research_analysis.report_json import report_to_json
 from research_analysis.report_markdown import render_summary
 from research_runner.registry import registered_specs
-from research_runner.types import ExperimentSpec
+from research_runner.runtime_model import fit_runtime_model
+from research_runner.simulate import Objective, candidate_strategies, simulate
+from research_runner.types import ChunkedTrain, ExperimentSpec
 from rich.console import Console
 from rich.markdown import Markdown
 
 from research_cli.devices import parse_devices
+from research_cli.estimate import (
+    format_coverage,
+    format_header,
+    format_model,
+    format_table,
+    pending_jobs,
+    read_host_observations,
+)
 from research_cli.reclaim import reclaim_dead
 from research_cli.supervisor import GIB, SupervisorSettings, supervise
 
@@ -269,6 +280,62 @@ def plan(
         typer.echo(f"Spec '{name}': {len(batches)} batch(es) planned")
         for i, batch in enumerate(batches):
             typer.echo(f"  Batch {i + 1}: {len(batch.run_ids)} run(s)")
+
+
+@experiment_app.command("estimate")
+def estimate(
+    spec_file: Path = typer.Argument(..., help="Path to the Python spec file."),
+    spec: str | None = typer.Option(None, "--spec", help="Estimate only the named spec factory."),
+    results_root: str | None = typer.Option(None, "--results-root", help="Override the results root."),
+    only: list[str] | None = typer.Option(None, "--only", help=_ONLY_HELP),
+    workers: int = typer.Option(os.cpu_count() or 1, "--workers", help="Thread budget to project: CPU workers, and a GPU slot beside them."),
+    objective: Objective = typer.Option("time", "--objective", help="Rank strategies by finish time or CPU core-hours."),
+    no_gpu: bool = typer.Option(False, "--no-gpu", help="Project CPU strategies only."),
+):
+    """Project each spec's pending runs under the candidate strategies, from recorded runtimes; runs nothing."""
+    only_clauses = _parse_key_value_options(only, "--only") if only else None
+    if workers < 1:
+        typer.echo("Error: --workers must be at least 1.", err=True)
+        raise typer.Exit(code=1)
+
+    module = _load_spec_module(spec_file)
+    specs = _discover_specs(module, spec)
+    observations = read_host_observations(os.environ)
+    model = fit_runtime_model(observations)
+    devices = ("cpu",) if no_gpu else ("cpu", "gpu")
+
+    for name, factory in specs.items():
+        experiment_spec = _with_results_root(factory(), results_root)
+        db_path = experiment_spec.db_path
+
+        _sync(experiment_spec, db_path)
+
+        with DatabaseManager(db_path) as database:
+            database.initialize()
+            exp_row = database.get_experiment(experiment_spec.experiment.name)
+            if exp_row is None:
+                typer.echo(f"Error: experiment '{experiment_spec.experiment.name}' not synced.", err=True)
+                raise typer.Exit(code=1)
+            batches = database.list_unsatisfied_run_batches(
+                exp_row.id,
+                max_runs_per_batch=experiment_spec.max_runs_per_batch,
+                only=only_clauses,
+            )
+            train = experiment_spec.train
+            jobs = pending_jobs(database, experiment_spec, train, batches) if isinstance(train, ChunkedTrain) else None
+
+        typer.echo(format_header(name, batches))
+        if jobs is None:
+            typer.echo("  projections skipped: the spec's train is not a ChunkedTrain")
+            continue
+        candidates = candidate_strategies(workers, gpu=not no_gpu)
+        projections = [simulate(model, jobs, strategy) for strategy in candidates]
+        for line in format_table(candidates, projections, objective):
+            typer.echo(line)
+        for line in format_model(model, len(observations)):
+            typer.echo(line)
+        for line in format_coverage(model, jobs, devices):
+            typer.echo(line)
 
 
 @experiment_app.command("prune")

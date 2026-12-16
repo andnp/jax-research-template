@@ -2,7 +2,7 @@
 
 import pytest
 from research_runner.batch import ChunkProgress
-from research_runner.runner import _format_duration, format_progress
+from research_runner.runner import format_duration, format_progress
 
 
 def test_a_middle_chunk_shows_the_estimated_time_left() -> None:
@@ -38,4 +38,4 @@ def test_the_last_chunk_shows_no_time_left() -> None:
 )
 def test_durations_read_in_seconds_minutes_or_hours(seconds: int, expected: str) -> None:
     """Each duration uses the largest unit that is at least one, with the smaller units zero-padded."""
-    assert _format_duration(seconds) == expected
+    assert format_duration(seconds) == expected

@@ -360,11 +360,11 @@ def format_progress(execution_id: int, progress: ChunkProgress, mean_seconds: fl
     )
     remaining = progress.chunks - progress.chunk
     if remaining:
-        line += f", ~{_format_duration(mean_seconds * remaining)} left"
+        line += f", ~{format_duration(mean_seconds * remaining)} left"
     return line
 
 
-def _format_duration(seconds: float) -> str:
+def format_duration(seconds: float) -> str:
     hours, rest = divmod(round(seconds), 3600)
     minutes, whole_seconds = divmod(rest, 60)
     if hours:
