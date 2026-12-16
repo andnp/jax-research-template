@@ -30,7 +30,7 @@ from .observations import (
     Observation,
     current_host,
     current_jax_version,
-    job_key,
+    job_identity,
     record_observation,
     runtime_db_path,
 )
@@ -126,9 +126,9 @@ def execute_batch(
             static_config = planned.static_config
             points = _resolve_points(database, runs, static_config)
             resolved_metrics_db = spec.metrics_db_path
-            algorithm = _snapshot_hash(database, runs[0].algo_version_id)
-            environment = _snapshot_hash(database, runs[0].env_version_id)
-            job = job_key(algorithm, environment, runs[0].ablation, static_config)
+            job, algorithm = job_identity(
+                database, runs[0].algo_version_id, runs[0].env_version_id, runs[0].ablation, static_config,
+            )
 
             if capture_git:
                 git_commit, git_diff = capture_git_metadata()
@@ -318,15 +318,6 @@ def _runtime_telemetry(batch_runs: int, runtime: _Runtime) -> dict[str, int | fl
         "device": jax.default_backend(),
         "mean_load": runtime.mean_load,
     }
-
-
-def _snapshot_hash(database: DatabaseManager, version_id: int | None) -> str:
-    if version_id is None:
-        return ""
-    provenance = database.get_component_version_provenance(version_id)
-    if provenance is None:
-        raise RuntimeError(f"Component version id {version_id!r} is missing from the registry.")
-    return provenance.code_snapshot_hash
 
 
 def _record_observation(path: Path, observation: Observation) -> None:

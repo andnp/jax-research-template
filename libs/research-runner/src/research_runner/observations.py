@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import jax
+from experiment_definition.db import DatabaseManager
 
 _BUSY_TIMEOUT_SECONDS = 30.0
 _SCHEMA = """
@@ -89,6 +90,28 @@ def job_key(algorithm: str, environment: str, ablation: str | None, static_confi
         separators=(",", ":"),
     )
     return hashlib.sha256(canonical.encode()).hexdigest()[:16]
+
+
+def job_identity(
+    database: DatabaseManager,
+    algo_version_id: int | None,
+    env_version_id: int | None,
+    ablation: str | None,
+    static_config: Mapping[str, object],
+) -> tuple[str, str]:
+    """Return the job and algorithm identities of a batch, from its component versions in the registry."""
+    algorithm = _snapshot_hash(database, algo_version_id)
+    environment = _snapshot_hash(database, env_version_id)
+    return job_key(algorithm, environment, ablation, static_config), algorithm
+
+
+def _snapshot_hash(database: DatabaseManager, version_id: int | None) -> str:
+    if version_id is None:
+        return ""
+    provenance = database.get_component_version_provenance(version_id)
+    if provenance is None:
+        raise RuntimeError(f"Component version id {version_id!r} is missing from the registry.")
+    return provenance.code_snapshot_hash
 
 
 def record_observation(path: Path, observation: Observation) -> None:
