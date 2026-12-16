@@ -19,4 +19,8 @@ def test_dewatering_model_declares_bounded_actions_and_sensors() -> None:
         "tank_tss",
         "tank_volume",
         "overflow",
+        "polymer_mass",
+        "cake_volume",
+        "overflow_volume",
+        "filtrate_solids_kg",
     }
