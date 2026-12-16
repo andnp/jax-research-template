@@ -74,7 +74,13 @@ def _fused_fwd(boxes: FuzzyBoxes, head: jax.Array, z: jax.Array):
 
 def _fused_bwd(boxes: FuzzyBoxes, residuals: tuple[jax.Array, jax.Array], g: jax.Array):
     head, z = residuals
-    return jax.lax.platform_dependent(head, z, g, cpu=partial(_rust_grad, boxes), default=partial(_einsum_grad, boxes))
+    dz = jax.lax.platform_dependent(
+        head, z, g, cpu=partial(_rust_units_grad, boxes), default=partial(_einsum_units_grad, boxes)
+    )
+    dhead = jax.lax.platform_dependent(
+        head, z, g, cpu=partial(_rust_table_grad, boxes), default=partial(_einsum_table_grad, boxes)
+    )
+    return dhead, dz
 
 
 _fused.defvjp(_fused_fwd, _fused_bwd)
@@ -118,6 +124,14 @@ def _rust_units_grad(boxes: FuzzyBoxes, head: jax.Array, z: jax.Array, g: jax.Ar
 
 def _einsum_units_grad(boxes: FuzzyBoxes, head: jax.Array, z: jax.Array, g: jax.Array):
     return _einsum_grad(boxes, head, z, g)[1]
+
+
+def _rust_table_grad(boxes: FuzzyBoxes, head: jax.Array, z: jax.Array, g: jax.Array):
+    return _rust_sgd(boxes, jnp.zeros_like(head), z, -g)
+
+
+def _einsum_table_grad(boxes: FuzzyBoxes, head: jax.Array, z: jax.Array, g: jax.Array):
+    return _einsum_grad(boxes, head, z, g)[0]
 
 
 _sgd_read = jax.custom_vjp(_read, nondiff_argnums=(0,))
