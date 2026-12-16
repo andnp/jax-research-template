@@ -148,6 +148,8 @@ def test_execute_batch_records_runtime_telemetry(tmp_path: Path, monkeypatch: py
     assert runtime["peak_rss_bytes"] > 0
     assert runtime["compile_seconds"] >= 0
     assert runtime["chunk_seconds"]
+    assert runtime["device"] == "cpu"
+    assert runtime["mean_load"] is None or runtime["mean_load"] >= 0
 
 
 def test_a_chunked_execution_appends_progress_for_each_chunk(tmp_path: Path) -> None:

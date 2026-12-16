@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+import jax
 import numpy as np
 from experiment_definition.db import DatabaseManager, PlannedExecution
 from experiment_definition.metric import MetricSpec
@@ -23,6 +24,7 @@ from research_instrument.seed_batch import write_seed_batch_curve
 from .batch import BatchTiming, ChunkProgress, _run_batch
 from .config import _build_config
 from .git import capture_git_metadata
+from .host_load import CpuTimes, mean_busy_cores, read_cpu_times
 from .types import ExperimentSpec
 
 
@@ -134,12 +136,14 @@ def execute_batch(
     try:
         execution_root.mkdir(parents=True, exist_ok=True)
         started = time.perf_counter()
+        cpu_start = read_cpu_times()
         configs = [_build_config(spec.config, spec.choices, point.hyperparameters) for point in points]
         seeds = [run.seed for run in runs]
         metrics = _metrics_for(spec.experiment.metrics, points)
         outputs, timing = _run_batch(
             spec.train, metrics, configs, seeds, on_chunk=_progress_reporter(planned.execution_id, execution_root)
         )
+        cpu_end = read_cpu_times()
         _write_metrics(
             resolved_metrics_db,
             outputs,
@@ -150,7 +154,9 @@ def execute_batch(
             seeds=seeds,
         )
         metadata: dict[str, object] = {
-            "runtime": _runtime_telemetry(len(points), time.perf_counter() - started, timing),
+            "runtime": _runtime_telemetry(
+                len(points), time.perf_counter() - started, timing, cpu_start=cpu_start, cpu_end=cpu_end,
+            ),
             "metrics": {metric.name: {"every": metric.every, "ema": metric.ema} for metric in metrics},
         }
 
@@ -234,8 +240,21 @@ def _write_metrics(
     write_execution_scalars(metrics_db_path, execution_scalars, experiment_id=experiment_id, execution_id=execution_id)
 
 
-def _runtime_telemetry(batch_runs: int, wall_seconds: float, timing: BatchTiming) -> dict[str, int | float | list[float] | None]:
+def _runtime_telemetry(
+    batch_runs: int,
+    wall_seconds: float,
+    timing: BatchTiming,
+    *,
+    cpu_start: CpuTimes | None,
+    cpu_end: CpuTimes | None,
+) -> dict[str, int | float | str | list[float] | None]:
     nproc = os.environ.get("NPROC")
+    cpus = os.cpu_count()
+    mean_load = (
+        mean_busy_cores(cpu_start, cpu_end, cpus)
+        if cpu_start is not None and cpu_end is not None and cpus is not None
+        else None
+    )
     return {
         "nproc": int(nproc) if nproc is not None else None,
         "batch_runs": batch_runs,
@@ -244,6 +263,8 @@ def _runtime_telemetry(batch_runs: int, wall_seconds: float, timing: BatchTiming
         "chunk_seconds": list(timing.chunk_seconds),
         # ru_maxrss is in KiB on Linux
         "peak_rss_bytes": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024,
+        "device": jax.default_backend(),
+        "mean_load": mean_load,
     }
 
 
