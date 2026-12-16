@@ -8,13 +8,15 @@ import numpy as np
 
 from process_control._jax_dataclass import jax_dataclass
 from process_control.fields import Phase
-from process_control.flowsheet import Flowsheet, Port
+from process_control.flowsheet import Flowsheet, FlowsheetReport, Port
 from process_control.instrumentation import (
     Instrumentation,
+    IntervalIntegral,
     PILevelLoop,
     PILevelLoopParams,
     RampLimitedPump,
     RampPumpParams,
+    SensorBinding,
     actuator_output_signal,
 )
 from process_control.integration import DEFAULT_BUDGET, AdvanceBudget, Integrator
@@ -226,7 +228,7 @@ class BoundModel:
         sensor_states: dict[str, object] = {}
         sensors: dict[str, jax.Array] = {}
         for index, (name, binding) in enumerate(self.instrumentation.sensors.items()):
-            truth = binding.read(safe_plant, inlets, sensor_inputs, initial_report)
+            truth = _sensor_truth(binding, safe_plant, inlets, sensor_inputs, initial_report, None)
             sensor_key = jax.random.fold_in(key, index)
             state = binding.adapter.reset(truth, sensor_key, params.instruments[binding.params_name])
             sensor_states[name] = state
@@ -354,7 +356,7 @@ class BoundModel:
         proposed_sensors: dict[str, jax.Array] = {}
         sensor_states = dict(handle._state.sensor_states)
         for index, (name, binding) in enumerate(self.instrumentation.sensors.items()):
-            truth = binding.read(report_state, inlets, sensor_inputs, report)
+            truth = _sensor_truth(binding, report_state, inlets, sensor_inputs, report, advanced.quadratures)
             new_sensor_state, reading = binding.adapter.sample(
                 sensor_states[name], truth, params.instruments[binding.params_name], self.control_period,
                 jax.random.fold_in(key, index),
@@ -627,6 +629,13 @@ def bind(
         binding = instrumentation.sensors[spec.source]
         if (spec.shape, spec.unit) != (binding.shape, binding.unit):
             raise ValueError(f"sensor {spec.name!r} shape/unit does not match instrument {spec.source!r}")
+    ledger_units = {ledger.name: ledger.units for ledger in flowsheet.ledgers}
+    for name, binding in instrumentation.sensors.items():
+        if isinstance(binding.read, IntervalIntegral):
+            if binding.read.ledger not in ledger_units:
+                raise ValueError(f"sensor {name!r} targets unknown ledger {binding.read.ledger!r}")
+            if binding.read.rate not in ledger_units[binding.read.ledger]:
+                raise ValueError(f"sensor {name!r} targets unknown ledger rate {binding.read.rate!r}")
     expected_params = {
         binding.params_name
         for group in (instrumentation.sensors, instrumentation.actuators, instrumentation.loops)
@@ -642,6 +651,27 @@ def _actuator_output_values(instrumentation: Instrumentation, states: Mapping[st
         actuator_output_signal(name): binding.adapter.output(states[name])
         for name, binding in instrumentation.actuators.items()
     }
+
+
+def _sensor_truth(
+    binding: SensorBinding[object, object],
+    plant: Mapping[str, object],
+    inlets: Mapping[str, object],
+    inputs: Mapping[str, jax.Array],
+    report: FlowsheetReport,
+    quadratures: Mapping[str, Mapping[str, jax.Array]] | None,
+) -> jax.Array:
+    reader = binding.read
+    if isinstance(reader, IntervalIntegral):
+        if quadratures is None:
+            return jnp.zeros(binding.shape)
+        if reader.ledger not in quadratures:
+            raise ValueError(f"unknown sensor ledger {reader.ledger!r}")
+        try:
+            return quadratures[reader.ledger][reader.rate]
+        except KeyError as error:
+            raise ValueError(f"unknown sensor ledger rate {reader.rate!r}") from error
+    return reader(plant, inlets, inputs, report)
 
 
 def _estimation_tree_values(prefix: str, tree: object) -> dict[str, jax.Array]:

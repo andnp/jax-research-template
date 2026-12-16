@@ -169,6 +169,14 @@ def input_signal_read(
 
 
 @dataclass(frozen=True)
+class IntervalIntegral:
+    """Expose one accepted flowsheet ledger quadrature as an interval sensor."""
+
+    ledger: str
+    rate: str
+
+
+@dataclass(frozen=True)
 class SensorBinding[S, P]:
     """Read a plant value or actuator output exposed through `actuator_output_signal`."""
 
@@ -177,7 +185,7 @@ class SensorBinding[S, P]:
     params_name: str
     shape: tuple[int, ...]
     unit: str
-    read: Callable[[Mapping[str, object], Mapping[str, object], Mapping[str, jax.Array], FlowsheetReport], jax.Array]
+    read: Callable[[Mapping[str, object], Mapping[str, object], Mapping[str, jax.Array], FlowsheetReport], jax.Array] | IntervalIntegral
 
 
 def actuator_output_signal(name: str) -> str:
