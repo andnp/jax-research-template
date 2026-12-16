@@ -5,6 +5,7 @@ import jax.numpy as jnp
 from process_control.model import Params
 from process_control.sysid.parameter_space import ParameterCoordinate, ParameterSpace
 from process_control.sysid.search import (
+    _sobol_unit_points,
     score_candidates,
     sobol_candidates,
 )
@@ -36,6 +37,25 @@ def test_sobol_candidates_and_batched_scores_are_bounded() -> None:
     assert jnp.all((candidates >= 0.0) & (candidates <= 4.0))
     assert scores.shape == (8,)
     assert jnp.array_equal(candidates, sobol_candidates(space, 8, seed=7))
+
+
+def test_unscrambled_sobol_points_match_known_sequences() -> None:
+    """Construct the published first points in two and three dimensions."""
+    expected = jnp.asarray(
+        [
+            [0.0, 0.0, 0.0],
+            [0.5, 0.5, 0.5],
+            [0.75, 0.25, 0.25],
+            [0.25, 0.75, 0.75],
+            [0.375, 0.375, 0.625],
+            [0.875, 0.875, 0.125],
+            [0.625, 0.125, 0.875],
+            [0.125, 0.625, 0.375],
+        ]
+    )
+
+    assert jnp.array_equal(_sobol_unit_points(3, 8, seed=0, scramble=False), expected)
+    assert jnp.array_equal(_sobol_unit_points(2, 8, seed=0, scramble=False), expected[:, :2])
 
 
 def test_cross_entropy_returns_near_optimal_ranges_from_scored_sets() -> None:
