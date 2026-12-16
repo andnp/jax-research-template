@@ -60,6 +60,7 @@ fn active<S: Simd, const W: usize>(simd: S, bx: &Boxes, z: S::f32s, offset: f32)
     let within = simd.sub_f32s(position, floor);
 
     let eta = simd.splat_f32s(bx.fuzziness * bx.delta);
+    let scale = simd.splat_f32s(bx.scale);
     let top = simd.splat_i32s(bx.bins as i32);
     let zero_i = simd.splat_i32s(0);
     let mut index = [zero_i; W];
@@ -77,13 +78,13 @@ fn active<S: Simd, const W: usize>(simd: S, bx: &Boxes, z: S::f32s, offset: f32)
             simd.less_than_f32s(distance, eta),
         );
         index[w] = simd.max_i32s(simd.min_i32s(i, top), zero_i);
-        value[w] = simd.select_f32s(live, simd.sub_f32s(one, distance), zero);
+        value[w] = simd.select_f32s(live, simd.sub_f32s(one, simd.mul_f32s(distance, scale)), zero);
         // d distance / dz = [high > 0] - [low > 0]; relu's gradient is 0 at 0, as in JAX.
         let dd = simd.sub_f32s(
             simd.select_f32s(simd.greater_than_f32s(high, zero), one, zero),
             simd.select_f32s(simd.greater_than_f32s(low, zero), one, zero),
         );
-        slope[w] = simd.select_f32s(live, simd.sub_f32s(zero, dd), zero);
+        slope[w] = simd.select_f32s(live, simd.mul_f32s(simd.sub_f32s(zero, dd), scale), zero);
     }
     (index, value, slope)
 }

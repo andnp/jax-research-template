@@ -27,7 +27,7 @@ def _fits(boxes: FuzzyBoxes, head: jax.Array):
     tiling = boxes.tiling
     return (
         boxes.members == 2
-        and tiling.membership == 'cliff'
+        and tiling.membership in ('cliff', 'ramp')
         and tiling.fuzziness > 0
         and tiling.window <= 5
         and head.shape[-1] <= 8
@@ -45,7 +45,8 @@ def _einsum_grad(boxes: FuzzyBoxes, head: jax.Array, z: jax.Array, g: jax.Array)
 
 def _config(boxes: FuzzyBoxes):
     tiling = boxes.tiling
-    return jnp.array([tiling.bins, tiling.tilings, tiling.fuzziness, boxes.members], jnp.float32)
+    ramp = 1.0 if tiling.membership == 'ramp' else 0.0
+    return jnp.array([tiling.bins, tiling.tilings, tiling.fuzziness, boxes.members, ramp], jnp.float32)
 
 
 def _rust(boxes: FuzzyBoxes, head: jax.Array, z: jax.Array):
