@@ -235,15 +235,21 @@ span. The original "015 reproduces r1's comparison table" compared against unval
 
 Acceptance: matches the exact Kalman filter on a linear-Gaussian model; the H₂S validation is recorded.
 
-### M8 — Unit library quality
+### M8 — Unit library quality and validation
 
 1. Add structured citation metadata on every unit and law.
 2. Add a test that fails on any module without a citation or a marked exception.
 3. Fill the missing citations.
 4. Review `controllers/` and `strategies/`: standard or published logic stays; benchmark-specific logic moves to
    its benchmark.
+5. Give every benchmark a validation suite matched to its provenance label:
+   - published plants check their published reference values; find out whether the anaerobic digester has a
+     published ADM1 reference to check as well;
+   - synthetic plants check conservation of mass and charge, physical states, substep convergence and their
+     qualitative behaviour;
+   - identified plants check Rule 1 against their historian (M6).
 
-Acceptance: the citation test passes for the whole package.
+Acceptance: the citation test passes for the whole package, and every benchmark's validation suite passes.
 
 ### M9 — Agent-facing SDK
 
