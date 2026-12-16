@@ -182,6 +182,14 @@ The H₂S benchmark adds three tasks:
 
 Finally, delete `process_control.benchmarks`.
 
+Status (2026-12-15): all benchmarks are rebuilt and `process_control.benchmarks` is deleted. To close M5:
+1. Remove `sysid.runner.run_replay`, which M4 kept only for unmigrated benchmarks.
+2. Charge every interval quantity through one SDK integral over the step, replacing differences of float32
+   running totals and end-of-step rate × step length (membrane, drinking water, dewatering, anaerobic digester).
+3. Add a registry-wide test: every benchmark resets, declares finite action bounds and rolls out finite.
+4. Bring the default suite within its 3–5 minute budget, and fail the suite when it exceeds it.
+5. Bump the core pointer and migrate `process-control-baselines`.
+
 ### M6 — System identification
 
 1. Lift the 015 machinery into `process_control.sysid`:
