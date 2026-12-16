@@ -269,6 +269,10 @@ reference floor. Dewatering now runs RK4×1, which passes the sensor-scaled accu
 
 Acceptance: a fresh agent builds the equalization tank from the guide alone.
 
+Status (2026-12-16): done. Three fresh agents built tanks from different datasheets using only
+`docs/getting-started.md`. The third needed no lookups and passes Rule 1 on a bucket-averaged historian. Getting there
+fixed Rule 1's point and bucket alignment, which now uses a composite trapezoid over captured substep sensors.
+
 ### M10 — Release
 
 1. Resolve the BSM1 influent profiles' release blocker in `DATA.md`: confirm the redistribution terms with the
