@@ -15,12 +15,25 @@ design decisions, concrete tasks and acceptance checks.
 |---|---|
 | Exogenous data | An explicit input to every step. A model never generates its own disturbances: benchmarks supply synthetic streams, while system identification and state estimation supply historian streams. |
 | Model scope | Flowsheet only. A model comes from binding a `Flowsheet`; every plant, including the H₂S scrubber, is rebuilt on one before its benchmark moves. |
-| Numerics after a rebuild | Published benchmarks (BSM1, BSM1-AvN) match their published reference values within the published tolerances. H₂S passes the 015 scorecard with no Rule 2 break against r1 on the old code; otherwise the r1 response search is re-run on the rebuilt model before adoption. Synthetic benchmarks report trace differences and are accepted if their qualitative behaviour holds. |
+| Numerics after a rebuild | (Superseded 2026-12-15, below.) Published benchmarks (BSM1, BSM1-AvN) match their published reference values within the published tolerances. H₂S passes the 015 scorecard with no Rule 2 break against r1 on the old code; otherwise the r1 response search is re-run on the rebuilt model before adoption. Synthetic benchmarks report trace differences and are accepted if their qualitative behaviour holds. |
 | Benchmarks kept | All 12, each labelled by provenance: published reference plant, identified real plant, or synthetic. |
 | Packaging | One distribution with two import packages under `src/`: `process_control` (SDK) and `process_control_benchmarks`. |
 | H₂S exogenous data | Synthetic streams fitted to the historian's statistics ship by default; the real historian replays through the polars loader. Nothing private is bundled. |
 | Project migration | A core milestone that breaks project imports is followed by a monorepo commit that bumps the core pointer and migrates the project, so the project works at every `main`. |
 | Licence | Apache-2.0. |
+
+## Decisions (2026-12-15, Andy)
+
+The legacy code was never validated, so matching it says only that a rebuild did not break by accident. These
+supersede the 2026-12-11 "Numerics after a rebuild" row.
+
+| Question | Decision |
+|---|---|
+| Validation target | Ground truth, never legacy. Identified plants are judged against their historian (Rule 1), published plants against their published references, and synthetic plants on physical soundness: conservation, physical states, substep convergence, cited parameters and qualitative behaviour. Legacy parity was a migration regression check only and ends with M5. |
+| H₂S adoption | r1 is adopted on the rebuilt model despite 21 Rule 2 breaks against r1; Rule 2 against r1 gates nothing. Re-identification moves to M6. |
+| H₂S numerics | A first-order split: the column, absorbed load and feeds are sampled once per plant step (`Node.step_sampler`) and held through the sump integration, RK4 with 16 substeps. |
+| Performance | An SDK step-performance milestone (M5b) runs after M5 and before M6, whose batched searches it makes affordable. |
+| Project code | `process-control-baselines` is prototype code: each file is ported or deleted, with git history as the record. |
 
 ## Design: the bound model
 
