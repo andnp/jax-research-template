@@ -28,6 +28,7 @@ from experiment_definition.records import ExecutionArtifactRow
 from experiment_definition.status import ExecutionStatus
 from research_runner.types import ExperimentSpec
 
+from research_cli.devices import Device
 from research_cli.parallel_policy import (
     Admission,
     MemInfo,
@@ -43,6 +44,8 @@ from research_cli.reclaim import reclaim_dead
 SUPERVISOR_PID_ENV = "RESEARCH_SUPERVISOR_PID"
 SUPERVISOR_OWNER_ENV = "RESEARCH_SUPERVISOR_OWNER"
 WORKER_WRAPPED_ENV = "RESEARCH_WORKER_WRAPPED"
+GPU_LAUNCHER_ENV = "RESEARCH_GPU_LAUNCHER"
+GPU_LAUNCHER = Path(__file__).resolve().parents[3] / "scripts" / "rocm-run.sh"
 GIB = 2**30
 
 _PR_SET_PDEATHSIG = 1
@@ -80,6 +83,11 @@ def _most_pending_first(group: PendingGroup) -> int:
     return -group.pending_runs
 
 
+def next_device(gpu_enabled: bool, gpu_running: bool) -> Device:
+    """The slot the next worker takes: the GPU when it is enabled and idle, otherwise a CPU."""
+    return "gpu" if gpu_enabled and not gpu_running else "cpu"
+
+
 @dataclass(frozen=True)
 class SupervisorSettings:
     spec_file: Path
@@ -101,6 +109,7 @@ class _Worker:
     threads: int
     process: subprocess.Popen[bytes]
     execution_ids: list[int]
+    device: Device
 
 
 class _StopRequest:
@@ -181,7 +190,11 @@ class _Supervisor:
         self._projection = self._read_projection()
 
     def run(self, groups: list[PendingGroup]) -> int:
-        _log(f"supervisor: {len(groups)} group(s), {sum(g.pending_runs for g in groups)} pending run(s), budget {self._settings.budget}")
+        gpu_slot = "on" if self._settings.gpu else "off"
+        _log(
+            f"supervisor: {len(groups)} group(s), {sum(g.pending_runs for g in groups)} pending run(s), "
+            f"budget {self._settings.budget}, gpu slot {gpu_slot}"
+        )
         waiting = list(groups)
         stop = _StopRequest()
         reserve = self._settings.memory_reserve_bytes
@@ -202,12 +215,18 @@ class _Supervisor:
 
     def _admit(self, waiting: list[PendingGroup], reserve: int) -> Admission | None:
         """Start a worker for the next waiting group if threads and memory allow; None when the thread budget is spent."""
-        threads = worker_threads(
-            self._settings.budget,
-            [worker.threads for worker in self._running],
-            waiting_batches(waiting, self._max_runs_per_batch),
-            fixed=self._settings.cores_per_worker,
-        )
+        gpu_running = any(worker.device == "gpu" for worker in self._running)
+        device = next_device(self._settings.gpu and bool(waiting), gpu_running)
+        running_threads = [worker.threads for worker in self._running]
+        if device == "gpu":
+            threads = worker_threads(self._settings.budget, running_threads, 1, fixed=1)
+        else:
+            threads = worker_threads(
+                self._settings.budget,
+                running_threads,
+                waiting_batches(waiting, self._max_runs_per_batch),
+                fixed=self._settings.cores_per_worker,
+            )
         if threads is None:
             return None
         memory = _read_meminfo()
@@ -226,20 +245,21 @@ class _Supervisor:
             )
         self._waiting_on_others = admission is Admission.WAIT and not self._running
         if admission is Admission.ADMIT:
-            worker = self._start(waiting, threads)
+            worker = self._start(waiting, device, threads)
             if worker is not None:
                 self._running.append(worker)
         return admission
 
-    def _start(self, waiting: list[PendingGroup], threads: int) -> _Worker | None:
+    def _start(self, waiting: list[PendingGroup], device: Device, threads: int) -> _Worker | None:
         settings = self._settings
         group = next_group(waiting)
         position = waiting.index(group)
+        max_runs = settings.gpu_max_runs if device == "gpu" else self._max_runs_per_batch
         with DatabaseManager(self._db_path) as database:
             planned = database.plan_next_execution_batch(
                 self._experiment_id,
                 self._executions_root,
-                max_runs_per_batch=self._max_runs_per_batch,
+                max_runs_per_batch=max_runs,
                 only=settings.only_clauses,
                 group=group.key,
                 owner=self._owner,
@@ -256,31 +276,48 @@ class _Supervisor:
             del waiting[position]
         execution_ids = [planned.execution_id]
 
-        command = [
-            sys.executable, "-m", "research_cli.main", "experiment", "execute-batch",
+        command = self._command(device, execution_ids)
+        # The worker sets its own parent-death signal at startup, which avoids a preexec_fn in a
+        # process whose imported libraries may already run threads.
+        try:
+            process = subprocess.Popen(command, env=self._env(device, threads), process_group=0)
+        except OSError as error:
+            self._failed += 1
+            _log(f"worker start failed group={group.key}: {error}; {self._fail(execution_ids)}", err=True)
+            return None
+        _log(f"worker start group={group.key} pending={batch_runs} nproc={threads} pid={process.pid} device={device}")
+        return _Worker(PendingGroup(group.key, batch_runs), threads, process, execution_ids, device)
+
+    def _command(self, device: Device, execution_ids: list[int]) -> list[str]:
+        settings = self._settings
+        if device == "gpu":
+            launcher = os.environ.get(GPU_LAUNCHER_ENV, str(GPU_LAUNCHER))
+            command = [launcher, "python"]
+        else:
+            command = [sys.executable]
+        command += [
+            "-m", "research_cli.main", "experiment", "execute-batch",
             "--spec-file", str(settings.spec_file.resolve()), "--spec", settings.spec_name,
         ]
         if settings.results_root is not None:
             command += ["--results-root", settings.results_root]
         for execution_id in execution_ids:
             command += ["--execution-id", str(execution_id)]
-        env = {
-            **os.environ,
-            "NPROC": str(threads),
-            "JAX_PLATFORMS": "cpu",
-            SUPERVISOR_PID_ENV: str(os.getpid()),
-            SUPERVISOR_OWNER_ENV: self._owner,
-        }
-        # The worker sets its own parent-death signal at startup, which avoids a preexec_fn in a
-        # process whose imported libraries may already run threads.
-        try:
-            process = subprocess.Popen(command, env=env, process_group=0)
-        except OSError as error:
-            self._failed += 1
-            _log(f"worker start failed group={group.key}: {error}; {self._fail(execution_ids)}", err=True)
-            return None
-        _log(f"worker start group={group.key} pending={batch_runs} nproc={threads} pid={process.pid}")
-        return _Worker(PendingGroup(group.key, batch_runs), threads, process, execution_ids)
+        if device == "gpu":
+            command += ["--device", "gpu"]
+        return command
+
+    def _env(self, device: Device, threads: int) -> dict[str, str]:
+        env = dict(os.environ)
+        if device == "gpu":
+            env.pop("JAX_PLATFORMS", None)
+            env[WORKER_WRAPPED_ENV] = "1"
+        else:
+            env["JAX_PLATFORMS"] = "cpu"
+        env["NPROC"] = str(threads)
+        env[SUPERVISOR_PID_ENV] = str(os.getpid())
+        env[SUPERVISOR_OWNER_ENV] = self._owner
+        return env
 
     def _reap(self) -> bool:
         finished = [worker for worker in self._running if worker.process.poll() is not None]
@@ -314,7 +351,7 @@ class _Supervisor:
         if returncode != 0:
             self._failed += 1
             line += f" {self._fail(worker.execution_ids)}"
-        _log(line)
+        _log(f"{line} device={worker.device}")
 
     def _fail(self, execution_ids: list[int]) -> str:
         with DatabaseManager(self._db_path) as database:

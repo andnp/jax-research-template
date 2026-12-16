@@ -1,9 +1,30 @@
 from experiment_definition.db import RunBatch
-from research_cli.supervisor import PendingGroup, next_group, pending_groups, waiting_batches, worker_guard
+from research_cli.supervisor import (
+    PendingGroup,
+    next_device,
+    next_group,
+    pending_groups,
+    waiting_batches,
+    worker_guard,
+)
 
 
 def _batch(group_key: str, runs: int) -> RunBatch:
     return RunBatch(None, None, None, {}, None, list(range(runs)), group_key)
+
+
+class TestNextDevice:
+    def test_idle_gpu_takes_the_slot_when_enabled(self) -> None:
+        """With the GPU enabled and idle, the next worker is a GPU worker."""
+        assert next_device(gpu_enabled=True, gpu_running=False) == "gpu"
+
+    def test_busy_gpu_leaves_the_slot_to_cpu(self) -> None:
+        """While a GPU worker runs, the next worker is a CPU worker."""
+        assert next_device(gpu_enabled=True, gpu_running=True) == "cpu"
+
+    def test_disabled_gpu_never_takes_a_slot(self) -> None:
+        """Without a GPU slot every worker is a CPU worker."""
+        assert next_device(gpu_enabled=False, gpu_running=False) == "cpu"
 
 
 class TestPendingGroups:
