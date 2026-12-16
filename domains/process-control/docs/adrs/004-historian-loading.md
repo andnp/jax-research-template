@@ -209,6 +209,15 @@ receive no replay-specific treatment; finite filled inputs are passed through
 the model and their original masks travel unchanged with the result. Scoring
 uses those masks downstream.
 
+Rule 1 alignment uses one JAX-traceable operation for both eager fidelity checks
+and vectorized candidate scoring. Point readings at row `i` compare with the
+prediction at the end of interval `i - 1`. Bucket means compare with the
+trapezoid average of the prediction at both interval boundaries; row zero uses
+the replay's initial sensor reading, or is masked when no initial reading is
+available. The comparison pairs retain the sampling kind and averaging method
+as provenance. This endpoint trapezoid is exact for linear within-interval
+signals and is the SDK's declared approximation for nonlinear signals.
+
 ### Optional dependency boundary
 
 Polars stays in the existing optional `historian` extra. Only

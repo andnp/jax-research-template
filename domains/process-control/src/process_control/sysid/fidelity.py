@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from math import isfinite
 
+import jax.numpy as jnp
 import numpy as np
 
 from process_control.sysid.runner import BoundReplayResult
@@ -100,12 +101,14 @@ class BlockCheckResult:
 
 @dataclass(frozen=True, slots=True)
 class ComparisonPairs:
-    """Recorded and predicted values paired at their canonical timestamps."""
+    """Recorded and predicted values paired at canonical timestamps."""
 
     row_indices: np.ndarray
     recorded: np.ndarray
     predicted: np.ndarray
     sampling_kind: SamplingKind
+    averaging_method: str
+    aligned_mask: np.ndarray
 
 
 def score_comparison_pairs(
@@ -116,7 +119,7 @@ def score_comparison_pairs(
     """Measure aligned comparison pairs against one Rule 1 tolerance."""
     if valid.shape != pairs.recorded.shape or valid.dtype != np.bool_:
         raise ValueError("comparison validity must be a boolean vector matching the pairs")
-    selected = valid & np.isfinite(pairs.recorded) & np.isfinite(pairs.predicted)
+    selected = valid & pairs.aligned_mask & np.isfinite(pairs.recorded) & np.isfinite(pairs.predicted)
     absolute = np.abs(pairs.predicted[selected] - pairs.recorded[selected])
     limits = tolerance.absolute + tolerance.relative * np.abs(pairs.recorded[selected])
     relative = absolute / np.maximum(np.abs(pairs.recorded[selected]), np.finfo(float).eps)
@@ -134,15 +137,47 @@ def build_comparison_pairs(
     recorded: np.ndarray,
     predicted: np.ndarray,
     sampling_kind: SamplingKind,
+    initial_prediction: float | None = None,
 ) -> ComparisonPairs:
-    """Align interval-end predictions with point samples or bucket averages."""
+    """Align interval-end predictions with point samples or interval bucket means."""
     if recorded.ndim != 1 or predicted.ndim != 1 or recorded.shape != predicted.shape:
         raise ValueError("recorded and predicted values must be aligned vectors")
+    aligned, mask = align_predictions(
+        jnp.asarray(predicted), sampling_kind, initial_prediction
+    )
+    averaging_method = (
+        "point-at-end"
+        if sampling_kind is SamplingKind.POINT
+        else "endpoint-trapezoid"
+        if initial_prediction is not None
+        else "endpoint-trapezoid; row 0 omitted without initial reading"
+    )
+    return ComparisonPairs(
+        np.arange(recorded.size),
+        recorded,
+        np.asarray(aligned),
+        sampling_kind,
+        averaging_method,
+        np.asarray(mask),
+    )
+
+
+def align_predictions(
+    predictions: jnp.ndarray,
+    sampling_kind: SamplingKind,
+    initial_prediction: float | jnp.ndarray | None = None,
+) -> tuple[jnp.ndarray, jnp.ndarray]:
+    """Align interval-end predictions to point readings or bucket means at fixed shape."""
     if sampling_kind is SamplingKind.POINT:
-        row_indices = np.arange(1, recorded.size)
-        return ComparisonPairs(row_indices, recorded[1:], predicted[:-1], sampling_kind)
-    row_indices = np.arange(recorded.size)
-    return ComparisonPairs(row_indices, recorded, predicted, sampling_kind)
+        aligned = jnp.concatenate((predictions[:1], predictions[:-1]))
+        return aligned, jnp.arange(predictions.shape[0]) > 0
+    starts = jnp.concatenate((predictions[:1], predictions[:-1]))
+    if initial_prediction is not None:
+        starts = starts.at[0].set(initial_prediction)
+    aligned = (starts + predictions) * 0.5
+    return aligned, jnp.ones(predictions.shape, dtype=jnp.bool_).at[0].set(
+        initial_prediction is not None
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -312,10 +347,14 @@ def check_rule1_block(
             recorded_values,
             np.asarray(replay.arrays.predicted_sensors[sensor]),
             reference_spec.sampling_kind,
+            float(np.asarray(replay.arrays.initial_sensors[sensor]))
+            if reference_spec.sampling_kind is SamplingKind.BUCKET
+            else None,
         )
         rows = pairs.row_indices
-        steps = rows - 1 if reference_spec.sampling_kind is SamplingKind.POINT else rows
+        steps = np.maximum(rows - 1, 0) if reference_spec.sampling_kind is SamplingKind.POINT else rows
         valid = np.asarray(reference.arrays.valid[rows, ref_column]).copy()
+        valid &= pairs.aligned_mask
         valid &= (rows >= window.start) & (rows < window.stop)
         valid &= np.asarray(replay.arrays.status.sensors_valid)[steps]
         valid &= np.asarray(replay.arrays.status.exogenous_valid)[steps]

@@ -25,6 +25,7 @@ class BoundReplayArrays:
     time: jax.Array
     exogenous: Mapping[str, object]
     actions: Mapping[str, jax.Array]
+    initial_sensors: Mapping[str, jax.Array]
     predicted_sensors: Mapping[str, jax.Array]
     recorded_sensors: Mapping[str, jax.Array]
     status: StepStatus
@@ -156,7 +157,7 @@ def replay_bound_model(
         return value[0]
 
     first_exogenous = jax.tree.map(first_row, exogenous)
-    handle, _, _ = model.init(jax.random.fold_in(key, 0), params, first_exogenous)
+    handle, initial_sensors, _ = model.init(jax.random.fold_in(key, 0), params, first_exogenous)
     indices = jnp.arange(trace.n_steps, dtype=jnp.int32)
 
     def scan_step(
@@ -183,6 +184,7 @@ def replay_bound_model(
         time=trace.arrays.time,
         exogenous=exogenous,
         actions=selected_actions,
+        initial_sensors=initial_sensors,
         predicted_sensors=predicted,
         recorded_sensors=trace.arrays.sensors,
         status=status,

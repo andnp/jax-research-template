@@ -1,5 +1,7 @@
 """Contracts for ground-truth Rule 1 fidelity checks."""
 
+import jax
+import jax.numpy as jnp
 import numpy as np
 from process_control.sysid.fidelity import (
     BlockCheckResult,
@@ -7,6 +9,7 @@ from process_control.sysid.fidelity import (
     FidelityReport,
     Rule1Tolerance,
     Rule2Tolerance,
+    align_predictions,
     assess_intervention,
     build_comparison_pairs,
     check_rule1_estimate,
@@ -24,6 +27,7 @@ def test_rule1_uses_explicit_absolute_and_relative_tolerances() -> None:
         np.array([2.0, 4.0, 8.0]),
         np.array([2.1, 4.5, 8.9]),
         SamplingKind.BUCKET,
+        initial_prediction=2.1,
     )
     result = score_comparison_pairs(
         pairs,
@@ -59,6 +63,7 @@ def test_rule1_relative_error_uses_a_safe_zero_reference_denominator() -> None:
         np.array([0.0, 1.0]),
         np.array([0.5, 1.0]),
         SamplingKind.BUCKET,
+        initial_prediction=0.0,
     )
     result = score_comparison_pairs(
         pairs,
@@ -78,21 +83,63 @@ def test_point_sample_pairs_prediction_with_next_boundary() -> None:
         SamplingKind.POINT,
     )
 
-    assert np.array_equal(pairs.row_indices, np.array([1, 2]))
-    assert np.array_equal(pairs.recorded, np.array([11.0, 12.0]))
-    assert np.array_equal(pairs.predicted, np.array([11.0, 12.0]))
+    assert np.array_equal(pairs.row_indices, np.array([0, 1, 2]))
+    assert np.array_equal(pairs.recorded, np.array([10.0, 11.0, 12.0]))
+    assert np.array_equal(pairs.predicted, np.array([11.0, 11.0, 12.0]))
+    assert np.array_equal(pairs.aligned_mask, np.array([False, True, True]))
 
 
 def test_bucket_average_pairs_with_its_starting_interval() -> None:
     """Match an interval-end prediction with the bucket average for that interval."""
     pairs = build_comparison_pairs(
-        np.array([10.0, 11.0, 12.0]),
-        np.array([10.0, 11.0, 12.0]),
+        np.array([10.5, 11.5, 12.5]),
+        np.array([11.0, 12.0, 13.0]),
         SamplingKind.BUCKET,
+        initial_prediction=10.0,
     )
 
     assert np.array_equal(pairs.row_indices, np.array([0, 1, 2]))
-    assert np.array_equal(pairs.recorded, pairs.predicted)
+    assert np.allclose(pairs.recorded, pairs.predicted)
+    assert pairs.averaging_method == "endpoint-trapezoid"
+
+
+def test_bucket_average_ramp_uses_endpoint_trapezoid_and_drops_unknown_start() -> None:
+    """Match linear bucket means exactly and omit only the unknown first interval."""
+    recorded = np.array([0.5, 1.5, 2.5, 3.5])
+    endpoints = np.array([1.0, 2.0, 3.0, 4.0])
+    pairs = build_comparison_pairs(recorded, endpoints, SamplingKind.BUCKET)
+
+    assert np.array_equal(pairs.row_indices, np.array([0, 1, 2, 3]))
+    assert np.allclose(pairs.recorded[1:], pairs.predicted[1:], atol=0.0)
+    assert not pairs.aligned_mask[0]
+    assert "row 0 omitted" in pairs.averaging_method
+
+
+def test_bucket_average_clipped_ramp_uses_clipped_endpoint_values() -> None:
+    """Match bucket averages across a ramp clipped at its minimum and capacity."""
+    recorded = np.array([0.75, 1.25, 1.5])
+    endpoints = np.array([1.0, 1.5, 1.5])
+    pairs = build_comparison_pairs(
+        recorded,
+        endpoints,
+        SamplingKind.BUCKET,
+        initial_prediction=0.5,
+    )
+
+    assert np.allclose(pairs.predicted, recorded, atol=1e-7)
+
+
+def test_bucket_alignment_runs_under_jit_vmap() -> None:
+    """Keep the canonical bucket alignment traceable inside candidate scoring."""
+    predictions = jnp.array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])
+
+    def align_bucket(row: jax.Array) -> tuple[jax.Array, jax.Array]:
+        return align_predictions(row, SamplingKind.BUCKET)
+
+    aligned, masks = jax.jit(jax.vmap(align_bucket))(predictions)
+
+    assert np.allclose(np.asarray(aligned), [[1.0, 1.5, 2.5], [4.0, 4.5, 5.5]])
+    assert np.array_equal(np.asarray(masks), [[False, True, True], [False, True, True]])
 
 
 def test_rule1_aggregate_estimate_accepts_interval_or_practical_tolerance() -> None:
@@ -119,17 +166,17 @@ def test_rule1_excludes_rows_outside_the_declared_operating_mask() -> None:
     """Do not score a valid-looking sample from outside the selected operating regime."""
     pairs = build_comparison_pairs(
         np.array([2.0, 4.0, 8.0]),
-        np.array([2.0, 100.0, 8.0]),
+        np.array([2.0, 8.0, 8.0]),
         SamplingKind.BUCKET,
     )
-    mask = np.array([True, False, True])
+    mask = np.array([False, False, True])
     result = score_comparison_pairs(
         pairs,
         Rule1Tolerance("y", 0.0, 0.0),
         mask,
     )
 
-    assert result.valid_count == 2
+    assert result.valid_count == 1
     assert result.passed
 
 
