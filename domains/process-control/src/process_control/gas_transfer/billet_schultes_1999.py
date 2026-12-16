@@ -7,6 +7,7 @@ Gravity is 9.80665 m/s² (exact), https://en.wikipedia.org/wiki/Standard_gravity
 import jax
 import jax.numpy as jnp
 from process_control._jax_dataclass import jax_dataclass
+from process_control.citations import Citation
 
 GRAVITY_M_PER_S2 = 9.80665
 _Scalar = jax.Array | float
@@ -110,3 +111,13 @@ def gas_side_beta_a(
         * a
         * wetted_ratio
     )
+
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=('R. Billet', 'M. Schultes'),
+        year=1999,
+        title='Prediction of mass transfer columns with dumped and arranged packings: Updated summary of the calculation method of Billet and Schultes',
+        venue='Chemical Engineering Research and Design 77(6), 498–504',
+        doi='10.1205/026387699526520',
+    ),
+)

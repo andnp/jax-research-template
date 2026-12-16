@@ -10,6 +10,7 @@ from typing import NamedTuple
 import jax
 import jax.numpy as jnp
 from jax.typing import ArrayLike
+from process_control.citations import Citation
 from process_control.root_finding import bisect_decreasing
 
 _BISECTION_STEPS = 60
@@ -52,3 +53,21 @@ def interface_concentration(
         residual, jnp.minimum(c_l, c_g / m), jnp.maximum(c_l, c_g / m), _BISECTION_STEPS
     )
     return FilmInterface(c_star, enhancement(c_star))
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=('M. Azizi', 'P.-F. Biard', 'A. Couvert', 'M. Ben Amor'),
+        year=2014,
+        title='Simulation of hydrogen sulphide absorption in alkaline solution using a packed column',
+        venue='Environmental Technology',
+        doi='10.1080/09593330.2014.931470',
+        note='Enhanced-film interfacial closure, Eq. 26.',
+    ),
+    Citation(
+        authors=('J.-B. Vilmain', 'V. Courousse', 'P.-F. Biard', 'M. Azizi', 'A. Couvert'),
+        year=2014,
+        title='Kinetic study of hydrogen sulfide absorption in aqueous chlorine solution',
+        venue='Chemical Engineering Research and Design',
+        doi='10.1016/j.cherd.2013.07.015',
+        note='Equivalent closure, Eqs. 5–8.',
+    ),
+)

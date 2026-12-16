@@ -8,6 +8,7 @@ from typing import NamedTuple
 
 import jax
 import jax.numpy as jnp
+from process_control.citations import Citation
 from process_control.fluids.air_density import air_density
 from process_control.fluids.air_viscosity import air_viscosity
 from process_control.fluids.water_density import water_density
@@ -74,3 +75,13 @@ def column_films(
         u_v, holdup, d_h, a, void_fraction, gas_diffusivity_m2_per_s, nu_v, wetted, packing.c_v
     )
     return ColumnFilms(u_v, gas_beta_a, liquid_beta_a, jnp.asarray(a * wetted))
+
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=('R. Billet', 'M. Schultes'),
+        year=1999,
+        title='Prediction of mass transfer columns with dumped and arranged packings: Updated summary of the calculation method of Billet and Schultes',
+        venue='Chemical Engineering Research and Design 77(6), 498–504',
+        doi='10.1205/026387699526520',
+    ),
+)

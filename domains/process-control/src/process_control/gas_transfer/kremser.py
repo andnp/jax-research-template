@@ -2,6 +2,7 @@
 
 import jax
 import jax.numpy as jnp
+from process_control.citations import Citation
 
 
 def kremser_fraction(ntu: jax.Array, stripping_factor: jax.Array):
@@ -15,3 +16,12 @@ def kremser_fraction(ntu: jax.Array, stripping_factor: jax.Array):
     u = jnp.exp(-ntu * gap)
     inverse_reach = jnp.where(near_one, 1.0 / ntu, gap * jnp.where(stripping_factor > 1.0, u, 1.0) / jnp.where(near_one, 1.0, -jnp.expm1(-ntu * gap)))
     return 1.0 / (inverse_reach + stripping_factor)
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=('Kremser',),
+        year=1930,
+        title='Theoretical analysis of absorption process',
+        venue='National Petroleum News 22(21)',
+        note='Counter-current absorber absorption-factor equation.',
+    ),
+)
