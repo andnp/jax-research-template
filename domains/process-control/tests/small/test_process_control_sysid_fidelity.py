@@ -57,6 +57,26 @@ def test_rule1_fails_when_the_block_has_no_measured_rows() -> None:
     assert not result[0].passed
 
 
+def test_rule1_excludes_rows_outside_the_declared_operating_mask() -> None:
+    """Do not score a valid-looking sample from outside the selected operating regime."""
+    reference = _trace([2.0, 4.0, 8.0])
+    candidate = _trace([2.0, 100.0, 8.0])
+    mask = jnp.array([True, False, True])
+    reference.arrays.masks["operating"] = mask
+    candidate.arrays.masks["operating"] = mask
+
+    result = check_rule1_block(
+        reference,
+        candidate,
+        TraceWindow(0, 3, 3, 3),
+        BlockCheckSpec((Rule1Tolerance("y", 0.0, 0.0),)),
+        masks=("operating",),
+    )
+
+    assert result[0].valid_count == 2
+    assert result[0].passed
+
+
 def test_rule2_regression_does_not_change_ground_truth_report_status() -> None:
     """Keep baseline regressions separate from the Rule 1 acceptance verdict."""
     regression = compare_regression(
