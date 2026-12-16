@@ -65,7 +65,10 @@ class ActivatedSludgeLayout[P]:
         names = tuple(feed.name for feed in self.additional_inlets)
         unknown = tuple(feed.reactor for feed in self.additional_inlets if feed.reactor not in self.reactors)
         if len(set(names)) != len(names) or "influent" in names or unknown:
-            raise ValueError(f"invalid additional inlet declarations: {self.additional_inlets}")
+            raise ValueError(
+                f"additional_inlets must use unique non-'influent' names and existing reactor names "
+                f"from {self.reactors}; got {self.additional_inlets}"
+            )
 
     @property
     def reactors(self) -> tuple[str, ...]:

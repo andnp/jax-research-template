@@ -436,10 +436,10 @@ class BoundModel:
 
     def _validate_params(self, params: Params) -> None:
         if set(params.nodes) != set(self.flowsheet.nodes):
-            raise ValueError(f"node params must be exactly {sorted(self.flowsheet.nodes)}, got {sorted(params.nodes)}")
+            raise ValueError(f"node params must be exactly {sorted(self.flowsheet.nodes)}, got {sorted(params.nodes)}; add missing node entries and remove unknown ones")
         expected = {binding.params_name for group in (self.instrumentation.sensors, self.instrumentation.actuators, self.instrumentation.loops) for binding in group.values()}
         if set(params.instruments) != expected:
-            raise ValueError(f"instrument params must be exactly {sorted(expected)}, got {sorted(params.instruments)}")
+            raise ValueError(f"instrument params must be exactly {sorted(expected)}, got {sorted(params.instruments)}; add missing instrument entries and remove unknown ones")
 
     def _observations(self, values: Mapping[str, jax.Array]) -> dict[str, jax.Array]:
         return {spec.name: values[spec.source] for spec in self.specs.sensors}
@@ -625,7 +625,7 @@ def bind(
             raise ValueError(f"action {spec.name!r} target must name actuator.* or loop.*")
     for spec in specs.sensors:
         if spec.source not in instrumentation.sensors:
-            raise ValueError(f"sensor {spec.name!r} targets unknown instrument {spec.source!r}")
+            raise ValueError(f"sensor {spec.name!r} targets unknown instrument {spec.source!r}; add that key to Instrumentation.sensors or correct SensorSpec.source")
         binding = instrumentation.sensors[spec.source]
         if (spec.shape, spec.unit) != (binding.shape, binding.unit):
             raise ValueError(f"sensor {spec.name!r} shape/unit does not match instrument {spec.source!r}")

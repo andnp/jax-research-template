@@ -58,12 +58,17 @@ def mix_components(phase: Phase, flows: Sequence[jax.Array], components: Sequenc
 def mix(*streams: Stream, temperature_k: jax.Array, pressure_pa: jax.Array) -> Stream:
     """Same-phase, same-schema mixture at a prescribed temperature and pressure."""
     if not streams:
-        raise ValueError("mix needs at least one stream")
+        raise ValueError("mix needs at least one input stream; pass a Stream for each inlet")
     schema, phase = streams[0].schema, streams[0].phase
     if any(stream.phase is not phase for stream in streams):
-        raise ValueError("cannot mix streams of different phases")
+        raise ValueError(
+            f"cannot mix streams of different phases {[stream.phase.value for stream in streams]}; use one phase"
+        )
     if any(stream.schema != schema for stream in streams):
-        raise ValueError("cannot mix streams with different component schemas")
+        raise ValueError(
+            f"cannot mix streams with different component schemas {[stream.schema.names for stream in streams]}; "
+            "use one component schema"
+        )
 
     flows = [stream.flow for stream in streams]
     return Stream(

@@ -95,10 +95,10 @@ class VariableHoldup:
 
     def __post_init__(self) -> None:
         if not self.inlets:
-            raise ValueError("a holdup needs at least one inlet")
+            raise ValueError("VariableHoldup.inlets must name at least one inlet port")
         outlets = self.outlets
         if not outlets:
-            raise ValueError("a holdup needs at least one draw or an overflow")
+            raise ValueError("VariableHoldup needs at least one draw or an overflow outlet")
         if len(set(self.inlets)) != len(self.inlets) or len(set(outlets)) != len(outlets):
             raise ValueError(f"inlet names {self.inlets} and outlet names {outlets} must each be unique")
         for source in self.sources:
@@ -107,7 +107,7 @@ class VariableHoldup:
         if not set(self.interlocked_draws) <= set(self.draws):
             raise ValueError(f"interlocked draws {self.interlocked_draws} must be among the draws {self.draws}")
         if self.overflow_law is OverflowLaw.CAPACITY and self.overflow is None:
-            raise ValueError("a fixed-capacity law needs an overflow outlet")
+            raise ValueError("VariableHoldup.overflow must name an overflow outlet when overflow_law is CAPACITY")
 
     @property
     def outlets(self) -> tuple[str, ...]:
@@ -280,7 +280,9 @@ class VariableHoldup:
 
     def _weir_flow(self, state: HoldupState, params: HoldupParams) -> jax.Array:
         if params.geometry is None or params.weir is None:
-            raise ValueError("a holdup with a weir overflow needs a level geometry and a weir in its params")
+            raise ValueError(
+                "HoldupParams.geometry and HoldupParams.weir are required when VariableHoldup.overflow_law is WEIR"
+            )
         return weir_overflow_m3_per_h(state.volume_m3, params.geometry, params.weir)
 
     def _capacity_flow(self, inlet_flows: jax.Array, draws: jax.Array, inputs: Mapping[str, jax.Array]) -> jax.Array:
@@ -382,7 +384,7 @@ def _capacity_events(unit: VariableHoldup, tolerance: HoldupTolerance) -> list[E
 
     def headroom(state: HoldupState, params: HoldupParams, current: Modes, inputs: Modes, fields: Mapping[LocalField, jax.Array]) -> jax.Array:
         if params.capacity_m3 is None:
-            raise ValueError("a fixed-capacity holdup needs capacity_m3 in its params")
+            raise ValueError("HoldupParams.capacity_m3 is required for a fixed-capacity VariableHoldup")
         return params.capacity_m3 - state.volume_m3
 
     def net_inflow(state: HoldupState, params: HoldupParams, current: Modes, inputs: Modes, fields: Mapping[LocalField, jax.Array]) -> jax.Array:

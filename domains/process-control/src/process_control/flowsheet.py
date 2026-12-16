@@ -704,10 +704,10 @@ def build_flowsheet(
 
     unfed = [str(Port(name, port)) for name, node in nodes.items() for port in node.unit.inlet_ports if Port(name, port) not in sources]
     if unfed:
-        raise ValueError(f"unconnected inlets: {', '.join(unfed)}")
+        raise ValueError(f"unconnected inlets: {', '.join(unfed)}; connect each with connections or declare it in inlets")
     unused = [str(Port(name, port)) for name, node in nodes.items() for port in node.unit.outlet_ports if Port(name, port) not in consumers]
     if unused:
-        raise ValueError(f"unconnected outlets: {', '.join(unused)}")
+        raise ValueError(f"unconnected outlets: {', '.join(unused)}; connect each or expose it in outlets")
 
     internal = {(inlet.node, inlet.port): (source.node, source.port) for inlet, source in sources.items() if isinstance(source, Port)}
     external = {FieldRef(port.node, port.port, kind) for port in inlets.values() for kind in StreamField}
@@ -775,24 +775,30 @@ def _check_policy(name: str, node: Node) -> None:
 
 def _check_compatible(source: Port, carried: PortSpec, target: Port, expected: PortSpec) -> None:
     if carried.phase is not expected.phase:
-        raise ValueError(f"phase mismatch: {source} carries {carried.phase} but {target} expects {expected.phase}")
+        raise ValueError(
+            f"phase mismatch: {source} carries {carried.phase} but {target} expects {expected.phase}; "
+            "connect ports with the same phase or add an explicit phase-conversion unit"
+        )
     if carried.schema != expected.schema:
-        raise ValueError(f"schema mismatch: {source} carries {carried.schema.names} but {target} expects {expected.schema.names}")
+        raise ValueError(
+            f"schema mismatch: {source} carries {carried.schema.names} but {target} expects {expected.schema.names}; "
+            "use matching component names and bases or add an explicit conversion unit"
+        )
 
 
 def _outlet(nodes: Mapping[str, Node], port: Port) -> Port:
     if port.node not in nodes:
-        raise ValueError(f"unknown node {port.node!r} in {port}")
+        raise ValueError(f"unknown node {port.node!r} in {port}; correct Port.node or add that node to nodes")
     if port.port not in nodes[port.node].unit.outlet_ports:
-        raise ValueError(f"node {port.node!r} has no outlet {port.port!r}; it has {list(nodes[port.node].unit.outlet_ports)}")
+        raise ValueError(f"node {port.node!r} has no outlet {port.port!r}; it has {list(nodes[port.node].unit.outlet_ports)}; choose one of these for Port.port")
     return port
 
 
 def _inlet(nodes: Mapping[str, Node], port: Port) -> Port:
     if port.node not in nodes:
-        raise ValueError(f"unknown node {port.node!r} in {port}")
+        raise ValueError(f"unknown node {port.node!r} in {port}; correct Port.node or add that node to nodes")
     if port.port not in nodes[port.node].unit.inlet_ports:
-        raise ValueError(f"node {port.node!r} has no inlet {port.port!r}; it has {list(nodes[port.node].unit.inlet_ports)}")
+        raise ValueError(f"node {port.node!r} has no inlet {port.port!r}; it has {list(nodes[port.node].unit.inlet_ports)}; choose one of these for Port.port")
     return port
 
 

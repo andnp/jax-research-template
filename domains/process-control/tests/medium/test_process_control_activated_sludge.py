@@ -128,6 +128,12 @@ def test_additional_feed_is_mixed_at_its_named_reactor() -> None:
     assert jnp.allclose(mixed.components[ASM1_SCHEMA.index("s_s")], expected_s_s)
 
 
+def test_invalid_additional_inlet_names_point_to_the_layout_field() -> None:
+    """A reserved or unknown feed declaration names the layout field and valid reactor choices."""
+    with pytest.raises(ValueError, match="additional_inlets must use unique"):
+        replace(BSM1_LAYOUT, additional_inlets=(AdditionalFeedInlet("influent", "reactor_1"),))
+
+
 def test_default_layout_has_no_additional_external_inlets() -> None:
     """The existing BSM1 layout keeps its single influent inlet when no extra feeds are declared."""
     assert FLOWSHEET.external_inlets == {"influent": Port("inlet", "influent")}

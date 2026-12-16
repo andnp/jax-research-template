@@ -26,12 +26,15 @@ class NamedAccess:
         for role, requirements in (("reads", self.reads), ("writes", self.writes)):
             names = [requirement.name for requirement in requirements]
             if len(set(names)) != len(names):
-                raise ValueError(f"{role} must not repeat a local name: {names}")
+                raise ValueError(f"{role} declarations repeat local names {names}; remove the duplicate name")
 
         written = {requirement.name: requirement.basis for requirement in self.writes}
         for requirement in self.reads:
             if written.get(requirement.name, requirement.basis) != requirement.basis:
-                raise ValueError(f"{requirement.name!r} is read and written with different bases")
+                raise ValueError(
+                    f"local channel {requirement.name!r} is read and written with different bases; "
+                    "use one basis for both declarations"
+                )
 
 
 @dataclass(frozen=True)
@@ -53,7 +56,10 @@ class Binding:
 
         write_index = indices(access.writes)
         if len(set(write_index)) != len(write_index):
-            raise ValueError(f"distinct local writes map to the same channel: {[schema.names[i] for i in write_index]}")
+            raise ValueError(
+                f"distinct local writes map to the same channel on the carrier "
+                f"{[schema.names[i] for i in write_index]}; map each local write to a unique channel"
+            )
         return cls(indices(access.reads), write_index)
 
     def gather(self, components: jax.Array) -> jax.Array:
@@ -71,11 +77,17 @@ def _channel_index(requirement: Requirement, schema: ComponentSchema, channel_ma
     elif requirement.name in channel_map:
         channel = channel_map[requirement.name]
     else:
-        raise ValueError(f"no channel mapped for local name {requirement.name!r}")
+        raise ValueError(f"no channel mapped for local name {requirement.name!r}; add a channel_map entry")
     if channel not in schema.names:
-        raise ValueError(f"channel {channel!r} for local name {requirement.name!r} is not in the schema {schema.names}")
+        raise ValueError(
+            f"channel {channel!r} for local name {requirement.name!r} is not in the schema; "
+            f"choose a name from schema.names {schema.names}"
+        )
 
     index = schema.index(channel)
     if schema.bases[index] != requirement.basis:
-        raise ValueError(f"channel {channel!r} has basis {schema.bases[index]}, but {requirement.name!r} requires {requirement.basis}")
+        raise ValueError(
+            f"channel {channel!r} has basis {schema.bases[index]}, but local name {requirement.name!r} "
+            f"requires {requirement.basis}; correct the channel_map or the declared basis"
+        )
     return index
