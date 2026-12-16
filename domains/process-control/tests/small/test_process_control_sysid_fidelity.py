@@ -1,78 +1,73 @@
 """Contracts for ground-truth Rule 1 fidelity checks."""
 
-import jax.numpy as jnp
 import numpy as np
 from process_control.sysid.fidelity import (
     BlockCheckResult,
-    BlockCheckSpec,
     FidelityMetric,
     FidelityReport,
     Rule1Tolerance,
     Rule2Tolerance,
     assess_intervention,
     build_comparison_pairs,
-    check_rule1_block,
     check_rule1_estimate,
     compare_regression,
     first_paired_departure,
     render_fidelity_report,
+    score_comparison_pairs,
 )
-from process_control.sysid.resampling import canonicalize
-from process_control.sysid.trace import SamplingKind, SignalRole, SignalSeries, SignalSpec
-from process_control.sysid.windows import TraceWindow
-
-
-def _trace(values: list[float]):
-    time = jnp.arange(len(values), dtype=jnp.float32)
-    return canonicalize(
-        (SignalSeries(time, jnp.asarray(values), SignalSpec("y", SignalRole.MEASUREMENT, "unit")),),
-        time,
-        1.0,
-    )
+from process_control.sysid.trace import SamplingKind
 
 
 def test_rule1_uses_explicit_absolute_and_relative_tolerances() -> None:
     """Measure each valid row against the caller's declared tolerance formula."""
-    reference = _trace([2.0, 4.0, 8.0])
-    candidate = _trace([2.1, 4.5, 8.9])
-    spec = BlockCheckSpec((Rule1Tolerance("y", absolute=0.11, relative=0.01),))
+    pairs = build_comparison_pairs(
+        np.array([2.0, 4.0, 8.0]),
+        np.array([2.1, 4.5, 8.9]),
+        SamplingKind.BUCKET,
+    )
+    result = score_comparison_pairs(
+        pairs,
+        Rule1Tolerance("y", absolute=0.11, relative=0.01),
+        np.ones(3, dtype=bool),
+    )
 
-    result = check_rule1_block(reference, candidate, TraceWindow(0, 3, 3, 3), spec)
-
-    assert result[0].valid_count == 3
-    assert result[0].maximum_absolute_error > 0.89
-    assert not result[0].passed
+    assert result.valid_count == 3
+    assert result.maximum_absolute_error > 0.89
+    assert not result.passed
 
 
 def test_rule1_fails_when_the_block_has_no_measured_rows() -> None:
     """Do not treat an empty evidence block as a successful validation."""
-    reference = _trace([float("nan"), float("nan")])
-
-    result = check_rule1_block(
-        reference,
-        reference,
-        TraceWindow(0, 2, 0, 2),
-        BlockCheckSpec((Rule1Tolerance("y", 0.0, 0.0),)),
+    pairs = build_comparison_pairs(
+        np.array([float("nan"), float("nan")]),
+        np.array([1.0, 1.0]),
+        SamplingKind.BUCKET,
+    )
+    result = score_comparison_pairs(
+        pairs,
+        Rule1Tolerance("y", 0.0, 0.0),
+        np.zeros(2, dtype=bool),
     )
 
-    assert result[0].valid_count == 0
-    assert not result[0].passed
+    assert result.valid_count == 0
+    assert not result.passed
 
 
 def test_rule1_relative_error_uses_a_safe_zero_reference_denominator() -> None:
     """Keep relative error finite when a valid reference sample is zero."""
-    reference = _trace([0.0, 1.0])
-    candidate = _trace([0.5, 1.0])
-
-    result = check_rule1_block(
-        reference,
-        candidate,
-        TraceWindow(0, 2, 2, 2),
-        BlockCheckSpec((Rule1Tolerance("y", absolute=0.0, relative=0.0),)),
+    pairs = build_comparison_pairs(
+        np.array([0.0, 1.0]),
+        np.array([0.5, 1.0]),
+        SamplingKind.BUCKET,
+    )
+    result = score_comparison_pairs(
+        pairs,
+        Rule1Tolerance("y", absolute=0.0, relative=0.0),
+        np.ones(2, dtype=bool),
     )
 
-    assert np.isfinite(result[0].maximum_relative_error)
-    assert result[0].maximum_relative_error < 3e15
+    assert np.isfinite(result.maximum_relative_error)
+    assert result.maximum_relative_error < 3e15
 
 
 def test_point_sample_pairs_prediction_with_next_boundary() -> None:
@@ -122,22 +117,20 @@ def test_rule1_interval_only_estimate_requires_an_interval() -> None:
 
 def test_rule1_excludes_rows_outside_the_declared_operating_mask() -> None:
     """Do not score a valid-looking sample from outside the selected operating regime."""
-    reference = _trace([2.0, 4.0, 8.0])
-    candidate = _trace([2.0, 100.0, 8.0])
-    mask = jnp.array([True, False, True])
-    reference.arrays.masks["operating"] = mask
-    candidate.arrays.masks["operating"] = mask
-
-    result = check_rule1_block(
-        reference,
-        candidate,
-        TraceWindow(0, 3, 3, 3),
-        BlockCheckSpec((Rule1Tolerance("y", 0.0, 0.0),)),
-        masks=("operating",),
+    pairs = build_comparison_pairs(
+        np.array([2.0, 4.0, 8.0]),
+        np.array([2.0, 100.0, 8.0]),
+        SamplingKind.BUCKET,
+    )
+    mask = np.array([True, False, True])
+    result = score_comparison_pairs(
+        pairs,
+        Rule1Tolerance("y", 0.0, 0.0),
+        mask,
     )
 
-    assert result[0].valid_count == 2
-    assert result[0].passed
+    assert result.valid_count == 2
+    assert result.passed
 
 
 def test_rule2_regression_does_not_change_ground_truth_report_status() -> None:
