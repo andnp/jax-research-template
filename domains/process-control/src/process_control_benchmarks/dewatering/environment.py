@@ -45,12 +45,13 @@ class DewateringMetrics:
     overflow: jax.Array
     cake_solids: jax.Array
     filtrate_solids: jax.Array
+    overflow_volume: jax.Array
     cost: jax.Array
 
     @classmethod
     def zeros(cls, dtype: jnp.dtype) -> DewateringMetrics:
         zero = jnp.zeros((), dtype=dtype)
-        return cls(zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero)
+        return cls(zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero)
 
 
 @jax_dataclass
@@ -80,7 +81,7 @@ class DewateringEnvironment:
                 "disposal_cost": jnp.asarray(self.config.disposal_cost),
                 "haul_cost": jnp.asarray(self.config.haul_cost),
                 "recycle_cost": jnp.asarray(self.config.recycle_cost),
-                "cost_scale": jnp.asarray(self.config.cost_scale),
+                "cost_scale": jnp.asarray(self.config.cost_scale * self.config.dt_h),
                 "reward_w_filtrate": jnp.asarray(self.config.reward_w_filtrate),
                 "filtrate_limit": jnp.asarray(self.config.filtrate_limit),
                 "tank_volume_max": jnp.asarray(self.config.tank_volume_max),
@@ -216,10 +217,10 @@ def _observation(sensors: Mapping[str, jax.Array], config: DewateringConfig, dty
 def _metrics(sensors: Mapping[str, jax.Array], constants: Mapping[str, jax.Array], dtype: jnp.dtype) -> DewateringMetrics:
     cake_solids = sensors["cake_flow"] * sensors["dryness_ideal"] * 1e3
     filtrate_solids = sensors["filtrate_ideal"] * sensors["filtrate_flow"] / 1e3
-    polymer_cost = constants["polymer_cost"] * sensors["polymer_dose"] * sensors["throughput"] / 1e3
-    disposal_cost = constants["disposal_cost"] * sensors["cake_flow"]
-    haul_cost = constants["haul_cost"] * sensors["overflow"]
-    recycle_cost = constants["recycle_cost"] * filtrate_solids
+    polymer_cost = constants["polymer_cost"] * sensors["polymer_mass"]
+    disposal_cost = constants["disposal_cost"] * sensors["cake_volume"]
+    haul_cost = constants["haul_cost"] * sensors["overflow_volume"]
+    recycle_cost = constants["recycle_cost"] * sensors["filtrate_solids_kg"]
     cost = polymer_cost + disposal_cost + haul_cost + recycle_cost
     return DewateringMetrics(
         dryness=sensors["dryness"].astype(dtype),
@@ -234,6 +235,7 @@ def _metrics(sensors: Mapping[str, jax.Array], constants: Mapping[str, jax.Array
         overflow=sensors["overflow"].astype(dtype),
         cake_solids=cake_solids.astype(dtype),
         filtrate_solids=filtrate_solids.astype(dtype),
+        overflow_volume=sensors["overflow_volume"].astype(dtype),
         cost=cost.astype(dtype),
     )
 
@@ -271,7 +273,7 @@ def _step_info(
         "inflow": scenario.inflow,
         "inflow_tss": scenario.feed_tss,
         "overflow": metrics.overflow,
-        "overflow_volume": metrics.overflow * dt_h,
+        "overflow_volume": metrics.overflow_volume,
         "cake_solids": metrics.cake_solids,
         "cost": metrics.cost,
         "filtrate_solids": metrics.filtrate_solids,

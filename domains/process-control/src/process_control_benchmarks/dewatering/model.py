@@ -6,11 +6,12 @@ import jax.numpy as jnp
 from process_control._jax_dataclass import jax_dataclass
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.fields import PrescribedContext
-from process_control.flowsheet import FlowsheetReport, Node, Port, build_flowsheet
+from process_control.flowsheet import FlowsheetReport, Node, Port, RhsEvaluation, build_flowsheet
 from process_control.instrumentation import (
     ActuatorBinding,
     InputSignalSpec,
     Instrumentation,
+    IntervalIntegral,
     PassthroughInstrument,
     RampLimitedPump,
     RampPumpParams,
@@ -18,8 +19,10 @@ from process_control.instrumentation import (
     ResponseAnalyzerParams,
     SensorBinding,
 )
+from process_control.integration_records import IntegrationContext
 from process_control.inventory import HoldupState, IdentityChart, reconstruct
 from process_control.kinetics import ZERO_CELSIUS
+from process_control.ledger import LedgerSpec
 from process_control.model import ActionSpec, BoundModel, ExogenousSpec, FieldSpec, Interface, Params, SensorSpec, bind
 from process_control.sensors.response_time import SensorState
 from process_control.streams import Stream
@@ -129,6 +132,18 @@ def build_dewatering_model(config: DewateringConfig) -> BoundModel:
             "bypass": Port("press", "bypass"),
             "overflow": Port("tank", "overflow"),
         },
+        ledgers=(
+            LedgerSpec(
+                "dewatering",
+                {
+                    "polymer_mass_kg": "kg/h",
+                    "cake_volume": "m3/h",
+                    "overflow_volume": "m3/h",
+                    "filtrate_solids_kg": "kg/h",
+                },
+                _dewatering_rates,
+            ),
+        ),
     )
     instrumentation = Instrumentation(
         sensors={
@@ -189,6 +204,18 @@ def build_dewatering_model(config: DewateringConfig) -> BoundModel:
             "overflow": SensorBinding(
                 PassthroughInstrument(), "tank.overflow.flow", "overflow_sensor", (), "m3/h", _overflow
             ),
+            "polymer_mass": SensorBinding(
+                PassthroughInstrument(), "ledger.dewatering.polymer_mass_kg", "polymer_mass", (), "kg", IntervalIntegral("dewatering", "polymer_mass_kg")
+            ),
+            "cake_volume": SensorBinding(
+                PassthroughInstrument(), "ledger.dewatering.cake_volume", "cake_volume", (), "m3", IntervalIntegral("dewatering", "cake_volume")
+            ),
+            "overflow_volume": SensorBinding(
+                PassthroughInstrument(), "ledger.dewatering.overflow_volume", "overflow_volume", (), "m3", IntervalIntegral("dewatering", "overflow_volume")
+            ),
+            "filtrate_solids_kg": SensorBinding(
+                PassthroughInstrument(), "ledger.dewatering.filtrate_solids_kg", "filtrate_solids_kg", (), "kg", IntervalIntegral("dewatering", "filtrate_solids_kg")
+            ),
         },
         actuators={
             "polymer": ActuatorBinding(RampLimitedPump(), "polymer_dose", "polymer_pump", (), "mg/L"),
@@ -225,6 +252,10 @@ def build_dewatering_model(config: DewateringConfig) -> BoundModel:
             "tank_tss_sensor": None,
             "tank_volume_sensor": None,
             "overflow_sensor": None,
+            "polymer_mass": None,
+            "cake_volume": None,
+            "overflow_volume": None,
+            "filtrate_solids_kg": None,
             "polymer_pump": RampPumpParams(jnp.asarray(0.0), jnp.asarray(config.dose_max), jnp.asarray(1e6)),
             "belt_pump": RampPumpParams(jnp.asarray(0.0), jnp.asarray(config.press.max_throughput), jnp.asarray(1e6)),
         },
@@ -269,6 +300,14 @@ def build_dewatering_model(config: DewateringConfig) -> BoundModel:
             SensorSpec("tank_tss", (), "g/m3", 0.0, config.feed_tss_max, "tank_tss"),
             SensorSpec("tank_volume", (), "m3", 0.0, config.tank_volume_max, "tank_volume"),
             SensorSpec("overflow", (), "m3/h", 0.0, config.q_in_max, "overflow"),
+            SensorSpec(
+                "polymer_mass", (), "kg", 0.0, config.dose_max * config.press.max_throughput * config.dt_h / 1000.0, "polymer_mass"
+            ),
+            SensorSpec("cake_volume", (), "m3", 0.0, config.press.max_throughput * config.dt_h, "cake_volume"),
+            SensorSpec("overflow_volume", (), "m3", 0.0, config.q_in_max * config.dt_h, "overflow_volume"),
+            SensorSpec(
+                "filtrate_solids_kg", (), "kg", 0.0, config.feed_tss_max * config.q_in_max * config.dt_h / 1000.0, "filtrate_solids_kg"
+            ),
         ),
     )
 
@@ -374,3 +413,23 @@ def _overflow(
 ) -> jax.Array:
     del plant, inlets, inputs
     return report.streams[Port("tank", "overflow")].flow
+
+
+def _dewatering_rates(
+    state: Mapping[str, object],
+    evaluation: RhsEvaluation,
+    inputs: Mapping[str, jax.Array],
+    context: IntegrationContext,
+) -> Mapping[str, jax.Array]:
+    del state, context
+    streams = evaluation.streams
+    cake = streams[Port("press", "cake")]
+    filtrate = streams[Port("press", "filtrate")]
+    overflow = streams[Port("tank", "overflow")]
+    throughput = cake.flow + filtrate.flow
+    return {
+        "polymer_mass_kg": inputs["polymer_dose"] * throughput / 1000.0,
+        "cake_volume": cake.flow,
+        "overflow_volume": overflow.flow,
+        "filtrate_solids_kg": filtrate.components[0] * filtrate.flow / 1000.0,
+    }
