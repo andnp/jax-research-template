@@ -42,6 +42,65 @@ SYNTHETIC_ENVIRONMENT_CLASSES = (
     AnaerobicDigesterEnvironment,
     CombinedNPEnvironment,
 )
+OBSERVATION_SIGNALS = {
+    "chlorine": ("realized_dose", "residual", "target_residual", "flow"),
+    "ph_neutralization": ("ph_1", "ph_2", "flow", "pump_1", "pump_2"),
+    "reject_water": ("nh4", "tank_volume", "time_of_day", "main_flow", "reject_flow", "flow_change"),
+    "membrane_fouling": ("tmp", "permeate_flow", "air_scour", "backwash_age", "feed_tss", "demand", "cip_remaining"),
+    "drinking_water_train": ("raw_turbidity", "post_coag_tss", "tmp", "permeate_flow", "chlorine", "backwash_age", "coagulant_dose", "inflow"),
+    "equalization_tank": ("level", "outlet_flow", "inlet_flow", "target_level_error"),
+    "dewatering": ("dryness", "filtrate_tss", "throughput", "polymer_dose", "tank_tss", "tank_volume"),
+    "anaerobic_digester": ("biogas", "methane_fraction", "vfa", "ph", "temperature", "feed_cod", "alkalinity"),
+    "combined_np": ("po4", "nh4", "no3", "anaerobic_po4", "aerobic_do", "pha_pao_ratio", "flow", "iron_dose", "carbon_dose"),
+}
+SENSOR_ACCURACY = {
+    "chlorine": {
+        1: (0.02, 1 / 16, "domains/process-control/src/process_control_benchmarks/chlorine/config.py:37"),
+        3: (0.5, 1 / 100, "domains/process-control/src/process_control_benchmarks/chlorine/config.py:39"),
+    },
+    "ph_neutralization": {
+        0: (0.05, 1 / 14, "domains/process-control/src/process_control_benchmarks/ph_neutralization/config.py:58"),
+        1: (0.05, 1 / 14, "domains/process-control/src/process_control_benchmarks/ph_neutralization/config.py:58"),
+        2: (1.0, 1 / 120, "domains/process-control/src/process_control_benchmarks/ph_neutralization/config.py:59"),
+    },
+    "reject_water": {
+        0: (0.5, 1 / 85.17209302325581, "domains/process-control/src/process_control_benchmarks/reject_water/config.py:41")
+    },
+    "membrane_fouling": {0: (500.0, 1 / 200_000, "domains/process-control/src/process_control_benchmarks/membrane_fouling/config.py:37")},
+    "drinking_water_train": {
+        2: (500.0, 1 / 400_000, "domains/process-control/src/process_control_benchmarks/drinking_water_train/config.py:45"),
+        4: (0.05, 1 / 5, "domains/process-control/src/process_control_benchmarks/drinking_water_train/config.py:47"),
+    },
+    "equalization_tank": {0: (0.02, 1 / 5, "domains/process-control/src/process_control_benchmarks/equalization_tank.py:72")},
+    "dewatering": {
+        0: (0.005, 1 / 0.3, "domains/process-control/src/process_control_benchmarks/dewatering/config.py:35"),
+        1: (10.0, 1 / 18_000, "domains/process-control/src/process_control_benchmarks/dewatering/config.py:32"),
+    },
+    "anaerobic_digester": {
+        0: (50.0, 1 / 22_400, "domains/process-control/src/process_control_benchmarks/anaerobic_digester/config.py:25"),
+        2: (20.0, 1 / 1_000, "domains/process-control/src/process_control_benchmarks/anaerobic_digester/config.py:21"),
+        3: (0.05, 1 / 9, "domains/process-control/src/process_control_benchmarks/anaerobic_digester/config.py:23"),
+        5: (1_000.0, 1 / 50_000, "domains/process-control/src/process_control_benchmarks/anaerobic_digester/config.py:28"),
+        6: (50.0, 1 / 5_000, "domains/process-control/src/process_control_benchmarks/anaerobic_digester/config.py:27"),
+    },
+    "combined_np": {
+        0: (0.1, 1 / 10, "domains/process-control/src/process_control_benchmarks/combined_np/config.py:31"),
+        1: (0.3, 1 / 35, "domains/process-control/src/process_control_benchmarks/combined_np/config.py:32"),
+        2: (0.3, 1 / 20, "domains/process-control/src/process_control_benchmarks/combined_np/config.py:33"),
+        3: (0.1, 1 / 30, "domains/process-control/src/process_control_benchmarks/combined_np/config.py:31"),
+    },
+}
+OBSERVATION_SOURCES = {
+    "chlorine": "domains/process-control/src/process_control_benchmarks/chlorine/environment.py:217",
+    "ph_neutralization": "domains/process-control/src/process_control_benchmarks/ph_neutralization/environment.py:222",
+    "reject_water": "domains/process-control/src/process_control_benchmarks/reject_water/environment.py:179",
+    "membrane_fouling": "domains/process-control/src/process_control_benchmarks/membrane_fouling/environment.py:238",
+    "drinking_water_train": "domains/process-control/src/process_control_benchmarks/drinking_water_train/environment.py:260",
+    "equalization_tank": "domains/process-control/src/process_control_benchmarks/equalization_tank.py:703",
+    "dewatering": "domains/process-control/src/process_control_benchmarks/dewatering/environment.py:194",
+    "anaerobic_digester": "domains/process-control/src/process_control_benchmarks/anaerobic_digester/environment.py:176",
+    "combined_np": "domains/process-control/src/process_control_benchmarks/combined_np/environment.py:209",
+}
 
 
 @runtime_checkable
@@ -99,18 +158,18 @@ def _advance_starts(
     starts: _ValidationState,
     keys: jax.Array,
     action: jax.Array,
-) -> tuple[dict[str, np.ndarray], np.ndarray, np.ndarray]:
+) -> tuple[dict[str, np.ndarray], np.ndarray, np.ndarray, np.ndarray]:
     environment = _make_environment(entry, integrator, substeps)
     assert isinstance(environment, Environment)
     params = environment.default_params()
 
-    def advance(state: _ValidationState, key: jax.Array) -> tuple[object, jax.Array, jax.Array]:
-        _, next_state, _, _, info = environment.step(key, state, action, params)
+    def advance(state: _ValidationState, key: jax.Array) -> tuple[object, jax.Array, jax.Array, jax.Array]:
+        observation, next_state, _, _, info = environment.step(key, state, action, params)
         assert isinstance(next_state, _ValidationState)
-        return next_state.handle._state.plant, info["transitions"], info["integration_status"]
+        return next_state.handle._state.plant, observation, info["transitions"], info["integration_status"]
 
-    plants, transitions, statuses = jax.jit(jax.vmap(advance))(starts, keys)
-    return _plant_groups(plants), np.asarray(transitions), np.asarray(statuses)
+    plants, observations, transitions, statuses = jax.jit(jax.vmap(advance))(starts, keys)
+    return _plant_groups(plants), np.asarray(observations), np.asarray(transitions), np.asarray(statuses)
 
 
 @pytest.mark.parametrize(
@@ -123,10 +182,10 @@ def test_synthetic_configured_integrator_has_its_theoretical_order(entry: Benchm
 
     PM review 3 sets a one-sided p >= p_theory - 0.5 criterion, so superconvergence
     passes. If h/2 or h/4 error is within 10 times the RK4 fine-reference floor,
-    that refinement cannot measure order; configured-h error must also be within
-    that absolute-accuracy threshold. This floor rule prevents roundoff-limited
-    refinements from failing otherwise accurate plants. Eight boundary starts
-    provide N.
+    that refinement cannot measure order. Each observed signal's configured-h
+    error must stay below one quarter of its declared sensor noise or resolution,
+    keeping integration error well below measurement error. Signals without
+    either declaration use their own 10× RK4 floor. Eight boundary starts provide N.
     """
     with jax.enable_x64(entry.requires_x64):
         original = create_environment(entry, {})
@@ -135,13 +194,19 @@ def test_synthetic_configured_integrator_has_its_theoretical_order(entry: Benchm
         base_substeps = original.model.substeps
         fine_substeps = max(128, base_substeps * 16)
         starts, path_transitions, keys, action = _matched_starts(entry, fine_substeps)
-        coarse, coarse_events, coarse_status = _advance_starts(entry, method, base_substeps, starts, keys, action)
-        half, half_events, half_status = _advance_starts(entry, method, base_substeps * 2, starts, keys, action)
-        quarter, quarter_events, quarter_status = _advance_starts(entry, method, base_substeps * 4, starts, keys, action)
-        reference, reference_events, reference_status = _advance_starts(
+        coarse, coarse_observations, coarse_events, coarse_status = _advance_starts(
+            entry, method, base_substeps, starts, keys, action
+        )
+        half, _, half_events, half_status = _advance_starts(
+            entry, method, base_substeps * 2, starts, keys, action
+        )
+        quarter, _, quarter_events, quarter_status = _advance_starts(
+            entry, method, base_substeps * 4, starts, keys, action
+        )
+        reference, reference_observations, reference_events, reference_status = _advance_starts(
             entry, "rk4", fine_substeps * 2, starts, keys, action
         )
-        reference_half, reference_half_events, reference_half_status = _advance_starts(
+        reference_half, reference_half_observations, reference_half_events, reference_half_status = _advance_starts(
             entry, "rk4", fine_substeps, starts, keys, action
         )
 
@@ -153,6 +218,36 @@ def test_synthetic_configured_integrator_has_its_theoretical_order(entry: Benchm
     )
     valid_starts = ~event_mask
     assert np.any(valid_starts), entry.name
+
+    for index, signal in enumerate(OBSERVATION_SIGNALS[entry.name]):
+        configured_error = float(
+            np.percentile(
+                np.abs(coarse_observations[:, index] - reference_observations[:, index])[valid_starts], 95
+            )
+        )
+        sensor_accuracy = SENSOR_ACCURACY.get(entry.name, {}).get(index)
+        if sensor_accuracy is None:
+            fine_floor = float(
+                np.percentile(
+                    np.abs(reference_half_observations[:, index] - reference_observations[:, index])[valid_starts],
+                    95,
+                )
+            )
+            roundoff_floor = np.finfo(reference_observations.dtype).eps * max(
+                1.0, float(np.percentile(np.abs(reference_observations[valid_starts, index]), 95))
+            )
+            limit = 10.0 * max(fine_floor, roundoff_floor)
+            citation = OBSERVATION_SOURCES[entry.name]
+        else:
+            noise_std, observation_scale, citation = sensor_accuracy
+            limit = 0.25 * noise_std * observation_scale
+        assert configured_error <= limit, (
+            entry.name,
+            signal,
+            configured_error,
+            limit,
+            citation,
+        )
 
     expected_order = 1 if method == "euler" else 4
     groups = set(reference)
@@ -168,7 +263,6 @@ def test_synthetic_configured_integrator_has_its_theoretical_order(entry: Benchm
         ]
         floor_limit = 10.0 * floor
         if errors[1] <= floor_limit or errors[2] <= floor_limit:
-            assert errors[0] <= floor_limit, (entry.name, group, errors, floor_limit)
             continue
         observed_orders = (log2(errors[0] / errors[1]), log2(errors[1] / errors[2]))
         assert all(order >= expected_order - 0.5 for order in observed_orders), (
