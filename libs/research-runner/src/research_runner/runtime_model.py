@@ -25,7 +25,16 @@ class DeviceFit:
     beta: float
     log_costs: Mapping[str, float]
     compile_seconds: Mapping[str, float]
+    algorithms: Mapping[str, str]
     log_residuals: tuple[float, ...]
+
+
+@dataclass(frozen=True)
+class Prediction:
+    """A predicted time, marked when it borrows the cost of other jobs."""
+
+    seconds: float
+    borrowed: bool
 
 
 @dataclass(frozen=True)
@@ -34,19 +43,27 @@ class RuntimeModel:
 
     devices: Mapping[str, DeviceFit]
 
-    def seconds_per_step(self, job: str, device: str, width: int, load: float) -> float | None:
+    def per_step(self, job: str, algorithm: str, device: str, width: int, load: float) -> Prediction | None:
         """Predict the steady seconds per step of one call of `width` runs under host load `load`."""
         fit = self.devices.get(device)
-        if fit is None or job not in fit.log_costs:
+        if fit is None:
             return None
-        return math.exp(fit.log_costs[job]) * width**fit.alpha * _contention(fit.beta, load)
+        sources = _cost_sources(fit, job, algorithm)
+        if not sources:
+            return None
+        log_cost = statistics.fmean(fit.log_costs[source] for source in sources)
+        seconds = math.exp(log_cost) * width**fit.alpha * _contention(fit.beta, load)
+        return Prediction(seconds=seconds, borrowed=job not in fit.log_costs)
 
-    def batch_seconds(self, job: str, device: str, width: int, load: float, steps: int) -> float | None:
+    def batch(self, job: str, algorithm: str, device: str, width: int, load: float, steps: int) -> Prediction | None:
         """Predict the compile time plus the steady time of `steps` steps."""
-        per_step = self.seconds_per_step(job, device, width, load)
+        per_step = self.per_step(job, algorithm, device, width, load)
         if per_step is None:
             return None
-        return self.devices[device].compile_seconds[job] + steps * per_step
+        fit = self.devices[device]
+        sources = _cost_sources(fit, job, algorithm)
+        compile_seconds = statistics.median(fit.compile_seconds[source] for source in sources)
+        return Prediction(seconds=compile_seconds + steps * per_step.seconds, borrowed=per_step.borrowed)
 
     def typical_error(self, device: str) -> float | None:
         """Return the median factor by which a fitted time misses its observation."""
@@ -98,13 +115,26 @@ def _fit_device(device: str, rows: list[tuple[Observation, float]]) -> DeviceFit
     compile_by_job: dict[str, list[float]] = {}
     for observation, _ in rows:
         compile_by_job.setdefault(observation.job, []).append(observation.compile_seconds)
+    algorithms = {observation.job: observation.algorithm for observation, _ in sorted(rows, key=_recorded_at)}
     return DeviceFit(
         alpha=float(theta[-1]),
         beta=beta,
         log_costs={job: float(theta[index]) for job, index in job_index.items()},
         compile_seconds={job: statistics.median(seconds) for job, seconds in compile_by_job.items()},
+        algorithms=algorithms,
         log_residuals=tuple(float(residual) for residual in residuals),
     )
+
+
+def _recorded_at(row: tuple[Observation, float]) -> str:
+    return row[0].recorded_at
+
+
+def _cost_sources(fit: DeviceFit, job: str, algorithm: str) -> list[str]:
+    """The jobs whose measured cost predicts `job`: itself if measured, else the jobs of its algorithm."""
+    if job in fit.log_costs:
+        return [job]
+    return [other for other, other_algorithm in fit.algorithms.items() if other_algorithm == algorithm]
 
 
 def _solve(

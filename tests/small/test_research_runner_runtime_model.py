@@ -24,11 +24,12 @@ def _observation(
     per_step: float,
     *,
     compile_seconds: float = 0.5,
+    algorithm: str | None = None,
 ) -> Observation:
     chunk = per_step * _CHUNK_STEPS
     return Observation(
         job=job,
-        algorithm=f"{job}-algorithm",
+        algorithm=algorithm or f"{job}-algorithm",
         device=device,
         width=width,
         chunk_steps=_CHUNK_STEPS,
@@ -111,28 +112,80 @@ def test_priors_decide_when_width_and_load_do_not_vary() -> None:
     assert cpu.alpha == pytest.approx(1.0, abs=1e-6)
     assert cpu.beta == pytest.approx(0.1, abs=0.005)
     for job, cost in _JOB_COSTS.items():
-        assert model.seconds_per_step(job, "cpu", 4, 2.0) == pytest.approx(cost * 4)
+        prediction = model.per_step(job, f"{job}-algorithm", "cpu", 4, 2.0)
+        assert prediction is not None
+        assert prediction.seconds == pytest.approx(cost * 4)
 
 
-def test_unknown_job_or_device_predicts_nothing() -> None:
-    """Predictions and typical error are None for a job or device the model has never seen."""
+def test_measured_job_is_predicted_from_its_own_cost() -> None:
+    """A job the device has run is predicted from its own measured cost and is not borrowed."""
     model = fit_runtime_model(_cpu_observations())
 
-    assert model.seconds_per_step("missing", "cpu", 2, 1.0) is None
-    assert model.batch_seconds("missing", "cpu", 2, 1.0, steps=10) is None
-    assert model.seconds_per_step("job-a", "gpu", 2, 1.0) is None
-    assert model.batch_seconds("job-a", "gpu", 2, 1.0, steps=10) is None
+    prediction = model.per_step("job-b", "job-b-algorithm", "cpu", 1, 1.0)
+
+    assert prediction is not None
+    assert prediction.seconds == pytest.approx(_JOB_COSTS["job-b"], rel=0.02)
+    assert prediction.borrowed is False
+
+
+def test_unseen_job_borrows_geometric_mean_cost_of_its_algorithm() -> None:
+    """An unseen job with a known algorithm takes the geometric mean of that algorithm's measured costs."""
+    model = fit_runtime_model(
+        [
+            _observation("job-a", "cpu", 1, 1.0, 0.01, algorithm="shared"),
+            _observation("job-b", "cpu", 1, 1.0, 0.04, algorithm="shared"),
+        ]
+    )
+
+    prediction = model.per_step("job-new", "shared", "cpu", 1, 1.0)
+
+    assert prediction is not None
+    assert prediction.seconds == pytest.approx(0.02)
+    assert prediction.borrowed is True
+
+
+def test_borrowed_batch_uses_median_compile_seconds_of_its_algorithm() -> None:
+    """A borrowed batch adds the median compile time of the algorithm's jobs, not their mean."""
+    model = fit_runtime_model(
+        [
+            _observation("job-a", "cpu", 1, 1.0, 0.01, algorithm="shared", compile_seconds=1.0),
+            _observation("job-b", "cpu", 1, 1.0, 0.04, algorithm="shared", compile_seconds=3.0),
+            _observation("job-c", "cpu", 1, 1.0, 0.04, algorithm="shared", compile_seconds=8.0),
+        ]
+    )
+    per_step = model.per_step("job-new", "shared", "cpu", 1, 1.0)
+
+    prediction = model.batch("job-new", "shared", "cpu", 1, 1.0, steps=100)
+
+    assert per_step is not None
+    assert prediction is not None
+    assert prediction.seconds == pytest.approx(3.0 + 100 * per_step.seconds)
+    assert prediction.borrowed is True
+
+
+def test_unseen_job_with_unknown_algorithm_or_known_job_on_unknown_device_predicts_nothing() -> None:
+    """Predictions and typical error are None without a known algorithm or device to predict from."""
+    model = fit_runtime_model(_cpu_observations())
+
+    assert model.per_step("missing", "unknown-algorithm", "cpu", 2, 1.0) is None
+    assert model.batch("missing", "unknown-algorithm", "cpu", 2, 1.0, steps=10) is None
+    assert model.per_step("job-a", "job-a-algorithm", "gpu", 2, 1.0) is None
+    assert model.batch("job-a", "job-a-algorithm", "gpu", 2, 1.0, steps=10) is None
     assert model.typical_error("gpu") is None
 
 
-def test_batch_seconds_is_compile_plus_steps_times_per_step() -> None:
-    """A batch costs its job's compile time plus its steps at the predicted per-step time."""
+def test_batch_is_compile_plus_steps_times_per_step() -> None:
+    """A measured batch costs its job's compile time plus its steps at the predicted per-step time."""
     observations = [replace(observation, compile_seconds=3.0) for observation in _cpu_observations()]
     model = fit_runtime_model(observations)
 
-    per_step = model.seconds_per_step("job-b", "cpu", 5, 4.0)
+    per_step = model.per_step("job-b", "job-b-algorithm", "cpu", 5, 4.0)
+    prediction = model.batch("job-b", "job-b-algorithm", "cpu", 5, 4.0, steps=1000)
+
     assert per_step is not None
-    assert model.batch_seconds("job-b", "cpu", 5, 4.0, steps=1000) == pytest.approx(3.0 + 1000 * per_step)
+    assert prediction is not None
+    assert prediction.seconds == pytest.approx(3.0 + 1000 * per_step.seconds)
+    assert prediction.borrowed is False
 
 
 def test_observations_without_chunks_produce_empty_model() -> None:
