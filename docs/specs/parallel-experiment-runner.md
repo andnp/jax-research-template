@@ -1,6 +1,6 @@
 # Technical Specification: Parallel local experiment runs
 
-- **Status:** Implemented (2026-09-29); decision recorded in ADR 013
+- **Status:** Implemented (2026-09-29); decision recorded in ADR 013. Device balancing (4.6) proposed 2026-12-15, ADR 019
 - **Owner:** Andy
 - **Created:** 2026-09-29
 - **Touches:** `cli/` (`research experiment run`), `libs/research-runner`, `libs/experiment-definition`
@@ -43,7 +43,10 @@ when the available memory fits it. Example: with `W = 8` and two pending groups,
 threads run on; the OS scheduler places them. To leave room for other jobs on a shared machine, pick `W` below the
 free physical cores.
 
-Non-goals: Slurm and multi-node runs (`research-cluster`), GPU scheduling, checkpointing inside a batch, choosing
+With `--devices cpu,gpu`, the same supervisor also runs one GPU worker beside the CPU workers and keeps both busy
+(4.6).
+
+Non-goals: Slurm and multi-node runs (`research-cluster`), more than one GPU, checkpointing inside a batch, choosing
 how many seeds an experiment should have, and more than one supervisor per experiment at a time.
 
 ## 3. Verified facts the design rests on
@@ -71,10 +74,10 @@ initialises a JAX backend (no array operation, no device query). It:
 
 1. syncs the experiment, then reclaims the executions of dead owners **once**, before any worker starts;
 2. lists the pending groups, each identified by a stable **group key** (4.5);
-3. when it admits a group, **plans** that group's batches itself (`--max-runs b`, `--only`), owned by the supervisor,
-   then starts one **worker** per group: a subprocess running `research experiment execute-batch` with that group's
-   execution ids in planned order, with the environment `NPROC=c` and `JAX_PLATFORMS=cpu`. Groups not yet admitted
-   are not planned, so nothing is left `PENDING` for them;
+3. whenever a worker slot is free, **plans one batch** from the group with the most pending runs, at the width of
+   the slot's device (`--max-runs b`, `--only`; 4.6), owned by the supervisor, and starts one **worker** for it: a
+   subprocess running `research experiment execute-batch` with that batch's execution id, with the environment
+   `NPROC=c` and `JAX_PLATFORMS=cpu`. Nothing is planned before a slot can run it, so nothing is left `PENDING`;
 4. keeps the sum of running workers' `c` at or below `W` (4.2), and admits a worker only when its projected memory
    fits (4.3);
 5. starts each worker in its own process group with the parent-death signal set to SIGTERM (`PR_SET_PDEATHSIG`), so
@@ -86,8 +89,9 @@ initialises a JAX backend (no array operation, no device query). It:
    killed outright leaves its executions to the ownership reclaim on the next launch;
 8. exits nonzero if any worker failed.
 
-A worker runs its group's batches in turn, so the in-process jit cache is reused across them. A worker that fails a
-batch, or receives SIGTERM or SIGINT, fails its own not-yet-run executions before it exits. Workers never reclaim.
+A worker runs one batch and exits; the persistent compile cache (4.4) serves later workers' compiles of the same
+program. A worker that fails, or receives SIGTERM or SIGINT, fails its own execution before it exits. Workers never
+reclaim.
 
 Without `--workers`, `run` behaves as it does today.
 
@@ -104,7 +108,7 @@ JAX starts. `--cores-per-worker C` sets `c` for every worker instead.
 **Seeds per batch.** `b` is fixed for the sweep: `--max-runs` if given, else the spec's `max_runs_per_batch`, else the
 whole group (today's default). Sizing `b` automatically is deferred (8.1).
 
-**Order.** Groups start in descending order of pending runs. This is a heuristic; run count is not cost.
+**Order.** A free slot takes the group with the most pending runs. This is a heuristic; run count is not cost.
 
 **Telemetry.** Every execution records, in its metadata, `runtime.nproc`, `runtime.batch_runs`,
 `runtime.wall_seconds` and `runtime.peak_rss_bytes` (the worker process's `ru_maxrss`). This is the data a later
@@ -144,13 +148,33 @@ change, but a different vmap batch size requires a distinct executable.
 - **Group key.** `RunBatch` carries `group_key`: a short stable hash of its grouping tuple (algorithm version,
   environment version, ablation, static config JSON, vmap zone JSON). `list_unsatisfied_run_batches`
   and `plan_experiment_execution_batches` take `group: str | None`, restricting planning to that group; the latter
-  also takes `only`. The supervisor plans one group's batches with it.
+  also takes `only`. The supervisor plans each batch with it, from the group a slot is on.
 - **Atomic reclaim.** `reclaim_dead_executions` transitions inside one `BEGIN IMMEDIATE` transaction, only the rows
   whose status and owner are unchanged since the probe, so a concurrent reclaim is a no-op rather than a crash.
 - **Busy timeout.** `DatabaseManager.connect` sets `PRAGMA busy_timeout` to 30 s, matching `metrics.sqlite`, so many
   workers finishing at once wait for the write lock instead of failing after Python's 5 s default.
 - **No affinity cap.** `RESEARCH_MAX_CPUS` and `cpu_cap.py` are removed. A single-process run is capped with `NPROC`,
   and the docs say so.
+
+### 4.6 Devices
+
+`--devices` names the devices a sweep runs on: `cpu` (the default), `gpu`, or `cpu,gpu`.
+
+- **`gpu` alone** is a serial run on the GPU, as `--gpu` was: one process, no supervisor, no `--workers`.
+- **`cpu,gpu`** needs `--workers W`. The supervisor runs CPU slots under the thread budget (4.2) and one **GPU slot**.
+  A GPU worker is `execute-batch --device gpu`, launched through `scripts/rocm-run.sh` so it gets the ROCm overlay
+  without changing the shared environment, with `NPROC=1`: its host thread is counted against `W`.
+- **Batch width per device.** CPU slots plan `--max-runs b` runs per batch; the GPU slot plans `--gpu-max-runs B`,
+  default the whole group, because a GPU's cost per call grows slowly with width.
+- **Balance.** Every slot claims a batch only when it is free (4.1), so a faster device claims more, but only while
+  batches outnumber slots. At launch every slot claims at once: with 12 CPU slots, 16 ten-run batches and a GPU five
+  times faster, the CPU holds 12 batches and the sweep waits on them. With `cpu,gpu`, keep CPU batches small
+  (`--max-runs` 1 or 2) so the GPU's share can follow its speed; choosing widths from measured speed is 4.7.
+- **GPU failure.** If a GPU worker exits nonzero, the supervisor fails its execution as for any worker, closes the
+  GPU slot for the rest of the sweep, and plans that batch's runs again on CPU slots, once. A CPU worker's failure is
+  not retried within the sweep, so a deterministic crash cannot loop.
+- **Memory.** A GPU worker is admitted by the same host-memory rule (4.3), with its own projection. GPU memory is not
+  checked; one GPU worker at a time is the guard, since concurrent GPU jobs fail.
 
 ## 5. CLI
 
@@ -162,7 +186,11 @@ research experiment run SPEC --spec NAME
     [--worker-memory GB]           # projection before any worker has reported (default 4)
     [--memory-reserve GB]          # memory kept free (default 4)
     [--only key=value ...]         # restricts which groups the supervisor schedules
+    [--devices cpu|gpu|cpu,gpu]    # default cpu; cpu,gpu needs --workers (4.6)
+    [--gpu-max-runs B]             # GPU batch width with cpu,gpu (default: whole group)
 ```
+
+`--devices` replaces `--gpu`; `--devices gpu` is the old `--gpu`.
 
 ## 6. Testing
 
@@ -174,6 +202,9 @@ research experiment run SPEC --spec NAME
   - group keys: stable across calls, distinct for groups that differ only in component version or ablation,
     `group` filter plans only that group;
   - reclaim with two connections to one database;
+  - dispatch: a free slot takes the group with the most pending runs and plans at its own device's width; a GPU
+    failure closes the GPU slot and replans its runs once on CPU; a CPU failure is not replanned;
+  - `--devices` validation: `cpu,gpu` without `--workers`, `gpu` with `--workers`, and an unknown device all fail;
   - telemetry keys present in a completed execution's metadata.
 - **medium:** the supervisor end to end, on a toy spec (a dataclass config and a `train` function) with three groups:
   - every run completes, each worker saw its `NPROC` (the toy `train` records `os.environ`), and the sum of running
@@ -183,7 +214,9 @@ research experiment run SPEC --spec NAME
   - a worker that SIGKILLs itself mid-batch: the supervisor exits nonzero, that execution and its unstarted batches
     are FAILED, and a relaunch completes its runs;
   - SIGTERM with groups not yet admitted leaves no `PENDING` execution for them;
-  - an admission larger than the machine can hold exits without planning anything.
+  - an admission larger than the machine can hold exits without planning anything;
+  - two devices on the toy spec, the second a CPU process standing in for the GPU (its launch command is injectable)
+    whose `train` runs faster: every run completes, and the faster device completes more batches.
 - **performance (targeted, not a PR gate):** `NPROC` caps a real critic update under concurrent load, measured as
   CPU time over wall time per worker.
 
@@ -193,6 +226,8 @@ research experiment run SPEC --spec NAME
 - Update `docs/workflow.md`, and the monorepo's `run-experiments` skill: one tracked command,
   `research experiment run … --workers W`.
 - Record the decision as an ADR (local parallel execution).
+- Devices (4.6): replace `--gpu` with `--devices` in the CLI, `main.py`'s backend choice and `docs/workflow.md`, and
+  record the decision as ADR 019.
 
 ## 8. Deferred
 
@@ -203,6 +238,12 @@ research experiment run SPEC --spec NAME
 2. **Growing running workers.** When groups finish, the last workers keep their small `c`. Restarting a worker
    between batches with a larger `NPROC` costs a process start and a (cached) compile. Revisit if telemetry shows
    the tail underusing the budget.
-3. **Liveness beyond one supervisor.** Fail-on-death (4.1) covers workers the supervisor started. A killed
+3. **Long-lived workers.** One process per batch costs a process start and a cache-served compile per batch, which
+   is negligible for long batches but not for batches of a few seconds. A worker that reads batch ids from a pipe
+   would remove it, at the cost of a protocol between supervisor and worker.
+4. **Draining the tail by speed.** When the queue empties, a slow CPU worker may still hold the last batch while the
+   GPU idles. With per-device throughput measured from earlier batches (telemetry, 4.2), a CPU slot could decline a
+   claim that the GPU would finish sooner.
+5. **Liveness beyond one supervisor.** Fail-on-death (4.1) covers workers the supervisor started. A killed
    supervisor's in-flight executions are failed by the ownership reclaim on the next launch, once their owner process is
    gone; a supervisor on another host is UNKNOWN and needs `invalidate`.
