@@ -155,9 +155,8 @@ Acceptance: the equalization tank runs as a benchmark through the `rl_envs` brid
 2. Add replay of a model on a loaded trace.
 
 Historian loading extends `process_control.sysid.resampling` and its canonical `UniformTrace`; it does not add a
-second resampler or trace type. Bound-model replay uses that trace in `sysid.runner`. The existing
-`sysid.runner.run_replay` remains only for the eleven benchmark environments not yet migrated to `BoundModel` and
-is removed in M5 after the final benchmark migration.
+second resampler or trace type. Bound-model replay uses that trace in `sysid.runner`. The legacy
+`sysid.runner.run_replay` served the benchmark environments until M5 migrated them all to `BoundModel`.
 
 Acceptance: round trip with a synthetic DataFrame; the 015 historian loads through it with the same arrays the
 project builds today.
@@ -183,7 +182,7 @@ The H₂S benchmark adds three tasks:
 Finally, delete `process_control.benchmarks`.
 
 Status (2026-12-15): all benchmarks are rebuilt and `process_control.benchmarks` is deleted. To close M5:
-1. Remove `sysid.runner.run_replay`, which M4 kept only for unmigrated benchmarks.
+1. Done: removed `sysid.runner.run_replay`, which M4 kept only for unmigrated benchmarks.
 2. Charge every interval quantity through one SDK integral over the step, replacing differences of float32
    running totals and end-of-step rate × step length (membrane, drinking water, dewatering, anaerobic digester).
 3. Add a registry-wide test: every benchmark resets, declares finite action bounds and rolls out finite.

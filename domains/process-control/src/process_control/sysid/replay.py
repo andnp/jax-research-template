@@ -1,16 +1,10 @@
-"""Trace-driven replay contracts for process-control benchmarks."""
+"""Selection and validation policy for trace-driven replay."""
 
-from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Protocol, TypeVar
 
-import jax
 import jax.numpy as jnp
 
-from process_control._jax_dataclass import jax_dataclass
 from process_control.sysid.trace import SignalSpec, UniformTrace
-
-StateT = TypeVar("StateT")
 
 
 def _names(specs: tuple[SignalSpec, ...]) -> tuple[str, ...]:
@@ -84,73 +78,3 @@ class ReplayCase:
         object.__setattr__(self, "stop", stop)
         object.__setattr__(self, "required_controls", tuple(required_controls))
         object.__setattr__(self, "required_disturbances", tuple(required_disturbances))
-
-    @property
-    def horizon(self) -> int:
-        """Return the number of rows selected for replay."""
-        if self.stop is None:
-            raise RuntimeError("replay stop was not initialized")
-        return self.stop - self.start
-
-    @property
-    def rows(self) -> slice:
-        """Return the selected half-open trace row range."""
-        return slice(self.start, self.stop)
-
-
-class ReplayEnvironment(Protocol[StateT]):
-    """Minimal stateful benchmark interface required by the replay runner."""
-
-    def reset(self, key: jax.Array) -> tuple[StateT, jax.Array]: ...
-
-    def step(
-        self,
-        state: StateT,
-        action: jax.Array,
-        key: jax.Array,
-    ) -> tuple[
-        StateT,
-        jax.Array,
-        jax.Array,
-        jax.Array,
-        Mapping[str, jax.Array],
-    ]: ...
-
-
-class ReplayEnvironmentFactory(Protocol[StateT]):
-    """Construct a benchmark environment configured for one replay case."""
-
-    def __call__(self, case: ReplayCase) -> ReplayEnvironment[StateT]: ...
-
-
-@jax_dataclass
-class ReplayResultArrays:
-    """JAX pytree containing the time-major replay outputs."""
-
-    time: jax.Array
-    controls: jax.Array
-    disturbances: jax.Array
-    observations: jax.Array
-    rewards: jax.Array
-    terminated: jax.Array
-    truncated: jax.Array
-    diagnostics: Mapping[str, jax.Array]
-
-
-@dataclass(frozen=True, slots=True)
-class ReplayResult[StateT]:
-    """Replay payload, source case, and terminal simulator state."""
-
-    case: ReplayCase
-    arrays: ReplayResultArrays
-    final_state: StateT
-
-    @property
-    def evaluation_start(self) -> int:
-        """Return the first output row outside the warmup window."""
-        return self.case.warmup_steps
-
-    @property
-    def evaluation_rows(self) -> slice:
-        """Return the result rows intended for evaluation."""
-        return slice(self.evaluation_start, self.case.horizon)
