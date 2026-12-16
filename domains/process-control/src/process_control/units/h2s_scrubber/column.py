@@ -90,3 +90,5 @@ def contactor_liquor(forms_mol_per_m3: jax.Array, ph: jax.Array, hydroxide_mol_p
 
 def relaxation_average(relaxation: jax.Array) -> jax.Array:
     return jnp.where(relaxation > 1e-6, -jnp.expm1(-relaxation) / jnp.maximum(relaxation, 1e-6), 1.0)
+
+CITATION_EXCEPTION = "No verified published source covers every equation and parameter in this module."

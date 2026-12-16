@@ -27,4 +27,4 @@ LIQUID_SCHEMA = ComponentSchema(
     bases=tuple(row_component_basis(LIQUID_BASIS, row) for row in LIQUID_BASIS.rows),
 )
 
-
+CITATION_EXCEPTION = "No verified published source covers every equation and parameter in this module."

@@ -42,3 +42,5 @@ class FreeChlorineDemand:
         free_chlorine = jnp.maximum(state[..., _FREE_CHLORINE_ROW], 0.0)
         rate = signals[FREE_CHLORINE_DEMAND] * monod(free_chlorine, signals[FREE_CHLORINE_DEMAND_HALF_SATURATION])
         return total.at[..., _FREE_CHLORINE_ROW].add(-rate).at[..., _CHLORIDE_ROW].add(rate)
+
+CITATION_EXCEPTION = "No verified published source covers every equation and parameter in this module."

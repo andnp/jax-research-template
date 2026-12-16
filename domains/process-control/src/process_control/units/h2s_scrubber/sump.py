@@ -218,3 +218,5 @@ def heat_balance(
     inflow_m3 = (makeup_flow_m3_per_h + caustic_flow_m3_per_h + bleach_flow_m3_per_h + evaporation_flow_m3_per_h) * dt
     overflow_m3 = jnp.maximum(previous_volume_m3 + inflow_m3 - new_volume_m3, 0.0)
     return new_temperature_c, overflow_m3
+
+CITATION_EXCEPTION = "No verified published source covers every equation and parameter in this module."

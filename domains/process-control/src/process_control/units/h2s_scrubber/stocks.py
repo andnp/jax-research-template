@@ -35,3 +35,5 @@ def hypochlorite_stock(
         date="nominal",
         excess_naoh_g_per_l=excess_naoh_g_per_l,
     )
+
+CITATION_EXCEPTION = "No verified published source covers every equation and parameter in this module."

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import jax
 import jax.numpy as jnp
 from process_control.chemistry.thermo import GAS_CONSTANT_J_PER_MOL_K
+from process_control.citations import Citation
 from process_control.components import ComponentSchema
 from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA
 
@@ -60,3 +61,13 @@ class HypochloriteSelfDecomposition:
             .at[..., _CHLORIDE_ROW]
             .add(loss - chlorate_gain)
         )
+
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=('Gordon', 'Adam', 'Bubnis'),
+        year=1995,
+        title='Minimizing chlorate ion formation',
+        venue='Journal AWWA 87(6), 97–106',
+        doi='10.1002/j.1551-8833.1995.tb06382.x',
+    ),
+)

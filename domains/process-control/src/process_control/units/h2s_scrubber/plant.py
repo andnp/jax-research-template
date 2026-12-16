@@ -391,3 +391,5 @@ def initial_plant_state(
 def _liquor_readings(liquor: jax.Array, temperature_c: jax.Array, electrode: ElectrodeCalibration):
     from process_control.units.h2s_scrubber.orp import liquor_readings
     return liquor_readings(liquor, temperature_c, electrode)
+
+CITATION_EXCEPTION = "No verified published source covers every equation and parameter in this module."

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import jax
 import jax.numpy as jnp
 from process_control._jax_dataclass import jax_dataclass
+from process_control.citations import Citation
 from process_control.components import ComponentSchema
 from process_control.temperature.arrhenius import arrhenius
 from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA
@@ -49,3 +50,13 @@ class BulkChlorineDecay:
             _DECAY_REFERENCE_K,
         ) * jnp.maximum(state[..., _FREE_CHLORINE_ROW], 0.0)
         return total.at[..., _FREE_CHLORINE_ROW].add(-rate).at[..., _CHLORIDE_ROW].add(rate)
+
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=('J. R. Powell', 'N. B. Hallam', 'J. West', 'C. F. Forster', 'J. Simms'),
+        year=2000,
+        title='Factors which control bulk chlorine decay rates',
+        venue='Water Research 34(1), 117–126',
+        doi='10.1016/S0043-1354(99)00097-4',
+    ),
+)

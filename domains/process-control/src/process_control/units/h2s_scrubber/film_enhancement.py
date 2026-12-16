@@ -16,6 +16,7 @@ from process_control.chemistry.acid_base_enhancement import (
 )
 from process_control.chemistry.aqueous import DEFAULT_REGISTRY, WATER_AUTOIONIZATION
 from process_control.chemistry.chlorine_enhancement import chlorine_enhancement
+from process_control.citations import Citation
 from process_control.fluids.ionic_diffusivity import (
     hypochlorite_diffusivity_m2_per_s,
     hypochlorous_acid_diffusivity_m2_per_s,
@@ -62,3 +63,29 @@ def h2s_film_enhancement(
         hypochlorite_diffusivity_m2_per_s(temperature_k),
     ).enhancement
     return e_ab + e_cl - 1.0
+
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=('Azizi', 'Biard', 'Couvert', 'Ben Amor'),
+        year=2014,
+        title='Simulation of hydrogen sulphide absorption in alkaline solution using a packed column',
+        venue='Environmental Technology',
+        doi='10.1080/09593330.2014.931470',
+        note='Eq. 27, Table A.3',
+    ),
+    Citation(
+        authors=('Vilmain', 'Courousse'),
+        year=2014,
+        title='Kinetic study of hydrogen sulfide absorption in aqueous chlorine solution',
+        venue='Chemical Engineering Research and Design 92(2), 191–204',
+        doi='10.1016/j.cherd.2013.07.015',
+    ),
+    Citation(
+        authors=('Chang', 'Rochelle'),
+        year=1982,
+        title='Mass transfer enhanced by equilibrium reactions',
+        venue='Industrial & Engineering Chemistry Fundamentals 21, 379–385',
+        doi='10.1021/i100008a011',
+        note='Eq. 12',
+    ),
+)

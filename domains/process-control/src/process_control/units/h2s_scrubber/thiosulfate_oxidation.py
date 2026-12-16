@@ -49,3 +49,5 @@ class ThiosulfateOxidation:
             .at[..., _FREE_CHLORINE_ROW].add(-chlorine)
             .at[..., _CHLORIDE_ROW].add(chlorine)
         )
+
+CITATION_EXCEPTION = "No verified published source covers every equation and parameter in this module."

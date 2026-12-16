@@ -55,6 +55,7 @@ from process_control.chemistry.reactive_absorption import (
 from process_control.chemistry.solubility import equilibrium_partial_pressure, henry_hcp
 from process_control.chemistry.speciation import fractions
 from process_control.chemistry.thermo import GAS_CONSTANT_J_PER_MOL_K, STANDARD_PRESSURE_PA
+from process_control.citations import Citation
 from process_control.fluids.gas_diffusivity_fuller import (
     AIR_DIFFUSION_VOLUME,
     CO2_DIFFUSION_VOLUME,
@@ -297,3 +298,13 @@ def co2_absorption_mol_per_h(
     back_pressure_ppm = equilibrium_partial_pressure(hcp, dissolved_co2_mol_per_m3) / params.pressure_pa * 1e6
     gas_mol_per_h = gas_flow_m3_per_h * params.pressure_pa / (GAS_CONSTANT_J_PER_MOL_K * gas_temperature_k)
     return gas_mol_per_h * (co2_ppm - back_pressure_ppm) * 1e-6 * -jnp.expm1(-ntu)
+
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=('Billet', 'Schultes'),
+        year=1999,
+        title='Prediction of mass transfer columns with dumped and arranged packings: Updated summary of the calculation method of Billet and Schultes',
+        venue='Chemical Engineering Research and Design 77(6), 498–504',
+        doi='10.1205/026387699526520',
+    ),
+)

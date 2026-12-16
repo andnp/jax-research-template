@@ -22,3 +22,5 @@ def speciate(concentrations: jax.Array, temperature_k: ArrayLike, controls: Solv
 def form(speciation_forms: jax.Array, name: str):
     """One speciated form's concentration (mol/m3) by species name."""
     return speciation_forms[..., LIQUID_BASIS.speciation.form_names.index(name)]
+
+CITATION_EXCEPTION = "No verified published source covers every equation and parameter in this module."
