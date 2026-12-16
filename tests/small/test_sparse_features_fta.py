@@ -3,7 +3,7 @@
 import jax
 import jax.numpy as jnp
 import pytest
-from sparse_features.fta import FuzzyBoxes, FuzzyTiling
+from sparse_features.fta import FuzzyBoxes, FuzzyTiling, Membership
 from sparse_features.fused import read_boxes
 
 CODERS = [
@@ -214,6 +214,14 @@ class TestMembershipShapes:
         assert jnp.all((coder.dense(z) > 0).sum(axis=-1) == 1)
         assert jnp.allclose(centre, 1.0, atol=1e-5)
         assert jnp.all(left_edge < 1e-2) and jnp.all(right_edge < 1e-2)
+
+    @pytest.mark.parametrize(
+        ('membership', 'fuzziness', 'window'),
+        [('hat', 0.5, 1), ('hat', 1.0, 3), ('cliff', 1.0, 3), ('ramp', 1.0, 3)],
+    )
+    def test_window_gathers_only_the_bins_a_membership_can_reach(self, membership: Membership, fuzziness: float, window: int):
+        """A hat's distance is from bin centres, so only its own bin can be nonzero at fuzziness 0.5; the other shapes reach a bin each side."""
+        assert FuzzyTiling(bins=8, fuzziness=fuzziness, membership=membership).window == window
 
     def test_full_fuzzy_hat_interpolates_between_neighbouring_centres(self):
         """A hat with fuzziness 1 is linear interpolation: at most two bins per tiling, and their weights sum to 1."""
