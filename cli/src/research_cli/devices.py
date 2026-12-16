@@ -42,7 +42,7 @@ def gpu_backend_requested(argv: Sequence[str]) -> bool:
             return parse_devices(value) == frozenset({"gpu"})
         except ValueError:
             return False
-    if subcommand == "execute-batch":
+    if subcommand in ("execute-batch", "probe"):
         return _option_value(options, "--device") == "gpu"
     return False
 

@@ -338,6 +338,50 @@ def estimate(
             typer.echo(line)
 
 
+@experiment_app.command("probe")
+def probe(
+    spec_file: Path = typer.Argument(..., help="Path to the Python spec file."),
+    spec: str = typer.Option(..., "--spec", help="Name of the spec factory."),
+    group: str = typer.Option(..., "--group", help="Group key of the pending group to probe."),
+    width: int = typer.Option(..., "--width", help="Runs in the probe batch."),
+    chunks: int = typer.Option(..., "--chunks", help="Chunks to run and time."),
+    results_root: str | None = typer.Option(None, "--results-root", help="Override the results root."),
+    only: list[str] | None = typer.Option(None, "--only", help=_ONLY_HELP),
+    # The JAX_PLATFORMS decision happens in main.py before jax is imported; this only validates the value.
+    device: str = typer.Option("cpu", "--device", help="Device backend for JAX: cpu or gpu."),
+):
+    """Time the first chunks of a pending group on this device and record the observation; runs no results."""
+    from research_runner.probe import probe_group
+    from research_runner.runtime_model import steady_seconds_per_step
+
+    if device not in ("cpu", "gpu"):
+        typer.echo(f"Error: unknown device '{device}'; accepted values: cpu, gpu", err=True)
+        raise typer.Exit(code=1)
+    only_clauses = _parse_key_value_options(only, "--only") if only else None
+
+    module = _load_spec_module(spec_file)
+    factory = next(iter(_discover_specs(module, spec).values()))
+    experiment_spec = _with_results_root(factory(), results_root)
+    _sync(experiment_spec, experiment_spec.db_path)
+    try:
+        observation = probe_group(
+            experiment_spec, experiment_spec.db_path, group, width=width, chunks=chunks, only=only_clauses,
+        )
+    except ValueError as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(code=1) from error
+
+    steady = steady_seconds_per_step(observation)
+    if steady is None:
+        typer.echo("Error: the probe timed no chunks.", err=True)
+        raise typer.Exit(code=1)
+    typer.echo(
+        f"probe group={group} device={observation.device} width={observation.width}: "
+        f"{len(observation.chunk_seconds)} chunk(s), {steady:.4f} s/step steady, "
+        f"compile {observation.compile_seconds:.1f}s"
+    )
+
+
 @experiment_app.command("prune")
 def prune(
     spec_file: Path = typer.Argument(..., help="Path to the Python spec file."),

@@ -64,6 +64,18 @@ class TestGpuBackendRequested:
         """An execute-batch with --device=gpu selects the GPU backend."""
         assert gpu_backend_requested(["research", "experiment", "execute-batch", "--device=gpu"])
 
+    def test_probe_device_gpu_requests_backend(self) -> None:
+        """A probe with --device gpu selects the GPU backend."""
+        assert gpu_backend_requested(["research", "experiment", "probe", "sweep.py", "--device", "gpu"])
+
+    def test_probe_device_equals_gpu_requests_backend(self) -> None:
+        """A probe with --device=gpu selects the GPU backend."""
+        assert gpu_backend_requested(["research", "experiment", "probe", "sweep.py", "--device=gpu"])
+
+    def test_probe_without_device_keeps_cpu(self) -> None:
+        """A probe without --device keeps the CPU backend."""
+        assert not gpu_backend_requested(["research", "experiment", "probe", "sweep.py", "--group", "abc"])
+
     def test_execute_batch_without_device_keeps_cpu(self) -> None:
         """An execute-batch without --device keeps the CPU backend."""
         assert not gpu_backend_requested(["research", "experiment", "execute-batch", "--execution-id", "3"])
