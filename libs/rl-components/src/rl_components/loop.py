@@ -66,12 +66,11 @@ gymnax, brax and playground. Under ``vmap`` the boundary predicate is batched, s
 boundary ``lax.cond`` becomes a select and ``env.reset`` really is executed on every step
 for every seed; that is why a cheap, always-safe ``reset`` is an adapter obligation.
 
-An environment whose ``reset`` is effectful -- an ordered ``jax.experimental.io_callback``,
-i.e. ``python_env_bridge`` and therefore ``atari_ale`` -- cannot be vmapped at all: the
-callback inside the ``cond`` raises ``NotImplementedError: IO effect not supported in
-vmap-of-cond`` at trace time. Those environments are compatible with ``jax.jit`` only, and
-their seeds must be run as separate jitted calls. The failure is loud, so there is no
-silent corruption.
+An environment whose state lives behind a side-effectful FFI handle -- ``atari_ale`` --
+cannot be vmapped at all: its ``custom_vmap`` guard raises ``NotImplementedError`` at trace
+time rather than corrupting the shared C++ handle. Those environments are compatible with
+``jax.jit`` only, and their seeds must be run as separate jitted calls. The failure is
+loud, so there is no silent corruption.
 """
 
 from __future__ import annotations
