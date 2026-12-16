@@ -305,6 +305,34 @@ class TestChunkedTrain:
         with pytest.raises(ValueError, match="'curve' takes no ema in a chunked train"):
             _run_batch(_chunked(4), experiment.metrics, [_Toy(steps=8)], [0])
 
+    def test_max_chunks_stops_after_that_many_chunks(self) -> None:
+        """A three-chunk run capped at two runs two chunks and returns only their steps."""
+        reported: list[ChunkProgress] = []
+
+        outputs, timing = _run_batch(_chunked(2), _metrics("curve"), [_Toy(steps=6)], [0], on_chunk=reported.append, max_chunks=2)
+
+        assert len(timing.chunk_seconds) == 2
+        assert [p.chunk for p in reported] == [1, 2]
+        assert outputs["curve"].shape == (1, 4)
+
+    def test_max_chunks_beyond_the_run_runs_every_chunk(self) -> None:
+        """A cap larger than the run's chunk count changes nothing."""
+        outputs, timing = _run_batch(_chunked(2), _metrics("curve"), [_Toy(steps=6)], [0], max_chunks=10)
+
+        assert len(timing.chunk_seconds) == 3
+        assert outputs["curve"].shape == (1, 6)
+
+    @pytest.mark.parametrize("max_chunks", [0, -1])
+    def test_max_chunks_below_one_is_rejected(self, max_chunks: int) -> None:
+        """A chunked train must run at least one chunk."""
+        with pytest.raises(ValueError, match=f"max_chunks must be at least 1, got {max_chunks}"):
+            _run_batch(_chunked(2), _metrics("curve"), [_Toy(steps=6)], [0], max_chunks=max_chunks)
+
+    def test_max_chunks_is_rejected_for_a_plain_train(self) -> None:
+        """A plain train runs in one call and cannot stop early."""
+        with pytest.raises(ValueError, match="only a chunked train can stop after some chunks"):
+            _run_batch(_train, _metrics("count"), [_Toy()], [0], max_chunks=1)
+
 
 def test_each_chunk_reports_progress_as_it_completes() -> None:
     """A three-chunk run reports chunks 1 to 3 in order, with the steps done so far against the total."""

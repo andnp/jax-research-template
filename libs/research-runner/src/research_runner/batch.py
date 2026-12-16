@@ -55,15 +55,21 @@ def _run_batch[C: DataclassInstance, S](
     seeds: Sequence[int],
     *,
     on_chunk: Callable[[ChunkProgress], None] | None = None,
+    max_chunks: int | None = None,
 ) -> tuple[dict[str, np.ndarray], BatchTiming]:
     """Run every config with its seed in one ``jit(vmap(train))``; return each declared metric, run-major, and the timing.
 
     A :class:`ChunkedTrain` runs as one ``jit(vmap(start))`` and then one ``jit(vmap(advance))``
-    call per chunk.
+    call per chunk. With ``max_chunks`` it stops after that many chunks, and its outputs hold only those.
 
     The batch's own ``runner/compile_seconds`` and ``runner/execute_seconds`` are returned as
     scalars when declared.
     """
+    if max_chunks is not None:
+        if not isinstance(train, ChunkedTrain):
+            raise ValueError("only a chunked train can stop after some chunks, so a plain train takes no max_chunks")
+        if max_chunks < 1:
+            raise ValueError(f"max_chunks must be at least 1, got {max_chunks}")
     if not configs:
         raise ValueError("a batch needs at least one config")
     if any(isinstance(seed, bool) or not isinstance(seed, int) for seed in seeds):
@@ -92,7 +98,7 @@ def _run_batch[C: DataclassInstance, S](
         if metric.name in _RUNNER_METRICS and (metric.every != 1 or metric.ema is not None):
             raise ValueError(f"metric {metric.name!r} is one value per batch, so it takes neither every nor ema")
     if isinstance(train, ChunkedTrain):
-        return _run_chunked(train, metrics, static, stacked, keys, on_chunk)
+        return _run_chunked(train, metrics, static, stacked, keys, on_chunk, max_chunks=max_chunks)
 
     def one(traced: dict[str, jax.Array], key: jax.Array) -> dict[str, jax.Array]:
         _, emitted = train(_merge_traced(static, traced), key)
@@ -114,6 +120,8 @@ def _run_chunked[C: DataclassInstance, S](
     stacked: dict[str, object],
     keys: jax.Array,
     on_chunk: Callable[[ChunkProgress], None] | None,
+    *,
+    max_chunks: int | None = None,
 ) -> tuple[dict[str, np.ndarray], BatchTiming]:
     steps = train.steps(static)
     if steps % train.chunk:
@@ -141,7 +149,8 @@ def _run_chunked[C: DataclassInstance, S](
     pieces = []
     chunk_seconds = []
     chunks = steps // train.chunk
-    for index, first_step in enumerate(range(0, steps, train.chunk)):
+    stop = steps if max_chunks is None else min(steps, max_chunks * train.chunk)
+    for index, first_step in enumerate(range(0, stop, train.chunk)):
         chunk_started = time.perf_counter()
         state, outputs = compiled(stacked, state, jnp.asarray(first_step, jnp.int32))
         pieces.append(jax.device_get(outputs))
