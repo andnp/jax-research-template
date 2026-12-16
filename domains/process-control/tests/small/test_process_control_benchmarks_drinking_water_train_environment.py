@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from dataclasses import replace
 from typing import NamedTuple
 
 import jax
@@ -94,6 +95,32 @@ def test_backwash_reduces_delivered_volume_and_rearms_after_low_command(
     assert wash_info["hours_since_backwash"] <= config.dt_h
     assert idle_info["hours_since_backwash"] > wash_info["hours_since_backwash"]
     assert second_wash_info["delivered_volume_m3"] < idle_info["delivered_volume_m3"]
+
+
+def test_chlorine_mass_uses_delivered_volume_across_backwash_completion() -> None:
+    """Chlorine mass follows water delivered after a mid-interval wash completes."""
+    base = DrinkingWaterTrainConfig()
+    config = replace(
+        base,
+        dt_h=0.03,
+        membrane=replace(base.membrane, bw_duration=0.02, alpha_cake=0.0),
+        tmp_noise_std=0.0,
+        cl2_noise_std=0.0,
+    )
+    environment = make_drinking_water_environment(config)
+    params = environment.default_params()
+    reset = jax.jit(environment.reset)
+    step = jax.jit(environment.step)
+    _, state = reset(jax.random.PRNGKey(11), params)
+
+    _, _, _, _, washed = step(jax.random.PRNGKey(12), state, jnp.asarray([0.3, 1.0, 0.5]), params)
+    _, _, _, _, idle = step(jax.random.PRNGKey(12), state, jnp.asarray([0.3, 0.0, 0.5]), params)
+
+    assert 0.0 < washed["delivered_volume_m3"] < idle["delivered_volume_m3"]
+    assert jnp.allclose(
+        washed["chlorine_mass_kg"],
+        washed["chlorine_dose"] * washed["delivered_volume_m3"] / 1000.0,
+    )
 
 
 def test_higher_coagulant_dose_reduces_doc(drinking_train: DrinkingTrainFixture) -> None:
