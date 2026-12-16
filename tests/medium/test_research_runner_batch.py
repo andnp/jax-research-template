@@ -49,27 +49,27 @@ def _metrics(*names: str) -> tuple[MetricSpec, ...]:
 
 
 def test_each_run_reads_its_own_traced_values() -> None:
-    outputs = _run_batch(_train, _metrics("curve", "count"), [_Toy(scale=1.0, count=2), _Toy(scale=2.0, count=5)], [0, 1])
+    outputs, _ = _run_batch(_train, _metrics("curve", "count"), [_Toy(scale=1.0, count=2), _Toy(scale=2.0, count=5)], [0, 1])
 
     np.testing.assert_allclose(outputs["curve"], [[0.0, 1.0, 2.0], [0.0, 2.0, 4.0]])
     np.testing.assert_array_equal(outputs["count"], [2, 5])
 
 
 def test_traced_values_keep_their_default_type() -> None:
-    outputs = _run_batch(_train, _metrics("curve", "count", "flag"), [_Toy(flag=True), _Toy()], [0, 1])
+    outputs, _ = _run_batch(_train, _metrics("curve", "count", "flag"), [_Toy(flag=True), _Toy()], [0, 1])
 
     assert (outputs["curve"].dtype, outputs["count"].dtype, outputs["flag"].dtype) == (np.float32, np.int32, np.bool_)
     np.testing.assert_array_equal(outputs["flag"], [True, False])
 
 
 def test_only_declared_metrics_are_returned() -> None:
-    outputs = _run_batch(_train, _metrics("count"), [_Toy()], [0])
+    outputs, _ = _run_batch(_train, _metrics("count"), [_Toy()], [0])
 
     assert set(outputs) == {"count"}
 
 
 def test_a_run_is_reproduced_by_its_seed() -> None:
-    first = _run_batch(_train, _metrics("noise"), [_Toy(), _Toy(), _Toy()], [7, 8, 7])["noise"]
+    first = _run_batch(_train, _metrics("noise"), [_Toy(), _Toy(), _Toy()], [7, 8, 7])[0]["noise"]
 
     assert first[0] == first[2]
     assert first[0] != first[1]
@@ -107,13 +107,13 @@ def _declared(name: str, *, every: int = 1, ema: float | None = None) -> tuple[M
 
 
 def test_a_per_step_metric_keeps_one_value_in_every_n_steps() -> None:
-    outputs = _run_batch(_train, _declared("curve", every=2), [_Toy(steps=5)], [0])
+    outputs, _ = _run_batch(_train, _declared("curve", every=2), [_Toy(steps=5)], [0])
 
     np.testing.assert_allclose(outputs["curve"], [[0.0, 2.0, 4.0]])
 
 
 def test_a_per_step_metric_is_smoothed_before_it_is_thinned() -> None:
-    outputs = _run_batch(_train, _declared("curve", ema=0.5, every=2), [_Toy(steps=4)], [0])
+    outputs, _ = _run_batch(_train, _declared("curve", ema=0.5, every=2), [_Toy(steps=4)], [0])
 
     # z = 0.5 z + 0.5 x over x = 0, 1, 2, 3 gives 0, 0.5, 1.25, 2.125; steps 0 and 2 are kept.
     np.testing.assert_allclose(outputs["curve"], [[0.0, 1.25]])
@@ -132,7 +132,7 @@ def test_a_runner_timing_takes_no_sampling(every: int, ema: float | None) -> Non
 
 
 def test_declared_runner_timings_are_returned_as_batch_scalars() -> None:
-    outputs = _run_batch(_train, _metrics("count", "runner/compile_seconds", "runner/execute_seconds"), [_Toy(), _Toy()], [0, 1])
+    outputs, _ = _run_batch(_train, _metrics("count", "runner/compile_seconds", "runner/execute_seconds"), [_Toy(), _Toy()], [0, 1])
 
     assert outputs["runner/compile_seconds"].shape == ()
     assert outputs["runner/compile_seconds"] > 0
@@ -140,7 +140,7 @@ def test_declared_runner_timings_are_returned_as_batch_scalars() -> None:
 
 
 def test_undeclared_runner_timings_are_dropped() -> None:
-    outputs = _run_batch(_train, _metrics("count", "runner/execute_seconds"), [_Toy()], [0])
+    outputs, _ = _run_batch(_train, _metrics("count", "runner/execute_seconds"), [_Toy()], [0])
 
     assert set(outputs) == {"count", "runner/execute_seconds"}
 
@@ -169,7 +169,7 @@ def test_float64_array_choices_require_x64_and_preserve_dtype() -> None:
         assert jax.config.x64_enabled is False
 
         jax.config.update("jax_enable_x64", True)
-        output = _run_batch(train, _metrics("series"), [config], [0])["series"]
+        output = _run_batch(train, _metrics("series"), [config], [0])[0]["series"]
         assert output.dtype == np.float64
         np.testing.assert_array_equal(output, [3.75])
     finally:
@@ -192,7 +192,7 @@ def test_array_pytree_choices_stack_per_run() -> None:
             raise ValueError("pair choice was not applied")
         return None, {"total": jnp.sum(config.pair[0]) + jnp.sum(config.pair[1])}
 
-    output = _run_batch(train, _metrics("total"), configs, [0, 1])["total"]
+    output = _run_batch(train, _metrics("total"), configs, [0, 1])[0]["total"]
 
     np.testing.assert_array_equal(output, [6.0, 15.0])
 
@@ -217,10 +217,10 @@ def test_a_batch_with_a_uniform_field_matches_each_config_run_alone() -> None:
     metrics = _metrics("curve", "count", "noise")
     configs = [_Toy(scale=2.0, count=2), _Toy(scale=2.0, count=5)]
 
-    batched = _run_batch(_train, metrics, configs, [0, 1])
+    batched, _ = _run_batch(_train, metrics, configs, [0, 1])
 
     for index, config in enumerate(configs):
-        alone = _run_batch(_train, metrics, [config], [index])
+        alone, _ = _run_batch(_train, metrics, [config], [index])
         for name in ("curve", "count", "noise"):
             np.testing.assert_allclose(batched[name][index], alone[name][0])
 
@@ -238,7 +238,7 @@ def test_a_uniform_pytree_choice_reaches_train_with_concrete_arrays() -> None:
         seen.append(isinstance(config.pair[0], jax.core.Tracer))
         return None, {"total": jnp.sum(config.pair[0]) + jnp.sum(config.pair[1])}
 
-    output = _run_batch(train, _metrics("total"), configs, [0, 1])["total"]
+    output = _run_batch(train, _metrics("total"), configs, [0, 1])[0]["total"]
 
     assert seen and not any(seen)
     np.testing.assert_array_equal(output, [6.0, 6.0])
@@ -279,8 +279,8 @@ class TestChunkedTrain:
         experiment.add_metric("count")
         configs = [_Toy(scale=1.0, count=2, steps=8), _Toy(scale=3.0, count=5, steps=8)]
 
-        whole = _run_batch(_whole, experiment.metrics, configs, [0, 1])
-        chunked = _run_batch(_chunked(4), experiment.metrics, configs, [0, 1])
+        whole, _ = _run_batch(_whole, experiment.metrics, configs, [0, 1])
+        chunked, _ = _run_batch(_chunked(4), experiment.metrics, configs, [0, 1])
 
         assert chunked["curve"].shape == (2, 4)
         np.testing.assert_array_equal(chunked["curve"], whole["curve"])
@@ -304,3 +304,20 @@ class TestChunkedTrain:
         experiment.add_metric("curve", ema=0.9)
         with pytest.raises(ValueError, match="'curve' takes no ema in a chunked train"):
             _run_batch(_chunked(4), experiment.metrics, [_Toy(steps=8)], [0])
+
+
+def test_a_chunked_train_times_its_compile_and_each_chunk() -> None:
+    """A run of three chunks reports one compile span and one wall time per chunk call."""
+    _, timing = _run_batch(_chunked(2), _metrics("curve"), [_Toy(steps=6)], [0])
+
+    assert timing.compile_seconds >= 0
+    assert len(timing.chunk_seconds) == 3
+    assert all(seconds >= 0 for seconds in timing.chunk_seconds)
+
+
+def test_a_plain_train_times_one_execution_span() -> None:
+    """A plain train has no chunks, so its single execute span is the only chunk entry."""
+    _, timing = _run_batch(_train, _metrics("count"), [_Toy()], [0])
+
+    assert timing.compile_seconds >= 0
+    assert len(timing.chunk_seconds) == 1

@@ -39,7 +39,7 @@ def train(config, key):
     del config
     return None, {"score": jax.random.uniform(key)}
 
-result = _run_batch(train, [MetricSpec(name="score", type=MetricType.FLOAT)], [Config()], [0])
+result, _ = _run_batch(train, [MetricSpec(name="score", type=MetricType.FLOAT)], [Config()], [0])
 assert result["score"].shape == (1,)
 entries = list(Path(expected).glob("*-cache"))
 assert entries

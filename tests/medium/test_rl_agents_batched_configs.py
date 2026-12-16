@@ -53,7 +53,7 @@ def test_runs_differing_in_traced_fields_share_one_batch(
     ]
     metrics = Experiment("agents").add_metric("loop/reward").metrics
 
-    outputs = _run_batch(rl_train, metrics, configs, [0, 1])
+    outputs, _ = _run_batch(rl_train, metrics, configs, [0, 1])
 
     assert outputs["loop/reward"].shape == (2, _STEPS)
     assert np.isfinite(outputs["loop/reward"]).all()

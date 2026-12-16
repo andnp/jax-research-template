@@ -18,7 +18,7 @@ from experiment_definition.status import ExecutionStatus
 from research_instrument.scalar import write_execution_scalars, write_seed_batch_scalars
 from research_instrument.seed_batch import write_seed_batch_curve
 
-from .batch import _run_batch
+from .batch import BatchTiming, _run_batch
 from .config import _build_config
 from .git import capture_git_metadata
 from .types import ExperimentSpec
@@ -135,7 +135,7 @@ def execute_batch(
         configs = [_build_config(spec.config, spec.choices, point.hyperparameters) for point in points]
         seeds = [run.seed for run in runs]
         metrics = _metrics_for(spec.experiment.metrics, points)
-        outputs = _run_batch(spec.train, metrics, configs, seeds)
+        outputs, timing = _run_batch(spec.train, metrics, configs, seeds)
         _write_metrics(
             resolved_metrics_db,
             outputs,
@@ -146,7 +146,7 @@ def execute_batch(
             seeds=seeds,
         )
         metadata: dict[str, object] = {
-            "runtime": _runtime_telemetry(len(points), time.perf_counter() - started),
+            "runtime": _runtime_telemetry(len(points), time.perf_counter() - started, timing),
             "metrics": {metric.name: {"every": metric.every, "ema": metric.ema} for metric in metrics},
         }
 
@@ -230,12 +230,14 @@ def _write_metrics(
     write_execution_scalars(metrics_db_path, execution_scalars, experiment_id=experiment_id, execution_id=execution_id)
 
 
-def _runtime_telemetry(batch_runs: int, wall_seconds: float) -> dict[str, int | float | None]:
+def _runtime_telemetry(batch_runs: int, wall_seconds: float, timing: BatchTiming) -> dict[str, int | float | list[float] | None]:
     nproc = os.environ.get("NPROC")
     return {
         "nproc": int(nproc) if nproc is not None else None,
         "batch_runs": batch_runs,
         "wall_seconds": wall_seconds,
+        "compile_seconds": timing.compile_seconds,
+        "chunk_seconds": list(timing.chunk_seconds),
         # ru_maxrss is in KiB on Linux
         "peak_rss_bytes": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024,
     }

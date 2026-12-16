@@ -123,6 +123,8 @@ def test_execute_batch_records_runtime_telemetry(tmp_path: Path, monkeypatch: py
     assert runtime["batch_runs"] == 2
     assert runtime["wall_seconds"] >= 0
     assert runtime["peak_rss_bytes"] > 0
+    assert runtime["compile_seconds"] >= 0
+    assert runtime["chunk_seconds"]
 
 
 def test_the_execution_records_how_each_metric_was_sampled(tmp_path: Path) -> None:
