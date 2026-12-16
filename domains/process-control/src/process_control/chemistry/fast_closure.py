@@ -207,4 +207,4 @@ def make_fixed_yield_closure(
         raise ValueError(f"{unknown} are not changed by the fast reactions")
     return FastReactionClosure(schema, stoichiometry, index[reactant], index[oxidant], tuple(index[name] for name in oxidant_products))
 
-CITATION_EXCEPTION: str = "No verified published source covers every equation and parameter in this module."
+CITATION_EXCEPTION: str = 'Derives a local fixed-yield invariant chart for exactly exhausted reactants; the chart is repository-specific algebra, not a published kinetic model.'

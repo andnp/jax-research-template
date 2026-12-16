@@ -54,4 +54,4 @@ class KineticSource[P]:
 
 jax.tree_util.register_dataclass(KineticSource, data_fields=["params"], meta_fields=["model", "schema", "binding", "signals"])
 
-CITATION_EXCEPTION: str = "No verified published source covers every equation and parameter in this module."
+CITATION_EXCEPTION: str = 'Defines only the Celsius-to-kelvin offset used by callers; no kinetic law or rate parameter is implemented here.'

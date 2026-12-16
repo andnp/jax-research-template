@@ -3,6 +3,8 @@ from dataclasses import dataclass
 import jax
 import jax.numpy as jnp
 
+from process_control.citations import Citation
+
 
 @dataclass(frozen=True)
 class DemandConsumptionParams:
@@ -60,5 +62,20 @@ def compute_consumption(
 
     new_chlorine = bulk_decay(chlorine_after_demand, params.bulk_decay_rate, dt)
     return new_chlorine, demand_after, demand_consumed
-
-CITATION_EXCEPTION: str = "No verified published source covers every equation and parameter in this module."
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=('Haas', 'Karra'),
+        year=1984,
+        title='Kinetics of wastewater chlorine demand exertion',
+        venue='Journal of the Water Pollution Control Federation',
+        note='Two-phase fast chlorine-demand exertion model.',
+    ),
+    Citation(
+        authors=('Powell et al.',),
+        year=2000,
+        title='Factors which control bulk chlorine decay rates',
+        venue='Water Research',
+        doi='10.1016/S0043-1354(99)00097-4',
+        note='Bulk first-order decay and reported distribution-system rate range; benchmark fast-phase settings remain local.',
+    ),
+)

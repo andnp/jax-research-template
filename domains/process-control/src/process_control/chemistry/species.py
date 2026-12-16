@@ -211,4 +211,4 @@ class Registry:
         if species.charge != 0:
             raise ValueError(f"Henry record {record.species} must be a neutral molecular species")
 
-CITATION_EXCEPTION: str = "No verified published source covers every equation and parameter in this module."
+CITATION_EXCEPTION: str = 'Defines validated species, acid-base and Henry record schemas; it contains no species constants or reaction equations.'

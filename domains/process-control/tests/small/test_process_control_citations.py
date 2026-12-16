@@ -16,6 +16,7 @@ def test_every_model_and_law_module_declares_citation_provenance():
     ]
     modules.extend((package / "kinetics.py", package / "transport.py"))
 
+    exception_reasons = []
     for path in modules:
         tree = ast.parse(path.read_text())
         declarations = {
@@ -35,3 +36,7 @@ def test_every_model_and_law_module_declares_citation_provenance():
             assert isinstance(value, ast.Constant) and isinstance(value.value, str) and value.value.strip(), (
                 f"{path.relative_to(package)} has no exception reason"
             )
+            exception_reasons.append((path.relative_to(package), value.value))
+
+    reasons = [reason for _, reason in exception_reasons]
+    assert len(reasons) == len(set(reasons)), "citation exception reasons must be unique per module"

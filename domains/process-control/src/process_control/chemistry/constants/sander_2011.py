@@ -1,4 +1,4 @@
-"""Sander et al. (2011), JPL Evaluation No. 17: https://jpldataeval.jpl.nasa.gov."""
+"""Sander et al. (2011), JPL Evaluation No. 17: https://science.jpl.nasa.gov/projects/data-evaluation/."""
 
 from process_control.chemistry.species import HenrySolubility
 from process_control.citations import Citation
@@ -22,7 +22,7 @@ NO_HENRY = HenrySolubility(
             year=2011,
             title="Chemical Kinetics and Photochemical Data for Use in Atmospheric Studies",
             venue="JPL Publication 10-6, Evaluation No. 17",
-            url="https://jpldataeval.jpl.nasa.gov",
+            url="https://science.jpl.nasa.gov/projects/data-evaluation/",
         ),
     ),
 )

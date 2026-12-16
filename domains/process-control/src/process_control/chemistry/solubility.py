@@ -30,4 +30,4 @@ def equilibrium_partial_pressure(hcp: jax.Array, molecular_concentration_mol_per
     """Partial pressure in Pa in equilibrium with a molecular aqueous concentration."""
     return molecular_concentration_mol_per_m3 / hcp
 
-CITATION_EXCEPTION: str = "No verified published source covers every equation and parameter in this module."
+CITATION_EXCEPTION: str = 'Converts supplied Henry records between concentration and pressure conventions; species constants and their provenance remain on the input records.'

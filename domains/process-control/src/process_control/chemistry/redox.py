@@ -9,7 +9,7 @@ from process_control._jax_dataclass import jax_dataclass
 from process_control.chemistry.thermo import GAS_CONSTANT_J_PER_MOL_K
 from process_control.citations import Citation
 
-# CODATA 2018 Faraday constant, C/mol: https://physics.nist.gov/cgi-bin/cuu/Value?f
+# CODATA 2018 Faraday constant, C/mol: https://pml.nist.gov/cuu/pdf/JPCRD2018CODATA.pdf
 FARADAY_C_PER_MOL = 96485.33212
 
 _LN10 = math.log(10.0)
@@ -93,5 +93,28 @@ def electrode_potential_mv(
     ideal = nernst_potential_v(couple, oxidized_mol_per_m3, reduced_mol_per_m3, ph, temperature_k)
     nernst_term = ideal - couple.standard_potential_v
     return calibration.offset_mv + 1000.0 * (couple.standard_potential_v + calibration.slope_factor * nernst_term)
-
-CITATION_EXCEPTION: str = "No verified published source covers every equation and parameter in this module."
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=('CODATA',),
+        year=2018,
+        title='CODATA recommended values of the fundamental physical constants',
+        venue='NIST',
+        url='https://pml.nist.gov/cuu/pdf/JPCRD2018CODATA.pdf',
+        note='Faraday constant.',
+    ),
+    Citation(
+        authors=('A. J. Bard', 'R. Parsons', 'J. Jordan'),
+        year=1985,
+        title='Standard Potentials in Aqueous Solution',
+        venue='Marcel Dekker',
+        note='Standard potential for the HOCl/Cl− couple.',
+    ),
+    Citation(
+        authors=('K. Victorin', 'T. Hellström', 'R. Rylander'),
+        year=1972,
+        title='Redox potential measurements for determining the disinfecting power of chlorinated water',
+        venue='Journal of Hygiene',
+        doi='10.1017/S0022172400022361',
+        note='Motivation for treating field ORP as calibrated mixed potential; surrogate coefficients are plant-fit.',
+    ),
+)

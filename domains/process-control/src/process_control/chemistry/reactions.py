@@ -98,4 +98,4 @@ def compile_reactions(registry: Registry, reactions: tuple[Reaction, ...]):
     ).reshape(len(species), len(reactions))
     return ReactionSet(reactions, species, matrix)
 
-CITATION_EXCEPTION: str = "No verified published source covers every equation and parameter in this module."
+CITATION_EXCEPTION: str = 'Compiles caller-declared stoichiometric reactions into a matrix; reaction equations and citations are supplied by each reaction record.'

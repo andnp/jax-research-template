@@ -4,6 +4,7 @@ import jax
 import jax.numpy as jnp
 from jax.typing import ArrayLike
 
+from process_control.citations import Citation
 from process_control.components import ComponentSchema
 from process_control.fields import Phase
 from process_control.streams import Stream
@@ -184,5 +185,13 @@ def caustic_from_mass_fraction(
     if chloride_mol_per_l is not None:
         values[_require("chloride", channels.chloride)] = chloride
     return _stock(values, density_kg_per_l, temperature_k, pressure_pa, "NaOH mass fraction and density", source, date)
-
-CITATION_EXCEPTION: str = "No verified published source covers every equation and parameter in this module."
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=('OxyChem',),
+        year=2000,
+        title='Sodium Hypochlorite Handbook',
+        venue='Occidental Chemical Corporation',
+        url='https://files.engineering.com/download.aspx?file=sodium_hypochlorite.pdf&folder=c789cf96-921c-48b4-8714-6f49ab9cee11',
+        note='Available chlorine assay convention and hypochlorite stock terminology.',
+    ),
+)

@@ -189,4 +189,4 @@ def make_aqueous_reaction_network[P](
         retained=retained,
     )
 
-CITATION_EXCEPTION: str = "No verified published source covers every equation and parameter in this module."
+CITATION_EXCEPTION: str = 'Assembles caller-supplied species, reactions and equilibrium records into a registry; each model source remains attached to its input record.'

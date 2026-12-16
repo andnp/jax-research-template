@@ -69,4 +69,4 @@ class Transport:
             bulk_properties=BulkProperties.create(temperature),
         )
 
-CITATION_EXCEPTION: str = "No verified published source covers every equation and parameter in this module."
+CITATION_EXCEPTION: str = 'Defines the transport-model interface and result contract; transport equations and parameters live in concrete model modules.'

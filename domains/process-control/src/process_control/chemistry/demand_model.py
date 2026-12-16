@@ -1,5 +1,7 @@
 import jax
 
+from process_control.citations import Citation
+
 BREAKPOINT_CL2_TO_NH3_N_MASS_RATIO = 7.6
 
 
@@ -13,5 +15,12 @@ def compute_demand(ammonia: jax.Array, organics: jax.Array, turbidity: jax.Array
     specific source water or literature value.
     """
     return ammonia * BREAKPOINT_CL2_TO_NH3_N_MASS_RATIO + organics * 0.5 + turbidity * 0.02
-
-CITATION_EXCEPTION: str = "No verified published source covers every equation and parameter in this module."
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=('White',),
+        year=2010,
+        title='White’s Handbook of Chlorination and Alternative Disinfectants',
+        venue='John Wiley & Sons',
+        note='Breakpoint chlorine-to-ammonia nitrogen mass ratio. Organics and turbidity coefficients are explicitly local placeholders.',
+    ),
+)

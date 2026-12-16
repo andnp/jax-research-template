@@ -8,6 +8,7 @@ import jax
 import jax.numpy as jnp
 
 from process_control.chemistry.coagulation import CoagulationParams, coagulate
+from process_control.citations import Citation
 from process_control.rate_laws.monod import monod
 
 
@@ -53,5 +54,12 @@ def chlorine_demand(
 ) -> jax.Array:
     """Estimate chlorine demand from the membrane permeate quality."""
     return permeate_tss * demand_per_tss + permeate_doc * demand_per_doc
-
-CITATION_EXCEPTION: str = "No verified published source covers every equation and parameter in this module."
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=('Edwards',),
+        year=1997,
+        title='Predicting DOC Removal During Enhanced Coagulation',
+        venue='Journal AWWA',
+        note='Qualitative basis for the reduced-order DOC removal relationship; coefficients are benchmark choices.',
+    ),
+)

@@ -4,6 +4,7 @@ import jax
 import jax.numpy as jnp
 
 from process_control.chemistry.demand_consumption import bulk_decay
+from process_control.citations import Citation
 
 
 def chlorine_residual(
@@ -21,5 +22,13 @@ def chlorine_residual(
     applied_chlorine = dose - demand
     residual = jnp.maximum(0.0, bulk_decay(applied_chlorine, decay_rate, contact_time))
     return residual, contact_time
-
-CITATION_EXCEPTION: str = "No verified published source covers every equation and parameter in this module."
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=('Powell et al.',),
+        year=2000,
+        title='Factors which control bulk chlorine decay rates',
+        venue='Water Research',
+        doi='10.1016/S0043-1354(99)00097-4',
+        note='First-order bulk decay applied over basin contact time; demand coefficients are caller-provided benchmark assumptions.',
+    ),
+)

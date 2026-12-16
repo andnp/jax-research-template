@@ -158,4 +158,4 @@ def compile_transfer(basis: AqueousBasis, molecules: tuple[str, ...]):
     """B = P T: basis amount change per mol of each transferred molecule, shape (rows, molecules)."""
     return basis.projection(molecules)
 
-CITATION_EXCEPTION: str = "No verified published source covers every equation and parameter in this module."
+CITATION_EXCEPTION: str = 'Defines stoichiometric component bases and index layouts; no empirical law or parameter set is introduced.'

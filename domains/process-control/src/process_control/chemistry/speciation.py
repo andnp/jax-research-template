@@ -314,4 +314,8 @@ def solve_ideal_charge_balance(
         model_ph_in_range=model_ph_in_range,
     )
 
-CITATION_EXCEPTION: str = "No verified published source covers every equation and parameter in this module."
+CITATION_EXCEPTION: str = (
+    'Solves charge balance using supplied equilibrium constants under the stated '
+    'ideal-activity assumption; it adds no independently calibrated chemistry '
+    'parameters.'
+)

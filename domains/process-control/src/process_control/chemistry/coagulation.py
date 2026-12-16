@@ -26,6 +26,8 @@ from dataclasses import dataclass
 import jax
 import jax.numpy as jnp
 
+from process_control.citations import Citation
+
 
 @dataclass(frozen=True)
 class CoagulationParams:
@@ -64,5 +66,12 @@ def coagulate(
 
     effluent_tss = feed_tss * (1.0 - eta)
     return effluent_tss, eta
-
-CITATION_EXCEPTION: str = "No verified published source covers every equation and parameter in this module."
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=('Edwards',),
+        year=1997,
+        title='Predicting DOC Removal During Enhanced Coagulation',
+        venue='Journal AWWA',
+        note='Qualitative context for dose-response behavior; this module’s curve and numeric parameters are reduced-order assumptions, not a fit.',
+    ),
+)

@@ -7,7 +7,7 @@ import jax.numpy as jnp
 
 from process_control.citations import Citation
 
-# CODATA 2018 molar gas constant, J/(mol K): https://physics.nist.gov/cgi-bin/cuu/Value?r
+# CODATA 2018 molar gas constant, J/(mol K): https://pml.nist.gov/cuu/pdf/JPCRD2018CODATA.pdf
 GAS_CONSTANT_J_PER_MOL_K = 8.314462618
 
 # Standard atmosphere (CGPM 1954, Resolution 4).
@@ -91,5 +91,28 @@ class EquilibriumConstant:
         numerically_valid = (t > 0.0) & jnp.isfinite(t) & jnp.isfinite(value)
         in_range = (t >= self.t_min_k) & (t <= self.t_max_k)
         return Evaluation(value, numerically_valid, numerically_valid & in_range)
-
-CITATION_EXCEPTION: str = "No verified published source covers every equation and parameter in this module."
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=('CODATA',),
+        year=2018,
+        title='CODATA recommended values of the fundamental physical constants',
+        venue='NIST',
+        url='https://pml.nist.gov/cuu/pdf/JPCRD2018CODATA.pdf',
+        note='Molar gas constant.',
+    ),
+    Citation(
+        authors=('CGPM',),
+        year=1954,
+        title='Resolution 4: declaration concerning the unit of pressure',
+        venue='10th General Conference on Weights and Measures',
+        note='Standard atmosphere definition.',
+    ),
+    Citation(
+        authors=('Parkhurst', 'Appelo'),
+        year=2013,
+        title='Description of input and examples for PHREEQC version 3',
+        venue='USGS Techniques and Methods 6-A43',
+        url='https://water.usgs.gov/water-resources/software/PHREEQC/documentation/phreeqc3-html/phreeqc3-50.htm',
+        note='Analytic log K temperature-function form and coefficient order.',
+    ),
+)

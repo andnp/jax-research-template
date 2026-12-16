@@ -38,6 +38,7 @@ from dataclasses import dataclass
 import jax
 import jax.numpy as jnp
 
+from process_control.citations import Citation
 from process_control.rate_laws.monod import monod
 
 
@@ -81,5 +82,13 @@ def precipitate(
     fe_consumed = actual_removal / params.mw_p * params.mw_fe * params.stoich_fe_per_p
 
     return effluent_p, fe_consumed
-
-CITATION_EXCEPTION: str = "No verified published source covers every equation and parameter in this module."
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=('Szabó et al.',),
+        year=2008,
+        title='Significance of Design and Operational Variables in Chemical Phosphorus Removal',
+        venue='Water Environment Research',
+        doi='10.2175/106143008X268498',
+        note='Practical Fe:P dose ratios; saturation curve and residual floor are benchmark simplifications.',
+    ),
+)
