@@ -7,7 +7,7 @@ from process_control.events import CrossingDirection, EventSpec, EventTolerance
 from process_control.fields import LocalField
 from process_control.integration import GuardedSystem, StageResult, advance, full_jvp_diagonal, state_check
 from process_control.integration_policy import IntegrationPolicy, legacy_policy
-from process_control.integration_records import AdvanceStatus, IntegrationContext, check_result
+from process_control.integration_records import AdvanceStatus, IntegrationContext, check_result, nonfinite_check
 
 
 def _rotating_system() -> GuardedSystem[jax.Array]:
@@ -78,7 +78,7 @@ def test_located_event_transitions_before_the_next_substep() -> None:
         transition,
         ("active",),
     )
-    policy = IntegrationPolicy((), legacy_policy().check_state, modes={"active": "active"}, events=(event,))
+    policy = IntegrationPolicy((), legacy_policy().check_domain_state, modes={"active": "active"}, events=(event,))
 
     def stage(state: jax.Array, context: IntegrationContext) -> StageResult[jax.Array]:
         direction = jnp.where(context.modes["unit.active"] == 0, -1.0, 1.0)
@@ -128,3 +128,58 @@ def test_located_event_transitions_before_the_next_substep() -> None:
     assert batched.context.modes["unit.active"].tolist() == [1, 0]
     assert batched.checks.transitions.tolist() == [1, 0]
     assert batched.status.tolist() == [AdvanceStatus.SUCCESS, AdvanceStatus.SUCCESS]
+
+
+def test_domain_guard_retries_a_negative_rk_stage_without_sanitizing() -> None:
+    """B3 keeps the domain barrier when an RK4 stage crosses x >= 0.
+
+    The trial must be retried and complete near the five-retry guarded result.
+    """
+    context = IntegrationContext({})
+
+    def check(state: jax.Array, _context: IntegrationContext):
+        return state_check(check_result((state < 0.0,)), (False,))
+
+    def stage(state: jax.Array, current: IntegrationContext) -> StageResult[jax.Array]:
+        return StageResult(-4.0 * state, {}, check(state, current))
+
+    system = GuardedSystem(
+        stage=stage,
+        check=check,
+        project=lambda state: state,
+        diagonal=full_jvp_diagonal(stage),
+    )
+    result = advance(system, jnp.asarray(1.0), context, 1.0, substeps=1)
+
+    assert int(result.status) == AdvanceStatus.SUCCESS
+    assert jnp.isclose(result.state, 0.020221982, atol=1e-7)
+    assert int(result.checks.retries) == 5
+    assert float(result.completed_time_h) == 1.0
+
+
+def test_nonfinite_rk_stage_derivative_is_rejected_at_endpoint() -> None:
+    """Without a per-stage finite-RHS flag, the non-finite trial endpoint still rejects the advance.
+
+    Its reported reason comes from the whole-state endpoint check.
+    """
+    context = IntegrationContext({})
+
+    def check(state: jax.Array, _context: IntegrationContext):
+        return state_check(nonfinite_check({"state": state}), (False,))
+
+    def stage(_state: jax.Array, _context: IntegrationContext) -> StageResult[jax.Array]:
+        return StageResult(jnp.asarray(jnp.nan), {}, state_check(check_result(()), ()))
+
+    system = GuardedSystem(
+        stage=stage,
+        check=check,
+        project=lambda state: state,
+        diagonal=full_jvp_diagonal(stage),
+    )
+    result = advance(system, jnp.asarray(1.0), context, 1.0, substeps=1)
+
+    assert int(result.status) == AdvanceStatus.RETRY_EXHAUSTED
+    assert int(result.checks.reason) == 1
+    assert bool(jnp.isfinite(result.state))
+    assert float(result.completed_time_h) == 0.0
+    assert int(result.checks.retries) > 0

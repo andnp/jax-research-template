@@ -1,3 +1,5 @@
+from collections.abc import Mapping
+
 import jax
 import jax.numpy as jnp
 import pytest
@@ -66,17 +68,40 @@ class TestIntegrationPolicy:
         """The default policy checks nothing and owns no modes."""
         policy = legacy_policy()
 
-        result = policy.check(None, {}, None, {})
+        result = policy.check_domain(None, {}, None, {})
 
         assert result.failed.shape == (0,)
         assert dict(policy.modes) == {}
+
+    def test_full_check_adds_finiteness_around_the_domain_only_check(self) -> None:
+        """Stages can call the domain-only entry while complete checks retain finite-state rejection."""
+
+        def check_domain_state(
+            state: jax.Array,
+            inputs: Mapping[str, jax.Array],
+            params: None,
+            modes: Mapping[str, jax.Array],
+        ) -> CheckResult:
+            del inputs, params, modes
+            return check_result((state < 0.0,))
+
+        policy = IntegrationPolicy(
+            ("nonnegative",),
+            check_domain_state,
+            finite_state=True,
+        )
+        state = jnp.asarray(jnp.nan)
+
+        assert policy.check_domain(state, {}, None, {}).failed.tolist() == [False]
+        assert policy.check(state, {}, None, {}).failed.tolist() == [True, False]
+        assert policy.full_check_names == ("finite", "nonnegative")
 
     def test_check_must_return_one_flag_per_declared_name(self) -> None:
         """A check returning the wrong number of flags is a declaration error, not a silent mismatch."""
         policy = IntegrationPolicy[None, None](("a", "b"), lambda state, inputs, params, modes: check_result((jnp.array(False),)))
 
         with pytest.raises(ValueError, match="one flag per declared check"):
-            policy.check(None, {}, None, {})
+            policy.check_domain(None, {}, None, {})
 
     def test_duplicate_check_names_are_rejected(self) -> None:
         """Reason ids are positional, so repeated names would be ambiguous."""

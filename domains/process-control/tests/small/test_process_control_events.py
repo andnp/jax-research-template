@@ -202,7 +202,7 @@ def _event(
 
 
 def _policy(modes: Mapping[str, str], *events: EventSpec[jax.Array, float]) -> IntegrationPolicy[jax.Array, float]:
-    return IntegrationPolicy((), legacy_policy().check_state, modes=modes, events=events)
+    return IntegrationPolicy((), legacy_policy().check_domain_state, modes=modes, events=events)
 
 
 def _inactive(modes: Mapping[str, jax.Array]) -> jax.Array:

@@ -144,15 +144,17 @@ class TestWetBoundary:
         assert V_MIN <= _volume(result) <= V_MIN + 1e-8
         assert np.allclose(_amounts(result) / _volume(result), [2.0, 1.0])
 
-    def test_chemistry_is_never_evaluated_at_a_negative_volume(self):
-        """Stages of the oversized trial that would hold negative volume are rejected before any source sees their concentrations."""
+    def test_rejected_stage_can_reach_chemistry_before_endpoint_rejection(self):
+        """B3 may evaluate chemistry at an invalid intermediate stage, then reject the trial at its endpoint."""
         recorder = ConcentrationRecorder()
 
-        self._drain((), recorder=recorder)
+        result = self._drain((), recorder=recorder)
 
         seen = np.concatenate(recorder.seen)
         assert seen.size > 0
-        assert np.all(np.isfinite(seen)) and np.all(seen >= 0.0)
+        assert int(result.status) == AdvanceStatus.DEPLETED
+        assert int(result.checks.retries) > 0
+        assert np.any(~np.isfinite(seen) | (seen < 0.0))
 
     def test_rejected_trials_contribute_nothing_to_the_ledger(self):
         """After rejections and an event split, the drawn volume equals the volume actually lost, so no rejected trial leaked in."""

@@ -348,10 +348,9 @@ class Flowsheet:
     @property
     def check_names(self) -> tuple[str, ...]:
         """Every guard flag in reason-id order (reason i names entry i - 1): state checks first, then post-evaluation checks."""
-        pre = (NONFINITE_STATE, *(f"{name}.{check}" for name, node in self.nodes.items() for check in node.policy.check_names))
-        finite = tuple(f"{name}.finite_rhs" for name in self.stateful_nodes if self.nodes[name].policy.finite_rhs)
+        pre = (NONFINITE_STATE, *(f"{name}.{check}" for name, node in self.nodes.items() for check in node.policy.full_check_names))
         validity = tuple(f"{name}.{req.group}.{req.diagnostic}" for name, node in self.nodes.items() for req in node.policy.validity)
-        return (*pre, *finite, *validity)
+        return (*pre, *validity)
 
     def advance(
         self,
@@ -511,7 +510,7 @@ class Flowsheet:
     ) -> GuardedSystem[Mapping[str, object]]:
         """The plant as the integrator sees it: node checks in fixed order, witnesses for failing nodes, gated stages, ledgers and events."""
         registry = compile_registry({name: node.policy for name, node in self.nodes.items()})
-        pre_mask = (False, *(check in node.policy.continuation for node in self.nodes.values() for check in node.policy.check_names))
+        pre_mask = (False, *(check in node.policy.continuation for node in self.nodes.values() for check in node.policy.full_check_names))
         stage_mask = pre_mask + (False,) * (len(self.check_names) - len(pre_mask))
         stage_reads = {name: tuple(read for event in node.policy.events for read in event.stage_reads) for name, node in self.nodes.items()}
         unit_groups: dict[int, list[str]] = {}
@@ -528,11 +527,10 @@ class Flowsheet:
         def stage(state: Mapping[str, object], context: IntegrationContext) -> StageResult[Mapping[str, object]]:
             # Whole-state finiteness is left to the trial endpoint, which any nonfinite stage poisons.
             current = signals(context)
-            flags, failed = self._state_flags(state, current, context)
+            flags, _ = self._state_flags(state, current, context, domain_only=True)
             flags = (jnp.zeros((), bool), *flags)
-            safe = self._sanitize(state, failed)
-            evaluation = self.evaluate_rhs(safe, inlets, current)
-            rates = {ledger.name: ledger.evaluate(safe, evaluation, current, context) for ledger in self.ledgers}
+            evaluation = self.evaluate_rhs(state, inlets, current)
+            rates = {ledger.name: ledger.evaluate(state, evaluation, current, context) for ledger in self.ledgers}
             return StageResult(evaluation.derivative, rates, state_check(check_result((*flags, *self._evaluation_flags(evaluation))), stage_mask))
 
         def diagonal(state: Mapping[str, object], context: IntegrationContext) -> jax.Array:
@@ -601,18 +599,21 @@ class Flowsheet:
         )
 
     def _state_flags(
-        self, state: Mapping[str, object], signals: Signals, context: IntegrationContext
+        self, state: Mapping[str, object], signals: Signals, context: IntegrationContext, domain_only: bool = False
     ) -> tuple[tuple[jax.Array, ...], dict[str, jax.Array]]:
         """Every node's declared checks in node order, and which nodes fail a hard check."""
         flags: list[jax.Array] = []
         failed: dict[str, jax.Array] = {}
         for name, node in self.nodes.items():
             policy = node.policy
-            if not policy.check_names:
+            if not policy.check_names and not policy.finite_state:
                 continue
             modes = {mode: context.modes[f"{name}.{mode}"] for mode in policy.modes}
-            result = policy.check(state.get(name), self._inputs_of(name, signals), node.params, modes)
-            hard = jnp.asarray([check not in policy.continuation for check in policy.check_names], dtype=bool)
+            check = policy.check_domain if domain_only else policy.check
+            result = check(state.get(name), self._inputs_of(name, signals), node.params, modes)
+            if domain_only and policy.finite_state:
+                result = check_result((jnp.zeros((), bool), *result.failed))
+            hard = jnp.asarray([check not in policy.continuation for check in policy.full_check_names], dtype=bool)
             flags.extend(result.failed)
             failed[name] = jnp.any(result.failed & hard)
         return tuple(flags), failed
@@ -628,13 +629,10 @@ class Flowsheet:
         return safe
 
     def _evaluation_flags(self, evaluation: RhsEvaluation) -> tuple[jax.Array, ...]:
-        finite = (
-            nonfinite_check({name: evaluation.derivative[name]}).failed[0] for name in self.stateful_nodes if self.nodes[name].policy.finite_rhs
-        )
         validity = (
             ~jnp.all(evaluation.diagnostics[(name, req.diagnostic)] != 0) for name, node in self.nodes.items() for req in node.policy.validity
         )
-        return (*finite, *validity)
+        return tuple(validity)
 
 
 UNIT = "unit"

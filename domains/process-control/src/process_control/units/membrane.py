@@ -282,19 +282,18 @@ def membrane_policy(
     resistance_tolerance: float = 1e-6,
 ) -> IntegrationPolicy[MembraneUnitState, MembraneParams]:
     """Declare membrane state validity and event-located wash and forced-CIP transitions."""
-    def check_state(
+    def check_domain_state(
         state: MembraneUnitState,
         inputs: Mapping[str, jax.Array],
         params: MembraneParams,
         modes: Modes,
     ):
         del inputs, params, modes
-        finite = jnp.all(jnp.stack(tuple(jnp.isfinite(value).all() for value in jax.tree.leaves(state))))
         nonnegative = (
             (state.r_reversible >= -resistance_tolerance)
             & (state.r_irreversible >= -resistance_tolerance)
         )
-        return check_result((~finite, ~nonnegative))
+        return check_result((~nonnegative,))
 
     def wash_start(state: MembraneUnitState, params: MembraneParams, modes: Modes, inputs: Mapping[str, jax.Array], fields: Mapping[LocalField, jax.Array]) -> jax.Array:
         del state, params, modes, fields
@@ -383,7 +382,7 @@ def membrane_policy(
             CIP_END_TOLERANCE, exit_cip, (CIP_ACTIVE,), reset_state=reset_cip_clock,
         ),
     )
-    return IntegrationPolicy(("finite", "nonnegative_resistance"), check_state, modes=unit.mode_ports, events=events)
+    return IntegrationPolicy(("nonnegative_resistance",), check_domain_state, modes=unit.mode_ports, finite_state=True, events=events)
 
 
 def _tmp_from_resistance(flux: jax.Array, resistance: jax.Array, water_temp_c: float) -> jax.Array:

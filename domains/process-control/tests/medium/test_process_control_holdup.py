@@ -368,7 +368,7 @@ class TestWetInterlock:
 
 class TestHoldupPolicy:
     def _failed(self, unit: VariableHoldup, volume: float, coordinates: jax.Array) -> dict[str, bool]:
-        result = holdup_policy(unit).check(HoldupState(jnp.asarray(volume), coordinates), {}, PLAIN_PARAMS, {})
+        result = holdup_policy(unit).check_domain(HoldupState(jnp.asarray(volume), coordinates), {}, PLAIN_PARAMS, {})
         return dict(zip(HOLDUP_CHECKS, np.asarray(result.failed).tolist(), strict=True))
 
     def test_minimum_volume_is_admissible(self):
@@ -378,7 +378,7 @@ class TestHoldupPolicy:
     def test_volume_below_the_minimum_fails_only_the_continuation_check(self):
         """Just below V_min the physics is still evaluable; only the located wet boundary is violated."""
         failed = self._failed(_holdup(), 0.4, jnp.ones(2))
-        assert failed == {"finite": False, "positive_volume": False, "reconstructable": False, "wet_volume": True}
+        assert failed == {"positive_volume": False, "reconstructable": False, "wet_volume": True}
         assert holdup_policy(_holdup()).continuation == ("wet_volume",)
 
     @pytest.mark.parametrize("volume", [0.0, -1.0])
@@ -386,9 +386,11 @@ class TestHoldupPolicy:
         """A volume that cannot be divided by is a hard failure, checked before any stage evaluation."""
         assert self._failed(_holdup(), volume, jnp.ones(2))["positive_volume"]
 
-    def test_nonfinite_coordinates_fail(self):
-        """A NaN inventory is caught by the cheap state check."""
-        assert self._failed(_holdup(), 5.0, jnp.array([jnp.nan, 1.0]))["finite"]
+    def test_domain_policy_contains_no_separate_finite_check(self):
+        """The flowsheet endpoint owns whole-state finiteness; the unit policy declares only domain checks."""
+        failed = self._failed(_holdup(), 5.0, jnp.array([jnp.nan, 1.0]))
+        assert "finite" not in failed
+        assert any(failed.values())
 
     def test_fast_chart_reconstruction_allows_roundoff_but_not_a_real_deficit(self):
         """A product negative by roundoff of its reconstruction is accepted unclipped; a material deficit is rejected."""

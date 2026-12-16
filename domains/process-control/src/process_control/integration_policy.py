@@ -2,6 +2,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 
 import jax
+import jax.numpy as jnp
 
 from process_control.events import EventSpec
 from process_control.integration_records import CheckResult, check_result
@@ -25,20 +26,19 @@ class ValidityRequirement:
 class IntegrationPolicy[S, P]:
     """Static numerical declarations of one node.
 
-    `check_state` returns one failure flag per name in `check_names`, in that order, before any group is
+    `check_domain_state` returns one failure flag per name in `check_names`, in that order, before any group is
     evaluated. `continuation` names the checks bounding a domain an event locates: a location trial may
     cross them, since the physics stays evaluable just beyond, but an accepted state may not. `witness`
     maps a state failing any other check to a domain-safe one evaluated in its place, solely so masked
     lanes stay finite. `modes` maps each persistent mode name to the input port that carries it.
-    `finite_rhs` checks this node's derivative at every stage; without it a nonfinite rate still fails the
-    whole-state finiteness check of the trial endpoint. `events` are the node's surfaces that change `modes`.
+    `events` are the node's surfaces that change `modes`.
     """
 
     check_names: tuple[str, ...]
-    check_state: Callable[[S, Mapping[str, jax.Array], P, Mapping[str, jax.Array]], CheckResult]
+    check_domain_state: Callable[[S, Mapping[str, jax.Array], P, Mapping[str, jax.Array]], CheckResult]
     validity: tuple[ValidityRequirement, ...] = ()
     modes: Mapping[str, str] = field(default_factory=dict)
-    finite_rhs: bool = True
+    finite_state: bool = False
     events: tuple[EventSpec[S, P], ...] = ()
     continuation: tuple[str, ...] = ()
     witness: Callable[[S, P], S] | None = None
@@ -60,11 +60,22 @@ class IntegrationPolicy[S, P]:
             if undeclared:
                 raise ValueError(f"event {event.name!r} sets undeclared modes {undeclared}")
 
-    def check(self, state: S, inputs: Mapping[str, jax.Array], params: P, modes: Mapping[str, jax.Array]) -> CheckResult:
-        result = self.check_state(state, inputs, params, modes)
+    @property
+    def full_check_names(self) -> tuple[str, ...]:
+        return (("finite",) if self.finite_state else ()) + self.check_names
+
+    def check_domain(self, state: S, inputs: Mapping[str, jax.Array], params: P, modes: Mapping[str, jax.Array]) -> CheckResult:
+        result = self.check_domain_state(state, inputs, params, modes)
         if result.failed.shape != (len(self.check_names),) or result.reasons.shape != result.failed.shape:
-            raise ValueError(f"check_state must return one flag per declared check {self.check_names}, got shape {result.failed.shape}")
+            raise ValueError(f"check_domain_state must return one flag per declared check {self.check_names}, got shape {result.failed.shape}")
         return result
+
+    def check(self, state: S, inputs: Mapping[str, jax.Array], params: P, modes: Mapping[str, jax.Array]) -> CheckResult:
+        domain = self.check_domain(state, inputs, params, modes)
+        if not self.finite_state:
+            return domain
+        finite = jnp.all(jnp.stack(tuple(jnp.isfinite(value).all() for value in jax.tree.leaves(state))))
+        return check_result((~finite, *domain.failed))
 
 
 def legacy_policy[S, P]() -> IntegrationPolicy[S, P]:
@@ -73,4 +84,4 @@ def legacy_policy[S, P]() -> IntegrationPolicy[S, P]:
     def no_checks(state: S, inputs: Mapping[str, jax.Array], params: P, modes: Mapping[str, jax.Array]) -> CheckResult:
         return check_result(())
 
-    return IntegrationPolicy((), no_checks, finite_rhs=False)
+    return IntegrationPolicy((), no_checks, finite_state=False)

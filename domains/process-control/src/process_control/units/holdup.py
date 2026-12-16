@@ -302,7 +302,7 @@ class HoldupTolerance:
 
 
 DEFAULT_TOLERANCE = HoldupTolerance()
-HOLDUP_CHECKS = ("finite", "positive_volume", "reconstructable", "wet_volume")
+HOLDUP_CHECKS = ("positive_volume", "reconstructable", "wet_volume")
 
 
 def holdup_policy(
@@ -333,11 +333,10 @@ def holdup_policy(
         else:
             raise ValueError(f"chart {type(unit.chart).__name__} cannot check individual inventory channels")
 
-    def check(state: HoldupState, inputs: Mapping[str, jax.Array], params: HoldupParams, current: Modes) -> CheckResult:
+    def check_domain_state(state: HoldupState, inputs: Mapping[str, jax.Array], params: HoldupParams, current: Modes) -> CheckResult:
         v = state.volume_m3
-        finite = jnp.isfinite(v) & jnp.all(jnp.isfinite(state.amount_coordinates))
         nonnegative = tuple(~(state.amount_coordinates[index] >= 0.0) for index in coordinate_indices)
-        return check_result((~finite, ~(v > 0), ~unit.chart.reconstructable(state.amount_coordinates), ~(v >= params.v_min_m3), *nonnegative))
+        return check_result((~(v > 0), ~unit.chart.reconstructable(state.amount_coordinates), ~(v >= params.v_min_m3), *nonnegative))
 
     def witness(state: HoldupState, params: HoldupParams) -> HoldupState:
         return HoldupState(jnp.full_like(state.volume_m3, params.v_min_m3), jnp.zeros_like(state.amount_coordinates))
@@ -376,7 +375,7 @@ def holdup_policy(
         events.append(_branch_event(unit.chart, tolerance))
 
     checks = (*HOLDUP_CHECKS, *(f"nonnegative_{name}" for name in nonnegative_channels))
-    return IntegrationPolicy(checks, check, modes=modes, events=tuple(events), continuation=("wet_volume",), witness=witness)
+    return IntegrationPolicy(checks, check_domain_state, modes=modes, finite_state=True, events=tuple(events), continuation=("wet_volume",), witness=witness)
 
 
 def _capacity_events(unit: VariableHoldup, tolerance: HoldupTolerance) -> list[EventSpec[HoldupState, HoldupParams]]:

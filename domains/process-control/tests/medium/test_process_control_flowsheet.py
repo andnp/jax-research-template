@@ -560,7 +560,7 @@ class TestIntegrationPolicies:
         """A requirement naming a diagnostic its group declares builds."""
         splitter = Splitter(LIQUID, draws=("waste",), remainder="rest")
         policy = IntegrationPolicy[None, None](
-            (), legacy_policy().check_state, validity=(ValidityRequirement("remainder_flow", "split_deficit"),)
+            (), legacy_policy().check_domain_state, validity=(ValidityRequirement("remainder_flow", "split_deficit"),)
         )
 
         plant = build_flowsheet(
@@ -581,7 +581,7 @@ class TestIntegrationPolicies:
     )
     def test_undeclared_validity_diagnostic_is_rejected(self, requirement: ValidityRequirement, message: str) -> None:
         """Validity is never inferred from diagnostic names, so a requirement must match a declaration."""
-        policy = IntegrationPolicy[None, None]((), legacy_policy().check_state, validity=(requirement,))
+        policy = IntegrationPolicy[None, None]((), legacy_policy().check_domain_state, validity=(requirement,))
 
         with pytest.raises(ValueError, match=message):
             build_flowsheet(
