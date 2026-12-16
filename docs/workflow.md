@@ -165,6 +165,12 @@ To run a hyperparameter sweep instead of a single training script, define it dec
    ```bash
    core/scripts/rocm-run.sh research experiment run sweep.py --spec my_sweep --devices gpu --max-runs 50
    ```
+   To keep the GPU busy beside CPU workers, run the supervisor normally (not through the script) with `--devices cpu,gpu`; it launches one GPU worker at a time through `scripts/rocm-run.sh`, gives it a whole group per batch unless `--gpu-max-runs` caps it, and counts it as one thread of `--workers`. If the GPU worker fails, the supervisor closes the GPU slot and replans its runs on the CPU workers:
+
+   ```bash
+   research experiment run sweep.py --spec my_sweep --workers 12 --devices cpu,gpu --max-runs 10
+   ```
+
    The script overlays AMD's ROCm pip wheels and the matching JAX plugin without changing the shared environment. JAX 0.12's ROCm plugin links libraries that only AMD's builds bundle, not a system ROCm; the 0.12.1 plugin also needs `rocm` 7.14 or later, which AMD has not yet published for gfx110X, so the script pins JAX 0.12.0 with ROCm 7.13. Override `ROCM_JAX_VERSION`, `ROCM_SDK_VERSION` or `ROCM_INDEX` when that changes. It sets `ROCR_VISIBLE_DEVICES=0` to hide an unsupported integrated GPU, and turns off XLA command buffers (HIP graphs), which abort with `Stream ID wasn't initialized` on ROCm 7.2.
 
    A GPU's cost per call grows slowly with batch width, so give it wide batches: on a small network, 25 or more runs per call cost each run a small fraction of what one CPU core does, while a batch of 5 wastes most of the GPU. GPU and CPU runs of the same seed diverge numerically but agree statistically. Concurrent runners claim batches atomically, so a GPU runner and CPU workers can share one spec and results root. Never compute a metric with a run-length `lax.scan` whose body is trivial: ROCm aborts on it with an `AqlPacket` assertion, so use `associative_scan` or a cumulative reduction. Run one GPU job at a time: concurrent jobs fail with `HIP_ERROR_NoBinaryForGpu` or autotuning errors.
