@@ -93,9 +93,11 @@ def _most_pending_first(group: PendingGroup) -> int:
     return -group.pending_runs
 
 
-def next_device(gpu_enabled: bool, gpu_running: bool) -> Device:
-    """The slot the next worker takes: the GPU when it is enabled and idle, otherwise a CPU."""
-    return "gpu" if gpu_enabled and not gpu_running else "cpu"
+def next_device(gpu_enabled: bool, gpu_running: bool, cpu_enabled: bool) -> Device | None:
+    """The slot the next worker takes: the GPU when enabled and idle, else a CPU when enabled, else None."""
+    if gpu_enabled and not gpu_running:
+        return "gpu"
+    return "cpu" if cpu_enabled else None
 
 
 @dataclass(frozen=True)
@@ -109,6 +111,7 @@ class SupervisorSettings:
     worker_memory_bytes: int
     memory_reserve_bytes: int
     only_clauses: Mapping[str, str] | None
+    cpu: bool
     gpu: bool
     gpu_max_runs: int | None
 
@@ -168,6 +171,8 @@ def _stop_when_owner_dies(owner: str) -> None:
 
 def supervise(experiment_spec: ExperimentSpec, settings: SupervisorSettings) -> int:
     """Run the spec's pending runs in worker processes, one batch each; the exit code is nonzero if any failed."""
+    if not settings.cpu and not settings.gpu:
+        raise ValueError("supervisor needs a cpu slot, a gpu slot, or both")
     experiment_id = _prepare(experiment_spec, settings)
     with DatabaseManager(experiment_spec.db_path) as database:
         batches = database.list_unsatisfied_run_batches(experiment_id, only=settings.only_clauses)
@@ -203,9 +208,10 @@ class _Supervisor:
 
     def run(self, groups: list[PendingGroup]) -> int:
         gpu_slot = "on" if self._settings.gpu else "off"
+        cpu_slots = "on" if self._settings.cpu else "off"
         _log(
             f"supervisor: {len(groups)} group(s), {sum(g.pending_runs for g in groups)} pending run(s), "
-            f"budget {self._settings.budget}, gpu slot {gpu_slot}"
+            f"budget {self._settings.budget}, gpu slot {gpu_slot}, cpu slots {cpu_slots}"
         )
         self._waiting = list(groups)
         stop = _StopRequest()
@@ -226,9 +232,13 @@ class _Supervisor:
         return 1 if self._failed else 0
 
     def _admit(self, reserve: int) -> Admission | None:
-        """Start a worker for the next waiting group if threads and memory allow; None when the thread budget is spent."""
+        """Start a worker for the next waiting group if threads and memory allow; None when no slot or thread budget is free."""
         gpu_running = any(worker.device == "gpu" for worker in self._running)
-        device = next_device(self._settings.gpu and self._gpu_open and bool(self._waiting), gpu_running)
+        device = next_device(
+            self._settings.gpu and self._gpu_open and bool(self._waiting), gpu_running, self._settings.cpu
+        )
+        if device is None:
+            return None
         running_threads = [worker.threads for worker in self._running]
         if device == "gpu":
             threads = worker_threads(self._settings.budget, running_threads, 1, fixed=1)
@@ -375,6 +385,12 @@ class _Supervisor:
 
     def _replan_on_cpu(self, batch: PendingGroup, cause: str) -> None:
         self._gpu_open = False
+        if not self._settings.cpu:
+            pending = batch.pending_runs + sum(group.pending_runs for group in self._waiting)
+            _log(f"supervisor: gpu worker {cause}; gpu slot closed and no cpu slots, {pending} run(s) left pending")
+            self._failed += 1
+            self._waiting = []
+            return
         self._waiting = requeue(self._waiting, batch)
         _log(f"supervisor: gpu worker {cause}; gpu slot closed, replanning {batch.pending_runs} run(s) on cpu")
 

@@ -505,6 +505,7 @@ def run(
             worker_memory_bytes=int(worker_memory * GIB),
             memory_reserve_bytes=int(memory_reserve * GIB),
             only_clauses=only_clauses,
+            cpu=True,
             gpu=cpu_and_gpu,
             gpu_max_runs=gpu_max_runs,
         )

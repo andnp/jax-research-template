@@ -17,15 +17,27 @@ def _batch(group_key: str, runs: int) -> RunBatch:
 class TestNextDevice:
     def test_idle_gpu_takes_the_slot_when_enabled(self) -> None:
         """With the GPU enabled and idle, the next worker is a GPU worker."""
-        assert next_device(gpu_enabled=True, gpu_running=False) == "gpu"
+        assert next_device(gpu_enabled=True, gpu_running=False, cpu_enabled=True) == "gpu"
 
     def test_busy_gpu_leaves_the_slot_to_cpu(self) -> None:
         """While a GPU worker runs, the next worker is a CPU worker."""
-        assert next_device(gpu_enabled=True, gpu_running=True) == "cpu"
+        assert next_device(gpu_enabled=True, gpu_running=True, cpu_enabled=True) == "cpu"
 
     def test_disabled_gpu_never_takes_a_slot(self) -> None:
         """Without a GPU slot every worker is a CPU worker."""
-        assert next_device(gpu_enabled=False, gpu_running=False) == "cpu"
+        assert next_device(gpu_enabled=False, gpu_running=False, cpu_enabled=True) == "cpu"
+
+    def test_busy_gpu_without_cpu_slots_leaves_nothing_to_start(self) -> None:
+        """A GPU-only supervisor with its GPU busy has no slot free, so nothing starts."""
+        assert next_device(gpu_enabled=True, gpu_running=True, cpu_enabled=False) is None
+
+    def test_cpu_only_takes_every_slot(self) -> None:
+        """Without a GPU slot the CPU slots take every worker."""
+        assert next_device(gpu_enabled=False, gpu_running=False, cpu_enabled=True) == "cpu"
+
+    def test_no_slots_starts_nothing(self) -> None:
+        """With neither GPU nor CPU slots enabled there is no device for any worker."""
+        assert next_device(gpu_enabled=False, gpu_running=False, cpu_enabled=False) is None
 
 
 class TestPendingGroups:
