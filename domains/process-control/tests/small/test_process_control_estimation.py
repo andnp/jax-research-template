@@ -5,6 +5,7 @@ import jax.numpy as jnp
 import numpy as np
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.estimation.filter import (
+    _etkf_update,
     assimilate,
     forecast,
     identifiability_report,
@@ -347,3 +348,73 @@ def test_identifiability_report_names_unobserved_state_direction():
     assert report.coordinate_names == ("state.x", "params.k")
     assert int(report.rank) == 1
     assert jnp.array_equal(report.unobservable, jnp.asarray([False, True]))
+
+
+def test_ensemble_update_converges_to_multistep_augmented_kalman_filter():
+    """The ETKF approaches the exact filter for state plus drifting parameter.
+
+    The tolerance and expected N scaling are calibrated by the tracked script
+    `domains/process-control/scripts/calibrate_estimation_kf.py`: its 128-seed
+    5th–95th percentile error ratio is 0.206–1.140 around the expected 0.5.
+    """
+    transition = jnp.asarray([[0.92, 0.12], [0.0, 1.0]])
+    observation_matrix = jnp.asarray([[1.0, 0.7]])
+    process_covariance = jnp.asarray([[0.025, 0.0], [0.0, 0.008]])
+    measurement_covariance = jnp.asarray([[0.04]])
+    initial_mean = jnp.asarray([4.0, 1.5])
+    initial_covariance = jnp.asarray([[0.45, 0.08], [0.08, 0.16]])
+    true_state = jnp.asarray([4.3, 1.65])
+    observations = []
+    for index in range(8):
+        true_state = transition @ true_state
+        observations.append((observation_matrix @ true_state)[0] + 0.03 * jnp.sin(index + 0.4))
+
+    mean = np.asarray(initial_mean)
+    covariance = np.asarray(initial_covariance)
+    reference: list[tuple[np.ndarray, np.ndarray]] = []
+    for observation in observations:
+        mean = np.asarray(transition) @ mean
+        covariance = np.asarray(transition) @ covariance @ np.asarray(transition).T + np.asarray(process_covariance)
+        innovation_variance = (
+            np.asarray(observation_matrix) @ covariance @ np.asarray(observation_matrix).T
+            + np.asarray(measurement_covariance)
+        )
+        gain = covariance @ np.asarray(observation_matrix).T @ np.linalg.inv(innovation_variance)
+        mean = mean + (gain @ (np.asarray([observation]) - np.asarray(observation_matrix) @ mean)).ravel()
+        covariance = covariance - gain @ np.asarray(observation_matrix) @ covariance
+        covariance = (covariance + covariance.T) / 2.0
+        reference.append((mean.copy(), covariance.copy()))
+
+    def run(ensemble_size: int) -> tuple[np.ndarray, np.ndarray]:
+        members = jax.random.multivariate_normal(
+            jax.random.key(13), initial_mean, initial_covariance, shape=(ensemble_size,)
+        )
+        errors = []
+        for observation, (expected_mean, expected_covariance) in zip(observations, reference, strict=True):
+            members = members @ transition.T + jax.random.multivariate_normal(
+                jax.random.fold_in(jax.random.key(13), len(errors) + 100),
+                jnp.zeros((2,)),
+                process_covariance,
+                shape=(ensemble_size,),
+            )
+            predicted = members @ observation_matrix.T
+            members = _etkf_update(members, predicted, jnp.asarray([observation]), measurement_covariance)
+            sample_mean = jnp.mean(members, axis=0)
+            anomalies = members - sample_mean
+            sample_covariance = anomalies.T @ anomalies / (ensemble_size - 1)
+            errors.append(
+                (
+                    np.linalg.norm(np.asarray(sample_mean) - expected_mean),
+                    np.linalg.norm(np.asarray(sample_covariance) - expected_covariance),
+                )
+            )
+        return np.asarray(errors), np.asarray([value[0] + value[1] for value in errors])
+
+    small_errors, small_total = run(1_024)
+    large_errors, large_total = run(4_096)
+    np.testing.assert_array_less(large_errors, small_errors)
+    ratio = np.mean(large_total) / np.mean(small_total)
+
+    assert 0.20 < ratio < 1.15
+    assert np.max(large_errors[:, 0]) < 0.04
+    assert np.max(large_errors[:, 1]) < 0.02
