@@ -6,6 +6,7 @@ from Table 7.2-1, https://engineering.case.edu/sites/default/files/table_transpo
 """
 
 import jax
+from process_control.citations import Citation
 
 _Scalar = jax.Array | float
 
@@ -31,3 +32,13 @@ def fuller_diffusivity_m2_per_s(
         / (pressure_atm * (diffusion_volume_a ** (1.0 / 3.0) + diffusion_volume_b ** (1.0 / 3.0)) ** 2)
     )
     return d_cm2_per_s * 1.0e-4
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=('E. N. Fuller', 'P. D. Schettler', 'J. C. Giddings'),
+        year=1966,
+        title='A new method for prediction of binary gas-phase diffusion coefficients',
+        venue='Industrial & Engineering Chemistry',
+        doi='10.1021/ie50677a007',
+        note='Correlation form. The module docstring identifies Fogler for reproduced equation and Case Western Table 7.2-1 for diffusion-volume increments.',
+    ),
+)

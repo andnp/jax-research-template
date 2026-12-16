@@ -2,6 +2,7 @@
 
 import jax
 import numpy as np
+from process_control.citations import Citation
 from process_control.fluids.water_viscosity import water_viscosity
 
 # Table 1, measured at 293-368 K; colder liquor is extrapolated through the viscosity term.
@@ -26,3 +27,13 @@ def h2s_liquid_diffusivity_m2_per_s(temp_c: jax.Array | float) -> jax.Array:
     """Liquid-phase H2S diffusivity in water (m²/s) from temperature (°C)."""
     mu_mpa_s = water_viscosity(temp_c) * 1e3
     return _K * (temp_c + 273.15) / mu_mpa_s**_VISCOSITY_EXPONENT
+
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=('A. Tamimi', 'E. B. Rinker', 'O. C. Sandall'),
+        year=1994,
+        title='Diffusion Coefficients for H2S, CO2 and N2O in Water over the Temperature Range 293–368 K',
+        venue='Journal of Chemical and Engineering Data 39, 330–332',
+        doi='10.1021/je00014a031',
+    ),
+)
