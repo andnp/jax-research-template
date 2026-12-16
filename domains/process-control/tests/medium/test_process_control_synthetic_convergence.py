@@ -1,5 +1,6 @@
 """Matched-start integration-order checks for synthetic registered plants."""
 
+from collections.abc import Mapping
 from dataclasses import replace
 from math import log2
 from typing import Protocol, runtime_checkable
@@ -12,6 +13,7 @@ from process_control.model import Handle
 from process_control_benchmarks.anaerobic_digester.environment import AnaerobicDigesterEnvironment
 from process_control_benchmarks.chlorine.environment import ChlorineEnvironment
 from process_control_benchmarks.combined_np.environment import CombinedNPEnvironment
+from process_control_benchmarks.dewatering.config import DewateringConfig
 from process_control_benchmarks.dewatering.environment import DewateringEnvironment
 from process_control_benchmarks.drinking_water_train.environment import DrinkingWaterTrainEnvironment
 from process_control_benchmarks.environment import Environment
@@ -31,9 +33,7 @@ SYNTHETIC_BENCHMARKS = tuple(
 )
 MATCHED_STARTS = 8
 KNOWN_ORDER_FAILURES = {
-    "chlorine": "segment_1 observed p=4.599 and 4.271, outside RK4's ±0.5 band",
-    "ph_neutralization": "stage_2 half-step error reached the fine-reference floor before order four",
-    "combined_np": "anaerobic node errors plateaued at the reference floor instead of refining at order four",
+    "chlorine": "segment_0 configured-h error 0.003306 exceeds 10x fine floor 0.00003129 when h/2 and h/4 are floor-limited",
 }
 SYNTHETIC_ENVIRONMENT_CLASSES = (
     ChlorineEnvironment,
@@ -53,7 +53,7 @@ class _ValidationState(Protocol):
     handle: Handle
 
 
-def _plant_groups(plant: dict[str, object]) -> dict[str, np.ndarray]:
+def _plant_groups(plant: Mapping[str, object]) -> dict[str, np.ndarray]:
     """Flatten each plant node independently so order is checked per state group."""
     groups: dict[str, np.ndarray] = {}
     for name, state in plant.items():
@@ -130,8 +130,12 @@ def _advance_starts(
 def test_synthetic_configured_integrator_has_its_theoretical_order(entry: BenchmarkEntry) -> None:
     """Matched-start local errors follow the configured scheme's order.
 
-    PM review 2 (m8b-pm-review2.md) sets the ±0.5 order band, the two-refinement
-    criterion, and the fine-reference floor rule. Eight boundary starts provide N.
+    PM review 3 sets a one-sided p >= p_theory - 0.5 criterion, so superconvergence
+    passes. If h/2 or h/4 error is within 10 times the RK4 fine-reference floor,
+    that refinement cannot measure order; configured-h error must also be within
+    that absolute-accuracy threshold. This floor rule prevents roundoff-limited
+    refinements from failing otherwise accurate plants. Eight boundary starts
+    provide N.
     """
     with jax.enable_x64(entry.requires_x64):
         original = create_environment(entry, {})
@@ -171,19 +175,53 @@ def test_synthetic_configured_integrator_has_its_theoretical_order(entry: Benchm
             float(np.percentile(np.linalg.norm(candidate[group] - ref, axis=1)[valid_starts], 95))
             for candidate in (coarse, half, quarter)
         ]
-        if errors[0] <= floor:
+        floor_limit = 10.0 * floor
+        if errors[1] <= floor_limit or errors[2] <= floor_limit:
+            assert errors[0] <= floor_limit, (entry.name, group, errors, floor_limit)
             continue
-        if errors[1] <= floor:
-            assert errors[2] <= floor, (entry.name, group, errors, floor)
-            continue
-        if errors[2] <= floor:
-            observed_orders = (log2(errors[0] / errors[1]),)
-        else:
-            observed_orders = (log2(errors[0] / errors[1]), log2(errors[1] / errors[2]))
-        assert all(abs(order - expected_order) <= 0.5 for order in observed_orders), (
+        observed_orders = (log2(errors[0] / errors[1]), log2(errors[1] / errors[2]))
+        assert all(order >= expected_order - 0.5 for order in observed_orders), (
             entry.name,
             group,
             observed_orders,
             errors,
             floor,
         )
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="tank volume and TSS are passthrough sensors with zero declared resolution; Euler error exceeds zero",
+)
+def test_dewatering_configured_error_fits_tank_sensor_resolution() -> None:
+    """Configured-h tank error must fit the state sensors' declared resolution.
+
+    Dewatering's tank volume and TSS readings are passthrough sensors with no
+    noise or resolution configured. Thus the accuracy budget is zero. The
+    measured order-one error constant times h is compared with that budget,
+    scaled by the typical tank-state magnitude over the matched trace.
+    """
+    entry = next(entry for entry in SYNTHETIC_BENCHMARKS if entry.name == "dewatering")
+    with jax.enable_x64(entry.requires_x64):
+        original = create_environment(entry, {})
+        assert isinstance(original, SYNTHETIC_ENVIRONMENT_CLASSES)
+        assert isinstance(original.config, DewateringConfig)
+        substeps = max(128, original.model.substeps * 16)
+        starts, path_transitions, keys, action = _matched_starts(entry, substeps)
+        coarse, events, status = _advance_starts(entry, original.model.integrator, original.model.substeps, starts, keys, action)
+        fine, fine_events, fine_status = _advance_starts(entry, "rk4", substeps * 2, starts, keys, action)
+
+    assert np.all(np.asarray(path_transitions) == 0)
+    assert np.all(events == 0) and np.all(fine_events == 0)
+    assert np.all(status == 0) and np.all(fine_status == 0)
+    start_groups = _plant_groups(starts.handle._state.plant)
+    tank_reference = fine["tank"]
+    tank_scale = float(np.median(np.linalg.norm(tank_reference, axis=1)))
+    tank_trace = np.concatenate((start_groups["tank"], tank_reference), axis=0)
+    tank_norms = np.linalg.norm(tank_trace, axis=1)
+    tank_range = (float(np.min(tank_norms)), float(np.max(tank_norms)))
+    error = float(np.percentile(np.linalg.norm(coarse["tank"] - tank_reference, axis=1), 95))
+    error_constant = error / original.config.dt_h
+    relative_error = error_constant * original.config.dt_h / tank_scale
+    normalized_sensor_budget = 0.0 / tank_scale
+    assert relative_error <= normalized_sensor_budget, (error, tank_scale, tank_range, relative_error)
