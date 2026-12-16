@@ -3,6 +3,7 @@
 import jax
 import jax.numpy as jnp
 from process_control.chemistry.constants.anthonisen_1976 import free_ammonia, free_nitrous_acid
+from process_control.citations import Citation
 from process_control.kinetics import ZERO_CELSIUS
 from process_control.rate_laws.monod import monod
 from process_control.rate_laws.normalized_haldane import normalized_haldane
@@ -45,3 +46,14 @@ def aob_denitrification_rates(reads: jax.Array, temperature_c: jax.Array, params
         * x_aob
     )
     return jnp.stack((p12, p13), axis=-1)
+
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=('Guo', 'Vanrolleghem'),
+        year=2014,
+        title='Calibration and validation of an activated sludge model for greenhouse gases no. 1 (ASMG1): prediction of temperature-dependent N2O emission dynamics',
+        venue='Bioprocess and Biosystems Engineering 37(2), 151–163',
+        doi='10.1007/s00449-013-0978-3',
+        note='AOB denitrification kinetics, Appendix F',
+    ),
+)

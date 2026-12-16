@@ -81,3 +81,5 @@ class ASMG1Params:
     theta_ka: float = 1.03
     t_ref: float = 15.0
     ph: float = 7.0
+
+CITATION_EXCEPTION = "Parameter values combine ASMG1, ASM1, and pH sources; no complete verified mapping is available."

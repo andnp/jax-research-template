@@ -2,6 +2,7 @@
 
 import jax
 import jax.numpy as jnp
+from process_control.citations import Citation
 from process_control.rate_laws.andrews import andrews
 from process_control.rate_laws.monod import monod
 from process_control.rate_laws.noncompetitive_inhibition import noncompetitive_inhibition
@@ -79,3 +80,14 @@ def heterotroph_rates(reads: jax.Array, temperature_c: jax.Array, params: ASMG1P
     )
     p9 = b_h * x_h
     return jnp.stack((p1, p2, p3, p4, p5, p6, p7, p8, p9), axis=-1)
+
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=('Guo', 'Vanrolleghem'),
+        year=2014,
+        title='Calibration and validation of an activated sludge model for greenhouse gases no. 1 (ASMG1): prediction of temperature-dependent N2O emission dynamics',
+        venue='Bioprocess and Biosystems Engineering 37(2), 151–163',
+        doi='10.1007/s00449-013-0978-3',
+        note='Heterotroph kinetics, Appendix D',
+    ),
+)

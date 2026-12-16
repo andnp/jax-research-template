@@ -87,3 +87,5 @@ ASMG1_SCHEMA = ComponentSchema(
         _NITROGEN,
     ),
 )
+
+CITATION_EXCEPTION = "No verified published source covers every equation and parameter in this module."

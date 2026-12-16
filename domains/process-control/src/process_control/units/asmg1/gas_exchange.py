@@ -82,3 +82,5 @@ def asmg1_gas_exchanges(rest_kla_per_day: float = 3.5):
             {"N2": "s_n2"},
         ),
     )
+
+CITATION_EXCEPTION = "No verified published source covers every equation and parameter in this module."

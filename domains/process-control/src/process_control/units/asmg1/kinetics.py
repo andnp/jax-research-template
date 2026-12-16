@@ -3,6 +3,7 @@
 import jax
 import jax.numpy as jnp
 from process_control.binding import NamedAccess, Requirement
+from process_control.citations import Citation
 from process_control.kinetics import ZERO_CELSIUS
 from process_control.units.asmg1.aob_denitrification import aob_denitrification_rates
 from process_control.units.asmg1.heterotrophs import heterotroph_rates
@@ -33,3 +34,14 @@ class ASMG1Kinetics:
             (heterotrophs, nitrifiers[..., :2], denitrification, nitrifiers[..., 2:]), axis=-1
         )
         return (process_rates_per_day / 24.0) @ asmg1_stoichiometry(params)
+
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=('Guo', 'Vanrolleghem'),
+        year=2014,
+        title='Calibration and validation of an activated sludge model for greenhouse gases no. 1 (ASMG1): prediction of temperature-dependent N2O emission dynamics',
+        venue='Bioprocess and Biosystems Engineering 37(2), 151–163',
+        doi='10.1007/s00449-013-0978-3',
+        note='Model kinetics, Appendices D–F',
+    ),
+)

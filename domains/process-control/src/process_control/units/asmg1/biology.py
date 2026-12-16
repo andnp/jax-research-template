@@ -19,3 +19,5 @@ def asmg1_biology(params: ASMG1Params | None = None) -> ActivatedSludgeBiology[A
         oxygen_channel="s_o",
         influent_mapping=asm1_to_asmg1,
     )
+
+CITATION_EXCEPTION = "This bundle wires model components and adds no equations or parameters of its own."

@@ -53,3 +53,5 @@ def asmg1_conservation_composition(params: ASMG1Params):
             [0.0, 1.0, 0.0],
         ]
     )
+
+CITATION_EXCEPTION = "No verified published source covers every equation and parameter in this module."

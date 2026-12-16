@@ -1,6 +1,7 @@
 """ASMG1 process coefficients follow Guo (2014), Appendix D, pp. 185–187."""
 
 import jax.numpy as jnp
+from process_control.citations import Citation
 from process_control.units.asmg1.parameters import ASMG1Params
 
 
@@ -52,3 +53,14 @@ def asmg1_stoichiometry(params: ASMG1Params):
             [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 - params.f_p, 0, 0, -1, params.f_p, params.i_n_bm - params.f_p * params.i_n_xp],
         ],
     )
+
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=('Guo', 'Vanrolleghem'),
+        year=2014,
+        title='Calibration and validation of an activated sludge model for greenhouse gases no. 1 (ASMG1): prediction of temperature-dependent N2O emission dynamics',
+        venue='Bioprocess and Biosystems Engineering 37(2), 151–163',
+        doi='10.1007/s00449-013-0978-3',
+        note='Stoichiometry, Appendix C',
+    ),
+)
