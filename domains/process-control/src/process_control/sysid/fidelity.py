@@ -1,5 +1,7 @@
 """Ground-truth fidelity check declarations and results."""
 
+from __future__ import annotations
+
 from dataclasses import dataclass
 from math import isfinite
 
@@ -49,6 +51,29 @@ class RegressionResult:
 
 
 @dataclass(frozen=True, slots=True)
+class PairedTraceDiagnostic:
+    """First aligned state-term departure from the measured trajectory."""
+
+    row_index: int | None
+    term: str | None
+    reference_value: float | None
+    model_value: float | None
+    absolute_gap: float | None
+
+
+@dataclass(frozen=True, slots=True)
+class InterventionDiagnostic:
+    """Whether matching a suspected input closes its paired state gap."""
+
+    cause: str
+    state_term: str
+    cause_match: bool
+    gap_before: float
+    gap_after: float
+    gap_closed: bool
+
+
+@dataclass(frozen=True, slots=True)
 class BlockCheckSpec:
     """Named Rule 1 tolerances applied to each selected trace block."""
 
@@ -88,6 +113,9 @@ class FidelityReport:
     rule1: tuple[BlockCheckResult, ...]
     metrics: tuple[FidelityMetric, ...] = ()
     failure_count: int = 0
+    paired_trace: PairedTraceDiagnostic | None = None
+    intervention: InterventionDiagnostic | None = None
+    regressions: tuple[RegressionResult, ...] = ()
 
     @property
     def passed(self) -> bool:
@@ -118,6 +146,37 @@ def render_fidelity_report(report: FidelityReport) -> str:
         f"| {item.name} | {item.value:.8g} | {item.unit} | {item.valid_count} |"
         for item in report.metrics
     )
+    if report.paired_trace is not None:
+        item = report.paired_trace
+        lines.extend(
+            (
+                "",
+                "## Paired trace",
+                "",
+                f"First departure row: {item.row_index}; term: {item.term}; gap: {item.absolute_gap}",
+            )
+        )
+    if report.intervention is not None:
+        item = report.intervention
+        lines.extend(
+            (
+                "",
+                "## Intervention",
+                "",
+                f"Cause {item.cause} matched: {item.cause_match}; state term: {item.state_term}; "
+                f"gap before: {item.gap_before:.8g}; gap after: {item.gap_after:.8g}; "
+                f"closed: {item.gap_closed}",
+            )
+        )
+    if report.regressions:
+        lines.extend(
+            ("", "## Rule 2 regressions", "", "| Metric | Reference | Candidate | Delta | Result |", "|---|---:|---:|---:|---|")
+        )
+        lines.extend(
+            f"| {item.metric} | {item.reference:.8g} | {item.candidate:.8g} | "
+            f"{item.delta:.8g} | {'PASS' if item.passed else 'FAIL'} |"
+            for item in report.regressions
+        )
     lines.extend(("", f"Replay failures: {report.failure_count}"))
     return "\n".join(lines) + "\n"
 
@@ -208,3 +267,67 @@ def check_rule1_block(
             )
         )
     return tuple(results)
+
+
+def first_paired_departure(
+    time: np.ndarray,
+    reference: dict[str, np.ndarray],
+    model: dict[str, np.ndarray],
+    tolerances: tuple[Rule1Tolerance, ...],
+) -> PairedTraceDiagnostic:
+    """Find the first named state departure after converting aligned values to float64."""
+    if time.ndim != 1 or not tolerances:
+        raise ValueError("paired time must be a vector and tolerances must be declared")
+    reference_values = {name: np.asarray(value, dtype=np.float64) for name, value in reference.items()}
+    model_values = {name: np.asarray(value, dtype=np.float64) for name, value in model.items()}
+    for tolerance in tolerances:
+        if tolerance.signal not in reference_values or tolerance.signal not in model_values:
+            raise ValueError(f"paired term {tolerance.signal!r} must exist in both traces")
+        if reference_values[tolerance.signal].shape != time.shape or model_values[tolerance.signal].shape != time.shape:
+            raise ValueError("paired term vectors must align to the time vector")
+    for row in range(len(time)):
+        for tolerance in tolerances:
+            expected = reference_values[tolerance.signal][row]
+            actual = model_values[tolerance.signal][row]
+            if not np.isfinite(expected) or not np.isfinite(actual):
+                continue
+            gap = abs(float(actual - expected))
+            if gap > tolerance.absolute + tolerance.relative * abs(float(expected)):
+                return PairedTraceDiagnostic(row, tolerance.signal, float(expected), float(actual), gap)
+    return PairedTraceDiagnostic(None, None, None, None, None)
+
+
+def assess_intervention(
+    cause: str,
+    state_term: str,
+    cause_reference: np.ndarray,
+    cause_applied: np.ndarray,
+    state_reference: np.ndarray,
+    state_before: np.ndarray,
+    state_after: np.ndarray,
+    cause_tolerance: float,
+    state_tolerance: float,
+) -> InterventionDiagnostic:
+    """Check that matching one suspected cause closes its aligned state gap."""
+    values = (cause_reference, cause_applied, state_reference, state_before, state_after)
+    if not cause or not state_term or not all(value.shape == values[0].shape for value in values):
+        raise ValueError("intervention names and aligned value vectors are required")
+    if not all(isfinite(value) and value >= 0.0 for value in (cause_tolerance, state_tolerance)):
+        raise ValueError("intervention tolerances must be finite and non-negative")
+    cause_gap = np.abs(cause_applied.astype(np.float64) - cause_reference.astype(np.float64))
+    before_gap = np.abs(state_before.astype(np.float64) - state_reference.astype(np.float64))
+    after_gap = np.abs(state_after.astype(np.float64) - state_reference.astype(np.float64))
+    finite = np.isfinite(cause_gap) & np.isfinite(before_gap) & np.isfinite(after_gap)
+    if not finite.any():
+        raise ValueError("intervention requires at least one finite aligned sample")
+    cause_match = bool(np.all(cause_gap[finite] <= cause_tolerance))
+    maximum_before = float(before_gap[finite].max())
+    maximum_after = float(after_gap[finite].max())
+    return InterventionDiagnostic(
+        cause,
+        state_term,
+        cause_match,
+        maximum_before,
+        maximum_after,
+        cause_match and maximum_after <= state_tolerance and maximum_after < maximum_before,
+    )
