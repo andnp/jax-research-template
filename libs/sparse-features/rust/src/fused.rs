@@ -162,6 +162,63 @@ impl<const A: usize, const W: usize> WithSimd for Read<'_, A, W> {
 }
 
 
+/// Read for a head wider than the eight actions Read is monomorphised over.
+pub struct ReadWide<'a, const W: usize> {
+    pub bx: &'a Boxes,
+    pub table: &'a [f32],
+    pub z: &'a [f32],
+    pub q: &'a mut [f32],
+    pub a: usize,
+    pub b: usize,
+    pub u: usize,
+}
+
+impl<const W: usize> WithSimd for ReadWide<'_, W> {
+    type Output = ();
+
+    #[inline(always)]
+    fn with_simd<S: Simd>(self, simd: S) {
+        let ReadWide { bx, table, z, q, a, b, u } = self;
+        let zt = transpose(z, b, u);
+        let lanes = S::F32_LANES;
+        let side = simd.splat_i32s(bx.bins as i32 + 1);
+        let cells = bx.cells();
+        let mut acc = vec![0.0f32; MAX_LANES * a];
+        let mut b0 = 0;
+        while b0 < b {
+            let live = lanes.min(b - b0);
+            acc.fill(0.0);
+            for g in 0..u / 2 {
+                let za = simd.partial_load_f32s(&zt[2 * g * b + b0..2 * g * b + b0 + live]);
+                let zb = simd.partial_load_f32s(&zt[(2 * g + 1) * b + b0..(2 * g + 1) * b + b0 + live]);
+                for t in 0..bx.tilings {
+                    let (i0, v0, _) = active::<S, W>(simd, bx, za, bx.offsets[0][t]);
+                    let (i1, v1, _) = active::<S, W>(simd, bx, zb, bx.offsets[1][t]);
+                    let base = simd.splat_i32s(((g * bx.tilings + t) * cells) as i32);
+                    for w1 in 0..W {
+                        let line = simd.add_i32s(base, simd.mul_i32s(i1[w1], side));
+                        for w0 in 0..W {
+                            let v = simd.mul_f32s(v1[w1], v0[w0]);
+                            let row = simd.add_i32s(line, i0[w0]);
+                            let (rows, vs) = (lanes_i32::<S>(&row), lanes_f32::<S>(&v));
+                            for s in 0..live {
+                                let at = rows[s] as usize * a;
+                                for (dst, t) in acc[s * a..(s + 1) * a].iter_mut().zip(&table[at..at + a]) {
+                                    *dst += vs[s] * t;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            for s in 0..live {
+                q[(b0 + s) * a..(b0 + s + 1) * a].copy_from_slice(&acc[s * a..(s + 1) * a]);
+            }
+            b0 += lanes;
+        }
+    }
+}
+
 pub struct Grad<'a, const A: usize, const W: usize> {
     pub bx: &'a Boxes,
     pub table: &'a [f32],

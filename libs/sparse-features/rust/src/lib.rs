@@ -46,6 +46,17 @@ macro_rules! simd_dispatch {
     };
 }
 
+/// Monomorphises a wide-cell kernel over the window W, which fixes its loop bounds.
+macro_rules! wide_dispatch {
+    ($w:expr, $op:ident { $($field:ident: $val:expr),* }) => {
+        match $w {
+            1 => fused::run(fused::$op::<1> { $($field: $val),* }),
+            3 => fused::run(fused::$op::<3> { $($field: $val),* }),
+            _ => fused::run(fused::$op::<5> { $($field: $val),* }),
+        }
+    };
+}
+
 /// Leading dims, B, U from z (..., B, U); N, A from head (..., N, A).
 fn boxes_shape(head: &Buf, z: &Buf) -> Option<(usize, usize, usize, usize, usize)> {
     let (h, zd) = (&head.dims, &z.dims);
@@ -77,15 +88,19 @@ unsafe extern "C" fn boxes_read(frame: *mut XLA_FFI_CallFrame) -> *mut XLA_FFI_E
     let Some(bx) = Boxes::from(config.data as *const f32) else {
         return error(frame, b"boxes_read: only pairs, with windows of at most 5 bins\0");
     };
-    if a > 8 || u % 2 != 0 || n != u / 2 * bx.tilings * bx.cells() {
-        return error(frame, b"boxes_read: head rows must be units/2 * tilings * (bins+1)^2, at most 8 actions\0");
+    if u % 2 != 0 || n != u / 2 * bx.tilings * bx.cells() {
+        return error(frame, b"boxes_read: head rows must be units/2 * tilings * (bins+1)^2\0");
     }
     let (head, z, q) = (head.data as *const f32, z.data as *const f32, q.data as *mut f32);
     for run in 0..runs {
         let table = slice::from_raw_parts(head.add(run * n * a), n * a);
         let zs = slice::from_raw_parts(z.add(run * b * u), b * u);
         let out = slice::from_raw_parts_mut(q.add(run * b * a), b * a);
-        simd_dispatch!(a, bx.window, Read { bx: &bx, table: table, z: zs, q: out, b: b, u: u });
+        if a > 8 {
+            wide_dispatch!(bx.window, ReadWide { bx: &bx, table: table, z: zs, q: out, a: a, b: b, u: u });
+        } else {
+            simd_dispatch!(a, bx.window, Read { bx: &bx, table: table, z: zs, q: out, b: b, u: u });
+        }
     }
     null_mut()
 }
