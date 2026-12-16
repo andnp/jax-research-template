@@ -7,6 +7,7 @@ import jax.numpy as jnp
 from process_control.chemistry.acid_base_enhancement import H2SLiquor
 from process_control.chemistry.aqueous import WATER_AUTOIONIZATION
 from process_control.chemistry.speciation import hydroxide_mol_per_m3
+from process_control.citations import Citation
 from process_control.streams import Stream
 from process_control.streams import mix as mix_streams
 from process_control.units.h2s_scrubber.contactor import (
@@ -91,4 +92,13 @@ def contactor_liquor(forms_mol_per_m3: jax.Array, ph: jax.Array, hydroxide_mol_p
 def relaxation_average(relaxation: jax.Array) -> jax.Array:
     return jnp.where(relaxation > 1e-6, -jnp.expm1(-relaxation) / jnp.maximum(relaxation, 1e-6), 1.0)
 
-CITATION_EXCEPTION = "No verified published source covers every equation and parameter in this module."
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=("Darryl Mamrosh", "Ken McIntush", "Kevin Fisher"),
+        year=2014,
+        title="Caustic Scrubber Designs for H2S Removal from Refinery Gas Streams",
+        venue="AFPM Annual Meeting, paper AM-14-48",
+        url="https://www.trimeric.com/assets/caustic-scrubber-designs-for-h2s-removal-from-refinery-gas-streams---afpm-2014.pdf",
+        note="Process context for the assembled scrubber; component equations are cited in their own modules.",
+    ),
+)

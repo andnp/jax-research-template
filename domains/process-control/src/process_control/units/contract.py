@@ -86,3 +86,4 @@ def unit_outlets[S, P](
         values.update(zip(group.outputs, result.values, strict=True))
     return outlet_streams(unit.outlet_ports, values)
 
+CITATION_EXCEPTION: str = 'Declares unit port and state protocols only; no process equations or parameter values are owned here.'

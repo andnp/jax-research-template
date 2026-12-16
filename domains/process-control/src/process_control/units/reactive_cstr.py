@@ -153,3 +153,5 @@ class ReactiveCSTR:
 
     def project(self, state: jax.Array, params: ReactiveCSTRParams) -> jax.Array:
         return self.projection(state)
+
+CITATION_EXCEPTION: str = 'Adds generic source rates to a well-mixed reactor inventory; reaction kinetics and stoichiometry are supplied by bound source components.'

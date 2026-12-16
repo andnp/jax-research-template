@@ -45,6 +45,7 @@ import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
 from process_control.binding import Binding
+from process_control.citations import Citation
 from process_control.rate_laws.monod import monod
 from process_control.rate_laws.noncompetitive_inhibition import noncompetitive_inhibition
 from process_control.units.asm1 import ASM1_ACCESS, ASM1_SCHEMA
@@ -255,3 +256,13 @@ def reactions_asm2d(state: jax.Array, params: ASM2dParams):
     )
 
     return dc
+
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=('M. Henze', 'W. Gujer', 'T. Mino', 'T. Matsuo', 'M. C. Wentzel', 'G. R. Marais', 'M. C. M. van Loosdrecht'),
+        year=1999,
+        title='Activated sludge model No.2D, ASM2D',
+        venue='Water Science and Technology 39(1), 165–182',
+        doi='10.2166/wst.1999.0036',
+    ),
+)

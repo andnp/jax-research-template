@@ -12,6 +12,7 @@ from enum import Enum
 import jax
 import jax.numpy as jnp
 
+from process_control.citations import Citation
 from process_control.components import ComponentSchema
 from process_control.fields import CONTEXT_TEMPERATURE, EvaluationGroup, GroupResult, LocalField, Phase, PortSpec, PrescribedContext, StreamField
 from process_control.streams import Stream
@@ -218,3 +219,21 @@ def _hydraulics(feed_flow: jax.Array, q_underflow: jax.Array) -> tuple[jax.Array
     """Effluent and underflow flows: the underflow request clipped to the feed, the effluent the rest."""
     underflow = jnp.clip(q_underflow, 0.0, feed_flow)
     return feed_flow - underflow, underflow
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=('I. Takács', 'P. Patry', 'D. Nolasco'),
+        year=1991,
+        title='A dynamic model of the clarification-thickening process',
+        venue='Water Research',
+        doi='10.1016/0043-1354(91)90066-Y',
+        note='Double-exponential settling velocity and layered clarification model.',
+    ),
+    Citation(
+        authors=('Alex et al.',),
+        year=2008,
+        title='Benchmark Simulation Model No. 1 (BSM1)',
+        venue='Lund University report LTH-IEA-7229',
+        url='https://www2.iea.lth.se/publications/Reports/LTH-IEA-7229.pdf',
+        note='Section 2.3.3 BSM1 parameter configuration.',
+    ),
+)

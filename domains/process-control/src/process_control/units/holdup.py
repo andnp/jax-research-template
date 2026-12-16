@@ -442,3 +442,9 @@ def _always(current: Modes) -> jax.Array:
 
 def _no_change(current: Modes) -> Modes:
     return {}
+
+CITATION_EXCEPTION: str = (
+    'Implements variable-volume well-mixed conservation with prescribed draw and '
+    'overflow policies; no empirical weir correlation or kinetic parameter is fitted '
+    'in this module.'
+)

@@ -3,6 +3,7 @@ import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
 from process_control.binding import NamedAccess, Requirement
+from process_control.citations import Citation
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 
 
@@ -85,4 +86,14 @@ def _asm1_requirements(*names: str) -> tuple[Requirement, ...]:
 ASM1_ACCESS = NamedAccess(
     reads=_asm1_requirements("s_s", "x_s", "x_bh", "x_ba", "s_o", "s_no", "s_nh", "s_nd", "x_nd"),
     writes=_asm1_requirements("s_s", "x_s", "x_bh", "x_ba", "x_p", "s_o", "s_no", "s_nh", "s_nd", "x_nd", "s_alk"),
+)
+
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=('M. Henze', 'C. P. L. Grady Jr.', 'W. Gujer', 'G. V. R. Marais', 'T. Matsuo'),
+        year=1987,
+        title='A general model for single-sludge wastewater treatment systems',
+        venue='Water Research 21(5), 505–515',
+        doi='10.1016/0043-1354(87)90058-3',
+    ),
 )

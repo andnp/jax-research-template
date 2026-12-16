@@ -7,6 +7,7 @@ import jax
 import jax.numpy as jnp
 
 from process_control.chemistry.demand_model import BREAKPOINT_CL2_TO_NH3_N_MASS_RATIO
+from process_control.citations import Citation
 from process_control.components import ComponentSchema
 
 CHLORINE_DEMAND_TAU = "chlorine_demand_tau_h"
@@ -63,3 +64,13 @@ class ChlorineDemandSource:
             .at[..., ammonia_index]
             .add(-ammonia_rate)
         )
+
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=('J. R. Powell', 'N. B. Hallam', 'J. West', 'C. F. Forster', 'J. Simms'),
+        year=2000,
+        title='Factors which control bulk chlorine decay rates',
+        venue='Water Research 34(1), 117–126',
+        doi='10.1016/S0043-1354(99)00097-4',
+    ),
+)

@@ -67,6 +67,7 @@ from process_control.chemistry.constants.batstone_2002 import (
     METHANE_HENRY_LOG10_MOL_L_ATM,
 )
 from process_control.chemistry.speciation import fractions
+from process_control.citations import Citation
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.fields import EvaluationGroup, GroupResult, LocalField, Phase, PortSpec, StreamField
 from process_control.rate_laws.monod import monod
@@ -446,3 +447,13 @@ class AnaerobicDigesterUnit(ContinuousUnit[DigesterState, DigesterParams]):
             s_in=jnp.maximum(0.0, state.s_in),
             alkalinity=jnp.maximum(params.min_alkalinity, state.alkalinity),
         )
+
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=('D. J. Batstone', 'J. Keller', 'I. Angelidaki', 'S. V. Kalyuzhnyi', 'S. G. Pavlostathis', 'A. Rozzi', 'W. T. M. Sanders', 'H. Siegrist', 'V. A. Vavilin'),
+        year=2002,
+        title='The IWA Anaerobic Digestion Model No 1 (ADM1)',
+        venue='Water Science and Technology 45(10), 65–73',
+        doi='10.2166/wst.2002.0292',
+    ),
+)

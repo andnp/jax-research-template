@@ -83,3 +83,5 @@ class IdealClarifier:
 
     def project(self, state: None, params: None) -> None:
         return None
+
+CITATION_EXCEPTION: str = 'Implements the synthetic benchmark ideal-solids split; it intentionally has no settling velocity, capture correlation or fitted plant parameter.'

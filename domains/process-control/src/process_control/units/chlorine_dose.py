@@ -53,3 +53,5 @@ jax.tree_util.register_dataclass(
     data_fields=[],
     meta_fields=["schema", "binding", "signal"],
 )
+
+CITATION_EXCEPTION: str = 'Maps an applied dose signal into the configured carrier; chlorine demand and reaction kinetics are implemented by the bound chemistry source.'

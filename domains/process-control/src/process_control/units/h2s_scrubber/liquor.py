@@ -27,4 +27,4 @@ LIQUID_SCHEMA = ComponentSchema(
     bases=tuple(row_component_basis(LIQUID_BASIS, row) for row in LIQUID_BASIS.rows),
 )
 
-CITATION_EXCEPTION = "No verified published source covers every equation and parameter in this module."
+CITATION_EXCEPTION: str = 'Declares scrubber liquor component names, units and carrier basis only; species constants and reaction stoichiometry are defined in chemistry records.'

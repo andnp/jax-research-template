@@ -17,6 +17,7 @@ import jax.numpy as jnp
 
 from process_control.binding import Binding, NamedAccess, Requirement
 from process_control.chemistry.precipitation import PrecipitationParams, precipitate
+from process_control.citations import Citation
 from process_control.components import ComponentSchema, Quantity
 
 IRON_DOSE = "iron_dose"
@@ -91,4 +92,21 @@ jax.tree_util.register_dataclass(
     IronPhosphateSource,
     data_fields=[],
     meta_fields=["schema", "binding", "precipitation_time_h", "precipitation"],
+)
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=('Szabó et al.',),
+        year=2008,
+        title='Significance of Design and Operational Variables in Chemical Phosphorus Removal',
+        venue='Water Environment Research',
+        doi='10.2175/106143008X268498',
+        note='Practical Fe:P ratios and reduced-order precipitation model.',
+    ),
+    Citation(
+        authors=('Water Environment Federation',),
+        year=2009,
+        title='Design of Municipal Wastewater Treatment Plants, Manual of Practice No. 8, 5th ed.',
+        venue='WEF Press',
+        note='Ferric dosing and hydrolysis practice context.',
+    ),
 )

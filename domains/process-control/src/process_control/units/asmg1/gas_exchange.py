@@ -15,6 +15,7 @@ from process_control.chemistry.constants.sander_2011 import NO_HENRY
 from process_control.chemistry.constants.sander_2023 import HENRY_RECORDS
 from process_control.chemistry.solubility import henry_hcp
 from process_control.chemistry.species import HenrySolubility
+from process_control.citations import Citation
 from process_control.components import ComponentBasis, Quantity
 from process_control.gas_transfer.diffusivity_ferrell_himmelblau_1967 import (
     N2_DIFFUSIVITY_M2_PER_S_AT_25_C,
@@ -82,5 +83,45 @@ def asmg1_gas_exchanges(rest_kla_per_day: float = 3.5):
             {"N2": "s_n2"},
         ),
     )
-
-CITATION_EXCEPTION = "No verified published source covers every equation and parameter in this module."
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=('Picard et al.',),
+        year=2008,
+        title='Revised formula for the density of moist air (CIPM-2007)',
+        venue='Metrologia',
+        doi='10.1088/0026-1394/45/2/004',
+        note='Dry-air nitrogen mole fraction 0.780848.',
+    ),
+    Citation(
+        authors=('Japan Meteorological Agency',),
+        year=2025,
+        title='Nitrous Oxide (N₂O): Global average',
+        venue='WDCGG',
+        url='https://www.data.jma.go.jp/ghg/kanshi/ghgp/n2o_e.html',
+        note='2025 global annual mean N₂O mole fraction 339.1 ppb.',
+    ),
+    Citation(
+        authors=('Foley et al.',),
+        year=2010,
+        title='Nitrous oxide generation in full-scale biological nutrient removal wastewater treatment plants',
+        venue='Water Research',
+        doi='10.1016/j.watres.2009.10.033',
+        note='Page 837 quiescent gas-transfer range.',
+    ),
+    Citation(
+        authors=('Zacharia', 'Deen'),
+        year=2005,
+        title='Diffusivity and solubility of nitric oxide in water and saline',
+        venue='Annals of Biomedical Engineering',
+        doi='10.1007/s10439-005-8980-9',
+        note='NO diffusivity used in its ratio against O₂.',
+    ),
+    Citation(
+        authors=('Ferrell', 'Himmelblau'),
+        year=1967,
+        title='Diffusion coefficients of nitrogen and oxygen in water',
+        venue='Journal of Chemical & Engineering Data',
+        doi='10.1021/je60032a036',
+        note='N₂ and O₂ diffusivities at 25 °C.',
+    ),
+)

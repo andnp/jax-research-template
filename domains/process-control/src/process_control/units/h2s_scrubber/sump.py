@@ -9,6 +9,7 @@ import jax
 import jax.numpy as jnp
 from jax.typing import ArrayLike
 from process_control.chemistry.thermo import GAS_CONSTANT_J_PER_MOL_K, STANDARD_PRESSURE_PA
+from process_control.citations import Citation
 from process_control.fields import CONTEXT_TEMPERATURE, Phase, PrescribedContext
 from process_control.flowsheet import advance_unit
 from process_control.inventory import HoldupState, reconstruct
@@ -218,5 +219,21 @@ def heat_balance(
     inflow_m3 = (makeup_flow_m3_per_h + caustic_flow_m3_per_h + bleach_flow_m3_per_h + evaporation_flow_m3_per_h) * dt
     overflow_m3 = jnp.maximum(previous_volume_m3 + inflow_m3 - new_volume_m3, 0.0)
     return new_temperature_c, overflow_m3
-
-CITATION_EXCEPTION = "No verified published source covers every equation and parameter in this module."
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=('Engineering ToolBox',),
+        year=None,
+        title='Specific heat of air',
+        venue='Engineering ToolBox',
+        url='https://www.engineeringtoolbox.com/air-specific-heat-capacity-d_705.html',
+        note='Air heat capacity used in the sump energy inventory; web reference checked 2026.',
+    ),
+    Citation(
+        authors=('NIST',),
+        year=1997,
+        title='NIST Chemistry WebBook, SRD 69: Thermophysical Properties of Fluid Systems',
+        venue='NIST Standard Reference Database 69',
+        url='https://webbook.nist.gov/chemistry/fluid/',
+        note='Standard liquid-water heat-capacity basis.',
+    ),
+)

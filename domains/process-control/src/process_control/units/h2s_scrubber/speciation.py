@@ -23,4 +23,4 @@ def form(speciation_forms: jax.Array, name: str):
     """One speciated form's concentration (mol/m3) by species name."""
     return speciation_forms[..., LIQUID_BASIS.speciation.form_names.index(name)]
 
-CITATION_EXCEPTION = "No verified published source covers every equation and parameter in this module."
+CITATION_EXCEPTION: str = 'Solves scrubber liquor charge balance with supplied equilibrium records under ideal activities; it introduces no independent equilibrium constants.'

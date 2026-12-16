@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import jax
 
 from process_control._jax_dataclass import jax_dataclass
+from process_control.citations import Citation
 from process_control.temperature.theta_correction import theta_correction
 
 
@@ -86,3 +87,13 @@ def apply_theta_correction(
         k_h=theta_correction(params.k_h, coeffs.theta_k_h, temperature, params.t_ref),
         k_a=theta_correction(params.k_a, coeffs.theta_k_a, temperature, params.t_ref),
     )
+
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=('M. Henze', 'C. P. L. Grady Jr.', 'W. Gujer', 'G. V. R. Marais', 'T. Matsuo'),
+        year=1987,
+        title='A general model for single-sludge wastewater treatment systems',
+        venue='Water Research 21(5), 505–515',
+        doi='10.1016/0043-1354(87)90058-3',
+    ),
+)

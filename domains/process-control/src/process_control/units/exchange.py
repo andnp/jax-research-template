@@ -99,3 +99,5 @@ class ExchangeSource[P]:
 
 
 jax.tree_util.register_dataclass(ExchangeSource, data_fields=["params"], meta_fields=["model", "schema", "binding"])
+
+CITATION_EXCEPTION: str = 'Applies a caller-supplied dissolved-gas saturation function and transfer coefficient; the correlations and source data belong to caller-bound models.'

@@ -1,5 +1,6 @@
 """ASMG1 biology bundle follows Guo (2014), Appendices D–F, and the Phase F plant seam."""
 
+from process_control.citations import Citation
 from process_control.interfaces.asm1_to_asmg1 import asm1_to_asmg1
 from process_control.plants.biology import ActivatedSludgeBiology
 from process_control.units.asmg1.composition import asmg1_composition
@@ -19,5 +20,13 @@ def asmg1_biology(params: ASMG1Params | None = None) -> ActivatedSludgeBiology[A
         oxygen_channel="s_o",
         influent_mapping=asm1_to_asmg1,
     )
-
-CITATION_EXCEPTION = "This bundle wires model components and adds no equations or parameters of its own."
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=('Guo', 'Vanrolleghem'),
+        year=2014,
+        title='Calibration and validation of an activated sludge model for greenhouse gases no. 1 (ASMG1): prediction of temperature-dependent N2O emission dynamics',
+        venue='Bioprocess and Biosystems Engineering',
+        doi='10.1007/s00449-013-0978-3',
+        note='Model provenance for the assembled ASMG1 biology bundle; no local kinetics or parameters are introduced.',
+    ),
+)

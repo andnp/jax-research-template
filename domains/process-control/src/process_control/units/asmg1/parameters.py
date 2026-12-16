@@ -1,6 +1,7 @@
 """ASMG1 values from Guo & Vanrolleghem (2014), Guo (2014), and Hiatt & Grady (2008)."""
 
 from process_control._jax_dataclass import jax_dataclass
+from process_control.citations import Citation
 
 
 @jax_dataclass
@@ -81,5 +82,28 @@ class ASMG1Params:
     theta_ka: float = 1.03
     t_ref: float = 15.0
     ph: float = 7.0
-
-CITATION_EXCEPTION = "Parameter values combine ASMG1, ASM1, and pH sources; no complete verified mapping is available."
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=('Guo', 'Vanrolleghem'),
+        year=2014,
+        title='Calibration and validation of an activated sludge model for greenhouse gases no. 1 (ASMG1): prediction of temperature-dependent N2O emission dynamics',
+        venue='Bioprocess and Biosystems Engineering',
+        doi='10.1007/s00449-013-0978-3',
+        note='ASMG1 model parameter values.',
+    ),
+    Citation(
+        authors=('Hiatt', 'Grady'),
+        year=2008,
+        title='Application of the Activated Sludge Model for Nitrogen to Elevated Nitrogen Conditions',
+        venue='Water Environment Research',
+        doi='10.2175/106143008X304767',
+        note='ASMN parameter sources identified in the module comments; unresolved pH and listed gap fills remain repository assumptions.',
+    ),
+    Citation(
+        authors=('Guo',),
+        year=2014,
+        title='ASMG1 dissertation parameter source',
+        venue='Doctoral dissertation',
+        note='Additional ASMG1 parameter values; no complete field-by-field mapping was present in the source comments.',
+    ),
+)

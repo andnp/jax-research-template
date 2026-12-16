@@ -1,6 +1,7 @@
 """ASMG1 composition follows Guo (2014), Appendix F, p. 191, with BSM1 quality columns."""
 
 import jax.numpy as jnp
+from process_control.citations import Citation
 from process_control.units.asmg1.parameters import ASMG1Params
 
 
@@ -53,5 +54,13 @@ def asmg1_conservation_composition(params: ASMG1Params):
             [0.0, 1.0, 0.0],
         ]
     )
-
-CITATION_EXCEPTION = "No verified published source covers every equation and parameter in this module."
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=('Guo', 'Vanrolleghem'),
+        year=2014,
+        title='Calibration and validation of an activated sludge model for greenhouse gases no. 1 (ASMG1): prediction of temperature-dependent N2O emission dynamics',
+        venue='Bioprocess and Biosystems Engineering',
+        doi='10.1007/s00449-013-0978-3',
+        note='Appendix F p. 191 composition matrix. The conservation matrix signs are audited locally to close COD; they intentionally correct the printed oxidized-N weights.',
+    ),
+)

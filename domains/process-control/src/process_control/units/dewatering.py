@@ -8,6 +8,7 @@ import jax
 import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
+from process_control.citations import Citation
 from process_control.components import ComponentSchema
 from process_control.fields import EvaluationGroup, GroupResult, LocalField, Phase, PortSpec, PrescribedContext, StreamField
 from process_control.rate_laws.andrews import andrews
@@ -158,3 +159,20 @@ def _press_result(
     cake_flow = jnp.where(q_actual > 1e-6, cake_flow, 0.0)
     cake_tss = jnp.where(q_actual > 1e-6, cake_tss, 0.0)
     return PressOutputs(cake_flow, filtrate_flow, q_feed - q_actual, cake_tss, filtrate_tss)
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=('N. Kholisa', 'V. Fester', 'R. Haldenwang'),
+        year=2018,
+        title='Prediction of filtrate suspended solids and solids capture based on operating parameters for belt filter press',
+        venue='Chemical Engineering Research and Design',
+        doi='10.1016/j.cherd.2018.04.005',
+        note='Qualitative dependence on polymer dose, feed flow and belt speed; implementation coefficients and overdose response are synthetic benchmark choices.',
+    ),
+    Citation(
+        authors=('Water Environment Federation',),
+        year=2009,
+        title='Design of Municipal Wastewater Treatment Plants, Manual of Practice No. 8, 5th ed.',
+        venue='WEF Press',
+        note='Practice-range context for polymer capture response; not calibration data.',
+    ),
+)

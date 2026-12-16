@@ -36,4 +36,4 @@ def hypochlorite_stock(
         excess_naoh_g_per_l=excess_naoh_g_per_l,
     )
 
-CITATION_EXCEPTION = "No verified published source covers every equation and parameter in this module."
+CITATION_EXCEPTION: str = 'Builds caller-configured caustic and bleach stock streams; concentrations and assay metadata are supplied by the caller.'

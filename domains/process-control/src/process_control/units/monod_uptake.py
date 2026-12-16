@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import jax
 import jax.numpy as jnp
 
+from process_control.citations import Citation
 from process_control.components import ComponentSchema
 from process_control.rate_laws.monod import monod
 
@@ -45,3 +46,12 @@ class MonodUptakeSource:
         substrate = jnp.maximum(state[..., index], 0.0)
         rate = signals[self.max_rate_parameter] * monod(substrate, signals[self.half_saturation_parameter])
         return total.at[..., index].add(-rate)
+
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=('Monod',),
+        year=1949,
+        title='The growth of bacterial cultures',
+        venue='Annual Review of Microbiology 3, 371–394',
+    ),
+)

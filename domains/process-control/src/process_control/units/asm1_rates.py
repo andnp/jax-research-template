@@ -4,6 +4,7 @@ import jax
 import jax.numpy as jnp
 
 from process_control.binding import NamedAccess
+from process_control.citations import Citation
 from process_control.kinetics import ZERO_CELSIUS
 from process_control.rate_laws.monod import monod
 from process_control.rate_laws.noncompetitive_inhibition import noncompetitive_inhibition
@@ -74,3 +75,13 @@ class ASM1Kinetics:
 
     def rates(self, reads: jax.Array, temperature_k: jax.Array, params: ASM1Params) -> jax.Array:
         return asm1_reaction_rates(reads, apply_theta_correction(params, temperature_k - ZERO_CELSIUS, self.theta))
+
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=('M. Henze', 'C. P. L. Grady Jr.', 'W. Gujer', 'G. V. R. Marais', 'T. Matsuo'),
+        year=1987,
+        title='A general model for single-sludge wastewater treatment systems',
+        venue='Water Research 21(5), 505–515',
+        doi='10.1016/0043-1354(87)90058-3',
+    ),
+)

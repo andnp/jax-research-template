@@ -2,6 +2,7 @@
 
 import jax.numpy as jnp
 
+from process_control.citations import Citation
 from process_control.units.asm1_parameters import ASM1Params
 
 
@@ -24,3 +25,13 @@ def asm1_composition(params: ASM1Params):
             [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
         ]
     )
+
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=('M. Henze', 'C. P. L. Grady Jr.', 'W. Gujer', 'G. V. R. Marais', 'T. Matsuo'),
+        year=1987,
+        title='A general model for single-sludge wastewater treatment systems',
+        venue='Water Research 21(5), 505–515',
+        doi='10.1016/0043-1354(87)90058-3',
+    ),
+)

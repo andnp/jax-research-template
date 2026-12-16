@@ -137,3 +137,5 @@ class CoagulationUnit:
     def project(self, state: None, params: CoagulationUnitParams) -> None:
         del params
         return None
+
+CITATION_EXCEPTION: str = 'Adapts the shared chemistry.coagulation response to stream ports; the dose-response model and its source are recorded in that chemistry module.'

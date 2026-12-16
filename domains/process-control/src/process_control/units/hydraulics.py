@@ -13,6 +13,7 @@ import jax
 import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
+from process_control.citations import Citation
 
 GRAVITY_M_PER_S2 = 9.80665
 SECONDS_PER_HOUR = 3600.0
@@ -57,3 +58,13 @@ class RectangularWeir:
 def weir_overflow_m3_per_h(volume_m3: jax.Array, geometry: LevelGeometry, weir: RectangularWeir) -> jax.Array:
     """Overflow of a stored volume over a weir, in m³/h."""
     return weir.flow_m3_per_h(geometry.level_m(volume_m3))
+
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=('U.S. Bureau of Reclamation',),
+        year=2001,
+        title='Water Measurement Manual: Rectangular weirs',
+        venue='Water Measurement Manual, Chapter 7, Section 6',
+        url='https://www.usbr.gov/tsc/techreferences/mands/wmm/chap07_06.html',
+    ),
+)

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import jax
 import jax.numpy as jnp
 from process_control._jax_dataclass import jax_dataclass
+from process_control.citations import Citation
 from process_control.components import ComponentSchema
 from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA
 
@@ -49,5 +50,13 @@ class ThiosulfateOxidation:
             .at[..., _FREE_CHLORINE_ROW].add(-chlorine)
             .at[..., _CHLORIDE_ROW].add(chlorine)
         )
-
-CITATION_EXCEPTION = "No verified published source covers every equation and parameter in this module."
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=('Perlman',),
+        year=1990,
+        title='Hypochlorite compositions containing thiosulfate and use thereof',
+        venue='US Patent 4,908,215',
+        url='https://patents.google.com/patent/US4908215A/en',
+        note='Hypochlorite–thiosulfate reaction context; this module uses the stated sulfate stoichiometry.',
+    ),
+)

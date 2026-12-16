@@ -33,4 +33,8 @@ def orp_mv(concentrations: jax.Array, ph: jax.Array, speciation_forms: jax.Array
     reduced_sulfur = concentrations[..., index("total_sulfide")] + concentrations[..., index("thiosulfate")]
     return chlorine - calibration.reduced_sulfur_mv_per_decade * jnp.log10(1.0 + reduced_sulfur / calibration.reduced_sulfur_scale_mol_per_m3)
 
-CITATION_EXCEPTION = "No verified published source covers every equation and parameter in this module."
+CITATION_EXCEPTION: str = (
+    'Maps a calibrated electrode observation and pH into a scrubber signal; fitted '
+    'electrode coefficients belong to the repository calibration, while the shared '
+    'Nernst relation is in chemistry.redox.'
+)

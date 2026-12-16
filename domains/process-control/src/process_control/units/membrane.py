@@ -19,6 +19,7 @@ import jax
 import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
+from process_control.citations import Citation
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.events import CrossingDirection, EventSpec, EventTolerance, Modes
 from process_control.fields import EvaluationGroup, GroupResult, LocalField, Phase, PortSpec, StreamField
@@ -440,3 +441,32 @@ def _unit_tmp(state: MembraneUnitState, inputs: Mapping[str, jax.Array], params:
     flux_ms = _operating_flux(inputs, params) / 3600.0
     resistance = params.r_membrane + state.r_reversible + state.r_irreversible
     return _tmp_from_resistance(flux_ms, resistance, params.water_temp_c)
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=('Hermia',),
+        year=1982,
+        title='Constant pressure blocking filtration laws—application to power-law non-Newtonian fluids',
+        venue='Transactions of the Institution of Chemical Engineers 60(3), 183–187',
+        note='Cake filtration form underlying TMP resistance accumulation.',
+    ),
+    Citation(
+        authors=('R. W. Field', 'D. Wu', 'J. A. Howell', 'B. Gupta'),
+        year=1995,
+        title='Critical flux concept for microfiltration fouling',
+        venue='Journal of Membrane Science',
+        doi='10.1016/0376-7388(94)00265-Z',
+        note='Critical-flux fouling onset; the gain parameter is local reduced-order tuning.',
+    ),
+    Citation(
+        authors=('J. Winter', 'B. Barbeau', 'C. Bérubé'),
+        year=2017,
+        title=(
+            'Nanofiltration and Tight Ultrafiltration Membranes for Natural Organic Matter Removal—'
+            'Contribution of Fouling and Concentration Polarization to Filtration Resistance'
+        ),
+        venue='Membranes 7(3), 34',
+        doi='10.3390/membranes7030034',
+        url='https://pmc.ncbi.nlm.nih.gov/articles/PMC5618119/',
+        note='Reported filtration resistance contribution; benchmark uses its low-end resistance as a contextual bound.',
+    ),
+)

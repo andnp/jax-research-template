@@ -89,3 +89,5 @@ def step_with_result(
         unmet_outlet_flow=unmet_outlet_volume / dt,
         constraint_status=constraint_status,
     )
+
+CITATION_EXCEPTION: str = 'Maps tank liquid inventory to level using caller-supplied geometry; no outlet hydraulics correlation or benchmark parameter is defined in this module.'

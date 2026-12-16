@@ -1,3 +1,4 @@
+
 """Instant chlorine demand at the dose point and bulk decay in contact basins."""
 
 from collections.abc import Mapping
@@ -8,6 +9,7 @@ import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
 from process_control.chemistry.drinking_water_quality import chlorine_demand
+from process_control.citations import Citation
 from process_control.components import ComponentSchema
 from process_control.fields import EvaluationGroup, GroupResult, LocalField, Phase, PortSpec, PrescribedContext, StreamField
 from process_control.streams import Stream
@@ -129,4 +131,15 @@ jax.tree_util.register_dataclass(
     ChlorineBulkDecaySource,
     data_fields=[],
     meta_fields=["schema"],
+)
+
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=("Powell et al.",),
+        year=2000,
+        title="Factors which control bulk chlorine decay rates",
+        venue="Water Research",
+        doi="10.1016/S0043-1354(99)00097-4",
+        note="First-order bulk chlorine decay used after instantaneous dose demand.",
+    ),
 )

@@ -8,6 +8,7 @@ import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
 from process_control.binding import Binding, NamedAccess, Requirement
+from process_control.citations import Citation
 from process_control.components import ComponentSchema, Quantity
 
 
@@ -67,4 +68,22 @@ jax.tree_util.register_dataclass(
     StoichiometricDoseSource,
     data_fields=["params"],
     meta_fields=["schema", "binding", "signal"],
+)
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=('Gustafsson', 'Waller'),
+        year=1983,
+        title='Dynamic modeling and reaction invariant control of pH',
+        venue='Chemical Engineering Science',
+        doi='10.1016/0009-2509(83)80157-2',
+        note='Equivalent balance for reagent dosing.',
+    ),
+    Citation(
+        authors=('Henson', 'Seborg'),
+        year=1994,
+        title='Adaptive nonlinear control of a pH neutralization process',
+        venue='IEEE Transactions on Control Systems Technology',
+        doi='10.1109/87.317975',
+        note='Stoichiometric dose relation used for equivalent-basis input.',
+    ),
 )

@@ -7,6 +7,7 @@ from typing import override
 import jax
 
 from process_control.binding import NamedAccess, Requirement
+from process_control.citations import Citation
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.kinetics import KineticsModel
 from process_control.units.asm1 import ASM1_SCHEMA
@@ -40,3 +41,13 @@ class ASM2dKinetics(KineticsModel[ASM2dParams]):
 
         del temperature_k
         return reactions_asm2d(reads, params)
+
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=('M. Henze', 'W. Gujer', 'T. Mino', 'T. Matsuo', 'M. C. Wentzel', 'G. R. Marais', 'M. C. M. van Loosdrecht'),
+        year=1999,
+        title='Activated sludge model No.2D, ASM2D',
+        venue='Water Science and Technology 39(1), 165–182',
+        doi='10.2166/wst.1999.0036',
+    ),
+)

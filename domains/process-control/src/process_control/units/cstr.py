@@ -50,3 +50,9 @@ def step(
     decay = jnp.exp(-dt / tau)
     new_concentration = steady_state + (state.concentration - steady_state) * decay
     return CSTRState(concentration=new_concentration)
+
+CITATION_EXCEPTION: str = (
+    'Implements a generic well-mixed continuous-reactor inventory '
+    'balance over caller-supplied source terms; no kinetic law or '
+    'empirical coefficient is local.'
+)

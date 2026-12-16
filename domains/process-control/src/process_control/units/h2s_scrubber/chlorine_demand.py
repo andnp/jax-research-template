@@ -43,4 +43,8 @@ class FreeChlorineDemand:
         rate = signals[FREE_CHLORINE_DEMAND] * monod(free_chlorine, signals[FREE_CHLORINE_DEMAND_HALF_SATURATION])
         return total.at[..., _FREE_CHLORINE_ROW].add(-rate).at[..., _CHLORIDE_ROW].add(rate)
 
-CITATION_EXCEPTION = "No verified published source covers every equation and parameter in this module."
+CITATION_EXCEPTION: str = (
+    'Adapts supplied demand coefficients to the scrubber free-chlorine state; '
+    'coefficients are caller configuration and shared kinetics live in '
+    'chemistry.demand_consumption.'
+)

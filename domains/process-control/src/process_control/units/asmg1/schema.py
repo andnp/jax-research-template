@@ -1,5 +1,6 @@
 """ASMG1 state ordering follows Guo (2014), Appendices D and F."""
 
+from process_control.citations import Citation
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 
 _COD = ComponentBasis("g/m3", Quantity.COD, "COD")
@@ -87,5 +88,13 @@ ASMG1_SCHEMA = ComponentSchema(
         _NITROGEN,
     ),
 )
-
-CITATION_EXCEPTION = "No verified published source covers every equation and parameter in this module."
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=('Guo', 'Vanrolleghem'),
+        year=2014,
+        title='Calibration and validation of an activated sludge model for greenhouse gases no. 1 (ASMG1): prediction of temperature-dependent N2O emission dynamics',
+        venue='Bioprocess and Biosystems Engineering',
+        doi='10.1007/s00449-013-0978-3',
+        note='Appendices D and F state ordering and model components.',
+    ),
+)
