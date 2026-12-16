@@ -238,6 +238,16 @@ Acceptance: matches the exact Kalman filter on a linear-Gaussian model; the H₂
 Status (2026-12-15): the filter and the bound model's estimation surface landed during M5; the H₂S validation
 experiment has not started.
 
+Status (2026-12-16): done. A multistep augmented ETKF matches the exact Kalman filter, with Monte-Carlo-calibrated
+tolerances (ADR 007). Experiment 030 in process-control-baselines records the H₂S validation.
+
+- Health: after physical-state and parameter-bound projection, forecasts run clean (0 held, 0 non-finite).
+- Identifiability: the two plant sensors identify rank 2 of 17 coordinates, and 90% interval coverage stays
+  between 10% and 19%.
+- Next: estimating H₂S needs more sensors or a smaller drifting-parameter set before it can recover these
+  parameters.
+- Note: the projection lives in the experiment, not in `estimation/`.
+
 ### M8 — Unit library quality and validation
 
 1. Add structured citation metadata on every unit and law.
