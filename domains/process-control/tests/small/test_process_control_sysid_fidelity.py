@@ -10,6 +10,7 @@ from process_control.sysid.fidelity import (
     Rule1Tolerance,
     Rule2Tolerance,
     assess_intervention,
+    build_comparison_pairs,
     check_rule1_block,
     check_rule1_estimate,
     compare_regression,
@@ -17,7 +18,7 @@ from process_control.sysid.fidelity import (
     render_fidelity_report,
 )
 from process_control.sysid.resampling import canonicalize
-from process_control.sysid.trace import SignalRole, SignalSeries, SignalSpec
+from process_control.sysid.trace import SamplingKind, SignalRole, SignalSeries, SignalSpec
 from process_control.sysid.windows import TraceWindow
 
 
@@ -72,6 +73,31 @@ def test_rule1_relative_error_uses_a_safe_zero_reference_denominator() -> None:
 
     assert np.isfinite(result[0].maximum_relative_error)
     assert result[0].maximum_relative_error < 3e15
+
+
+def test_point_sample_pairs_prediction_with_next_boundary() -> None:
+    """Match each interval-end prediction with the next timestamp's point sample."""
+    pairs = build_comparison_pairs(
+        np.array([10.0, 11.0, 12.0]),
+        np.array([11.0, 12.0, 13.0]),
+        SamplingKind.POINT,
+    )
+
+    assert np.array_equal(pairs.row_indices, np.array([1, 2]))
+    assert np.array_equal(pairs.recorded, np.array([11.0, 12.0]))
+    assert np.array_equal(pairs.predicted, np.array([11.0, 12.0]))
+
+
+def test_bucket_average_pairs_with_its_starting_interval() -> None:
+    """Match an interval-end prediction with the bucket average for that interval."""
+    pairs = build_comparison_pairs(
+        np.array([10.0, 11.0, 12.0]),
+        np.array([10.0, 11.0, 12.0]),
+        SamplingKind.BUCKET,
+    )
+
+    assert np.array_equal(pairs.row_indices, np.array([0, 1, 2]))
+    assert np.array_equal(pairs.recorded, pairs.predicted)
 
 
 def test_rule1_aggregate_estimate_accepts_interval_or_practical_tolerance() -> None:

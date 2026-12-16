@@ -15,7 +15,7 @@ from process_control.sysid.resampling import (
     canonicalize,
     fill_gaps,
 )
-from process_control.sysid.trace import SignalRole, SignalSeries, SignalSpec, UniformTrace
+from process_control.sysid.trace import SamplingKind, SignalRole, SignalSeries, SignalSpec, UniformTrace
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,6 +31,7 @@ class TagBinding:
     aggregation: ResamplingMethod = ResamplingMethod.MEAN
     element_index: tuple[int, ...] | None = None
     mode: bool = False
+    sampling_kind: SamplingKind = SamplingKind.POINT
 
     def __post_init__(self) -> None:
         if not self.column:
@@ -186,7 +187,13 @@ def load_historian(
     interface: Interface,
     predicates: tuple[MaskPredicate, ...] = (),
 ) -> UniformTrace:
-    """Resample a Polars frame onto the map's UTC grid and retain its masks."""
+    """Resample a Polars frame onto the map's UTC grid and retain its masks.
+
+    Each trace row is timestamped at a grid boundary. Sensor samples remain at their recorded
+    boundary; a mapped exogenous row supplies the input for the interval starting at that boundary.
+    For point-sampled sensors, a replay prediction after interval ``i`` aligns with sensor row
+    ``i + 1``.
+    """
     try:
         import polars as pl
     except ImportError as error:
@@ -262,7 +269,14 @@ def load_historian(
         signal = SignalSeries(
             relative_times,
             values_matrix[:, index],
-            SignalSpec(binding.column, role, binding.source_unit, binding.target, binding.mode),
+            SignalSpec(
+                binding.column,
+                role,
+                binding.source_unit,
+                binding.target,
+                binding.mode,
+                binding.sampling_kind,
+            ),
             valid_matrix[:, index],
             allow_duplicate_times=True,
         )

@@ -21,6 +21,13 @@ class SignalRole(StrEnum):
     ACTUATOR = "actuator"
 
 
+class SamplingKind(StrEnum):
+    """Meaning of a historian measurement row relative to its timestamp."""
+
+    POINT = "point"
+    BUCKET = "bucket"
+
+
 @dataclass(frozen=True, slots=True)
 class SignalSpec:
     """Immutable metadata describing one signal."""
@@ -30,6 +37,7 @@ class SignalSpec:
     unit: str
     target: str | None = None
     mode: bool = False
+    sampling_kind: SamplingKind = SamplingKind.POINT
 
     def __post_init__(self) -> None:
         if not self.name:

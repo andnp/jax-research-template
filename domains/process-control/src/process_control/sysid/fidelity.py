@@ -7,7 +7,8 @@ from math import isfinite
 
 import numpy as np
 
-from process_control.sysid.trace import UniformTrace
+from process_control.sysid.runner import BoundReplayResult
+from process_control.sysid.trace import SamplingKind, UniformTrace
 from process_control.sysid.windows import TraceWindow
 
 
@@ -94,6 +95,32 @@ class BlockCheckResult:
     maximum_absolute_error: float
     maximum_relative_error: float
     passed: bool
+    sampling_kind: SamplingKind = SamplingKind.POINT
+
+
+@dataclass(frozen=True, slots=True)
+class ComparisonPairs:
+    """Recorded and predicted values paired at their canonical timestamps."""
+
+    row_indices: np.ndarray
+    recorded: np.ndarray
+    predicted: np.ndarray
+    sampling_kind: SamplingKind
+
+
+def build_comparison_pairs(
+    recorded: np.ndarray,
+    predicted: np.ndarray,
+    sampling_kind: SamplingKind,
+) -> ComparisonPairs:
+    """Align interval-end predictions with point samples or bucket averages."""
+    if recorded.ndim != 1 or predicted.ndim != 1 or recorded.shape != predicted.shape:
+        raise ValueError("recorded and predicted values must be aligned vectors")
+    if sampling_kind is SamplingKind.POINT:
+        row_indices = np.arange(1, recorded.size)
+        return ComparisonPairs(row_indices, recorded[1:], predicted[:-1], sampling_kind)
+    row_indices = np.arange(recorded.size)
+    return ComparisonPairs(row_indices, recorded, predicted, sampling_kind)
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,12 +170,12 @@ def render_fidelity_report(report: FidelityReport) -> str:
         (
             "## Rule 1 blocks",
             "",
-            "| Signal | Rows | Max abs error | Max rel error | Result |",
-            "|---|---:|---:|---:|---|",
+            "| Signal | Sampling | Rows | Max abs error | Max rel error | Result |",
+            "|---|---|---:|---:|---:|---|",
         )
     )
     lines.extend(
-        f"| {item.signal} | {item.valid_count} | {item.maximum_absolute_error:.8g} | "
+        f"| {item.signal} | {item.sampling_kind.value} | {item.valid_count} | {item.maximum_absolute_error:.8g} | "
         f"{item.maximum_relative_error:.8g} | {'PASS' if item.passed else 'FAIL'} |"
         for item in report.rule1
     )
@@ -232,40 +259,73 @@ def compare_regression(
 
 def check_rule1_block(
     reference: UniformTrace,
-    candidate: UniformTrace,
+    candidate: UniformTrace | BoundReplayResult,
     window: TraceWindow,
     spec: BlockCheckSpec,
     masks: tuple[str, ...] = (),
 ) -> tuple[BlockCheckResult, ...]:
-    """Check named candidate signals against measured ground-truth tolerances."""
-    if reference.sample_period != candidate.sample_period or reference.n_steps != candidate.n_steps:
-        raise ValueError("Rule 1 traces must share a time grid")
-    if not np.array_equal(np.asarray(reference.time), np.asarray(candidate.time)):
-        raise ValueError("Rule 1 timestamps must match")
+    """Check named model predictions against measured ground-truth tolerances."""
+    if isinstance(candidate, UniformTrace):
+        if reference.sample_period != candidate.sample_period or reference.n_steps != candidate.n_steps:
+            raise ValueError("Rule 1 traces must share a time grid")
+        if not np.array_equal(np.asarray(reference.time), np.asarray(candidate.time)):
+            raise ValueError("Rule 1 timestamps must match")
+    elif candidate.arrays.time.shape != reference.arrays.time.shape or not np.array_equal(
+        np.asarray(reference.time), np.asarray(candidate.arrays.time)
+    ):
+        raise ValueError("Rule 1 replay must use the reference trace time grid")
     if not 0 <= window.start < window.stop <= reference.n_steps:
         raise ValueError("Rule 1 window must lie within both traces")
     if set(masks) - reference.arrays.masks.keys() or set(masks) - candidate.arrays.masks.keys():
         raise ValueError("Rule 1 masks must exist in both traces")
     reference_specs = {item.spec.name: item.spec for item in reference.schema.signals}
-    candidate_specs = {item.spec.name: item.spec for item in candidate.schema.signals}
+    candidate_specs = (
+        {item.spec.name: item.spec for item in candidate.schema.signals}
+        if isinstance(candidate, UniformTrace)
+        else reference_specs
+    )
     results = []
     for tolerance in spec.tolerances:
         if tolerance.signal not in reference_specs or tolerance.signal not in candidate_specs:
             raise ValueError(f"Rule 1 signal {tolerance.signal!r} must exist in both traces")
-        if reference_specs[tolerance.signal].unit != candidate_specs[tolerance.signal].unit:
+        reference_spec = reference_specs[tolerance.signal]
+        if reference_spec.unit != candidate_specs[tolerance.signal].unit:
             raise ValueError(f"Rule 1 signal {tolerance.signal!r} units must match")
-        reference_values = np.asarray(reference.channels[tolerance.signal])[window.start : window.stop]
-        candidate_values = np.asarray(candidate.channels[tolerance.signal])[window.start : window.stop]
         ref_column = next(item.offset for item in reference.schema.signals if item.spec.name == tolerance.signal)
-        candidate_column = next(item.offset for item in candidate.schema.signals if item.spec.name == tolerance.signal)
-        valid = np.asarray(reference.arrays.valid[window.start : window.stop, ref_column]).copy()
-        valid &= np.asarray(candidate.arrays.valid[window.start : window.stop, candidate_column])
+        recorded_values = np.asarray(reference.channels[tolerance.signal])
+        if isinstance(candidate, BoundReplayResult):
+            category, separator, sensor = (reference_spec.target or "").partition(".")
+            if not separator or category != "sensor" or sensor not in candidate.arrays.predicted_sensors:
+                raise ValueError(
+                    f"Rule 1 signal {tolerance.signal!r} must target a replay sensor with the same name"
+                )
+            prediction_values = np.asarray(candidate.arrays.predicted_sensors[sensor])
+            pairs = build_comparison_pairs(recorded_values, prediction_values, reference_spec.sampling_kind)
+            rows = pairs.row_indices
+            steps = rows - 1 if reference_spec.sampling_kind is SamplingKind.POINT else rows
+            reference_values = pairs.recorded
+            candidate_values = pairs.predicted
+            selected = (rows >= window.start) & (rows < window.stop)
+            selected &= np.asarray(candidate.arrays.status.sensors_valid)[steps]
+            selected &= np.asarray(candidate.arrays.status.exogenous_valid)[steps]
+            selected &= ~np.asarray(candidate.arrays.status.held_last_good)[steps]
+            valid = np.asarray(reference.arrays.valid[rows, ref_column]).copy() & selected
+        else:
+            candidate_column = next(item.offset for item in candidate.schema.signals if item.spec.name == tolerance.signal)
+            reference_values = recorded_values[window.start : window.stop]
+            candidate_values = np.asarray(candidate.channels[tolerance.signal])[window.start : window.stop]
+            valid = np.asarray(reference.arrays.valid[window.start : window.stop, ref_column]).copy()
+            valid &= np.asarray(candidate.arrays.valid[window.start : window.stop, candidate_column])
+            pairs = None
         for name in masks:
             reference_mask = np.asarray(reference.arrays.masks[name])
             candidate_mask = np.asarray(candidate.arrays.masks[name])
             if reference_mask.shape != (reference.n_steps,) or not np.array_equal(reference_mask, candidate_mask):
                 raise ValueError(f"Rule 1 mask {name!r} must be aligned in both traces")
-            valid &= reference_mask[window.start : window.stop]
+            if pairs is not None:
+                valid &= reference_mask[pairs.row_indices]
+            else:
+                valid &= reference_mask[window.start : window.stop]
         valid &= np.isfinite(reference_values) & np.isfinite(candidate_values)
         absolute = np.abs(candidate_values[valid] - reference_values[valid])
         limits = tolerance.absolute + tolerance.relative * np.abs(reference_values[valid])
@@ -277,6 +337,7 @@ def check_rule1_block(
                 maximum_absolute_error=float(absolute.max(initial=0.0)),
                 maximum_relative_error=float(relative.max(initial=0.0)),
                 passed=bool(valid.any() and np.all(absolute <= limits)),
+                sampling_kind=reference_spec.sampling_kind,
             )
         )
     return tuple(results)

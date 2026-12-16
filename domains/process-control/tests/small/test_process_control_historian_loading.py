@@ -3,7 +3,7 @@
 import os
 import subprocess
 import sys
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import jax
@@ -18,8 +18,9 @@ from process_control.historian import (
     evaluate_masks,
     load_historian,
 )
-from process_control.model import ExogenousSpec, Interface
+from process_control.model import ExogenousSpec, Interface, SensorSpec
 from process_control.sysid.resampling import ResamplingMethod
+from process_control.sysid.trace import SamplingKind
 
 
 def _interface() -> Interface:
@@ -95,6 +96,24 @@ def test_loader_aligns_utc_bins_converts_units_and_retains_observation_masks() -
         trace.time_ns,
         np.asarray([1_704_067_200_000_000_000 + minute * 60_000_000_000 for minute in range(3)]),
     )
+
+
+def test_loader_carries_measurement_sampling_kind_into_trace_schema() -> None:
+    """Keep point-versus-bucket semantics attached to historian measurements."""
+    start = datetime(2024, 1, 1, tzinfo=UTC)
+    frame = pl.DataFrame(
+        {"time": [start, start + timedelta(seconds=60)], "level": [1.0, 2.0]}
+    )
+    mapping = HistorianMap(
+        "time",
+        60.0,
+        (TagBinding("level", "m", "sensor.level", "m", sampling_kind=SamplingKind.BUCKET),),
+    )
+    interface = Interface((), (), (SensorSpec("level", (), "m", 0.0, 3.0, "tank.level"),))
+
+    trace = load_historian(frame, mapping, interface)
+
+    assert trace.schema.measurements[0].sampling_kind is SamplingKind.BUCKET
 
 
 def test_mode_membership_uses_rounded_integer_mode_after_bucket_mean() -> None:
