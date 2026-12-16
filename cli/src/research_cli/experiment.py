@@ -322,7 +322,7 @@ def estimate(
                 only=only_clauses,
             )
             train = experiment_spec.train
-            jobs = pending_jobs(database, experiment_spec, train, batches) if isinstance(train, ChunkedTrain) else None
+            jobs = list(pending_jobs(database, experiment_spec, train, batches).values()) if isinstance(train, ChunkedTrain) else None
 
         typer.echo(format_header(name, batches))
         if jobs is None:

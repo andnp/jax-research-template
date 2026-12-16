@@ -33,20 +33,20 @@ def pending_jobs(
     experiment_spec: ExperimentSpec,
     train: ChunkedTrain,
     batches: Sequence[RunBatch],
-) -> list[PendingJob]:
-    """Sum each group's pending runs into one job, sized by the run length its first batch's config implies."""
+) -> dict[str, PendingJob]:
+    """Sum each group's pending runs into one job, keyed by group, sized by the run length its first batch's config implies."""
     groups: dict[str, list[RunBatch]] = {}
     for batch in batches:
         groups.setdefault(batch.group_key, []).append(batch)
-    jobs = []
-    for group in groups.values():
+    jobs = {}
+    for key, group in groups.items():
         first = group[0]
         job, algorithm = job_identity(
             database, first.algo_version_id, first.env_version_id, first.ablation, first.static_config,
         )
         config = _build_config(experiment_spec.config, experiment_spec.choices, first.static_config)
         runs = sum(len(batch.run_ids) for batch in group)
-        jobs.append(PendingJob(job, algorithm, runs=runs, steps=train.steps(config)))
+        jobs[key] = PendingJob(job, algorithm, runs=runs, steps=train.steps(config))
     return jobs
 
 
