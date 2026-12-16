@@ -29,6 +29,7 @@ def make_strategy(
     do_setpoint_mg_l: float | jax.Array = DO_SETPOINT_MG_L,
 ) -> Strategy:
     """Build Regmi AvN control with optional benchmark-designed nitrate-ratio carbon dosing."""
+
     def policy(observation: Mapping[str, jax.Array], state: PIControllerState) -> tuple[dict[str, jax.Array], PIControllerState]:
         avn_measurement = observation["s_nh4_5"] - observation["s_no2_5"] - observation["s_no3_5"]
         next_state, output = step_with_diagnostics(

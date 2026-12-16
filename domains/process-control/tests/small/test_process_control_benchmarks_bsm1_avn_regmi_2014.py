@@ -1,7 +1,7 @@
 import jax
 import jax.numpy as jnp
 from process_control.controllers.pi_controller import PIControllerState
-from process_control.strategies.avn_regmi_2014 import make_strategy
+from process_control_benchmarks.bsm1_avn.avn_regmi_2014 import make_strategy
 
 
 def test_avn_strategy_controls_ammonia_minus_oxidized_nitrogen() -> None:

@@ -1,4 +1,4 @@
-"""Ammonia-to-DO cascade strategy; PI gains are explicit design gap-fills."""
+"""Benchmark NH4-to-DO cascade with explicitly gap-filled PI gains."""
 
 from collections.abc import Callable, Mapping
 
@@ -21,6 +21,7 @@ def make_strategy(
     nh4_target_mg_l: float | jax.Array = NH4_TARGET_MG_L,
     carbon_flow: float | jax.Array = 0.0,
 ) -> Strategy:
+    """Build the NH4-to-DO cascade used by the BSM1-AvN benchmark arms."""
     controller = CascadeParams(GAP_FILL_CONTROLLER)
 
     def policy(observation: Mapping[str, jax.Array], state: PIControllerState) -> tuple[dict[str, jax.Array], PIControllerState]:

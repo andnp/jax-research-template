@@ -1,6 +1,6 @@
 import jax.numpy as jnp
 from process_control.controllers.pi_controller import PIControllerState
-from process_control.strategies.avn_regmi_2014 import (
+from process_control_benchmarks.bsm1_avn.avn_regmi_2014 import (
     AVN_CARBON_RATIO_GAP_FILL,
     AVN_CARBON_THRESHOLD_MG_L,
     make_strategy,

@@ -1,7 +1,7 @@
 import jax
 import jax.numpy as jnp
 from process_control.controllers.pi_controller import PIControllerState
-from process_control.strategies.nh4_do_cascade import make_strategy
+from process_control_benchmarks.bsm1_avn.nh4_do_cascade import make_strategy
 
 
 def test_ammonia_cascade_raises_do_setpoint_for_high_effluent_ammonia() -> None:
