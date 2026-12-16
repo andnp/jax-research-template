@@ -368,6 +368,7 @@ def test_bound_model_runs_under_jit_vmap_and_scan():
     next_handle, sensors, status = compiled_step(handle, action, _inlet(), key, params)
     assert jnp.isfinite(sensors["level"])
     assert status.integration_status == 0
+    assert status.substep_sensors == {}
     def duplicate(value: jax.Array) -> jax.Array:
         return jnp.stack((value, value))
 
@@ -393,6 +394,35 @@ def test_bound_model_runs_under_jit_vmap_and_scan():
     assert isinstance(final, jax.Array)
     assert final.shape == (2,)
     assert "plant.tank" in model.inspect(next_handle)
+
+
+def test_capture_substep_readings_are_reported_from_the_final_sample() -> None:
+    """Capture mode advances sensors at each nominal boundary.
+
+    The ordinary step reading remains the last captured reading.
+    """
+    model = _equalization_model(substeps=4)
+    params = model.default_params()
+    key = jax.random.key(181)
+    handle, _, _ = model.init(key, params, _inlet())
+    action = {"outlet": jnp.asarray(90.0)}
+
+    ordinary_handle, _, ordinary_status = model.step(handle, action, _inlet(), key, params)
+    captured_step = jax.jit(model.step, static_argnames=("capture_substeps",))
+    captured_handle, readings, status = captured_step(
+        handle, action, _inlet(), key, params, capture_substeps=True
+    )
+
+    assert ordinary_status.substep_sensors == {}
+    assert status.integration_status == AdvanceStatus.SUCCESS
+    assert set(status.substep_sensors) == set(readings)
+    for name, substep_readings in status.substep_sensors.items():
+        assert substep_readings.shape == (4,)
+        assert jnp.array_equal(readings[name], substep_readings[-1])
+    assert all(
+        bool(equal)
+        for equal in jax.tree.leaves(jax.tree.map(jnp.array_equal, captured_handle._state.plant, ordinary_handle._state.plant))
+    )
 
 
 def test_actuator_realization_updates_output_and_plant_input() -> None:
@@ -1014,7 +1044,7 @@ def test_bind_rejects_ambiguous_or_unresolved_routes():
 
 def test_interval_integral_sensor_resets_per_step_and_differentiates() -> None:
     """Accepted state-dependent quadratures are zero at init and independent per interval."""
-    base = _equalization_model(control_period=0.25, substeps=1, initial_volume=150.0)
+    base = _equalization_model(control_period=0.25, substeps=4, initial_volume=150.0)
 
     def rates(
         state: Mapping[str, object],
@@ -1073,6 +1103,19 @@ def test_interval_integral_sensor_resets_per_step_and_differentiates() -> None:
     inlet = _inlet(60.0)
     handle, sensors, _ = model.init(jax.random.key(51), params, inlet)
     assert float(sensors["volume_integral"]) == 0.0
+
+    capture_step = jax.jit(model.step, static_argnames=("capture_substeps",))
+    _, _, captured_status = capture_step(
+        handle,
+        {"outlet": jnp.asarray(0.0)},
+        inlet,
+        jax.random.key(52),
+        params,
+        capture_substeps=True,
+    )
+    captured_integrals = captured_status.substep_sensors["volume_integral"]
+    assert captured_integrals.shape == (4,)
+    assert float(jnp.sum(captured_integrals)) == pytest.approx(39.375, abs=1e-6)
 
     step = jax.jit(model.step)
     handle, first, status = step(handle, {"outlet": jnp.asarray(0.0)}, inlet, jax.random.key(52), params)

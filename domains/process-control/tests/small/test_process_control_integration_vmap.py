@@ -48,6 +48,31 @@ def test_vmapped_advance_matches_unbatched_lanes_with_mixed_retries() -> None:
     assert batched.checks.retries[1:].tolist() == [0, 0]
 
 
+def test_capture_substeps_keeps_the_final_advance_bitwise_equal() -> None:
+    """Capture each post-projection state without changing the final advance.
+
+    The captured and ordinary paths agree bit for bit.
+    """
+    system = _rotating_system()
+    state = jnp.asarray((1.0, 0.0, 0.1))
+    context = IntegrationContext({})
+
+    ordinary = advance(system, state, context, 1.0, substeps=4)
+    captured = advance(system, state, context, 1.0, substeps=4, capture_substeps=True)
+
+    assert ordinary.substep_states is None
+    assert ordinary.substep_contexts is None
+    assert ordinary.substep_quadratures is None
+    assert captured.substep_states is not None
+    assert captured.substep_contexts is not None
+    assert captured.substep_quadratures is not None
+    assert captured.substep_states.shape == (4, 3)
+    assert jnp.array_equal(captured.state, ordinary.state)
+    assert jnp.array_equal(captured.substep_states[-1], captured.state)
+    assert captured.substep_contexts.modes == {}
+    assert captured.substep_quadratures == {}
+
+
 def test_located_event_transitions_before_the_next_substep() -> None:
     """A located crossing changes mode before the next substep, including inside a mixed batch.
 
