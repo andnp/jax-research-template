@@ -87,6 +87,8 @@ class SupervisorSettings:
     worker_memory_bytes: int
     memory_reserve_bytes: int
     only_clauses: Mapping[str, str] | None
+    gpu: bool
+    gpu_max_runs: int | None
 
 
 @dataclass(frozen=True)

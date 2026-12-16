@@ -341,15 +341,29 @@ def run(
     ),
     memory_reserve: float = typer.Option(4.0, "--memory-reserve", help="With --workers, GiB of memory kept free."),
     # The JAX_PLATFORMS decision happens in main.py before jax is imported; this only validates the value.
-    devices: str = typer.Option("cpu", "--devices", help="Device backend for JAX: cpu or gpu."),
+    devices: str = typer.Option("cpu", "--devices", help="Device backend for JAX: cpu, gpu, or cpu,gpu."),
+    gpu_max_runs: int | None = typer.Option(
+        None, "--gpu-max-runs", help="GPU batch width with --devices cpu,gpu; default the whole group."
+    ),
 ):
     from research_runner.runner import run_experiment
 
     try:
-        device = parse_devices(devices)
+        selected = parse_devices(devices)
     except ValueError as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(code=1) from None
+
+    cpu_and_gpu = selected == {"cpu", "gpu"}
+    if cpu_and_gpu and workers is None:
+        typer.echo("Error: --devices cpu,gpu runs a GPU worker beside CPU workers; pass --workers.", err=True)
+        raise typer.Exit(code=1)
+    if gpu_max_runs is not None and not cpu_and_gpu:
+        typer.echo("Error: --gpu-max-runs requires --devices cpu,gpu.", err=True)
+        raise typer.Exit(code=1)
+    if gpu_max_runs is not None and gpu_max_runs < 1:
+        typer.echo(f"Error: --gpu-max-runs must be at least 1, got {gpu_max_runs}.", err=True)
+        raise typer.Exit(code=1)
 
     only_clauses = _parse_key_value_options(only, "--only") if only else None
 
@@ -357,7 +371,7 @@ def run(
     specs = _discover_specs(module, spec)
 
     if workers is not None:
-        if device == "gpu":
+        if selected == {"gpu"}:
             typer.echo("Error: --workers runs CPU workers; drop --devices gpu.", err=True)
             raise typer.Exit(code=1)
         if cores_per_worker is not None and cores_per_worker > workers:
@@ -380,6 +394,8 @@ def run(
             worker_memory_bytes=int(worker_memory * GIB),
             memory_reserve_bytes=int(memory_reserve * GIB),
             only_clauses=only_clauses,
+            gpu=cpu_and_gpu,
+            gpu_max_runs=gpu_max_runs,
         )
         raise typer.Exit(code=supervise(experiment_spec, settings))
 
@@ -531,8 +547,14 @@ def execute_batch_cmd(
     spec_file: Path = typer.Option(..., "--spec-file", help="Path to the Python spec file."),
     spec: str = typer.Option(..., "--spec", help="Name of the spec factory."),
     results_root: str | None = typer.Option(None, "--results-root", help="Override the results root."),
+    # The JAX_PLATFORMS decision happens in main.py before jax is imported; this only validates the value.
+    device: str = typer.Option("cpu", "--device", help="Device backend for JAX: cpu or gpu."),
 ):
     from research_runner.runner import execute_batch
+
+    if device not in ("cpu", "gpu"):
+        typer.echo(f"Error: unknown device '{device}'; accepted values: cpu, gpu", err=True)
+        raise typer.Exit(code=1)
 
     module = _load_spec_module(spec_file)
     specs = _discover_specs(module, spec)
