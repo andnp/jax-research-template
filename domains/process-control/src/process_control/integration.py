@@ -279,6 +279,7 @@ def _advance_impl[S](
     budget: AdvanceBudget,
     integrator: Integrator,
     record: bool,
+    capture_substeps: bool = False,
 ) -> tuple[AdvanceResult[S], _ReplayTape]:
     """Advance over `dt` in `substeps` nominal substeps, each `dt / substeps` unless a guard or an event splits it.
 
@@ -315,14 +316,20 @@ def _advance_impl[S](
         tape_index=zero,
     )
 
-    end = jax.lax.fori_loop(
-        0,
-        substeps,
-        _nominal_substep(
-            system, sub_dt, budget, integrator, nominal_diagonal, nominal_coefficients
-        ),
-        start,
-    )
+    nominal_step = _nominal_substep(system, sub_dt, budget, integrator, nominal_diagonal, nominal_coefficients)
+    if capture_substeps:
+        def capture_step(progress: _Progress[S], index: jax.Array) -> tuple[_Progress[S], tuple[S, IntegrationContext, Mapping[str, Mapping[str, jax.Array]]]]:
+            next_progress = nominal_step(index, progress)
+            return next_progress, (next_progress.state, next_progress.context, next_progress.quadratures)
+
+        end, (substep_states, substep_contexts, substep_quadratures) = jax.lax.scan(
+            capture_step, start, jnp.arange(substeps, dtype=jnp.int32)
+        )
+    else:
+        end = jax.lax.fori_loop(0, substeps, nominal_step, start)
+        substep_states = None
+        substep_contexts = None
+        substep_quadratures = None
     succeeded = end.status == AdvanceStatus.SUCCESS
     result = AdvanceResult(
         state=end.state,
@@ -331,6 +338,9 @@ def _advance_impl[S](
         quadratures=end.quadratures,
         context=end.context,
         checks=AdvanceChecks(end.reason, end.event_index, end.retries, end.segments, end.location_iterations, end.transitions),
+        substep_states=substep_states,
+        substep_contexts=substep_contexts,
+        substep_quadratures=substep_quadratures,
     )
     return result, replace(
         _carry_replay_context(end.tape, end.tape_index, end.context), status=end.status
@@ -345,8 +355,14 @@ def advance[S](
     substeps: int,
     budget: AdvanceBudget = DEFAULT_BUDGET,
     integrator: Integrator = "rk4",
+    *,
+    capture_substeps: bool = False,
 ) -> AdvanceResult[S]:
-    """Advance with the pending-driven primal and replay accepted segments for reverse-mode tangents."""
+    """Advance with a pending-driven primal and replay accepted segments for reverse-mode tangents.
+
+    Captured substep histories are auxiliary diagnostic outputs; the custom replay derivative applies to
+    the final advance result, while history arrays have zero tangents.
+    """
     duration = jnp.asarray(dt)
     capacity = substeps * (budget.attempts + budget.events + 1)
     tape_template = _empty_replay_tape(context, duration, capacity)
@@ -360,12 +376,18 @@ def advance[S](
     def while_driver(
         current: S, modes: IntegrationContext, interval: jax.Array
     ) -> tuple[AdvanceResult[S], _ReplayTape]:
-        return _advance_impl(system, current, modes, interval, substeps, budget, integrator, record=False)
+        return _advance_impl(
+            system, current, modes, interval, substeps, budget, integrator, record=False,
+            capture_substeps=capture_substeps,
+        )
 
     def recording_driver(
         current: S, modes: IntegrationContext, interval: jax.Array
     ) -> tuple[AdvanceResult[S], _ReplayTape]:
-        return _advance_impl(system, current, modes, interval, substeps, budget, integrator, record=True)
+        return _advance_impl(
+            system, current, modes, interval, substeps, budget, integrator, record=True,
+            capture_substeps=capture_substeps,
+        )
 
     def replay_driver(
         current: S,
@@ -446,6 +468,9 @@ def advance[S](
             quadratures=quadratures_dot,
             context=_zero_tangent_tree(primal.context),
             checks=_zero_tangent_tree(primal.checks),
+            substep_states=_zero_tangent_tree(primal.substep_states),
+            substep_contexts=_zero_tangent_tree(primal.substep_contexts),
+            substep_quadratures=_zero_tangent_tree(primal.substep_quadratures),
         )
         return primal, tangent
 
@@ -629,7 +654,7 @@ def _nominal_substep[S](
     integrator: Integrator,
     nominal_diagonal: jax.Array | None,
     nominal_coefficients: ETDCoefficients | None,
-) -> Callable[[int, _Progress[S]], _Progress[S]]:
+) -> Callable[[int | jax.Array, _Progress[S]], _Progress[S]]:
     """One nominal substep: bounded segment attempts from the accepted state, then the projection once.
 
     Without events the first trial, over exactly `sub_dt`, runs outside any conditional and the bounded
@@ -658,7 +683,7 @@ def _nominal_substep[S](
         )
         return result
 
-    def run(_: int, progress: _Progress[S]) -> _Progress[S]:
+    def run(_: int | jax.Array, progress: _Progress[S]) -> _Progress[S]:
         active = progress.status == AdvanceStatus.SUCCESS
         start = _Segment(
             state=progress.state,

@@ -363,12 +363,16 @@ class Flowsheet:
         budget: AdvanceBudget = DEFAULT_BUDGET,
         integrator: Integrator = "rk4",
         observe_projection: Callable[[Mapping[str, object], Mapping[str, object]], Mapping[str, jax.Array]] | None = None,
+        *,
+        capture_substeps: bool = False,
     ) -> AdvanceResult[Mapping[str, object]]:
         """Advance the whole plant over dt with the guarded integrator, holding external inlets and signals constant.
 
         `context` carries the persistent modes, which reach their units' input ports and stay frozen within
         each smooth segment; step-sampled inputs are also frozen from the boundary state. Pass the returned
         context to the next call. `report` and `derivatives` read the same modes when given `inputs | context.modes`.
+        When `capture_substeps` is true, the accepted state, context, and cumulative quadratures after each
+        nominal substep are returned in fixed-shape arrays.
         """
         if set(context.modes) != set(self.mode_ports):
             raise ValueError(f"context must hold exactly the modes {sorted(self.mode_ports)}, got {sorted(context.modes)}")
@@ -390,6 +394,7 @@ class Flowsheet:
             substeps,
             budget,
             integrator,
+            capture_substeps=capture_substeps,
         )
 
     def report(self, state: Mapping[str, object], inlets: Mapping[str, Stream], inputs: Signals) -> FlowsheetReport:

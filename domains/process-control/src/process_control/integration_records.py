@@ -83,6 +83,9 @@ class AdvanceResult[S]:
     quadratures: Mapping[str, Mapping[str, jax.Array]]
     context: IntegrationContext
     checks: AdvanceChecks
+    substep_states: S | None = None
+    substep_contexts: IntegrationContext | None = None
+    substep_quadratures: Mapping[str, Mapping[str, jax.Array]] | None = None
 
 
 def first_failure(statuses: jax.Array) -> jax.Array:

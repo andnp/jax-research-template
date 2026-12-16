@@ -1,5 +1,5 @@
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, fields, replace
+from dataclasses import dataclass, field, fields, replace
 from typing import Protocol
 
 import jax
@@ -146,6 +146,7 @@ class StepStatus:
     sensors_valid: jax.Array
     exogenous_valid: jax.Array
     held_last_good: jax.Array
+    substep_sensors: Mapping[str, jax.Array] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -169,6 +170,8 @@ class Model(Protocol):
         exogenous: Mapping[str, object],
         key: jax.Array,
         params: Params,
+        *,
+        capture_substeps: bool = False,
     ) -> tuple[Handle, dict[str, jax.Array], StepStatus]: ...
 
     def inspect(self, handle: Handle) -> Mapping[str, InspectionValue]: ...
@@ -270,7 +273,15 @@ class BoundModel:
         exogenous: Mapping[str, object],
         key: jax.Array,
         params: Params,
+        *,
+        capture_substeps: bool = False,
     ) -> tuple[Handle, dict[str, jax.Array], StepStatus]:
+        """Apply one control interval, optionally sampling sensors at every nominal substep.
+
+        Captured sensor adapters advance by `control_period / substeps`; the reported reading remains
+        the last captured substep reading. With capture disabled, sensor sampling follows the original
+        one-sample-per-control-interval path.
+        """
         self._validate_params(params)
         if set(action) != {spec.name for spec in self.specs.actions}:
             raise ValueError(f"actions must be exactly {sorted(spec.name for spec in self.specs.actions)}, got {sorted(action)}")
@@ -341,6 +352,7 @@ class BoundModel:
             handle._state.context,
             self.budget,
             self.integrator,
+            capture_substeps=capture_substeps,
         )
         def select_report_value(new: jax.Array, old: jax.Array) -> jax.Array:
             return jnp.where(advanced.status == AdvanceStatus.SUCCESS, new, old)
@@ -355,14 +367,76 @@ class BoundModel:
             )
         proposed_sensors: dict[str, jax.Array] = {}
         sensor_states = dict(handle._state.sensor_states)
-        for index, (name, binding) in enumerate(self.instrumentation.sensors.items()):
-            truth = _sensor_truth(binding, report_state, inlets, sensor_inputs, report, advanced.quadratures)
-            new_sensor_state, reading = binding.adapter.sample(
-                sensor_states[name], truth, params.instruments[binding.params_name], self.control_period,
-                jax.random.fold_in(key, index),
+        substep_sensors: dict[str, jax.Array] = {}
+        if capture_substeps:
+            if advanced.substep_states is None or advanced.substep_contexts is None or advanced.substep_quadratures is None:
+                raise RuntimeError("captured advance omitted nominal substep outputs")
+            captured_quadratures = advanced.substep_quadratures
+
+            def zero_quadrature(values: jax.Array) -> jax.Array:
+                return jnp.zeros_like(values[0])
+
+            def quadrature_delta(current: jax.Array, previous: jax.Array) -> jax.Array:
+                return current - previous
+
+            zero_quadratures = jax.tree.map(zero_quadrature, captured_quadratures)
+
+            def sample_substep(
+                carry: tuple[dict[str, object], Mapping[str, Mapping[str, jax.Array]]],
+                values: tuple[
+                    Mapping[str, object],
+                    IntegrationContext,
+                    Mapping[str, Mapping[str, jax.Array]],
+                    jax.Array,
+                ],
+            ) -> tuple[
+                tuple[dict[str, object], Mapping[str, Mapping[str, jax.Array]]],
+                dict[str, jax.Array],
+            ]:
+                current_sensor_states, previous_quadratures = carry
+                plant, context, cumulative_quadratures, substep_index = values
+                substep_quadratures = jax.tree.map(quadrature_delta, cumulative_quadratures, previous_quadratures)
+                sampled_plant = jax.tree.map(select_report_value, plant, handle._state.plant)
+                sampled_context = jax.tree.map(select_report_value, context, handle._state.context)
+                sampled_report = parameterized.report(sampled_plant, inlets, inputs | sampled_context.modes)
+                next_sensor_states = dict(current_sensor_states)
+                readings: dict[str, jax.Array] = {}
+                for index, (name, binding) in enumerate(self.instrumentation.sensors.items()):
+                    truth = _sensor_truth(
+                        binding, sampled_plant, inlets, sensor_inputs, sampled_report, substep_quadratures
+                    )
+                    sensor_key = jax.random.fold_in(jax.random.fold_in(key, index), substep_index)
+                    new_sensor_state, reading = binding.adapter.sample(
+                        current_sensor_states[name],
+                        truth,
+                        params.instruments[binding.params_name],
+                        self.control_period / self.substeps,
+                        sensor_key,
+                    )
+                    next_sensor_states[name] = new_sensor_state
+                    readings[name] = reading
+                return (next_sensor_states, cumulative_quadratures), readings
+
+            (sensor_states, _), substep_sensors = jax.lax.scan(
+                sample_substep,
+                (sensor_states, zero_quadratures),
+                (
+                    advanced.substep_states,
+                    advanced.substep_contexts,
+                    captured_quadratures,
+                    jnp.arange(self.substeps, dtype=jnp.int32),
+                ),
             )
-            sensor_states[name] = new_sensor_state
-            proposed_sensors[name] = reading
+            proposed_sensors = {name: readings[-1] for name, readings in substep_sensors.items()}
+        else:
+            for index, (name, binding) in enumerate(self.instrumentation.sensors.items()):
+                truth = _sensor_truth(binding, report_state, inlets, sensor_inputs, report, advanced.quadratures)
+                new_sensor_state, reading = binding.adapter.sample(
+                    sensor_states[name], truth, params.instruments[binding.params_name], self.control_period,
+                    jax.random.fold_in(key, index),
+                )
+                sensor_states[name] = new_sensor_state
+                proposed_sensors[name] = reading
         sensors_valid = jnp.all(jnp.stack([jnp.all(jnp.isfinite(value)) for value in proposed_sensors.values()])) if proposed_sensors else jnp.asarray(True)
         success = (advanced.status == AdvanceStatus.SUCCESS) & sensors_valid & exogenous_valid
         proposed = _RuntimeState(
@@ -395,6 +469,7 @@ class BoundModel:
             sensors_valid=sensors_valid,
             exogenous_valid=exogenous_valid,
             held_last_good=~success,
+            substep_sensors=substep_sensors,
         )
         return new_handle, self._observations(selected.sensors), status
 
