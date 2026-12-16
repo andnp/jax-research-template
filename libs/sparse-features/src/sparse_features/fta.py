@@ -6,6 +6,7 @@ c = -1 - t * delta / tilings + j * delta, for j in 0..bins, so every tiling cove
 
 A bin's value is 1 - d when z is a distance d < eta from it, and 0 otherwise, with
 eta = fuzziness * delta (the cliff). The ramp shape is 1 - d / eta over the same support, continuous at eta.
+The hat shape is the ramp measured from the bin's centre, so it peaks mid-bin.
 With fuzziness 0 the tiling is crisp: 1 for z's own bin and 0 for the rest, whatever the shape.
 The test is strict, so z excites exactly the 2r + 1 bins around its own,
 r = ceil(fuzziness), and the layer can be read by gathering those bins instead of all of them.
@@ -18,7 +19,7 @@ from typing import Literal
 import jax
 import jax.numpy as jnp
 
-Membership = Literal['cliff', 'ramp']
+Membership = Literal['cliff', 'ramp', 'hat']
 
 
 @dataclass(frozen=True)
@@ -36,6 +37,10 @@ class FuzzyTiling:
     def window(self):
         return 2 * math.ceil(self.fuzziness) + 1
 
+    @property
+    def centred(self):
+        return self.membership == 'hat' and self.fuzziness > 0
+
     def _offsets(self, shift: jax.Array | None):
         if shift is None:
             return jnp.arange(self.tilings) * self.delta / self.tilings
@@ -49,7 +54,7 @@ class FuzzyTiling:
         if self.fuzziness == 0:
             return jnp.where(distance == 0.0, 1.0, 0.0)
         eta = self.fuzziness * self.delta
-        if self.membership == 'ramp':
+        if self.membership in ('ramp', 'hat'):
             return jnp.where(distance < eta, 1.0 - distance / eta, 0.0)
         return jnp.where(distance < eta, 1.0 - distance, 0.0)
 
@@ -63,7 +68,10 @@ class FuzzyTiling:
 
         # Distances from the same fractional position that chose the window, so the two always agree.
         within = position - own
-        distance = self.delta * (jax.nn.relu(step - within) + jax.nn.relu(within - step - 1))
+        if self.centred:
+            distance = self.delta * jnp.abs(within - step - 0.5)
+        else:
+            distance = self.delta * (jax.nn.relu(step - within) + jax.nn.relu(within - step - 1))
         inside = (index >= 0) & (index <= self.bins)
         return jnp.clip(index, 0, self.bins), jnp.where(inside, self.value(distance), 0.0)
 
@@ -86,7 +94,11 @@ class FuzzyTiling:
         index = first[..., None] + jnp.arange(self.window)
         lower = -1.0 - offsets[:, None] + index * self.delta
         point = z[..., None, None]
-        values = self.value(jax.nn.relu(lower - point) + jax.nn.relu(point - self.delta - lower))
+        if self.centred:
+            distance = jnp.abs(point - lower - self.delta / 2)
+        else:
+            distance = jax.nn.relu(lower - point) + jax.nn.relu(point - self.delta - lower)
+        values = self.value(distance)
         flat = first.shape[:-2] + (-1,)
         return first.reshape(flat), values.reshape(flat + (self.window,))
 
@@ -94,6 +106,8 @@ class FuzzyTiling:
         """Every bin's value, from the definition: shape z.shape + (tilings, bins + 1)."""
         lowers = self.lowers(shift)
         z = z[..., None, None]
+        if self.centred:
+            return self.value(jnp.abs(z - lowers - self.delta / 2))
         return self.value(jax.nn.relu(lowers - z) + jax.nn.relu(z - self.delta - lowers))
 
 
