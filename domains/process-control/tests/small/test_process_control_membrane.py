@@ -202,6 +202,25 @@ def test_backwash_event_resets_its_clock_for_repeated_washes() -> None:
     assert int(third.status) == AdvanceStatus.SUCCESS
 
 
+def test_backwash_completion_resets_clock_at_step_boundary() -> None:
+    """A wash ending at the interval boundary leaves its cycle clock rebased."""
+    params = MembraneParams(bw_duration=0.02, alpha_cake=0.0, cip_interval=1e6)
+    flowsheet, context = _bound_membrane(params)
+    state = replace(initial_unit_state(), r_reversible=jnp.asarray(100.0))
+
+    state, context, _, started = _advance_membrane(flowsheet, state, context, 0.01, 1.0)
+    assert int(context.modes[f"filter.{BACKWASH_ACTIVE}"]) == 1
+    assert int(started.status) == AdvanceStatus.SUCCESS
+
+    state, context, _, boundary = _advance_membrane(flowsheet, state, context, 0.01, 1.0)
+    assert int(boundary.status) == AdvanceStatus.SUCCESS
+
+    state, context, _, completed = _advance_membrane(flowsheet, state, context, 0.001, 1.0)
+    assert int(context.modes[f"filter.{BACKWASH_ACTIVE}"]) == 0
+    assert float(state.backwash_time) == pytest.approx(0.0, abs=2e-6)
+    assert int(completed.status) == AdvanceStatus.SUCCESS
+
+
 def test_flowsheet_backwash_is_timestep_invariant() -> None:
     """A timed wash yields the same recovery and production across coarse or fine steps."""
     params = MembraneParams(bw_duration=0.03, bw_recovery=0.75, alpha_cake=0.0, cip_interval=1e6)
