@@ -359,6 +359,28 @@ def test_experiment_run_with_spec_filter(tmp_path: Path) -> None:
     assert "my_spec" in result.output
 
 
+def test_auto_strategy_without_workers_is_refused_before_the_spec_loads(tmp_path: Path) -> None:
+    """Auto chooses devices for the supervisor, so without --workers the run exits 1 and says what to pass."""
+    spec_file = _write_spec_file(tmp_path, tmp_path / "run")
+
+    result = runner.invoke(app, ["experiment", "run", str(spec_file), "--strategy", "auto"])
+
+    assert result.exit_code == 1
+    assert "pass --workers" in result.output
+
+
+def test_a_probe_with_one_chunk_is_refused(tmp_path: Path) -> None:
+    """The first chunk is warm-up, so a probe must time at least two chunks; one exits 1."""
+    spec_file = _write_spec_file(tmp_path, tmp_path / "run")
+
+    result = runner.invoke(
+        app, ["experiment", "run", str(spec_file), "--workers", "2", "--strategy", "auto", "--probe-chunks", "1"]
+    )
+
+    assert result.exit_code == 1
+    assert "--probe-chunks must be at least 2" in result.output
+
+
 def test_spec_discovery_ignores_non_spec_functions(tmp_path: Path) -> None:
     results_root = tmp_path / "disc"
 

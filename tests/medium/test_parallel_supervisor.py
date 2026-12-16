@@ -22,6 +22,7 @@ from pathlib import Path
 
 import pytest
 from experiment_definition.db import DatabaseManager
+from research_runner.observations import current_host, current_jax_version, read_observations
 
 _DEADLINE_SECONDS = 180.0
 _BUDGET = 4
@@ -75,6 +76,57 @@ def _write_spec(tmp_path: Path) -> Path:
     return spec_file
 
 
+def _write_chunked_spec(tmp_path: Path, name: str, seeds: tuple[int, ...]) -> Path:
+    spec_file = tmp_path / name
+    spec_file.write_text(
+        textwrap.dedent(f"""\
+            from dataclasses import dataclass
+            from pathlib import Path
+
+            import jax.numpy as jnp
+            from experiment_definition.component import Component, ComponentType
+            from experiment_definition.experiment import Experiment
+            from research_runner.registry import spec
+            from research_runner.types import ChunkedTrain, ExperimentSpec
+
+
+            @dataclass(frozen=True)
+            class Toy:
+                learning_rate: float = 0.1
+
+
+            def _start(config: Toy, key):
+                return jnp.zeros((), jnp.float32)
+
+
+            def _advance(config: Toy, state, first_step):
+                return state, {{}}
+
+
+            def _steps(config: Toy) -> int:
+                return 4
+
+
+            @spec
+            def toy() -> ExperimentSpec:
+                experiment = Experiment("toy")
+                with experiment.for_component(Component(name="algo", path=Path("algo.py"), type=ComponentType.ALGO)):
+                    experiment.add_parameter("learning_rate", [0.1, 0.2, 0.3])
+                with experiment.for_component(Component(name="env", path=Path("env.py"), type=ComponentType.ENV)):
+                    pass
+                experiment.add_parameter("seed", {list(seeds)!r})
+                return ExperimentSpec(
+                    experiment,
+                    config=Toy(),
+                    train=ChunkedTrain(start=_start, advance=_advance, steps=_steps, chunk=2),
+                    results_root=Path("{tmp_path}/results"),
+                    capture_git=False,
+                )
+        """),
+    )
+    return spec_file
+
+
 @dataclass
 class _Supervisor:
     process: subprocess.Popen[bytes]
@@ -102,7 +154,7 @@ class _Execution:
 @pytest.fixture
 def launch(tmp_path: Path) -> Iterator[Callable[..., _Supervisor]]:
     launched: list[_Supervisor] = []
-    spec_file = _write_spec(tmp_path)
+    toy_spec = _write_spec(tmp_path)
 
     def start(
         *,
@@ -111,12 +163,13 @@ def launch(tmp_path: Path) -> Iterator[Callable[..., _Supervisor]]:
         worker_memory: str = "0.01",
         max_runs: int | None = None,
         extra: Sequence[str] = (),
+        spec_file: Path | None = None,
         **toy_env: str,
     ) -> _Supervisor:
         log = tmp_path / f"supervisor-{len(launched)}.log"
         env = {**os.environ, "TOY_SLEEP": str(sleep), **toy_env}
         command = [
-            sys.executable, "-m", "research_cli.main", "experiment", "run", str(spec_file),
+            sys.executable, "-m", "research_cli.main", "experiment", "run", str(toy_spec if spec_file is None else spec_file),
             "--workers", str(budget), "--worker-memory", worker_memory, "--memory-reserve", "0",
         ]
         if max_runs is not None:
@@ -435,3 +488,58 @@ class TestTwoDevices:
 
         assert len(_completed_runs(tmp_path)) == 6
         assert "gpu slot closed" in supervisor.output()
+
+
+class TestAutoStrategy:
+    def test_probes_each_unmeasured_group_on_cpu_then_completes_every_run(
+        self, launch: Callable[..., _Supervisor], tmp_path: Path
+    ) -> None:
+        """With nothing measured, each group gets one CPU probe, the probes are recorded, and every run still completes."""
+        runtime_db = tmp_path / "runtime.sqlite"
+        spec = _write_chunked_spec(tmp_path, "chunked.py", seeds=(0, 1))
+        supervisor = launch(sleep=0.0, spec_file=spec, extra=("--strategy", "auto"), RESEARCH_RUNTIME_DB=str(runtime_db))
+
+        assert supervisor.wait() == 0, supervisor.output()
+
+        output = supervisor.output()
+        assert "supervisor: probing 3 (group, device) pair(s)" in output
+        probed = re.findall(r"probe start group=(\S+) device=cpu", output)
+        exited = re.findall(r"probe exit group=(\S+) device=cpu status=0", output)
+        assert len(set(probed)) == 3
+        assert sorted(exited) == sorted(probed)
+        assert len(_completed_runs(tmp_path)) == 6
+        observations = read_observations(runtime_db, host=current_host(), jax_version=current_jax_version())
+        probe_jobs = {observation.job for observation in observations if observation.probe}
+        assert len(probe_jobs) == 3
+        assert {observation.job for observation in observations if not observation.probe} == probe_jobs
+
+    def test_a_job_measured_on_this_host_is_not_probed_again(self, launch: Callable[..., _Supervisor], tmp_path: Path) -> None:
+        """A later sweep that adds a seed reuses the host's measurements, so it probes nothing and completes its new runs."""
+        runtime_db = tmp_path / "runtime.sqlite"
+        first = launch(
+            sleep=0.0,
+            spec_file=_write_chunked_spec(tmp_path, "chunked.py", seeds=(0, 1)),
+            extra=("--strategy", "auto"),
+            RESEARCH_RUNTIME_DB=str(runtime_db),
+        )
+        assert first.wait() == 0, first.output()
+
+        second = launch(
+            sleep=0.0,
+            spec_file=_write_chunked_spec(tmp_path, "chunked_more.py", seeds=(0, 1, 2)),
+            extra=("--strategy", "auto"),
+            RESEARCH_RUNTIME_DB=str(runtime_db),
+        )
+
+        assert second.wait() == 0, second.output()
+        assert "supervisor: probing 0 (group, device) pair(s)" in second.output()
+        assert "probe start" not in second.output()
+        assert len(_completed_runs(tmp_path)) == 9
+
+    def test_auto_refuses_a_plain_train_before_starting_any_worker(self, launch: Callable[..., _Supervisor]) -> None:
+        """A plain train cannot be probed, so auto exits nonzero, names the cause, and starts no worker."""
+        supervisor = launch(sleep=0.0, extra=("--strategy", "auto"))
+
+        assert supervisor.wait() != 0
+        assert "needs a chunked train" in supervisor.output()
+        assert supervisor.worker_pids() == []
