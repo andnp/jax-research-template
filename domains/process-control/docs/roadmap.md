@@ -255,6 +255,10 @@ experiment has not started.
 
 Acceptance: the citation test passes for the whole package, and every benchmark's validation suite passes.
 
+Correction (2026-12-16): the 2,400-step terminal split above does not reproduce. Euler, RK4×64 and RK4×128 all
+finish with mean `done = 0`. Dewatering's real gap was accuracy: Euler×1's one-interval error was 43× the RK4
+reference floor. Dewatering now runs RK4×1, which passes the sensor-scaled accuracy rule.
+
 ### M9 — Agent-facing SDK
 
 1. A catalog listing units, ports, parameters, valid ranges and citations.
