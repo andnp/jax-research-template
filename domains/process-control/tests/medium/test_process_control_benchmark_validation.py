@@ -18,29 +18,11 @@ SYNTHETIC_BENCHMARKS = tuple(
 
 @pytest.mark.parametrize(
     "entry",
-    tuple(
-        pytest.param(
-            entry,
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason=(
-                    "plant.digester (x_substrate=7863.557, s_ch4=52.938, s_ic=2080.868) "
-                    "produces biogas_flow=2146.536 g/h; observation[0]=1.0732682 exceeds 1.0"
-                ),
-            ),
-        )
-        if entry.name == "anaerobic_digester"
-        else pytest.param(entry)
-        for entry in SYNTHETIC_BENCHMARKS
-    ),
+    SYNTHETIC_BENCHMARKS,
     ids=lambda entry: entry.name,
 )
 def test_synthetic_reset_and_step_remain_inside_declared_physical_envelope(entry: BenchmarkEntry) -> None:
-    """A normal mid-range action returns finite observations inside declared bounds.
-
-    The anaerobic digester's current biogas observation exceeds its declaration; the
-    strict expected failure records that defect without hiding it.
-    """
+    """A normal mid-range action returns finite observations inside declared bounds."""
     with jax.enable_x64(entry.requires_x64):
         environment = create_environment(entry, {})
         assert isinstance(environment, Environment)

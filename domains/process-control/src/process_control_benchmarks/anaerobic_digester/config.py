@@ -38,7 +38,9 @@ class AnaerobicDigesterConfig:
     vfa_violation_cap: float = 4.0
     ph_safe_low: float = 6.5
     ph_safe_high: float = 7.8
-    biogas_range_high: float = 5_000.0
+    # Max feed is 800 m³/d × 50 kg COD/m³; Buswell yields 10 mol gas ×
+    # 22.4 L/mol ÷ 400 g COD = 0.56 m³/kg COD, giving a 22,400 m³/d ceiling.
+    biogas_range_high: float = 22_400.0
     alkalinity_range_high: float = 10_000.0
 
     def __post_init__(self) -> None:

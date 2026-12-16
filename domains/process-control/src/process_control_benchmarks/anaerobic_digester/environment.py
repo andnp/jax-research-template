@@ -185,7 +185,7 @@ def _observation(sensors: Mapping[str, jax.Array], config: AnaerobicDigesterConf
         )
     )
     source_high = jnp.asarray(
-        (2_000.0, 1.0, 1_000.0, 9.0, 45.0, 50_000.0, 5_000.0)
+        (config.biogas_range_high, 1.0, 1_000.0, 9.0, 45.0, 50_000.0, 5_000.0)
     )
     return normalize_observation(values, jnp.zeros((7,)), source_high, jnp.zeros((7,)), jnp.ones((7,)), dtype)
 
