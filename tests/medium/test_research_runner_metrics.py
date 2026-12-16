@@ -12,6 +12,7 @@ import pytest
 from experiment_definition.db import DatabaseManager, PlannedExecution
 from experiment_definition.experiment import Experiment
 from research_runner.config import traced
+from research_runner.observations import Observation, current_host, current_jax_version, job_key, read_observations
 from research_runner.runner import execute_batch
 from research_runner.types import ChunkedTrain, ExperimentSpec
 
@@ -150,6 +151,70 @@ def test_execute_batch_records_runtime_telemetry(tmp_path: Path, monkeypatch: py
     assert runtime["chunk_seconds"]
     assert runtime["device"] == "cpu"
     assert runtime["mean_load"] is None or runtime["mean_load"] >= 0
+
+
+def _observations(runtime_db: Path) -> list[Observation]:
+    return read_observations(runtime_db, host=current_host(), jax_version=current_jax_version())
+
+
+def test_a_chunked_execution_records_one_runtime_observation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A completed chunked execution records its batch width, chunking, timings and job identity."""
+    runtime_db = tmp_path / "runtime.sqlite"
+    monkeypatch.setenv("RESEARCH_RUNTIME_DB", str(runtime_db))
+    spec, planned = _plan(tmp_path, _experiment("observed-chunked"), train=_CHUNKED_TRAIN)
+
+    execute_batch(spec.db_path, planned, spec, capture_git=False)
+
+    [observation] = _observations(runtime_db)
+    with DatabaseManager(spec.db_path) as database:
+        run = database.list_execution_runs(planned.execution_id)[0]
+    assert observation.job == job_key("", "", run.ablation, planned.static_config)
+    assert (observation.width, observation.chunk_steps, observation.run_steps) == (2, 2, 6)
+    assert (observation.device, len(observation.chunk_seconds), observation.probe) == ("cpu", 3, False)
+
+
+def test_a_plain_train_records_an_observation_without_chunk_lengths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A train that is not chunked has no chunk length or run length to record."""
+    runtime_db = tmp_path / "runtime.sqlite"
+    monkeypatch.setenv("RESEARCH_RUNTIME_DB", str(runtime_db))
+    spec, planned = _plan(tmp_path, _experiment("observed-plain"))
+
+    execute_batch(spec.db_path, planned, spec, capture_git=False)
+
+    [observation] = _observations(runtime_db)
+    assert (observation.width, observation.chunk_steps, observation.run_steps) == (2, None, None)
+
+
+def test_an_empty_runtime_database_override_records_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The test suite's empty override keeps the default cache database from being written."""
+    cache_home = tmp_path / "cache"
+    monkeypatch.setenv("XDG_CACHE_HOME", str(cache_home))
+    monkeypatch.setenv("RESEARCH_RUNTIME_DB", "")
+    spec, planned = _plan(tmp_path, _experiment("observed-disabled"), train=_CHUNKED_TRAIN)
+
+    execute_batch(spec.db_path, planned, spec, capture_git=False)
+
+    assert not (cache_home / "research-runner" / "runtime.sqlite").exists()
+    with DatabaseManager(spec.db_path) as database:
+        execution = database.get_execution(planned.execution_id)
+    assert execution is not None and execution.status == "COMPLETED"
+
+
+def test_an_unwritable_runtime_database_warns_and_the_execution_completes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A runtime store that cannot be opened is reported on stderr without failing the execution."""
+    not_a_database = tmp_path / "runtime-dir"
+    not_a_database.mkdir()
+    monkeypatch.setenv("RESEARCH_RUNTIME_DB", str(not_a_database))
+    spec, planned = _plan(tmp_path, _experiment("observed-unwritable"))
+
+    execute_batch(spec.db_path, planned, spec, capture_git=False)
+
+    with DatabaseManager(spec.db_path) as database:
+        execution = database.get_execution(planned.execution_id)
+    assert execution is not None and execution.status == "COMPLETED"
+    assert "warning: runtime observation not recorded:" in capsys.readouterr().err
 
 
 def test_a_chunked_execution_appends_progress_for_each_chunk(tmp_path: Path) -> None:
