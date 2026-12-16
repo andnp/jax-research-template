@@ -12,8 +12,12 @@ CODERS = [
     FuzzyTiling(bins=16, tilings=3, fuzziness=0.5),
     FuzzyTiling(bins=6, tilings=2, fuzziness=2.0),
     FuzzyTiling(bins=8, tilings=3, fuzziness=2.0, membership='ramp'),
+    FuzzyTiling(bins=8, tilings=2, fuzziness=0.5, membership='hat'),
+    FuzzyTiling(bins=8, tilings=2, fuzziness=1.0, membership='hat'),
     FuzzyTiling(bins=6, tilings=2, fuzziness=0.0),
 ]
+# A hat peaks at its bin's centre, so away from it no bin holds weight 1.
+FULL_BIN_CODERS = [coder for coder in CODERS if coder.membership != 'hat']
 
 
 def _inputs(coder: FuzzyTiling):
@@ -99,7 +103,7 @@ class TestGatherMatchesDense:
 
 
 class TestBinning:
-    @pytest.mark.parametrize('coder', CODERS, ids=str)
+    @pytest.mark.parametrize('coder', FULL_BIN_CODERS, ids=str)
     def test_every_tiling_holds_each_point_in_one_full_bin(self, coder: FuzzyTiling):
         """Each tiling covers [-1, 1]: every point between its edges sits inside exactly one bin of each tiling."""
         z = jax.random.uniform(jax.random.PRNGKey(2), (101,), minval=-1.0, maxval=1.0)
@@ -193,6 +197,38 @@ class TestMembershipShapes:
     def test_ramp_memberships_are_continuous_across_bin_edges(self):
         """Just either side of any bin edge, every ramp weight agrees, so the features change smoothly with z."""
         coder = FuzzyTiling(bins=8, tilings=2, fuzziness=2.0, membership='ramp')
+        edges = coder.lowers().ravel()
+
+        assert jnp.allclose(coder.dense(edges - 1e-4), coder.dense(edges + 1e-4), atol=1e-3)
+
+    def test_half_fuzzy_hat_is_a_tent_inside_its_own_bin(self):
+        """A hat with fuzziness 0.5 weighs its bin 1 at the centre and near 0 at both edges, so z excites one bin per tiling."""
+        coder = FuzzyTiling(bins=8, tilings=2, fuzziness=0.5, membership='hat')
+        z = jax.random.uniform(jax.random.PRNGKey(7), (201,), minval=-1.0, maxval=1.0)
+        lowers = coder.lowers()[0, :-1]
+
+        centre = jnp.diagonal(coder.dense(lowers + coder.delta / 2)[:, 0, :-1])
+        left_edge = jnp.diagonal(coder.dense(lowers + 1e-4)[:, 0, :-1])
+        right_edge = jnp.diagonal(coder.dense(lowers + coder.delta - 1e-4)[:, 0, :-1])
+
+        assert jnp.all((coder.dense(z) > 0).sum(axis=-1) == 1)
+        assert jnp.allclose(centre, 1.0, atol=1e-5)
+        assert jnp.all(left_edge < 1e-2) and jnp.all(right_edge < 1e-2)
+
+    def test_full_fuzzy_hat_interpolates_between_neighbouring_centres(self):
+        """A hat with fuzziness 1 is linear interpolation: at most two bins per tiling, and their weights sum to 1."""
+        coder = FuzzyTiling(bins=8, tilings=2, fuzziness=1.0, membership='hat')
+        z = jax.random.uniform(jax.random.PRNGKey(8), (101,), minval=-0.75, maxval=0.75)
+
+        dense = coder.dense(z)
+
+        assert jnp.all((dense > 0).sum(axis=-1) <= 2)
+        assert jnp.allclose(dense.sum(axis=-1), 1.0, atol=1e-5)
+
+    @pytest.mark.parametrize('fuzziness', [0.5, 1.0])
+    def test_hat_memberships_are_continuous_across_bin_edges(self, fuzziness: float):
+        """Just either side of any bin edge, every hat weight agrees, so the features change smoothly with z."""
+        coder = FuzzyTiling(bins=8, tilings=2, fuzziness=fuzziness, membership='hat')
         edges = coder.lowers().ravel()
 
         assert jnp.allclose(coder.dense(edges - 1e-4), coder.dense(edges + 1e-4), atol=1e-3)
