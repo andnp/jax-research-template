@@ -190,8 +190,9 @@ default, is 4.6 unchanged.
 
 `T = steps · s(job, d) · g_d(w) · h_d(L)`
 
-- `s(job, d)`: the **job's own cost**, seconds per step of one run on `d`. A job is a group key (4.5), which
-  already hashes the static config and component versions.
+- `s(job, d)`: the **job's own cost**, seconds per step of one run on `d`. A job is a hash of its algorithm's and
+  environment's code snapshots, its ablation and its static config: the group key (4.5) hashes database ids, which
+  mean nothing outside one results root.
 - `g_d(w)`: the device's **width curve**, shared by every job: the cost of `w` runs in one call relative to one run.
   Near `w` on a CPU; well below `w` on a GPU, whose cost per call grows slowly with width.
 - `h_d(L)`: the device's **contention curve**, shared by every job: the slowdown when `L` cores of the host are busy,
