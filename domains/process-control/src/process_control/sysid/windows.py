@@ -17,3 +17,18 @@ class WindowSpec:
             raise ValueError("window length and stride must be positive")
         if not isfinite(self.minimum_valid_share) or not 0.0 <= self.minimum_valid_share <= 1.0:
             raise ValueError("minimum_valid_share must be finite and within [0, 1]")
+
+
+@dataclass(frozen=True, slots=True)
+class TraceWindow:
+    """Half-open row bounds and validity summary for one trace window."""
+
+    start: int
+    stop: int
+    valid_count: int
+    total_count: int
+
+    @property
+    def valid_share(self) -> float:
+        """Return the share of rows retained by the required masks."""
+        return self.valid_count / self.total_count
