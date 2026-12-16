@@ -1,6 +1,11 @@
+from dataclasses import replace
+from pathlib import Path
+
 from experiment_definition.db import RunBatch
 from research_cli.supervisor import (
     PendingGroup,
+    SupervisorSettings,
+    apply_strategy,
     next_device,
     next_group,
     pending_groups,
@@ -8,6 +13,7 @@ from research_cli.supervisor import (
     waiting_batches,
     worker_guard,
 )
+from research_runner.simulate import Strategy
 
 
 def _batch(group_key: str, runs: int) -> RunBatch:
@@ -113,3 +119,61 @@ class TestWorkerGuard:
     def test_wrapped_worker_under_another_parent_is_watched(self) -> None:
         """A wrapper is the parent of a wrapped worker, so the worker must watch the supervisor itself."""
         assert worker_guard(parent_pid=11, supervisor_pid=10, wrapped=True) == "watch"
+
+
+def _settings() -> SupervisorSettings:
+    return SupervisorSettings(
+        spec_file=Path("spec.py"),
+        spec_name="toy",
+        results_root="results",
+        budget=4,
+        cores_per_worker=None,
+        max_runs=None,
+        worker_memory_bytes=1,
+        memory_reserve_bytes=0,
+        only_clauses=None,
+        cpu=True,
+        gpu=True,
+        gpu_max_runs=5,
+        strategy="auto",
+        probe_chunks=2,
+        objective="time",
+    )
+
+
+class TestApplyStrategy:
+    def test_cpu_workers_each_take_one_thread_and_the_strategy_width(self) -> None:
+        """A CPU-only strategy turns the GPU slot off, sizes the budget to its workers, and sets their batch width."""
+        applied = apply_strategy(_settings(), Strategy(3, 2, False, None), largest_group=9)
+
+        assert (applied.cpu, applied.gpu, applied.budget) == (True, False, 3)
+        assert (applied.cores_per_worker, applied.max_runs, applied.gpu_max_runs) == (1, 2, None)
+
+    def test_a_gpu_slot_holds_one_thread_of_the_budget_beside_its_cpu_workers(self) -> None:
+        """CPU+GPU adds the GPU's thread to the workers' budget and sets the GPU batch width."""
+        applied = apply_strategy(_settings(), Strategy(3, 5, True, 7), largest_group=9)
+
+        assert (applied.cpu, applied.gpu, applied.budget) == (True, True, 4)
+        assert (applied.max_runs, applied.gpu_max_runs) == (5, 7)
+
+    def test_a_gpu_only_strategy_turns_the_cpu_slots_off(self) -> None:
+        """GPU-only leaves no CPU slots and a budget of the single GPU thread; its whole-group GPU width stays None."""
+        applied = apply_strategy(_settings(), Strategy(0, None, True, None), largest_group=9)
+
+        assert (applied.cpu, applied.gpu, applied.budget) == (False, True, 1)
+        assert applied.gpu_max_runs is None
+
+    def test_a_whole_group_cpu_width_becomes_the_largest_pending_group(self) -> None:
+        """A None CPU width means the whole group, so it takes the largest group's run count rather than the spec default."""
+        applied = apply_strategy(_settings(), Strategy(2, None, False, None), largest_group=6)
+
+        assert applied.max_runs == 6
+
+    def test_fields_the_strategy_does_not_choose_are_kept(self) -> None:
+        """The spec, results root, probe chunks, objective and strategy name pass through unchanged."""
+        settings = replace(_settings(), results_root=None, objective="cores")
+
+        applied = apply_strategy(settings, Strategy(2, 1, False, None), largest_group=4)
+
+        assert (applied.spec_file, applied.spec_name, applied.results_root) == (settings.spec_file, "toy", None)
+        assert (applied.strategy, applied.probe_chunks, applied.objective) == ("auto", 2, "cores")

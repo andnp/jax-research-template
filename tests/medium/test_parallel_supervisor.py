@@ -543,3 +543,18 @@ class TestAutoStrategy:
         assert supervisor.wait() != 0
         assert "needs a chunked train" in supervisor.output()
         assert supervisor.worker_pids() == []
+
+    def test_auto_logs_every_candidate_then_the_strategy_it_runs_or_why_it_pulls(
+        self, launch: Callable[..., _Supervisor], tmp_path: Path
+    ) -> None:
+        """Each CPU candidate is projected on one line, then either one chosen strategy runs or the model's distrust is named."""
+        runtime_db = tmp_path / "runtime.sqlite"
+        spec = _write_chunked_spec(tmp_path, "chunked.py", seeds=(0, 1))
+        supervisor = launch(sleep=0.0, spec_file=spec, extra=("--strategy", "auto"), RESEARCH_RUNTIME_DB=str(runtime_db))
+
+        assert supervisor.wait() == 0, supervisor.output()
+
+        output = supervisor.output()
+        assert output.count("supervisor: candidate cpu") == 4
+        assert ("supervisor: strategy " in output) != ("runtime model not trusted" in output)
+        assert len(_completed_runs(tmp_path)) == 6

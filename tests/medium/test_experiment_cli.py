@@ -369,6 +369,30 @@ def test_auto_strategy_without_workers_is_refused_before_the_spec_loads(tmp_path
     assert "pass --workers" in result.output
 
 
+def test_auto_strategy_refuses_batch_widths_because_it_chooses_them(tmp_path: Path) -> None:
+    """Auto picks the CPU and GPU widths itself, so an explicit --max-runs is refused with exit 1."""
+    spec_file = _write_spec_file(tmp_path, tmp_path / "run")
+
+    result = runner.invoke(
+        app, ["experiment", "run", str(spec_file), "--workers", "2", "--strategy", "auto", "--max-runs", "1"]
+    )
+
+    assert result.exit_code == 1
+    assert "drop --max-runs and --gpu-max-runs" in result.output
+
+
+def test_auto_strategy_refuses_cores_per_worker_other_than_one(tmp_path: Path) -> None:
+    """The simulator models one thread per CPU worker, so auto refuses --cores-per-worker 2."""
+    spec_file = _write_spec_file(tmp_path, tmp_path / "run")
+
+    result = runner.invoke(
+        app, ["experiment", "run", str(spec_file), "--workers", "4", "--strategy", "auto", "--cores-per-worker", "2"]
+    )
+
+    assert result.exit_code == 1
+    assert "drop --cores-per-worker" in result.output
+
+
 def test_a_probe_with_one_chunk_is_refused(tmp_path: Path) -> None:
     """The first chunk is warm-up, so a probe must time at least two chunks; one exits 1."""
     spec_file = _write_spec_file(tmp_path, tmp_path / "run")
