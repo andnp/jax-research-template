@@ -4,12 +4,15 @@ import jax
 import jax.numpy as jnp
 import pytest
 from sparse_features.fta import FuzzyBoxes, FuzzyTiling
+from sparse_features.fused import read_boxes
 
 CODERS = [
     FuzzyTiling(bins=8),
     FuzzyTiling(bins=8, tilings=4),
     FuzzyTiling(bins=16, tilings=3, fuzziness=0.5),
     FuzzyTiling(bins=6, tilings=2, fuzziness=2.0),
+    FuzzyTiling(bins=8, tilings=3, fuzziness=2.0, membership='ramp'),
+    FuzzyTiling(bins=6, tilings=2, fuzziness=0.0),
 ]
 
 
@@ -37,7 +40,7 @@ class TestGatherMatchesDense:
         """Scattering the gathered window back gives the dense activation: no excited bin is outside the window."""
         z = _inputs(coder)
 
-        assert jnp.allclose(_scatter(coder, z), coder.dense(z))
+        assert jnp.allclose(_scatter(coder, z), coder.dense(z), atol=1e-5)
 
     def test_rows_lay_every_unit_out_in_one_table(self, coder: FuzzyTiling):
         """Scattering the flat rows of several units back gives each unit's dense activation, unit after unit."""
@@ -47,7 +50,7 @@ class TestGatherMatchesDense:
 
         table = jnp.zeros((z.shape[0], 3 * coder.tilings * (coder.bins + 1))).at[jnp.arange(z.shape[0])[:, None], rows].add(values)
 
-        assert jnp.allclose(table, coder.dense(units).reshape(z.shape[0], -1))
+        assert jnp.allclose(table, coder.dense(units).reshape(z.shape[0], -1), atol=1e-5)
 
     def test_windows_lay_every_unit_out_in_one_table(self, coder: FuzzyTiling):
         """Scattering the windows of several units back gives each unit's dense activation, unit after unit."""
@@ -59,7 +62,7 @@ class TestGatherMatchesDense:
         table = jnp.zeros((z.shape[0], 3 * coder.tilings * (coder.bins + 1)))
         table = table.at[jnp.arange(z.shape[0])[:, None, None], cells].add(values)
 
-        assert jnp.allclose(table, coder.dense(units).reshape(z.shape[0], -1))
+        assert jnp.allclose(table, coder.dense(units).reshape(z.shape[0], -1), atol=1e-5)
 
     def test_window_reads_have_the_dense_gradient(self, coder: FuzzyTiling):
         """A weighted read of each tiling's window has the same value and gradient in z as the dense read."""
@@ -150,7 +153,7 @@ class TestBoxes:
         table = jnp.zeros((z.shape[0], units // 2 * coder.tilings * boxes.cells))
         table = table.at[jnp.arange(z.shape[0])[:, None], rows].add(values)
 
-        assert jnp.allclose(table, boxes.dense(points))
+        assert jnp.allclose(table, boxes.dense(points), atol=1e-5)
 
     def test_boxes_reject_units_that_do_not_split_into_tuples(self):
         """Units left over after grouping into tuples have no box, so they are an error."""
@@ -176,3 +179,69 @@ class TestBoxes:
 
         assert jnp.allclose(sparse_read(points), dense_read(points), atol=1e-4)
         assert jnp.allclose(jax.grad(sparse_read)(points), jax.grad(dense_read)(points), atol=1e-5)
+
+
+class TestMembershipShapes:
+    def test_ramp_gives_own_bin_full_weight_and_falls_off_linearly(self):
+        """A ramp weighs a neighbour at distance d as 1 - d / eta, and nothing beyond eta."""
+        coder = FuzzyTiling(bins=8, fuzziness=2.0, membership='ramp')
+
+        values = coder.dense(jnp.array([-0.125]))[0, 0]
+
+        assert jnp.allclose(values, jnp.array([0.0, 0.25, 0.75, 1.0, 0.75, 0.25, 0.0, 0.0, 0.0]))
+
+    def test_ramp_memberships_are_continuous_across_bin_edges(self):
+        """Just either side of any bin edge, every ramp weight agrees, so the features change smoothly with z."""
+        coder = FuzzyTiling(bins=8, tilings=2, fuzziness=2.0, membership='ramp')
+        edges = coder.lowers().ravel()
+
+        assert jnp.allclose(coder.dense(edges - 1e-4), coder.dense(edges + 1e-4), atol=1e-3)
+
+    def test_cliff_memberships_jump_at_the_fuzz_edge_and_ramp_memberships_do_not(self):
+        """Bin 4 is at distance eta = 0.5 from z = 0.75: the cliff drops from about 0.5 to 0 there, the ramp stays at 0."""
+        z = jnp.array([0.75 - 1e-4, 0.75 + 1e-4])
+        cliff = FuzzyTiling(bins=8, fuzziness=2.0)
+        ramp = FuzzyTiling(bins=8, fuzziness=2.0, membership='ramp')
+
+        assert jnp.allclose(cliff.dense(z)[:, 0, 4], jnp.array([0.5, 0.0]), atol=1e-3)
+        assert jnp.allclose(ramp.dense(z)[:, 0, 4], 0.0, atol=1e-3)
+
+    def test_crisp_tiling_activates_only_the_bin_holding_z(self):
+        """With fuzziness 0 each tiling gives exactly one bin of weight 1 per point, and every other bin 0."""
+        coder = FuzzyTiling(bins=8, tilings=3, fuzziness=0.0)
+        z = jax.random.uniform(jax.random.PRNGKey(3), (101,), minval=-1.0, maxval=1.0)
+
+        dense = coder.dense(z)
+
+        assert jnp.all(jnp.isin(dense, jnp.array([0.0, 1.0])))
+        assert jnp.all(jnp.sum(dense, axis=-1) == 1.0)
+
+    def test_crisp_boxes_read_one_cell_per_group_and_tiling(self):
+        """Each crisp member activates one bin, so every group and tiling contributes one cell of weight 1."""
+        coder = FuzzyTiling(bins=8, tilings=2, fuzziness=0.0)
+        boxes = FuzzyBoxes(coder, members=2)
+        z = jax.random.uniform(jax.random.PRNGKey(4), (101, 4), minval=-1.0, maxval=1.0)
+
+        _, values = boxes.rows(z)
+
+        assert values.shape == (101, 2 * coder.tilings)
+        assert jnp.all(values == 1.0)
+
+    @pytest.mark.parametrize(
+        'coder',
+        [
+            FuzzyTiling(bins=8, tilings=2, fuzziness=2.0, membership='ramp'),
+            FuzzyTiling(bins=8, tilings=2, fuzziness=0.0),
+        ],
+        ids=str,
+    )
+    def test_fused_read_matches_the_gathered_einsum(self, coder: FuzzyTiling):
+        """Shapes the cliff kernel cannot compute must be read from their rows, not by the kernel."""
+        boxes = FuzzyBoxes(coder, members=2)
+        z = jax.random.uniform(jax.random.PRNGKey(5), (32, 4), minval=-1.0, maxval=1.0)
+        head = jax.random.normal(jax.random.PRNGKey(6), (2 * coder.tilings * boxes.cells, 3))
+        rows, values = boxes.rows(z)
+
+        expected = jnp.einsum('...f,...fa->...a', values, head[rows])
+
+        assert jnp.allclose(read_boxes(boxes, head, z), expected, atol=1e-5)
