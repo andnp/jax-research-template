@@ -1,4 +1,5 @@
 import ast
+import re
 from pathlib import Path
 
 
@@ -37,6 +38,17 @@ def test_every_model_and_law_module_declares_citation_provenance():
                 f"{path.relative_to(package)} has no exception reason"
             )
             exception_reasons.append((path.relative_to(package), value.value))
+
+        for citation in ast.walk(tree):
+            if not isinstance(citation, ast.Call) or getattr(citation.func, "id", None) != "Citation":
+                continue
+            authors = next((keyword.value for keyword in citation.keywords if keyword.arg == "authors"), None)
+            assert isinstance(authors, ast.Tuple), f"{path.relative_to(package)} has malformed citation authors"
+            for author in authors.elts:
+                assert isinstance(author, ast.Constant) and isinstance(author.value, str)
+                assert re.search(r", [A-Z][a-z]", author.value) is None, (
+                    f"{path.relative_to(package)} has multiple authors in one element: {author.value}"
+                )
 
     reasons = [reason for _, reason in exception_reasons]
     assert len(reasons) == len(set(reasons)), "citation exception reasons must be unique per module"
