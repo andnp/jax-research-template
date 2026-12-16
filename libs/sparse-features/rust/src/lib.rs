@@ -148,14 +148,51 @@ unsafe extern "C" fn boxes_read_grad(frame: *mut XLA_FFI_CallFrame) -> *mut XLA_
     null_mut()
 }
 
+/// The read's units gradient alone. Args: head, z, config, g = dL/dq. Returns dz.
+///
+/// # Safety
+/// XLA calls it with a valid call frame whose buffers match their declared shapes.
+unsafe extern "C" fn boxes_units_grad(frame: *mut XLA_FFI_CallFrame) -> *mut XLA_FFI_Error {
+    if metadata(frame) {
+        return null_mut();
+    }
+    if (*frame).args.size != 4 || (*frame).rets.size != 1 {
+        return error(frame, b"boxes_units_grad takes head, z, config, g and returns dz\0");
+    }
+    let (head, z, config, g) = (arg(frame, 0), arg(frame, 1), arg(frame, 2), arg(frame, 3));
+    let dz = ret(frame, 0);
+    if [&head, &z, &config, &g].iter().any(|buf| buf.dtype != XLA_FFI_DataType_F32) {
+        return error(frame, b"boxes_units_grad: head, z, config and g must be float32\0");
+    }
+    let Some((runs, b, u, n, a)) = boxes_shape(&head, &z) else {
+        return error(frame, b"boxes_units_grad: head and z disagree on leading dims\0");
+    };
+    let Some(bx) = Boxes::from(config.data as *const f32) else {
+        return error(frame, b"boxes_units_grad: only pairs, with windows of at most 5 bins\0");
+    };
+    if u % 2 != 0 || n != u / 2 * bx.tilings * bx.cells() {
+        return error(frame, b"boxes_units_grad: bad head shape\0");
+    }
+    let (head, z, g, dz) = (head.data as *const f32, z.data as *const f32, g.data as *const f32, dz.data as *mut f32);
+    for run in 0..runs {
+        let table = slice::from_raw_parts(head.add(run * n * a), n * a);
+        let zs = slice::from_raw_parts(z.add(run * b * u), b * u);
+        let gs = slice::from_raw_parts(g.add(run * b * a), b * a);
+        let dzs = slice::from_raw_parts_mut(dz.add(run * b * u), b * u);
+        wide_dispatch!(bx.window, UnitsGrad { bx: &bx, table: table, z: zs, g: gs, dz: dzs, a: a, b: b, u: u });
+    }
+    null_mut()
+}
+
 type Handler = unsafe extern "C" fn(*mut XLA_FFI_CallFrame) -> *mut XLA_FFI_Error;
 
 /// The XLA FFI targets by name, each as the bare function pointer in a capsule, as jax.ffi.pycapsule makes.
 #[pyfunction]
 fn targets(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
-    let handlers: [(&str, Handler, &'static CStr); 2] = [
+    let handlers: [(&str, Handler, &'static CStr); 3] = [
         ("sparse_features_boxes_read", boxes_read, c"sparse_features_boxes_read"),
         ("sparse_features_boxes_read_grad", boxes_read_grad, c"sparse_features_boxes_read_grad"),
+        ("sparse_features_boxes_units_grad", boxes_units_grad, c"sparse_features_boxes_units_grad"),
     ];
     let out = PyDict::new(py);
     for (name, handler, tag) in handlers {
