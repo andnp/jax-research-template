@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import json
 import os
 import resource
+import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -18,7 +20,7 @@ from experiment_definition.status import ExecutionStatus
 from research_instrument.scalar import write_execution_scalars, write_seed_batch_scalars
 from research_instrument.seed_batch import write_seed_batch_curve
 
-from .batch import BatchTiming, _run_batch
+from .batch import BatchTiming, ChunkProgress, _run_batch
 from .config import _build_config
 from .git import capture_git_metadata
 from .types import ExperimentSpec
@@ -135,7 +137,9 @@ def execute_batch(
         configs = [_build_config(spec.config, spec.choices, point.hyperparameters) for point in points]
         seeds = [run.seed for run in runs]
         metrics = _metrics_for(spec.experiment.metrics, points)
-        outputs, timing = _run_batch(spec.train, metrics, configs, seeds)
+        outputs, timing = _run_batch(
+            spec.train, metrics, configs, seeds, on_chunk=_progress_reporter(planned.execution_id, execution_root)
+        )
         _write_metrics(
             resolved_metrics_db,
             outputs,
@@ -245,6 +249,48 @@ def _runtime_telemetry(batch_runs: int, wall_seconds: float, timing: BatchTiming
 
 def _utc_now():
     return datetime.now(timezone.utc).isoformat()
+
+
+def _progress_reporter(execution_id: int, execution_root: Path) -> Callable[[ChunkProgress], None]:
+    progress_path = execution_root / "progress.jsonl"
+    chunk_seconds: list[float] = []
+
+    def report(progress: ChunkProgress) -> None:
+        chunk_seconds.append(progress.seconds)
+        record = {
+            "chunk": progress.chunk,
+            "chunks": progress.chunks,
+            "done_steps": progress.done_steps,
+            "total_steps": progress.total_steps,
+            "seconds": progress.seconds,
+            "time": _utc_now(),
+        }
+        with progress_path.open("a") as file:
+            file.write(json.dumps(record) + "\n")
+        print(format_progress(execution_id, progress, sum(chunk_seconds) / len(chunk_seconds)), file=sys.stderr)
+
+    return report
+
+
+def format_progress(execution_id: int, progress: ChunkProgress, mean_seconds: float) -> str:
+    line = (
+        f"execution {execution_id}: chunk {progress.chunk}/{progress.chunks} "
+        f"({progress.done_steps}/{progress.total_steps} steps), {progress.seconds:.1f} s/chunk"
+    )
+    remaining = progress.chunks - progress.chunk
+    if remaining:
+        line += f", ~{_format_duration(mean_seconds * remaining)} left"
+    return line
+
+
+def _format_duration(seconds: float) -> str:
+    hours, rest = divmod(round(seconds), 3600)
+    minutes, whole_seconds = divmod(rest, 60)
+    if hours:
+        return f"{hours}h{minutes:02d}m"
+    if minutes:
+        return f"{minutes}m{whole_seconds:02d}s"
+    return f"{whole_seconds}s"
 
 
 def _resolve_experiment(database: DatabaseManager, runs: list[RunRow]):

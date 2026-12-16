@@ -37,8 +37,24 @@ class BatchTiming:
     chunk_seconds: tuple[float, ...]
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class ChunkProgress:
+    """A completed chunk of a chunked train; ``seconds`` is that chunk's wall time."""
+
+    chunk: int
+    chunks: int
+    done_steps: int
+    total_steps: int
+    seconds: float
+
+
 def _run_batch[C: DataclassInstance, S](
-    train: _Train[C] | ChunkedTrain[C, S], metrics: Sequence[MetricSpec], configs: Sequence[C], seeds: Sequence[int]
+    train: _Train[C] | ChunkedTrain[C, S],
+    metrics: Sequence[MetricSpec],
+    configs: Sequence[C],
+    seeds: Sequence[int],
+    *,
+    on_chunk: Callable[[ChunkProgress], None] | None = None,
 ) -> tuple[dict[str, np.ndarray], BatchTiming]:
     """Run every config with its seed in one ``jit(vmap(train))``; return each declared metric, run-major, and the timing.
 
@@ -76,7 +92,7 @@ def _run_batch[C: DataclassInstance, S](
         if metric.name in _RUNNER_METRICS and (metric.every != 1 or metric.ema is not None):
             raise ValueError(f"metric {metric.name!r} is one value per batch, so it takes neither every nor ema")
     if isinstance(train, ChunkedTrain):
-        return _run_chunked(train, metrics, static, stacked, keys)
+        return _run_chunked(train, metrics, static, stacked, keys, on_chunk)
 
     def one(traced: dict[str, jax.Array], key: jax.Array) -> dict[str, jax.Array]:
         _, emitted = train(_merge_traced(static, traced), key)
@@ -92,7 +108,12 @@ def _run_batch[C: DataclassInstance, S](
 
 
 def _run_chunked[C: DataclassInstance, S](
-    train: ChunkedTrain[C, S], metrics: Sequence[MetricSpec], static: C, stacked: dict[str, object], keys: jax.Array
+    train: ChunkedTrain[C, S],
+    metrics: Sequence[MetricSpec],
+    static: C,
+    stacked: dict[str, object],
+    keys: jax.Array,
+    on_chunk: Callable[[ChunkProgress], None] | None,
 ) -> tuple[dict[str, np.ndarray], BatchTiming]:
     steps = train.steps(static)
     if steps % train.chunk:
@@ -119,11 +140,15 @@ def _run_chunked[C: DataclassInstance, S](
     compiled_at = time.perf_counter()
     pieces = []
     chunk_seconds = []
-    for first_step in range(0, steps, train.chunk):
+    chunks = steps // train.chunk
+    for index, first_step in enumerate(range(0, steps, train.chunk)):
         chunk_started = time.perf_counter()
         state, outputs = compiled(stacked, state, jnp.asarray(first_step, jnp.int32))
         pieces.append(jax.device_get(outputs))
-        chunk_seconds.append(time.perf_counter() - chunk_started)
+        seconds = time.perf_counter() - chunk_started
+        chunk_seconds.append(seconds)
+        if on_chunk is not None:
+            on_chunk(ChunkProgress(index + 1, chunks, first_step + train.chunk, steps, seconds))
     joined = {name: _join([np.asarray(piece[name]) for piece in pieces]) for name in pieces[0]}
     timing = BatchTiming(compile_seconds=compiled_at - start, chunk_seconds=tuple(chunk_seconds))
     return joined | _timings(metrics, timing.compile_seconds, time.perf_counter() - compiled_at), timing

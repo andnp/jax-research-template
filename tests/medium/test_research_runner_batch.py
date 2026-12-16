@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 from experiment_definition.experiment import Experiment
 from experiment_definition.metric import MetricSpec
-from research_runner.batch import _run_batch
+from research_runner.batch import ChunkProgress, _run_batch
 from research_runner.config import _build_config, traced
 from research_runner.types import ChunkedTrain
 
@@ -304,6 +304,25 @@ class TestChunkedTrain:
         experiment.add_metric("curve", ema=0.9)
         with pytest.raises(ValueError, match="'curve' takes no ema in a chunked train"):
             _run_batch(_chunked(4), experiment.metrics, [_Toy(steps=8)], [0])
+
+
+def test_each_chunk_reports_progress_as_it_completes() -> None:
+    """A three-chunk run reports chunks 1 to 3 in order, with the steps done so far against the total."""
+    reported: list[ChunkProgress] = []
+
+    _run_batch(_chunked(2), _metrics("curve"), [_Toy(steps=6)], [0], on_chunk=reported.append)
+
+    assert [(p.chunk, p.chunks, p.done_steps, p.total_steps) for p in reported] == [(1, 3, 2, 6), (2, 3, 4, 6), (3, 3, 6, 6)]
+    assert all(p.seconds >= 0 for p in reported)
+
+
+def test_a_plain_train_never_reports_progress() -> None:
+    """A plain train has no chunk boundaries, so the progress callback is never called."""
+    reported: list[ChunkProgress] = []
+
+    _run_batch(_train, _metrics("count"), [_Toy()], [0], on_chunk=reported.append)
+
+    assert reported == []
 
 
 def test_a_chunked_train_times_its_compile_and_each_chunk() -> None:

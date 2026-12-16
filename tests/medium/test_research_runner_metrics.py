@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -12,7 +13,7 @@ from experiment_definition.db import DatabaseManager, PlannedExecution
 from experiment_definition.experiment import Experiment
 from research_runner.config import traced
 from research_runner.runner import execute_batch
-from research_runner.types import ExperimentSpec
+from research_runner.types import ChunkedTrain, ExperimentSpec
 
 
 @dataclass(frozen=True)
@@ -32,8 +33,30 @@ def _train(config: _Toy, key: jax.Array) -> tuple[object, dict[str, jax.Array]]:
     }
 
 
-def _plan(tmp_path: Path, experiment: Experiment) -> tuple[ExperimentSpec[_Toy], PlannedExecution]:
-    spec = ExperimentSpec(experiment, config=_Toy(), train=_train, results_root=tmp_path, capture_git=False)
+def _start_chunked(config: _Toy, key: jax.Array) -> jax.Array:
+    del config, key
+    return jnp.zeros((), jnp.float32)
+
+
+def _advance_chunked(config: _Toy, state: jax.Array, first_step: jax.Array) -> tuple[jax.Array, dict[str, jax.Array]]:
+    del config
+    return state, {"reward": (first_step + jnp.arange(2)).astype(jnp.float32)}
+
+
+def _six_steps(config: _Toy) -> int:
+    del config
+    return 6
+
+
+_CHUNKED_TRAIN = ChunkedTrain(start=_start_chunked, advance=_advance_chunked, steps=_six_steps, chunk=2)
+
+
+def _plan(
+    tmp_path: Path,
+    experiment: Experiment,
+    train: Callable[[_Toy, jax.Array], tuple[object, Mapping[str, jax.Array]]] | ChunkedTrain[_Toy, jax.Array] = _train,
+) -> tuple[ExperimentSpec[_Toy], PlannedExecution]:
+    spec = ExperimentSpec(experiment, config=_Toy(), train=train, results_root=tmp_path, capture_git=False)
     spec.sync(spec.db_path)
     with DatabaseManager(spec.db_path) as database:
         database.initialize()
@@ -125,6 +148,18 @@ def test_execute_batch_records_runtime_telemetry(tmp_path: Path, monkeypatch: py
     assert runtime["peak_rss_bytes"] > 0
     assert runtime["compile_seconds"] >= 0
     assert runtime["chunk_seconds"]
+
+
+def test_a_chunked_execution_appends_progress_for_each_chunk(tmp_path: Path) -> None:
+    """Each completed chunk appends one progress line, and the last one reports the full run length."""
+    spec, planned = _plan(tmp_path, _experiment("progress").add_metric("reward"), train=_CHUNKED_TRAIN)
+
+    root = execute_batch(spec.db_path, planned, spec, capture_git=False)
+
+    progress = [json.loads(line) for line in (root / "progress.jsonl").read_text().splitlines()]
+    assert [line["chunk"] for line in progress] == [1, 2, 3]
+    assert {line["chunks"] for line in progress} == {3}
+    assert progress[-1]["done_steps"] == progress[-1]["total_steps"] == 6
 
 
 def test_the_execution_records_how_each_metric_was_sampled(tmp_path: Path) -> None:
