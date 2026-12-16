@@ -31,9 +31,6 @@ SYNTHETIC_BENCHMARKS = tuple(
     entry for entry in BENCHMARK_REGISTRY if entry.provenance.kind == ProvenanceKind.SYNTHETIC
 )
 MATCHED_STARTS = 8
-KNOWN_ORDER_FAILURES = {
-    "chlorine": "segment_0 configured-h error 0.003306 exceeds 10x fine floor 0.00003129 when h/2 and h/4 are floor-limited",
-}
 SYNTHETIC_ENVIRONMENT_CLASSES = (
     ChlorineEnvironment,
     PhNeutralizationEnvironment,
@@ -118,12 +115,7 @@ def _advance_starts(
 
 @pytest.mark.parametrize(
     "entry",
-    tuple(
-        pytest.param(entry, marks=pytest.mark.xfail(strict=True, reason=KNOWN_ORDER_FAILURES[entry.name]))
-        if entry.name in KNOWN_ORDER_FAILURES
-        else pytest.param(entry)
-        for entry in SYNTHETIC_BENCHMARKS
-    ),
+    SYNTHETIC_BENCHMARKS,
     ids=lambda entry: entry.name,
 )
 def test_synthetic_configured_integrator_has_its_theoretical_order(entry: BenchmarkEntry) -> None:
