@@ -71,7 +71,9 @@ def test_replay_inputs_accept_candidate_exogenous_values() -> None:
     feed = inputs.exogenous["feed"]
     assert isinstance(feed, jax.Array)
     assert jnp.array_equal(feed, candidate["feed"])
-    assert jnp.array_equal(trace.arrays.exogenous["feed"], jnp.array([1.0, 3.0, 5.0]))
+    original_feed = trace.arrays.exogenous["feed"]
+    assert isinstance(original_feed, jax.Array)
+    assert jnp.array_equal(original_feed, jnp.array([1.0, 3.0, 5.0]))
 
 
 def test_replay_failure_count_unions_overlapping_status_failures() -> None:
