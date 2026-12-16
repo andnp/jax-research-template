@@ -68,3 +68,5 @@ class Transport:
             composition=Composition.create(chlorine_residual, demand, ammonia, turbidity, organics),
             bulk_properties=BulkProperties.create(temperature),
         )
+
+CITATION_EXCEPTION: str = "No verified published source covers every equation and parameter in this module."

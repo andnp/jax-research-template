@@ -2,6 +2,8 @@
 
 import jax
 
+from process_control.citations import Citation
+
 
 def theta_correction(
     value: jax.Array | float,
@@ -10,3 +12,12 @@ def theta_correction(
     reference_temperature: jax.Array | float,
 ):
     return value * theta ** (temperature - reference_temperature)
+
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=('Tchobanoglous', 'Burton', 'Stensel'),
+        year=2003,
+        title='Wastewater Engineering: Treatment and Reuse',
+        venue='Metcalf & Eddy, 4th ed.',
+    ),
+)
