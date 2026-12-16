@@ -61,6 +61,19 @@ def test_explicit_action_and_exogenous_clips_count_changed_values() -> None:
     assert jnp.array_equal(original_feed, jnp.array([1.0, 3.0, 5.0]))
 
 
+def test_replay_inputs_accept_candidate_exogenous_values() -> None:
+    """Replay a calibrated disturbance series while keeping trace evidence unchanged."""
+    trace = _trace()
+    candidate = {"feed": jnp.array([2.0, 4.0, 6.0])}
+
+    inputs = prepare_replay_inputs(trace, {"dose": jnp.zeros(3)}, ReplayPolicy(), candidate)
+
+    feed = inputs.exogenous["feed"]
+    assert isinstance(feed, jax.Array)
+    assert jnp.array_equal(feed, candidate["feed"])
+    assert jnp.array_equal(trace.arrays.exogenous["feed"], jnp.array([1.0, 3.0, 5.0]))
+
+
 def test_replay_failure_count_unions_overlapping_status_failures() -> None:
     """Count a row once in total while retaining each applicable category."""
     status = StepStatus(

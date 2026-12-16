@@ -121,11 +121,12 @@ def replay_bound_model(
     key: jax.Array,
     actions: Mapping[str, jax.Array] | None = None,
     policy: ReplayPolicy | None = None,
+    exogenous: Mapping[str, object] | None = None,
 ) -> BoundReplayResult:
     """Initialize and scan a bound model over every aligned trace interval."""
-    exogenous = trace.arrays.exogenous
+    selected_exogenous = trace.arrays.exogenous if exogenous is None else exogenous
     expected_exogenous = {spec.name for spec in model.specs.exogenous}
-    if set(exogenous) != expected_exogenous:
+    if set(selected_exogenous) != expected_exogenous:
         raise ValueError("trace exogenous names must match the bound model Interface")
     selected_actions = trace.arrays.actions if actions is None else actions
     expected_actions = {spec.name for spec in model.specs.actions}
@@ -135,7 +136,10 @@ def replay_bound_model(
         if values.shape[0] != trace.n_steps:
             raise ValueError(f"action {name!r} must have one value per trace row")
     replay_inputs = prepare_replay_inputs(
-        trace, selected_actions, ReplayPolicy() if policy is None else policy
+        trace,
+        selected_actions,
+        ReplayPolicy() if policy is None else policy,
+        exogenous=selected_exogenous,
     )
     selected_actions = replay_inputs.actions
     exogenous = replay_inputs.exogenous
@@ -190,11 +194,14 @@ def prepare_replay_inputs(
     trace: UniformTrace,
     actions: Mapping[str, jax.Array],
     policy: ReplayPolicy,
+    exogenous: Mapping[str, object] | None = None,
 ) -> ReplayInputs:
     """Apply timestamped logged actions and declared clips to replay inputs."""
     selected_actions = _apply_action_policy(trace, actions, policy)
     exogenous, selected_actions, clipped_counts = _apply_clips(
-        trace.arrays.exogenous, selected_actions, policy.clips
+        trace.arrays.exogenous if exogenous is None else exogenous,
+        selected_actions,
+        policy.clips,
     )
     return ReplayInputs(exogenous, selected_actions, clipped_counts)
 
