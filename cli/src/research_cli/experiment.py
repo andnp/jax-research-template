@@ -457,9 +457,12 @@ def run(
         None, "--gpu-max-runs", help="GPU batch width with --devices cpu,gpu; default the whole group."
     ),
     strategy: SupervisorStrategy = typer.Option(
-        "pull", "--strategy", help="With --workers: pull batches as slots free, or auto: probe unmeasured groups first."
+        "pull", "--strategy", help="With --workers: pull batches as slots free, or auto: probe, then run the strategy the runtime model projects best."
     ),
     probe_chunks: int = typer.Option(2, "--probe-chunks", help="With --strategy auto: chunks each probe times, at least 2."),
+    objective: Objective = typer.Option(
+        "time", "--objective", help="With --strategy auto: soonest finish, or fewest CPU core-hours near it."
+    ),
 ):
     from research_runner.runner import run_experiment
 
@@ -482,6 +485,12 @@ def run(
     if strategy == "auto":
         if workers is None:
             typer.echo("Error: --strategy auto runs through the supervisor; pass --workers.", err=True)
+            raise typer.Exit(code=1)
+        if max_runs is not None or gpu_max_runs is not None:
+            typer.echo("Error: --strategy auto chooses batch widths; drop --max-runs and --gpu-max-runs.", err=True)
+            raise typer.Exit(code=1)
+        if cores_per_worker not in (None, 1):
+            typer.echo("Error: --strategy auto runs one thread per CPU worker; drop --cores-per-worker.", err=True)
             raise typer.Exit(code=1)
     if probe_chunks < 2:
         typer.echo(f"Error: --probe-chunks must be at least 2, got {probe_chunks}.", err=True)
@@ -521,6 +530,7 @@ def run(
             gpu_max_runs=gpu_max_runs,
             strategy=strategy,
             probe_chunks=probe_chunks,
+            objective=objective,
         )
         raise typer.Exit(code=supervise(experiment_spec, settings))
 

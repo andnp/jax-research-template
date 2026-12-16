@@ -17,7 +17,7 @@ import sys
 import threading
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from types import FrameType
 from typing import Literal
@@ -26,8 +26,17 @@ from experiment_definition.db import DatabaseManager, RunBatch
 from experiment_definition.ownership import OwnerState, local_owner, local_owner_state
 from experiment_definition.records import ExecutionArtifactRow
 from experiment_definition.status import ExecutionStatus
-from research_runner.runtime_model import fit_runtime_model
-from research_runner.simulate import PendingJob
+from research_runner.runner import format_duration
+from research_runner.runtime_model import RuntimeModel, fit_runtime_model
+from research_runner.simulate import (
+    Objective,
+    PendingJob,
+    Projection,
+    Strategy,
+    best_projection,
+    candidate_strategies,
+    simulate,
+)
 from research_runner.types import ChunkedTrain, ExperimentSpec
 
 from research_cli.devices import Device
@@ -55,6 +64,7 @@ GIB = 2**30
 _PR_SET_PDEATHSIG = 1
 _TICK_SECONDS = 1.0
 _TERMINATE_GRACE_SECONDS = 10.0
+TRUST_LIMIT = 1.5
 
 
 @dataclass(frozen=True)
@@ -123,6 +133,7 @@ class SupervisorSettings:
     gpu_max_runs: int | None
     strategy: SupervisorStrategy
     probe_chunks: int
+    objective: Objective
 
 
 @dataclass(frozen=True)
@@ -188,6 +199,7 @@ def supervise(experiment_spec: ExperimentSpec, settings: SupervisorSettings) -> 
         jobs = _auto_jobs(database, experiment_spec, batches) if settings.strategy == "auto" else None
     if jobs is not None:
         _probe_unmeasured(experiment_spec, settings, jobs)
+        settings = _choose_strategy(settings, jobs)
     return _Supervisor(experiment_spec, settings, experiment_id).run(pending_groups(batches))
 
 
@@ -297,6 +309,69 @@ def _device_busy(running: Sequence[_Probe], device: Device) -> bool:
 
 def _device_count(running: Sequence[_Probe], device: Device) -> int:
     return sum(probe.device == device for probe in running)
+
+
+def _choose_strategy(settings: SupervisorSettings, jobs: Mapping[str, PendingJob]) -> SupervisorSettings:
+    """The settings of the strategy the refitted model projects best, or the given settings when it is not trusted."""
+    if not jobs:
+        return settings
+    model = fit_runtime_model(read_host_observations(os.environ))
+    candidates = [
+        strategy
+        for strategy in candidate_strategies(settings.budget, gpu=settings.gpu)
+        if strategy.cpu_workers == 0 or settings.cpu
+    ]
+    pending = list(jobs.values())
+    projections = [simulate(model, pending, strategy) for strategy in candidates]
+    for strategy, projection in zip(candidates, projections, strict=True):
+        _log(f"supervisor: candidate {strategy.label}: {_describe_projection(projection)}")
+    best = best_projection([projection for projection in projections if projection is not None], settings.objective)
+    if best is None:
+        _log("supervisor: runtime model not trusted (no candidate could be projected); pulling with the given settings")
+        return settings
+    problem = _model_problem(model, best.strategy)
+    if problem is not None:
+        _log(f"supervisor: runtime model not trusted ({problem}); pulling with the given settings")
+        return settings
+    _log(f"supervisor: strategy {best.strategy.label} (objective {settings.objective})")
+    return apply_strategy(settings, best.strategy, max(job.runs for job in pending))
+
+
+def apply_strategy(settings: SupervisorSettings, strategy: Strategy, largest_group: int) -> SupervisorSettings:
+    """The settings that run a strategy: its slots and thread budget, one thread per CPU worker, and its widths."""
+    return replace(
+        settings,
+        gpu=strategy.gpu,
+        cpu=strategy.cpu_workers > 0,
+        budget=strategy.cpu_workers + (1 if strategy.gpu else 0),
+        cores_per_worker=1,
+        # A None width means the whole group here, while max_runs=None would mean the spec's batch width.
+        max_runs=largest_group if strategy.cpu_width is None else strategy.cpu_width,
+        gpu_max_runs=strategy.gpu_width,
+    )
+
+
+def _describe_projection(projection: Projection | None) -> str:
+    if projection is None:
+        return "unmeasured"
+    borrowed = ", borrowed" if projection.borrowed else ""
+    return f"finish {format_duration(projection.finish_seconds)}, cpu core-h {projection.cpu_core_seconds / 3600:.1f}{borrowed}"
+
+
+def _model_problem(model: RuntimeModel, strategy: Strategy) -> str | None:
+    """Why the model's error is too large to trust for a device the strategy uses, or None when it is trusted."""
+    devices: list[str] = []
+    if strategy.cpu_workers:
+        devices.append("cpu")
+    if strategy.gpu:
+        devices.append("gpu")
+    for device in devices:
+        error = model.typical_error(device)
+        if error is None:
+            return f"{device} has no error estimate"
+        if error > TRUST_LIMIT:
+            return f"{device} ×{error:.2f} typical error, above {TRUST_LIMIT}"
+    return None
 
 
 def _prepare(experiment_spec: ExperimentSpec, settings: SupervisorSettings) -> int:
