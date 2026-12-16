@@ -97,6 +97,7 @@ class BlockCheckResult:
     maximum_relative_error: float
     passed: bool
     sampling_kind: SamplingKind = SamplingKind.POINT
+    averaging_method: str = "point-at-end"
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,6 +131,7 @@ def score_comparison_pairs(
         maximum_relative_error=float(relative.max(initial=0.0)),
         passed=bool(selected.any() and np.all(absolute <= limits)),
         sampling_kind=pairs.sampling_kind,
+        averaging_method=pairs.averaging_method,
     )
 
 
@@ -138,20 +140,27 @@ def build_comparison_pairs(
     predicted: np.ndarray,
     sampling_kind: SamplingKind,
     initial_prediction: float | None = None,
+    substep_predictions: np.ndarray | None = None,
 ) -> ComparisonPairs:
-    """Align interval-end predictions with point samples or interval bucket means."""
+    """Align interval-end predictions with point samples or composite bucket averages."""
     if recorded.ndim != 1 or predicted.ndim != 1 or recorded.shape != predicted.shape:
         raise ValueError("recorded and predicted values must be aligned vectors")
+    if sampling_kind is SamplingKind.BUCKET and substep_predictions is None:
+        raise ValueError("bucket comparisons require model substep sensor readings")
     aligned, mask = align_predictions(
-        jnp.asarray(predicted), sampling_kind, initial_prediction
+        jnp.asarray(predicted),
+        sampling_kind,
+        initial_prediction,
+        None if substep_predictions is None else jnp.asarray(substep_predictions),
     )
-    averaging_method = (
-        "point-at-end"
-        if sampling_kind is SamplingKind.POINT
-        else "endpoint-trapezoid"
-        if initial_prediction is not None
-        else "endpoint-trapezoid; row 0 omitted without initial reading"
-    )
+    if sampling_kind is SamplingKind.POINT:
+        averaging_method = "point-at-end"
+    else:
+        if substep_predictions is None:
+            raise ValueError("bucket comparisons require model substep sensor readings")
+        averaging_method = f"composite-trapezoid ({substep_predictions.shape[1]} substeps)"
+        if initial_prediction is None:
+            averaging_method += "; row 0 omitted without initial reading"
     return ComparisonPairs(
         np.arange(recorded.size),
         recorded,
@@ -166,18 +175,34 @@ def align_predictions(
     predictions: jnp.ndarray,
     sampling_kind: SamplingKind,
     initial_prediction: float | jnp.ndarray | None = None,
+    substep_predictions: jnp.ndarray | None = None,
 ) -> tuple[jnp.ndarray, jnp.ndarray]:
-    """Align interval-end predictions to point readings or bucket means at fixed shape."""
+    """Align predictions to point readings or composite bucket means at fixed shape."""
     if sampling_kind is SamplingKind.POINT:
         aligned = jnp.concatenate((predictions[:1], predictions[:-1]))
         return aligned, jnp.arange(predictions.shape[0]) > 0
-    starts = jnp.concatenate((predictions[:1], predictions[:-1]))
-    if initial_prediction is not None:
-        starts = starts.at[0].set(initial_prediction)
-    aligned = (starts + predictions) * 0.5
-    return aligned, jnp.ones(predictions.shape, dtype=jnp.bool_).at[0].set(
+    if substep_predictions is None:
+        raise ValueError("bucket alignment requires model substep sensor readings")
+    if (
+        substep_predictions.ndim != predictions.ndim + 1
+        or substep_predictions.shape[0] != predictions.shape[0]
+        or substep_predictions.shape[2:] != predictions.shape[1:]
+        or substep_predictions.shape[1] == 0
+    ):
+        raise ValueError("substep predictions must align to rows and have at least one substep")
+    endpoints = substep_predictions.at[:, -1].set(predictions)
+    first_start = (
+        substep_predictions[0, 0]
+        if initial_prediction is None
+        else jnp.asarray(initial_prediction)
+    )
+    starts = jnp.concatenate((jnp.expand_dims(first_start, 0), predictions[:-1]), axis=0)
+    boundaries = jnp.concatenate((jnp.expand_dims(starts, 1), endpoints), axis=1)
+    interval_averages = jnp.mean((boundaries[:, :-1] + boundaries[:, 1:]) * 0.5, axis=1)
+    aligned_mask = jnp.ones((predictions.shape[0],), dtype=jnp.bool_).at[0].set(
         initial_prediction is not None
     )
+    return interval_averages, aligned_mask
 
 
 @dataclass(frozen=True, slots=True)
@@ -227,12 +252,12 @@ def render_fidelity_report(report: FidelityReport) -> str:
         (
             "## Rule 1 blocks",
             "",
-            "| Signal | Sampling | Rows | Max abs error | Max rel error | Result |",
-            "|---|---|---:|---:|---:|---|",
+            "| Signal | Sampling | Averaging | Rows | Max abs error | Max rel error | Result |",
+            "|---|---|---|---:|---:|---:|---|",
         )
     )
     lines.extend(
-        f"| {item.signal} | {item.sampling_kind.value} | {item.valid_count} | {item.maximum_absolute_error:.8g} | "
+        f"| {item.signal} | {item.sampling_kind.value} | {item.averaging_method} | {item.valid_count} | {item.maximum_absolute_error:.8g} | "
         f"{item.maximum_relative_error:.8g} | {'PASS' if item.passed else 'FAIL'} |"
         for item in report.rule1
     )
@@ -343,6 +368,11 @@ def check_rule1_block(
             raise ValueError(
                 f"Rule 1 signal {tolerance.signal!r} must target a replay sensor with the same name"
             )
+        substep_predictions = None
+        if reference_spec.sampling_kind is SamplingKind.BUCKET:
+            if sensor not in replay.arrays.status.substep_sensors:
+                raise ValueError(f"bucket Rule 1 signal {tolerance.signal!r} requires captured substep readings")
+            substep_predictions = np.asarray(replay.arrays.status.substep_sensors[sensor])
         pairs = build_comparison_pairs(
             recorded_values,
             np.asarray(replay.arrays.predicted_sensors[sensor]),
@@ -350,6 +380,7 @@ def check_rule1_block(
             float(np.asarray(replay.arrays.initial_sensors[sensor]))
             if reference_spec.sampling_kind is SamplingKind.BUCKET
             else None,
+            substep_predictions,
         )
         rows = pairs.row_indices
         steps = np.maximum(rows - 1, 0) if reference_spec.sampling_kind is SamplingKind.POINT else rows

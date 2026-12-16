@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import jax
@@ -7,6 +8,7 @@ from process_control.historian import HistorianMap, MaskPredicate, TagBinding, l
 from process_control.model import Handle, StepStatus
 from process_control.sysid.resampling import ResamplingMethod
 from process_control.sysid.runner import replay_bound_model
+from process_control.sysid.trace import SamplingKind
 from process_control_benchmarks.equalization_tank import EqualizationTankConfig, make_equalization_environment
 
 
@@ -98,6 +100,7 @@ def test_historian_round_trip_matches_bound_model_scan() -> None:
         )
 
     result = replay_bound_model(model, params, trace, key)
+    assert result.arrays.status.substep_sensors == {}
     _, (expected_sensors, expected_status) = direct_scan()
     for actual, expected in zip(
         jax.tree.leaves(result.arrays.predicted_sensors),
@@ -111,6 +114,22 @@ def test_historian_round_trip_matches_bound_model_scan() -> None:
         strict=True,
     ):
         assert jnp.array_equal(actual, expected)
+
+    bucket_mapping = replace(
+        mapping,
+        bindings=tuple(
+            replace(binding, sampling_kind=SamplingKind.BUCKET)
+            if binding.target == "sensor.level"
+            else binding
+            for binding in mapping.bindings
+        ),
+    )
+    bucket_trace = load_historian(frame, bucket_mapping, model.specs, predicates)
+    bucket_result = replay_bound_model(model, params, bucket_trace, key)
+    assert bucket_result.arrays.status.substep_sensors["level"].shape == (
+        bucket_trace.n_steps,
+        model.substeps,
+    )
 
     compiled_result = jax.jit(
         lambda: replay_bound_model(model, params, trace, key).arrays

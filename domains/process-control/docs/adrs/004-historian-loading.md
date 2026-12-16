@@ -212,11 +212,12 @@ uses those masks downstream.
 Rule 1 alignment uses one JAX-traceable operation for both eager fidelity checks
 and vectorized candidate scoring. Point readings at row `i` compare with the
 prediction at the end of interval `i - 1`. Bucket means compare with the
-trapezoid average of the prediction at both interval boundaries; row zero uses
-the replay's initial sensor reading, or is masked when no initial reading is
-available. The comparison pairs retain the sampling kind and averaging method
-as provenance. This endpoint trapezoid is exact for linear within-interval
-signals and is the SDK's declared approximation for nonlinear signals.
+composite trapezoid over the model's nominal substep sensor readings; row zero
+uses the replay's initial sensor reading, or is masked when no initial reading
+is available. The comparison pairs and fidelity report retain the sampling
+kind and averaging method as provenance. This composite rule is exact for
+linear within-interval signals and resolves clipping kinks when a substep
+boundary captures the change in slope.
 
 ### Optional dependency boundary
 

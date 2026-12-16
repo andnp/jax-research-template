@@ -17,7 +17,7 @@ def test_getting_started_code_block_executes(capsys: pytest.CaptureFixture[str])
     exec(compile(executable, str(guide), "exec"), {})
     output = capsys.readouterr().out
     assert "Rule 1: PASS" in output
-    assert "| recorded_level | point | 287 |" in output
+    assert "| recorded_level | point | point-at-end | 287 |" in output
     report_count = re.search(r"Replay failures: (\d+)", output)
     metric_count = re.search(r"\| replay_failures \| ([\d.]+) \| rows \|", output)
     assert report_count is not None

@@ -9,10 +9,10 @@ extra with `uv run --extra historian python path/to/your_script.py` (or
 readings at grid boundaries. `load_historian` keeps each reading at its timestamp; replay interval i
 uses the exogenous row at boundary i and predicts its sensor at the next boundary. Rule 1 aligns that
 prediction to recorded row i + 1 and drops the unmatched last prediction. For bucket-averaged sensor
-data, set `SamplingKind.BUCKET`; Rule 1 compares the bucket mean to the trapezoid average of the
-model's start and end readings. The initial model sensor reading supplies the first interval's start.
-This endpoint approximation is exact for linear signals and is recorded in comparison-pair
-provenance. Replace the 5 cm synthetic Rule 1 limit with the acceptance limit agreed for the plant.
+data, set `SamplingKind.BUCKET`; Rule 1 compares the bucket mean to the composite trapezoid over the
+model's nominal-substep readings. The initial model sensor reading supplies the first interval's start.
+The method and substep count are recorded in the fidelity result. Replace the 5 cm synthetic Rule 1
+limit with the acceptance limit agreed for the plant.
 
 The tank uses a variable-volume holdup and a fixed-capacity overflow. The generic inventory balance is
 documented by the `CITATION_EXCEPTION` in `process_control.units.holdup`; the installation-specific
@@ -294,7 +294,7 @@ provenance = make_provenance(
         ),
         Decision(
             "bucket_alignment",
-            "bucket means are compared with the endpoint trapezoid average; row zero uses the initial sensor reading",
+            f"bucket means use a composite trapezoid over {model.substeps} nominal substeps; row zero uses the initial sensor reading",
         ),
     ),
 )
@@ -338,12 +338,12 @@ as `SamplingKind.POINT`; use `SamplingKind.BUCKET` only when source documentatio
 average over its row's half-open time bucket. `ExogenousSpec` bounds validate
 historian values during replay; out-of-bound rows are marked invalid and contribute to replay failures.
 
-For a bucket-mean sensor, set that tag's binding to `sampling_kind=SamplingKind.BUCKET`. Rule 1 then
-compares each recorded mean with `(start_reading + end_reading) / 2`; the replay's initial sensor
-reading supplies the start for row zero. `ComparisonPairs.averaging_method` records
-`endpoint-trapezoid`. This is exact for a linear signal during an interval and an approximation for a
-nonlinear signal. If the replay has no initial sensor reading, row zero is masked. Record the choice
-and its linear-signal assumption with the archived provenance.
+For a bucket-mean sensor, set that tag's binding to `sampling_kind=SamplingKind.BUCKET`. Replay then
+captures sensor readings at the model's nominal substep boundaries and Rule 1 applies the composite
+trapezoid over them. The replay's initial sensor reading supplies the start for row zero.
+`BlockCheckResult.averaging_method` records `composite-trapezoid` and the substep count. If the replay
+has no initial sensor reading, row zero is masked. Record the choice and its linear-signal assumption
+with the archived provenance.
 
 For real work, replace the synthetic frame with historian data, cite each datasheet value, set Rule 1
 tolerances from the acceptance basis before replay, and paste in the actual `git rev-parse HEAD` output.

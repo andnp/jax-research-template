@@ -3,6 +3,7 @@
 import jax
 import jax.numpy as jnp
 import numpy as np
+import pytest
 from process_control.sysid.fidelity import (
     BlockCheckResult,
     FidelityMetric,
@@ -28,6 +29,7 @@ def test_rule1_uses_explicit_absolute_and_relative_tolerances() -> None:
         np.array([2.1, 4.5, 8.9]),
         SamplingKind.BUCKET,
         initial_prediction=2.1,
+        substep_predictions=np.array([[2.1], [4.5], [8.9]]),
     )
     result = score_comparison_pairs(
         pairs,
@@ -46,6 +48,7 @@ def test_rule1_fails_when_the_block_has_no_measured_rows() -> None:
         np.array([float("nan"), float("nan")]),
         np.array([1.0, 1.0]),
         SamplingKind.BUCKET,
+        substep_predictions=np.array([[1.0], [1.0]]),
     )
     result = score_comparison_pairs(
         pairs,
@@ -64,6 +67,7 @@ def test_rule1_relative_error_uses_a_safe_zero_reference_denominator() -> None:
         np.array([0.5, 1.0]),
         SamplingKind.BUCKET,
         initial_prediction=0.0,
+        substep_predictions=np.array([[0.5], [1.0]]),
     )
     result = score_comparison_pairs(
         pairs,
@@ -96,18 +100,25 @@ def test_bucket_average_pairs_with_its_starting_interval() -> None:
         np.array([11.0, 12.0, 13.0]),
         SamplingKind.BUCKET,
         initial_prediction=10.0,
+        substep_predictions=np.array([[10.5, 11.0], [11.5, 12.0], [12.5, 13.0]]),
     )
 
     assert np.array_equal(pairs.row_indices, np.array([0, 1, 2]))
     assert np.allclose(pairs.recorded, pairs.predicted)
-    assert pairs.averaging_method == "endpoint-trapezoid"
+    assert pairs.averaging_method == "composite-trapezoid (2 substeps)"
 
 
 def test_bucket_average_ramp_uses_endpoint_trapezoid_and_drops_unknown_start() -> None:
     """Match linear bucket means exactly and omit only the unknown first interval."""
     recorded = np.array([0.5, 1.5, 2.5, 3.5])
     endpoints = np.array([1.0, 2.0, 3.0, 4.0])
-    pairs = build_comparison_pairs(recorded, endpoints, SamplingKind.BUCKET)
+    substep_endpoints = np.stack((endpoints - 0.5, endpoints), axis=1)
+    pairs = build_comparison_pairs(
+        recorded,
+        endpoints,
+        SamplingKind.BUCKET,
+        substep_predictions=substep_endpoints,
+    )
 
     assert np.array_equal(pairs.row_indices, np.array([0, 1, 2, 3]))
     assert np.allclose(pairs.recorded[1:], pairs.predicted[1:], atol=0.0)
@@ -117,29 +128,40 @@ def test_bucket_average_ramp_uses_endpoint_trapezoid_and_drops_unknown_start() -
 
 def test_bucket_average_clipped_ramp_uses_clipped_endpoint_values() -> None:
     """Match bucket averages across a ramp clipped at its minimum and capacity."""
-    recorded = np.array([0.75, 1.25, 1.5])
-    endpoints = np.array([1.0, 1.5, 1.5])
+    recorded = np.array([6.385255])
+    endpoints = np.array([6.5])
     pairs = build_comparison_pairs(
         recorded,
         endpoints,
         SamplingKind.BUCKET,
-        initial_prediction=0.5,
+        initial_prediction=6.139583,
+        substep_predictions=np.array([[6.262393, 6.385203, 6.5, 6.5]]),
     )
 
-    assert np.allclose(pairs.predicted, recorded, atol=1e-7)
+    assert abs(pairs.predicted[0] - recorded[0]) == pytest.approx(0.018409, abs=2e-6)
+    assert pairs.averaging_method == "composite-trapezoid (4 substeps)"
 
 
 def test_bucket_alignment_runs_under_jit_vmap() -> None:
     """Keep the canonical bucket alignment traceable inside candidate scoring."""
     predictions = jnp.array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])
 
-    def align_bucket(row: jax.Array) -> tuple[jax.Array, jax.Array]:
-        return align_predictions(row, SamplingKind.BUCKET)
+    substep_predictions = jnp.array(
+        [[[0.5, 1.0], [1.5, 2.0], [2.5, 3.0]], [[3.5, 4.0], [4.5, 5.0], [5.5, 6.0]]]
+    )
+    initial_predictions = jnp.array([0.0, 3.0])
 
-    aligned, masks = jax.jit(jax.vmap(align_bucket))(predictions)
+    def align_bucket(
+        row: jax.Array, initial: jax.Array, substeps: jax.Array
+    ) -> tuple[jax.Array, jax.Array]:
+        return align_predictions(row, SamplingKind.BUCKET, initial, substeps)
 
-    assert np.allclose(np.asarray(aligned), [[1.0, 1.5, 2.5], [4.0, 4.5, 5.5]])
-    assert np.array_equal(np.asarray(masks), [[False, True, True], [False, True, True]])
+    aligned, masks = jax.jit(jax.vmap(align_bucket))(
+        predictions, initial_predictions, substep_predictions
+    )
+
+    assert np.allclose(np.asarray(aligned), [[0.5, 1.5, 2.5], [3.5, 4.5, 5.5]])
+    assert np.array_equal(np.asarray(masks), [[True, True, True], [True, True, True]])
 
 
 def test_rule1_aggregate_estimate_accepts_interval_or_practical_tolerance() -> None:
@@ -168,6 +190,7 @@ def test_rule1_excludes_rows_outside_the_declared_operating_mask() -> None:
         np.array([2.0, 4.0, 8.0]),
         np.array([2.0, 8.0, 8.0]),
         SamplingKind.BUCKET,
+        substep_predictions=np.array([[2.0], [8.0], [8.0]]),
     )
     mask = np.array([False, False, True])
     result = score_comparison_pairs(

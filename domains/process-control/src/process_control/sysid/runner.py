@@ -9,7 +9,7 @@ import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
 from process_control.model import BoundModel, Handle, Params, StepStatus
-from process_control.sysid.trace import UniformTrace
+from process_control.sysid.trace import SamplingKind, UniformTrace
 
 
 @jax_dataclass
@@ -19,7 +19,8 @@ class BoundReplayArrays:
     `time` marks each interval's start boundary. Exogenous row i drives the interval beginning there,
     and its predicted sensor is sampled at the interval end. Recorded sensor row i remains at its
     historian timestamp, so a point sample at the end boundary aligns with prediction row i-1. The last
-    prediction extends beyond the final trace timestamp and has no matching point sample.
+    prediction extends beyond the final trace timestamp and has no matching point sample. Bucket
+    traces also retain nominal-substep sensor readings in `status.substep_sensors`.
     """
 
     time: jax.Array
@@ -130,8 +131,8 @@ def replay_bound_model(
 
     Predicted sensors are sampled after each interval. Recorded sensor values remain attached to the
     historian boundary timestamps, so compare a point-sampled prediction at row i with recorded sensor
-    row i + 1. The final prediction has no corresponding point sample unless the historian includes the
-    next boundary.
+    row i + 1. Bucket traces request sensor readings at each nominal substep boundary. The final
+    prediction has no corresponding point sample unless the historian includes the next boundary.
     """
     selected_exogenous = trace.arrays.exogenous if exogenous is None else exogenous
     expected_exogenous = {spec.name for spec in model.specs.exogenous}
@@ -152,6 +153,9 @@ def replay_bound_model(
     )
     selected_actions = replay_inputs.actions
     exogenous = replay_inputs.exogenous
+    capture_substeps = any(
+        signal.sampling_kind is SamplingKind.BUCKET for signal in trace.schema.measurements
+    )
 
     def first_row(value: jax.Array):
         return value[0]
@@ -171,6 +175,7 @@ def replay_bound_model(
             row_exogenous,
             jax.random.fold_in(key, index + 1),
             params,
+            capture_substeps=capture_substeps,
         )
         return next_handle, (sensors, status)
 
