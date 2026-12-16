@@ -8,6 +8,7 @@ import numpy as np
 from process_control.sysid.trace import UniformTrace
 from process_control.sysid.windows import TraceWindow
 
+
 @dataclass(frozen=True, slots=True)
 class Rule1Tolerance:
     """Measured absolute and relative error limits for one signal."""
@@ -68,6 +69,33 @@ class FidelityReport:
     def passed(self) -> bool:
         """Return whether every Rule 1 block has measured evidence and passes."""
         return self.failure_count == 0 and bool(self.rule1) and all(item.passed for item in self.rule1)
+
+
+def render_fidelity_report(report: FidelityReport) -> str:
+    """Render report records as stable Markdown for review and archival."""
+    lines = ["# Fidelity report", "", f"Rule 1: {'PASS' if report.passed else 'FAIL'}", ""]
+    lines.extend(
+        (
+            "## Rule 1 blocks",
+            "",
+            "| Signal | Rows | Max abs error | Max rel error | Result |",
+            "|---|---:|---:|---:|---|",
+        )
+    )
+    lines.extend(
+        f"| {item.signal} | {item.valid_count} | {item.maximum_absolute_error:.8g} | "
+        f"{item.maximum_relative_error:.8g} | {'PASS' if item.passed else 'FAIL'} |"
+        for item in report.rule1
+    )
+    lines.extend(
+        ("", "## Metrics", "", "| Metric | Value | Unit | Rows |", "|---|---:|---|---:|")
+    )
+    lines.extend(
+        f"| {item.name} | {item.value:.8g} | {item.unit} | {item.valid_count} |"
+        for item in report.metrics
+    )
+    lines.extend(("", f"Replay failures: {report.failure_count}"))
+    return "\n".join(lines) + "\n"
 
 
 def check_rule1_block(
