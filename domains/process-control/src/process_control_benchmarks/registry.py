@@ -138,6 +138,18 @@ BENCHMARK_REGISTRY: tuple[BenchmarkEntry, ...] = (
         ),
     ),
     BenchmarkEntry(
+        "h2s_scrubber",
+        "process_control_benchmarks.h2s_scrubber.environment",
+        "H2SScrubberConfig",
+        "make_h2s_scrubber_environment",
+        "Identified hydrogen sulfide scrubber control",
+        Provenance(
+            ProvenanceKind.IDENTIFIED_REAL_PLANT,
+            "015 H2S calibration, r1",
+            "r1 parameters identified from the scrubber operating historian; validation does not imply zero replay error",
+        ),
+    ),
+    BenchmarkEntry(
         "bsm1",
         "process_control_benchmarks.bsm1.environment",
         "BSM1Config",

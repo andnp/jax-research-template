@@ -2,14 +2,13 @@
 
 from dataclasses import dataclass
 from enum import StrEnum
-from math import inf, pi
+from math import inf, isclose, isfinite, pi
 from types import MappingProxyType
 
 from process_control.chemistry.redox import ElectrodeCalibration
 from process_control.controllers.loop_mode import LoopModeCodes
 from process_control.controllers.pi_controller import PIControllerParams
 from process_control.scenarios.gas_source import GasSourceParams
-from process_control.sensors.redundant import SensorSelection
 from process_control.units.h2s_scrubber.bulk_chlorine_decay import BulkChlorineDecayParams
 from process_control.units.h2s_scrubber.contactor import ContactorParams
 from process_control.units.h2s_scrubber.plant import ScrubberLiquidParams
@@ -135,9 +134,6 @@ class H2SAnalyzers:
     outlet_min_ppm: float = 0.0
     outlet_max_ppm: float = 30.0
     end_tolerance: float = 0.0
-    censors_low: bool = True
-    ph_selection: SensorSelection = SensorSelection.AVERAGE
-    orp_selection: SensorSelection = SensorSelection.AVERAGE
 
 
 @dataclass(frozen=True)
@@ -185,3 +181,41 @@ class H2SScrubberConfig:
     costs: H2SOperatingCosts = H2SOperatingCosts()
     caustic_active: bool = True
     bleach_active: bool = True
+
+    def __post_init__(self) -> None:
+        if not isfinite(self.dt) or not isfinite(self.supervisory_period_hours):
+            raise ValueError("process and supervisory periods must be finite")
+        if self.dt <= 0.0 or self.supervisory_period_hours <= 0.0:
+            raise ValueError("process and supervisory periods must be positive")
+        if not isclose(self.supervisory_period_hours / self.dt, round(self.supervisory_period_hours / self.dt)):
+            raise ValueError("supervisory period must be a multiple of the process step")
+        if not isfinite(self.synthetic_gas_temperature_c):
+            raise ValueError("synthetic gas temperature must be finite")
+        if (
+            not isfinite(self.objective.target_efficiency)
+            or not 0.0 <= self.objective.target_efficiency <= 1.0
+            or not isfinite(self.objective.outlet_h2s_limit_ppm)
+            or self.objective.outlet_h2s_limit_ppm < 0.0
+            or not isfinite(self.objective.efficiency_penalty_weight)
+            or self.objective.efficiency_penalty_weight < 0.0
+        ):
+            raise ValueError("objective profile values must be finite and within their physical ranges")
+        if self.caustic.device not in ("A", "B") or self.bleach.device not in ("A", "B"):
+            raise ValueError("selected chemical pump must be A or B")
+        pump_rates = (*self.caustic.flow_l_per_h_per_rpm, *self.bleach.flow_l_per_h_per_rpm)
+        if len(self.caustic.flow_l_per_h_per_rpm) != 2 or len(self.bleach.flow_l_per_h_per_rpm) != 2:
+            raise ValueError("chemical pump curves must define A and B flow rates")
+        if any(not isfinite(rate) or rate <= 0.0 for rate in pump_rates):
+            raise ValueError("chemical pump flow rates must be finite and positive")
+        if (
+            not isfinite(self.makeup.reopen_level_mm)
+            or not isfinite(self.makeup.close_level_mm)
+            or self.makeup.reopen_level_mm >= self.makeup.close_level_mm
+        ):
+            raise ValueError("makeup valve level thresholds must be finite and increasing")
+        ranges = (
+            (self.analyzers.inlet_min_ppm, self.analyzers.inlet_max_ppm),
+            (self.analyzers.outlet_min_ppm, self.analyzers.outlet_max_ppm),
+        )
+        if any(not isfinite(low) or not isfinite(high) or low >= high for low, high in ranges):
+            raise ValueError("analyzer ranges must be finite and increasing")

@@ -21,15 +21,7 @@ class BenchmarkEntry:
     requires_x64: bool = False
 
 
-BENCHMARK_REGISTRY: tuple[BenchmarkEntry, ...] = (
-    BenchmarkEntry(
-        "h2s_scrubber",
-        "process_control.benchmarks.h2s_scrubber",
-        "H2SScrubberConfig",
-        "make_h2s_scrubber_benchmark",
-        "H₂S scrubber control",
-    ),
-)
+BENCHMARK_REGISTRY: tuple[BenchmarkEntry, ...] = ()
 
 
 def get_benchmark_entry(name: str) -> BenchmarkEntry:

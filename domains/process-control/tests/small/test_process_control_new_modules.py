@@ -12,6 +12,7 @@ from process_control.units.asm2d import N_COMPONENTS_ASM2D, ASM2dParams, reactio
 from process_control.units.contract import unit_outlets
 from process_control.units.dewatering import DewateringParams, DewateringPress
 from process_control_benchmarks.bsm1.environment import BSM1Environment
+from process_control_benchmarks.h2s_scrubber.environment import H2SScrubberEnvironment
 from process_control_benchmarks.registry import ProvenanceKind, create_environment, get_benchmark_entry
 
 
@@ -228,3 +229,19 @@ def test_bsm1_registry_selects_its_published_bound_environment() -> None:
     with jax.enable_x64(True):
         environment = create_environment(entry, {})
     assert isinstance(environment, BSM1Environment)
+
+
+def test_h2s_registry_selects_its_identified_bound_environment() -> None:
+    """Resolve H2S to the identified Flowsheet environment.
+
+    The benchmark registry must construct its bound environment and carry
+    real-plant provenance.
+    """
+    entry = get_benchmark_entry("h2s_scrubber")
+
+    assert entry.module == "process_control_benchmarks.h2s_scrubber.environment"
+    assert entry.config_cls == "H2SScrubberConfig"
+    assert entry.factory == "make_h2s_scrubber_environment"
+    assert entry.provenance.kind is ProvenanceKind.IDENTIFIED_REAL_PLANT
+    environment = create_environment(entry, {})
+    assert isinstance(environment, H2SScrubberEnvironment)

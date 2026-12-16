@@ -4,9 +4,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from process_control.benchmarks.h2s_scrubber import H2SScrubberConfig, scrubber_dynamic_params
 from process_control.benchmarks.registry import BenchmarkEntry as LegacyBenchmarkEntry
-from process_control.chemistry.redox import ElectrodeCalibration
 from process_control.plants.activated_sludge import settled_state
 from process_control.scenarios.parameter_drift import SlowDrift, slow_drift
 from process_control_benchmarks.bsm1.config import bsm1_recycle_control
@@ -16,6 +14,8 @@ from process_control_benchmarks.bsm1_avn.initial_state import (
     avn_layout_with_carbon,
     seeded_reactors,
 )
+from process_control_benchmarks.equalization_tank import EqualizationTankConfig
+from process_control_benchmarks.h2s_scrubber.config import H2SScrubberConfig
 from process_control_benchmarks.registry import BenchmarkEntry, Provenance, ProvenanceKind
 from rl_components.action_normalization import make_action_normalization_wrapper
 from rl_components.env_protocol import EnvProtocol
@@ -36,23 +36,25 @@ def test_chlorine_env_exposes_native_action_bounds() -> None:
     assert jnp.array_equal(spec.action_high, jnp.array([8.0], dtype=jnp.float32))
 
 
-def test_h2s_env_exposes_per_setpoint_action_bounds() -> None:
-    """Expose physical pH, ORP, and flow limits for the H2S action vector.
+def test_h2s_env_exposes_normalized_action_bounds() -> None:
+    """Expose normalized bounds for the H2S action vector.
 
-    Continuous-control consumers need these bounds to normalize each setpoint
-    without collapsing the three physical ranges into one scalar interval.
+    The environment maps each normalized component to its own physical setpoint range.
     """
     spec = make_process_control_env("h2s_scrubber").spec()
 
     assert spec.action_shape == (3,)
     assert spec.action_low is not None
     assert spec.action_high is not None
-    assert jnp.array_equal(spec.action_low, jnp.array([9.4, 650.0, 10.0], dtype=jnp.float32))
-    assert jnp.array_equal(spec.action_high, jnp.array([10.0, 750.0, 30.0], dtype=jnp.float32))
+    assert jnp.array_equal(spec.action_low, jnp.zeros((3,), dtype=jnp.float32))
+    assert jnp.array_equal(spec.action_high, jnp.ones((3,), dtype=jnp.float32))
 
 
-def test_h2s_env_tracks_configured_setpoint_bounds() -> None:
-    """Reflect custom H2S setpoint limits in the canonical environment spec."""
+def test_h2s_env_maps_normalized_actions_through_configured_setpoint_bounds() -> None:
+    """Keep normalized action bounds stable across physical configurations.
+
+    Each normalized action component maps through its configured setpoint range.
+    """
     spec = make_process_control_env(
         "h2s_scrubber",
         caustic=replace(H2SScrubberConfig.caustic, setpoint=replace(H2SScrubberConfig.caustic.setpoint, low=8.5, high=10.5)),
@@ -62,8 +64,8 @@ def test_h2s_env_tracks_configured_setpoint_bounds() -> None:
 
     assert spec.action_low is not None
     assert spec.action_high is not None
-    assert jnp.array_equal(spec.action_low, jnp.array([8.5, 450.0, 12.0], dtype=jnp.float32))
-    assert jnp.array_equal(spec.action_high, jnp.array([10.5, 750.0, 28.0], dtype=jnp.float32))
+    assert jnp.array_equal(spec.action_low, jnp.zeros((3,), dtype=jnp.float32))
+    assert jnp.array_equal(spec.action_high, jnp.ones((3,), dtype=jnp.float32))
 
 
 def test_h2s_scenario_is_part_of_static_environment_identity() -> None:
@@ -87,28 +89,24 @@ def test_h2s_environment_supports_normalized_reset_and_step() -> None:
 
 
 @dataclass(frozen=True)
-class _OrpOffsetDraw:
+class _LegacyRandomization:
     drift: SlowDrift = slow_drift([10.0])
 
     def draw(self, key: jax.Array):
         return jax.random.uniform(key, minval=-30.0, maxval=30.0)
 
-    def params(self, config: H2SScrubberConfig, run: jax.Array, excursion: jax.Array):
-        base = scrubber_dynamic_params(config)
-        electrode = ElectrodeCalibration(config.liquid.electrode.offset_mv + run + excursion[0], config.liquid.electrode.slope_factor)
-        return replace(base, liquid=replace(base.liquid, electrode=electrode))
+    def params(self, config: EqualizationTankConfig, run: jax.Array, excursion: jax.Array):
+        del run, excursion
+        return config
 
 
-def test_h2s_randomization_reaches_the_environment() -> None:
-    """A randomized environment keeps the plain one's spec; its reset key sets the run's draw and so the ORP it reads."""
-    plain = make_process_control_env("h2s_scrubber")
-    randomized = make_process_control_env("h2s_scrubber", _OrpOffsetDraw())
-    orp = [randomized.reset(jax.random.PRNGKey(seed)).observation[1] for seed in (0, 0, 1)]
+def test_h2s_environment_rejects_legacy_randomization() -> None:
+    """Reject the legacy RunRandomization interface.
 
-    assert randomized.spec().observation_shape == plain.spec().observation_shape
-    assert randomized.spec().action_shape == plain.spec().action_shape
-    assert orp[0] == orp[1]
-    assert orp[0] != orp[2]
+    Bound environments use EnvParams as their randomization boundary.
+    """
+    with pytest.raises(ValueError, match="EnvParams randomization"):
+        make_process_control_env("h2s_scrubber", _LegacyRandomization())
 
 
 def test_h2s_normalized_extremes_reach_distinct_physical_controls() -> None:
@@ -124,10 +122,7 @@ def test_h2s_normalized_extremes_reach_distinct_physical_controls() -> None:
 
     assert not jnp.allclose(low.observation, high.observation)
     assert not jnp.allclose(low.reward, high.reward)
-    assert any(
-        not jnp.allclose(low.info[name], high.info[name])
-        for name in ("caustic_pump", "bleach_pump", "makeup_pump")
-    )
+    assert not jnp.allclose(low.observation[7:10], high.observation[7:10])
 
 
 def test_bsm1_exposes_its_configured_action_space() -> None:
@@ -296,7 +291,7 @@ def test_migrated_environment_rejects_legacy_randomization() -> None:
     EnvParams scenario draws remain the single randomization path for equalization.
     """
     with pytest.raises(ValueError, match="EnvParams randomization"):
-        make_process_control_env("equalization_tank", _OrpOffsetDraw())
+        make_process_control_env("equalization_tank", _LegacyRandomization())
 
 
 def test_migrated_time_limit_maps_to_truncation() -> None:
