@@ -4,8 +4,6 @@ from dataclasses import replace
 import jax.numpy as jnp
 import pytest
 from process_control.controllers.pi_controller import (
-    BSM1_NITRATE_CONTROLLER,
-    BSM1_OXYGEN_CONTROLLER,
     PIControllerParams,
     PIControllerState,
     simc_pi,
@@ -270,24 +268,13 @@ class TestBackCalculation:
         assert raw[-1] == pytest.approx(25.0)
 
 
-class TestBSM1Presets:
+class TestStandardForm:
     def test_standard_form_sets_the_integral_gain_from_the_integral_time(self) -> None:
         """K (e + (1/Ti) ∫e) has integral gain K / Ti."""
         params = standard_form(gain=3.0, integral_time=0.5, offset=1.0, output_min=0.0, output_max=10.0)
 
         assert params.ki == pytest.approx(6.0)
         assert params.tracking_time is None
-
-    @pytest.mark.parametrize(
-        ("params", "offset", "maximum"),
-        [(BSM1_OXYGEN_CONTROLLER, 144.0 / 24.0, 360.0 / 24.0), (BSM1_NITRATE_CONTROLLER, 18500.0 / 24.0, 92230.0 / 24.0)],
-    )
-    def test_presets_output_their_offset_at_zero_error(self, params: PIControllerParams, offset: float, maximum: float) -> None:
-        """At setpoint from rest the BSM1 controllers output their per-hour offsets within per-hour limits."""
-        _, result = step_with_diagnostics(PIControllerState.create(), jnp.array(1.0), jnp.array(1.0), params, jnp.array(0.01))
-
-        assert float(result.saturated) == pytest.approx(offset)
-        assert params.output_max == pytest.approx(maximum)
 
 
 class TestSimcTuning:

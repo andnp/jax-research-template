@@ -221,14 +221,3 @@ def simc_pi(
     gain = time_constant / (process_gain * (closed_loop_time + dead_time))
     integral_time = min(time_constant, 4.0 * (closed_loop_time + dead_time))
     return standard_form(gain, integral_time, offset, output_min, output_max, tracking_time)
-
-
-# BSM1 default closed-loop controllers, converted from days to hours: kLa in reactor 5 on its DO
-# (h⁻¹ per g/m³) and the internal recycle Qa on reactor 2 nitrate (m³/h per g N/m³). K, Ti and Tt are
-# from Alex et al. (2008), Appendix 3; the offsets are those of the reference BSM1 implementation.
-BSM1_OXYGEN_CONTROLLER = standard_form(
-    gain=25.0 / 24.0, integral_time=0.002 * 24.0, tracking_time=0.001 * 24.0, offset=144.0 / 24.0, output_min=0.0, output_max=360.0 / 24.0
-)
-BSM1_NITRATE_CONTROLLER = standard_form(
-    gain=10000.0 / 24.0, integral_time=0.025 * 24.0, tracking_time=0.015 * 24.0, offset=18500.0 / 24.0, output_min=0.0, output_max=92230.0 / 24.0
-)
