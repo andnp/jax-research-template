@@ -191,6 +191,25 @@ def _prepare(experiment_spec: ExperimentSpec, settings: SupervisorSettings) -> i
     return experiment.id
 
 
+def _launch_prefix(device: Device) -> list[str]:
+    if device == "gpu":
+        return [os.environ.get(GPU_LAUNCHER_ENV, str(GPU_LAUNCHER)), "python"]
+    return [sys.executable]
+
+
+def _worker_env(device: Device, threads: int, owner: str) -> dict[str, str]:
+    env = dict(os.environ)
+    if device == "gpu":
+        env.pop("JAX_PLATFORMS", None)
+        env[WORKER_WRAPPED_ENV] = "1"
+    else:
+        env["JAX_PLATFORMS"] = "cpu"
+    env["NPROC"] = str(threads)
+    env[SUPERVISOR_PID_ENV] = str(os.getpid())
+    env[SUPERVISOR_OWNER_ENV] = owner
+    return env
+
+
 class _Supervisor:
     def __init__(self, experiment_spec: ExperimentSpec, settings: SupervisorSettings, experiment_id: int) -> None:
         self._db_path = experiment_spec.db_path
@@ -302,7 +321,7 @@ class _Supervisor:
         # The worker sets its own parent-death signal at startup, which avoids a preexec_fn in a
         # process whose imported libraries may already run threads.
         try:
-            process = subprocess.Popen(command, env=self._env(device, threads), process_group=0)
+            process = subprocess.Popen(command, env=_worker_env(device, threads, self._owner), process_group=0)
         except OSError as error:
             _log(f"worker start failed group={group.key}: {error}; {self._fail(execution_ids)}", err=True)
             if device == "gpu":
@@ -315,12 +334,7 @@ class _Supervisor:
 
     def _command(self, device: Device, execution_ids: list[int]) -> list[str]:
         settings = self._settings
-        if device == "gpu":
-            launcher = os.environ.get(GPU_LAUNCHER_ENV, str(GPU_LAUNCHER))
-            command = [launcher, "python"]
-        else:
-            command = [sys.executable]
-        command += [
+        command = _launch_prefix(device) + [
             "-m", "research_cli.main", "experiment", "execute-batch",
             "--spec-file", str(settings.spec_file.resolve()), "--spec", settings.spec_name,
         ]
@@ -332,18 +346,6 @@ class _Supervisor:
             command += ["--device", "gpu"]
         return command
 
-    def _env(self, device: Device, threads: int) -> dict[str, str]:
-        env = dict(os.environ)
-        if device == "gpu":
-            env.pop("JAX_PLATFORMS", None)
-            env[WORKER_WRAPPED_ENV] = "1"
-        else:
-            env["JAX_PLATFORMS"] = "cpu"
-        env["NPROC"] = str(threads)
-        env[SUPERVISOR_PID_ENV] = str(os.getpid())
-        env[SUPERVISOR_OWNER_ENV] = self._owner
-        return env
-
     def _reap(self) -> bool:
         finished = [worker for worker in self._running if worker.process.poll() is not None]
         for worker in finished:
@@ -354,15 +356,7 @@ class _Supervisor:
         return bool(finished)
 
     def _terminate(self) -> None:
-        for worker in self._running:
-            _signal_group(worker, signal.SIGTERM)
-        deadline = time.monotonic() + _TERMINATE_GRACE_SECONDS
-        for worker in self._running:
-            try:
-                worker.process.wait(timeout=max(0.0, deadline - time.monotonic()))
-            except subprocess.TimeoutExpired:
-                _signal_group(worker, signal.SIGKILL)
-                worker.process.wait()
+        _terminate_processes([worker.process for worker in self._running])
         for worker in self._running:
             self._finish(worker, replan=False)
         self._running.clear()
@@ -431,9 +425,21 @@ def _rss_bytes(worker: _Worker) -> int:
         return 0
 
 
-def _signal_group(worker: _Worker, signum: signal.Signals) -> None:
+def _terminate_processes(processes: Sequence[subprocess.Popen[bytes]]) -> None:
+    for process in processes:
+        _signal_group(process, signal.SIGTERM)
+    deadline = time.monotonic() + _TERMINATE_GRACE_SECONDS
+    for process in processes:
+        try:
+            process.wait(timeout=max(0.0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            _signal_group(process, signal.SIGKILL)
+            process.wait()
+
+
+def _signal_group(process: subprocess.Popen[bytes], signum: signal.Signals) -> None:
     try:
-        os.killpg(worker.process.pid, signum)
+        os.killpg(process.pid, signum)
     except ProcessLookupError:
         pass
 
