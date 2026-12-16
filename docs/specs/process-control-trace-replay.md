@@ -1,5 +1,12 @@
 # Process-control trace replay
 
+> **Superseded (2026-12-15).** This specification described replay through benchmark
+> `(reset, step)` environment adapters (`ReplayEnvironment`, `ReplayResult`, `run_replay`). Those were
+> removed when every benchmark moved to the bound model. Replay now runs a `BoundModel` directly through
+> `process_control.sysid.runner.replay_bound_model`; see
+> [ADR 004](../../domains/process-control/docs/adrs/004-historian-loading.md). `ReplayCase` remains as
+> described below.
+
 ## Purpose
 
 Replay a canonical process trace through a simulator using the same timing and
