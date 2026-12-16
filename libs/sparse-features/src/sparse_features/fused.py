@@ -54,13 +54,6 @@ def _rust(boxes: FuzzyBoxes, head: jax.Array, z: jax.Array):
     return q
 
 
-def _rust_grad(boxes: FuzzyBoxes, head: jax.Array, z: jax.Array, g: jax.Array):
-    outs = (jax.ShapeDtypeStruct(head.shape, head.dtype), jax.ShapeDtypeStruct(z.shape, z.dtype))
-    call = jax.ffi.ffi_call("sparse_features_boxes_read_grad", outs, vmap_method="broadcast_all")
-    dhead, dz = call(head, z, _config(boxes), g)
-    return dhead, dz
-
-
 def _read(boxes: FuzzyBoxes, head: jax.Array, z: jax.Array):
     return jax.lax.platform_dependent(head, z, cpu=partial(_rust, boxes), default=partial(_einsum, boxes))
 
