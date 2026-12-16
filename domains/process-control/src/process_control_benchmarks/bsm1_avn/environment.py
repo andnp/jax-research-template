@@ -1,6 +1,8 @@
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import timedelta
+from functools import lru_cache
+from importlib.resources import files
 
 import jax
 import jax.numpy as jnp
@@ -24,6 +26,7 @@ from process_control.scenarios import tabular_influent
 from process_control.scenarios.tabular_influent import NO_RANDOMIZATION, TabularInfluentParams, TabularInfluentState
 from process_control.streams import Stream
 from process_control.units.asmg1.composition import asmg1_composition
+from process_control.units.asmg1.parameters import ASMG1Params
 from process_control.units.asmg1.schema import ASMG1_SCHEMA
 from process_control.units.bsm1_oxygen import BSM1_PRESSURE_PA
 
@@ -187,7 +190,10 @@ def make_bsm1_avn_environment(config: BSM1AvNConfig | None = None) -> BSM1AvNEnv
         raise RuntimeError("BSM1-AvN requires float64 plant integration")
     selected = BSM1AvNConfig() if config is None else config
     if selected.initial_state is None:
-        selected = replace(selected, initial_state=_calculate_initial_state(selected))
+        selected = replace(
+            selected,
+            initial_state=_initial_state_for(selected.biology_params, selected.composite_window_hours),
+        )
     layout = avn_layout_with_carbon(selected.biology_params)
     model = build_bsm1_avn_model(selected, selected.initial_state)
     influent_params = bsm1_influent(layout.biology, selected.influent)
@@ -230,13 +236,14 @@ def _calculate_initial_state(config: BSM1AvNConfig, days: int = 30) -> BSM1AvNIn
     )
     environment = make_bsm1_avn_environment(pre_run_config)
     params = environment.default_params()
-    _, initial = environment.reset(jax.random.key(0), params)
-    keys = jax.random.split(jax.random.key(1), days * 24)
     action = jnp.asarray((2.0, 1.0, 0.0), jnp.float32)
 
     def advance(state: EnvState[Handle, AvNScenarioState], key: jax.Array):
         _, next_state, _, done, info = environment.step(key, state, action, params)
         return next_state, (done, info["effluent_nh4_mg_l"])
+
+    _, initial = environment.reset(jax.random.key(0), params)
+    keys = jax.random.split(jax.random.key(1), days * 24)
 
     def run(state: EnvState[Handle, AvNScenarioState], rng: jax.Array):
         return jax.lax.scan(advance, state, rng)
@@ -253,6 +260,21 @@ def _calculate_initial_state(config: BSM1AvNConfig, days: int = 30) -> BSM1AvNIn
         np.asarray(jax.device_get(plant["settler"])).copy(),
         np.asarray(jax.device_get(effluent_ammonium[-1])).copy(),
     )
+
+
+@lru_cache(maxsize=4)
+def _initial_state_for(biology_params: ASMG1Params, composite_window_hours: float) -> BSM1AvNInitialState:
+    if biology_params == ASMG1Params() and composite_window_hours == BSM1AvNConfig().composite_window_hours:
+        resource = files("process_control_benchmarks.bsm1_avn").joinpath("default_initial_state.npz")
+        with resource.open("rb") as data, np.load(data) as saved:
+            return BSM1AvNInitialState(
+                saved["reactors"].copy(),
+                saved["layer_tss"].copy(),
+                saved["settler_components"].copy(),
+                saved["effluent_ammonium"].copy(),
+            )
+    config = BSM1AvNConfig(biology_params=biology_params, composite_window_hours=composite_window_hours)
+    return _calculate_initial_state(config)
 
 
 def _initial_temperature_phase(config: BSM1AvNConfig, key: jax.Array) -> jax.Array:
