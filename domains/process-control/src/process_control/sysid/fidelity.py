@@ -46,6 +46,30 @@ class BlockCheckResult:
     passed: bool
 
 
+@dataclass(frozen=True, slots=True)
+class FidelityMetric:
+    """One named measured metric included in a fidelity report."""
+
+    name: str
+    value: float
+    unit: str
+    valid_count: int
+
+
+@dataclass(frozen=True, slots=True)
+class FidelityReport:
+    """Rule 1 block checks, scorecard metrics, and replay failure counts."""
+
+    rule1: tuple[BlockCheckResult, ...]
+    metrics: tuple[FidelityMetric, ...] = ()
+    failure_count: int = 0
+
+    @property
+    def passed(self) -> bool:
+        """Return whether every Rule 1 block has measured evidence and passes."""
+        return self.failure_count == 0 and bool(self.rule1) and all(item.passed for item in self.rule1)
+
+
 def check_rule1_block(
     reference: UniformTrace,
     candidate: UniformTrace,
