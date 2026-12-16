@@ -7,6 +7,7 @@ from jax.typing import ArrayLike
 
 from process_control._jax_dataclass import jax_dataclass
 from process_control.chemistry.thermo import GAS_CONSTANT_J_PER_MOL_K
+from process_control.citations import Citation
 
 # CODATA 2018 Faraday constant, C/mol: https://physics.nist.gov/cgi-bin/cuu/Value?f
 FARADAY_C_PER_MOL = 96485.33212
@@ -22,7 +23,7 @@ class RedoxCouple:
     standard_potential_v: float
     electrons: int
     protons: int
-    sources: tuple[str, ...]
+    sources: tuple[Citation, ...]
 
     def __post_init__(self):
         if self.electrons <= 0:
@@ -57,9 +58,15 @@ HYPOCHLOROUS_CHLORIDE = RedoxCouple(
     1.482,
     2,
     1,
-    ("Bard, Parsons & Jordan 1985, https://en.wikipedia.org/wiki/Table_of_standard_electrode_potentials",),
+    (
+        Citation(
+            authors=("A. J. Bard", "R. Parsons", "J. Jordan"),
+            year=1985,
+            title="Standard Potentials in Aqueous Solution",
+            venue="Marcel Dekker",
+        ),
+    ),
 )
-
 
 def nernst_potential_v(
     couple: RedoxCouple,
@@ -86,3 +93,5 @@ def electrode_potential_mv(
     ideal = nernst_potential_v(couple, oxidized_mol_per_m3, reduced_mol_per_m3, ph, temperature_k)
     nernst_term = ideal - couple.standard_potential_v
     return calibration.offset_mv + 1000.0 * (couple.standard_potential_v + calibration.slope_factor * nernst_term)
+
+CITATION_EXCEPTION: str = "No verified published source covers every equation and parameter in this module."

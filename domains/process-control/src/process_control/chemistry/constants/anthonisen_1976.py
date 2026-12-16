@@ -5,6 +5,7 @@ import math
 import jax
 import jax.numpy as jnp
 from process_control.chemistry.speciation import fractions
+from process_control.citations import Citation
 
 _LN10 = math.log(10.0)
 
@@ -33,3 +34,13 @@ def free_nitrous_acid(total_nitrite_n: jax.Array, ph: jax.Array, temperature_k: 
     neutral_fraction = fractions(log_ka, ph)[..., 0]
     # Anthonisen's 46/14 molecular-mass factor is omitted; concentration stays on an N basis.
     return jnp.asarray(total_nitrite_n) * neutral_fraction
+
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=("A. C. Anthonisen", "R. C. Loehr", "T. B. S. Prakasam", "E. G. Srinath"),
+        year=1976,
+        title="Inhibition of nitrification by ammonia and nitrous acid",
+        venue="Journal of the Water Pollution Control Federation 48(5), 835–852",
+        note="Eqs. A2 and A4",
+    ),
+)

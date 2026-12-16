@@ -81,3 +81,5 @@ def precipitate(
     fe_consumed = actual_removal / params.mw_p * params.mw_fe * params.stoich_fe_per_p
 
     return effluent_p, fe_consumed
+
+CITATION_EXCEPTION: str = "No verified published source covers every equation and parameter in this module."

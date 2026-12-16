@@ -2,6 +2,8 @@
 
 from types import MappingProxyType
 
+from process_control.citations import Citation
+
 MOLAR_MASSES_G_PER_MOL = MappingProxyType(
     {
         "H+": 1.008,
@@ -29,4 +31,14 @@ MOLAR_MASSES_G_PER_MOL = MappingProxyType(
         "S2O3--": 112.13,
         "S8(s)": 256.48,
     }
+)
+
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=("T. Prohaska", "J. Irrgeher", "J. Benefield", "et al."),
+        year=2022,
+        title="Standard atomic weights of the elements 2021 (IUPAC Technical Report)",
+        venue="Pure and Applied Chemistry 94(5), 573–600",
+        doi="10.1515/pac-2019-0603",
+    ),
 )

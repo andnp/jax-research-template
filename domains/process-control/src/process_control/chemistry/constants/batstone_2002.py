@@ -12,3 +12,5 @@ METHANE_HENRY_LOG10_MOL_L_ATM = van_t_hoff(
 CARBON_DIOXIDE_HENRY_LOG10_MOL_L_ATM = van_t_hoff(
     math.log10(0.035), -19410.0, REFERENCE_TEMPERATURE_K
 )
+
+CITATION_EXCEPTION: str = "No verified published source covers every equation and parameter in this module."

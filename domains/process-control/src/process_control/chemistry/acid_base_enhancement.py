@@ -12,6 +12,7 @@ import jax
 import jax.numpy as jnp
 
 from process_control.chemistry.reactive_absorption import co2_diffusivity_m2_per_s
+from process_control.citations import Citation
 from process_control.fluids.ionic_diffusivity import (
     bicarbonate_diffusivity_m2_per_s,
     carbonate_diffusivity_m2_per_s,
@@ -169,3 +170,29 @@ def h2s_acid_base_enhancement(
         d_co2,
     )
     return e_ho + e_h2o + e_co3 + e_hco3 - 3.0
+
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=('Biard', 'Couvert'),
+        year=2013,
+        title='Overview of mass transfer enhancement factor determination for acidic and basic compounds absorption in water',
+        venue='Chemical Engineering Journal 222, 444–453',
+        doi='10.1016/j.cej.2013.02.071',
+    ),
+    Citation(
+        authors=('Azizi', 'Biard', 'Couvert', 'Ben Amor'),
+        year=2014,
+        title='Simulation of hydrogen sulphide absorption in alkaline solution using a packed column',
+        venue='Environmental Technology',
+        doi='10.1080/09593330.2014.931470',
+        note='Eq. 27, Table A.3',
+    ),
+    Citation(
+        authors=('Chang', 'Rochelle'),
+        year=1982,
+        title='Mass transfer enhanced by equilibrium reactions',
+        venue='Industrial & Engineering Chemistry Fundamentals 21, 379–385',
+        doi='10.1021/i100008a011',
+        note='Eq. 12',
+    ),
+)

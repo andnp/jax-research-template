@@ -7,6 +7,8 @@ limit), the usual regime for CO2 into dilute caustic.
 import jax.numpy as jnp
 from jax.typing import ArrayLike
 
+from process_control.citations import Citation
+
 _LITERS_PER_M3 = 1000.0
 _SMALL_HATTA = 1e-4
 
@@ -44,3 +46,20 @@ def enhancement_factor(hatta: ArrayLike):
     ha = jnp.asarray(hatta)
     safe = jnp.where(ha < _SMALL_HATTA, 1.0, ha)
     return jnp.where(ha < _SMALL_HATTA, 1.0 + ha**2 / 3.0, safe / jnp.tanh(safe))
+
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=('Pohorecki', 'Moniuk'),
+        year=1988,
+        title='Kinetics of the reaction between carbon dioxide and hydroxyl ions in aqueous electrolyte solutions',
+        venue='Chemical Engineering Science',
+        doi='10.1016/0009-2509(88)85159-5',
+    ),
+    Citation(
+        authors=('Versteeg', 'van Swaaij'),
+        year=1988,
+        title='Solubility and diffusivity of acid gases (CO2, N2O) in aqueous alkanolamine solutions',
+        venue='Journal of Chemical and Engineering Data',
+        doi='10.1021/je00051a011',
+    ),
+)

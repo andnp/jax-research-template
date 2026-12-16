@@ -3,6 +3,7 @@ from collections import Counter
 from dataclasses import dataclass
 
 from process_control.chemistry.thermo import EquilibriumConstant
+from process_control.citations import Citation
 
 
 def _require_unique(kind: str, names: tuple[str, ...]):
@@ -19,7 +20,7 @@ class Species:
     charge: int
     molar_mass_g_per_mol: float
     elements: tuple[tuple[str, int], ...]
-    sources: tuple[str, ...] = ()
+    sources: tuple[Citation, ...] = ()
 
     def __post_init__(self):
         if isinstance(self.charge, bool) or not isinstance(self.charge, int):
@@ -49,7 +50,7 @@ class AnalyticalPool:
     charge: int
     conserved_element: str
     conserved_count: int = 1
-    sources: tuple[str, ...] = ()
+    sources: tuple[Citation, ...] = ()
 
     def __post_init__(self):
         if isinstance(self.charge, bool) or not isinstance(self.charge, int):
@@ -72,7 +73,7 @@ class AcidBaseFamily:
     name: str
     forms: tuple[str, ...]
     log_ka: tuple[EquilibriumConstant, ...]
-    sources: tuple[str, ...]
+    sources: tuple[Citation, ...]
     model_ph_max: float | None = None
 
     def __post_init__(self):
@@ -100,7 +101,7 @@ class HenrySolubility:
     b_kelvin: float
     guard_t_min_k: float
     guard_t_max_k: float
-    sources: tuple[str, ...]
+    sources: tuple[Citation, ...]
     t_ref_k: float = 298.15
 
     def __post_init__(self):
@@ -209,3 +210,5 @@ class Registry:
             raise ValueError(f"Henry record references unknown species {record.species!r}") from None
         if species.charge != 0:
             raise ValueError(f"Henry record {record.species} must be a neutral molecular species")
+
+CITATION_EXCEPTION: str = "No verified published source covers every equation and parameter in this module."

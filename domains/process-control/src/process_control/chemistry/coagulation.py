@@ -64,3 +64,5 @@ def coagulate(
 
     effluent_tss = feed_tss * (1.0 - eta)
     return effluent_tss, eta
+
+CITATION_EXCEPTION: str = "No verified published source covers every equation and parameter in this module."

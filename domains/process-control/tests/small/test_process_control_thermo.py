@@ -4,10 +4,13 @@ import jax
 import jax.numpy as jnp
 import pytest
 from process_control.chemistry.thermo import AnalyticLogK, EquilibriumConstant, van_t_hoff
+from process_control.citations import Citation
+
+_TEST_CITATION = Citation(authors=("Test",), year=2000, title="Test source", venue="Test fixture")
 
 
 def _constant(expression: AnalyticLogK, t_min_k: float = 280.0, t_max_k: float = 320.0):
-    return EquilibriumConstant(expression, "test reaction", ("test source",), t_min_k, t_max_k)
+    return EquilibriumConstant(expression, "test reaction", (_TEST_CITATION,), t_min_k, t_max_k)
 
 
 class TestAnalyticLogK:
@@ -108,6 +111,6 @@ class TestEquilibriumConstantDomain:
     def test_malformed_records_are_rejected(self):
         """Unordered ranges and missing sources fail at construction."""
         with pytest.raises(ValueError):
-            EquilibriumConstant(AnalyticLogK(0.0), "q", ("s",), 320.0, 280.0)
+            EquilibriumConstant(AnalyticLogK(0.0), "q", (_TEST_CITATION,), 320.0, 280.0)
         with pytest.raises(ValueError):
             EquilibriumConstant(AnalyticLogK(0.0), "q", (), 280.0, 320.0)

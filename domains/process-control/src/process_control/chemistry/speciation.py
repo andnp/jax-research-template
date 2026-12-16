@@ -313,3 +313,5 @@ def solve_ideal_charge_balance(
         constants_in_domain=jnp.broadcast_to(constants.temperature_in_domain, batch),
         model_ph_in_range=model_ph_in_range,
     )
+
+CITATION_EXCEPTION: str = "No verified published source covers every equation and parameter in this module."

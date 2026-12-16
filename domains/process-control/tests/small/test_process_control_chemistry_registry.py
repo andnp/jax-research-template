@@ -10,10 +10,13 @@ from process_control.chemistry.species import (
     Species,
 )
 from process_control.chemistry.thermo import AnalyticLogK, EquilibriumConstant
+from process_control.citations import Citation
+
+_TEST_CITATION = Citation(authors=("Test",), year=2000, title="Test source", venue="Test fixture")
 
 
 def _k():
-    return EquilibriumConstant(AnalyticLogK(-5.0), "test", ("src",), 273.15, 323.15)
+    return EquilibriumConstant(AnalyticLogK(-5.0), "test", (_TEST_CITATION,), 273.15, 323.15)
 
 
 def _species(name: str, charge: int, elements: tuple[tuple[str, int], ...], mass: float = 10.0):
@@ -34,8 +37,8 @@ CARB = _species("CO3--", -2, (("C", 1), ("O", 3)))
 def _registry(
     species: tuple[Species, ...] = (HA, A_MINUS, H2B, HB, B2, GAS),
     pools: tuple[AnalyticalPool, ...] = (),
-    families: tuple[AcidBaseFamily, ...] = (AcidBaseFamily("mono", ("HA", "A-"), (_k(),), ("s",)),),
-    henry: tuple[HenrySolubility, ...] = (HenrySolubility("GAS", 1e-3, 2000.0, 278.15, 308.15, ("s",)),),
+    families: tuple[AcidBaseFamily, ...] = (AcidBaseFamily("mono", ("HA", "A-"), (_k(),), (_TEST_CITATION,)),),
+    henry: tuple[HenrySolubility, ...] = (HenrySolubility("GAS", 1e-3, 2000.0, 278.15, 308.15, (_TEST_CITATION,)),),
 ):
     return Registry(species, pools, families, henry, _k())
 
@@ -50,17 +53,17 @@ class TestAcceptedData:
 
     def test_same_name_may_exist_in_family_and_species_namespaces(self):
         """Namespaces are separate, so a family can share a name with a species."""
-        family = AcidBaseFamily("GAS", ("HA", "A-"), (_k(),), ("s",))
+        family = AcidBaseFamily("GAS", ("HA", "A-"), (_k(),), (_TEST_CITATION,))
         assert _registry(families=(family,)).get_family("GAS") is family
 
     def test_diprotic_family_is_accepted(self):
         """A two-step ladder needs two constants and one H lost per step."""
-        family = AcidBaseFamily("di", ("H2B", "HB-", "B2-"), (_k(), _k()), ("s",))
+        family = AcidBaseFamily("di", ("H2B", "HB-", "B2-"), (_k(), _k()), (_TEST_CITATION,))
         _registry(families=(family,))
 
     def test_carbonate_pool_family_is_accepted_without_a_fake_molecule(self):
         """A pool form conserving carbon is valid beside real bicarbonate and carbonate species."""
-        family = AcidBaseFamily("carbonate", ("C_star", "HCO3-", "CO3--"), (_k(), _k()), ("s",))
+        family = AcidBaseFamily("carbonate", ("C_star", "HCO3-", "CO3--"), (_k(), _k()), (_TEST_CITATION,))
         registry = _registry(
             species=(BICARB, CARB, GAS), pools=(POOL,), families=(family,), henry=()
         )
@@ -84,60 +87,60 @@ class TestRejectedData:
 
     def test_duplicate_family_names(self):
         """Family names must be unique."""
-        family = AcidBaseFamily("mono", ("HA", "A-"), (_k(),), ("s",))
+        family = AcidBaseFamily("mono", ("HA", "A-"), (_k(),), (_TEST_CITATION,))
         with pytest.raises(ValueError, match="duplicate"):
             _registry(families=(family, family))
 
     def test_unknown_family_form(self):
         """Families may only reference declared species or pools."""
-        family = AcidBaseFamily("bad", ("HA", "nope"), (_k(),), ("s",))
+        family = AcidBaseFamily("bad", ("HA", "nope"), (_k(),), (_TEST_CITATION,))
         with pytest.raises(ValueError, match="unknown"):
             _registry(families=(family,))
 
     def test_wrong_number_of_constants(self):
         """N forms need exactly N-1 constants."""
         with pytest.raises(ValueError, match="constants"):
-            AcidBaseFamily("bad", ("H2B", "HB-", "B2-"), (_k(),), ("s",))
+            AcidBaseFamily("bad", ("H2B", "HB-", "B2-"), (_k(),), (_TEST_CITATION,))
 
     def test_charge_must_drop_by_exactly_one_per_step(self):
         """Skipping a charge state is rejected."""
-        family = AcidBaseFamily("bad", ("H2B", "B2-"), (_k(),), ("s",))
+        family = AcidBaseFamily("bad", ("H2B", "B2-"), (_k(),), (_TEST_CITATION,))
         with pytest.raises(ValueError, match="charge"):
             _registry(families=(family,))
 
     def test_molecular_step_must_remove_exactly_one_hydrogen(self):
         """A charge-consistent step that changes the wrong atoms is rejected."""
         wrong = _species("W-", -1, (("H", 1), ("X", 2)))
-        family = AcidBaseFamily("bad", ("HA", "W-"), (_k(),), ("s",))
+        family = AcidBaseFamily("bad", ("HA", "W-"), (_k(),), (_TEST_CITATION,))
         with pytest.raises(ValueError, match="one H"):
             _registry(species=(HA, wrong, GAS), families=(family,), henry=())
 
     def test_pool_family_members_must_conserve_the_pool_element(self):
         """A pool family whose real species lacks the conserved element is rejected."""
-        family = AcidBaseFamily("bad", ("C_star", "A-"), (_k(),), ("s",))
+        family = AcidBaseFamily("bad", ("C_star", "A-"), (_k(),), (_TEST_CITATION,))
         with pytest.raises(ValueError, match="carry"):
             _registry(pools=(AnalyticalPool("C_star", 0, "C"),), families=(family,), henry=())
 
     def test_family_with_duplicate_forms(self):
         """A form cannot appear twice in one family."""
         with pytest.raises(ValueError, match="duplicate"):
-            AcidBaseFamily("bad", ("HA", "HA"), (_k(),), ("s",))
+            AcidBaseFamily("bad", ("HA", "HA"), (_k(),), (_TEST_CITATION,))
 
     def test_henry_record_for_unknown_species(self):
         """Henry records must reference a declared species."""
-        record = HenrySolubility("NOPE", 1e-3, 2000.0, 278.15, 308.15, ("s",))
+        record = HenrySolubility("NOPE", 1e-3, 2000.0, 278.15, 308.15, (_TEST_CITATION,))
         with pytest.raises(ValueError, match="unknown"):
             _registry(henry=(record,))
 
     def test_henry_record_for_charged_species(self):
         """Henry's law applies only to neutral molecules."""
-        record = HenrySolubility("A-", 1e-3, 2000.0, 278.15, 308.15, ("s",))
+        record = HenrySolubility("A-", 1e-3, 2000.0, 278.15, 308.15, (_TEST_CITATION,))
         with pytest.raises(ValueError, match="neutral"):
             _registry(henry=(record,))
 
     def test_duplicate_henry_records(self):
         """Each species has at most one Henry record."""
-        record = HenrySolubility("GAS", 1e-3, 2000.0, 278.15, 308.15, ("s",))
+        record = HenrySolubility("GAS", 1e-3, 2000.0, 278.15, 308.15, (_TEST_CITATION,))
         with pytest.raises(ValueError, match="duplicate"):
             _registry(henry=(record, record))
 
@@ -162,14 +165,14 @@ class TestRejectedData:
     @pytest.mark.parametrize(
         ("hcp", "b", "t_min", "sources"),
         [
-            (0.0, 2000.0, 278.15, ("s",)),
-            (float("nan"), 2000.0, 278.15, ("s",)),
-            (1e-3, float("inf"), 278.15, ("s",)),
-            (1e-3, 2000.0, 310.0, ("s",)),
+            (0.0, 2000.0, 278.15, (_TEST_CITATION,)),
+            (float("nan"), 2000.0, 278.15, (_TEST_CITATION,)),
+            (1e-3, float("inf"), 278.15, (_TEST_CITATION,)),
+            (1e-3, 2000.0, 310.0, (_TEST_CITATION,)),
             (1e-3, 2000.0, 278.15, ()),
         ],
     )
-    def test_malformed_henry_records(self, hcp: float, b: float, t_min: float, sources: tuple[str, ...]):
+    def test_malformed_henry_records(self, hcp: float, b: float, t_min: float, sources: tuple[Citation, ...]):
         """Non-positive Hcp, non-finite B, bad guard ranges or missing sources are rejected."""
         with pytest.raises(ValueError):
             HenrySolubility("GAS", hcp, b, t_min, 308.15, sources)

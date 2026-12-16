@@ -51,7 +51,8 @@ def test_iupac_aqueous_molar_masses_match_the_existing_species_values():
 def test_aqueous_species_records_preserve_order_and_provenance():
     """The default species order and source metadata remain stable for registry assembly."""
     assert tuple(species.name for species in AQUEOUS_SPECIES) == tuple(MOLAR_MASSES_G_PER_MOL)
-    assert all(species.sources == ("IUPAC standard atomic weights, https://iupac.qmul.ac.uk/AtWt/",) for species in AQUEOUS_SPECIES)
+    assert all(species.sources == AQUEOUS_SPECIES[0].sources for species in AQUEOUS_SPECIES)
+    assert AQUEOUS_SPECIES[0].sources[0].doi == "10.1515/pac-2019-0603"
 
 
 def test_bates_pinching_water_and_ammonium_equations():
@@ -125,14 +126,17 @@ def test_sander_2023_henry_rows_preserve_values_units_and_keys():
 
     assert actual == expected
     assert all((row.guard_t_min_k, row.guard_t_max_k) == (278.15, 308.15) for row in HENRY_RECORDS)
-    assert all("Sander 2023" in row.sources[0] and "Burkholder et al. 2019" in row.sources[1] for row in HENRY_RECORDS)
+    assert all(row.sources[0].doi == "10.5194/acp-23-10901-2023" for row in HENRY_RECORDS)
+    assert all(
+        row.sources[1].url is not None and "henrys-law.org/henry/casrn/" in row.sources[1].url for row in HENRY_RECORDS
+    )
 
 
 def test_jpl_nitric_oxide_henry_record_is_separate():
     """The corrected NO record stays on its JPL source and measured values."""
     assert (NO_HENRY.species, NO_HENRY.hcp_ref_mol_per_m3_pa, NO_HENRY.b_kelvin) == ("NO", 1.9e-5, 1600.0)
     assert (NO_HENRY.guard_t_min_k, NO_HENRY.guard_t_max_k) == (278.15, 308.15)
-    assert "JPL Evaluation No. 17" in NO_HENRY.sources[1]
+    assert NO_HENRY.sources[1].venue == "JPL Publication 10-6, Evaluation No. 17"
 
 
 def test_batstone_constants_use_shared_van_t_hoff_with_the_expected_drift():

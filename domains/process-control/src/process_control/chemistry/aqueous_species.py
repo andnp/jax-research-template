@@ -2,8 +2,15 @@
 
 from process_control.chemistry.constants.iupac_atomic_weights import MOLAR_MASSES_G_PER_MOL
 from process_control.chemistry.species import Species
+from process_control.citations import Citation
 
-_IUPAC_ATOMIC_WEIGHTS = "IUPAC standard atomic weights, https://iupac.qmul.ac.uk/AtWt/"
+_IUPAC_ATOMIC_WEIGHTS = Citation(
+    authors=("T. Prohaska", "J. Irrgeher", "J. Benefield", "et al."),
+    year=2022,
+    title="Standard atomic weights of the elements 2021 (IUPAC Technical Report)",
+    venue="Pure and Applied Chemistry 94(5), 573–600",
+    doi="10.1515/pac-2019-0603",
+)
 
 AQUEOUS_SPECIES = (
     Species("H+", 1, MOLAR_MASSES_G_PER_MOL["H+"], (("H", 1),), (_IUPAC_ATOMIC_WEIGHTS,)),
@@ -31,4 +38,8 @@ AQUEOUS_SPECIES = (
     Species("S2O3--", -2, MOLAR_MASSES_G_PER_MOL["S2O3--"], (("S", 2), ("O", 3)), (_IUPAC_ATOMIC_WEIGHTS,)),
     # Transported solid sulfur counts mol S, so one mol S8 is represented as eight mol S.
     Species("S8(s)", 0, MOLAR_MASSES_G_PER_MOL["S8(s)"], (("S", 8),), (_IUPAC_ATOMIC_WEIGHTS,)),
+)
+
+CITATIONS: tuple[Citation, ...] = (
+    _IUPAC_ATOMIC_WEIGHTS,
 )

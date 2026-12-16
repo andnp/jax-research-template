@@ -13,3 +13,5 @@ def compute_demand(ammonia: jax.Array, organics: jax.Array, turbidity: jax.Array
     specific source water or literature value.
     """
     return ammonia * BREAKPOINT_CL2_TO_NH3_N_MASS_RATIO + organics * 0.5 + turbidity * 0.02
+
+CITATION_EXCEPTION: str = "No verified published source covers every equation and parameter in this module."

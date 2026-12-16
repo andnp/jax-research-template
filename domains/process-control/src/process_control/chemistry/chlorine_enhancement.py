@@ -12,6 +12,7 @@ import jax.numpy as jnp
 from jax.typing import ArrayLike
 
 from process_control.chemistry.reactive_absorption import enhancement_factor
+from process_control.citations import Citation
 from process_control.root_finding import bisect_decreasing
 
 # Vilmain reports these at 293 K only; they are held constant over temperature.
@@ -84,3 +85,14 @@ def chlorine_enhancement(
     hocl_depletion = bisect_decreasing(residual, jnp.zeros_like(c_star), jnp.ones_like(c_star), _BISECTION_STEPS)
     enhancement, _, ocl_depletion = film_terms(hocl_depletion)
     return ChlorineEnhancement(enhancement, 1.0 - hocl_depletion, 1.0 - ocl_depletion)
+
+CITATIONS: tuple[Citation, ...] = (
+    Citation(
+        authors=('Vilmain', 'Courousse'),
+        year=2014,
+        title='Kinetic study of hydrogen sulfide absorption in aqueous chlorine solution',
+        venue='Chemical Engineering Research and Design 92(2), 191–204',
+        doi='10.1016/j.cherd.2013.07.015',
+        note='Eqs. 42–45',
+    ),
+)

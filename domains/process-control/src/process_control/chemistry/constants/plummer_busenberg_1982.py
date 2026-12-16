@@ -2,8 +2,15 @@
 
 from process_control.chemistry.species import AnalyticalPool
 from process_control.chemistry.thermo import AnalyticLogK, EquilibriumConstant
+from process_control.citations import Citation
 
-_SOURCE = "Plummer & Busenberg 1982, https://doi.org/10.1016/0016-7037(82)90056-4"
+_SOURCE = Citation(
+    authors=("L. N. Plummer", "E. Busenberg"),
+    year=1982,
+    title="The solubilities of calcite, aragonite and vaterite in CO2-H2O solutions between 0 and 90°C",
+    venue="Geochimica et Cosmochimica Acta 46, 1011–1040",
+    doi="10.1016/0016-7037(82)90056-4",
+)
 
 CARBONATE_KA1 = EquilibriumConstant(
     AnalyticLogK(-356.3094, -0.06091964, 21834.37, 126.8339, -1684915.0),
@@ -23,5 +30,9 @@ CARBON_DIOXIDE_STAR = AnalyticalPool(
     "CO2_star",
     0,
     "C",
-    sources=("CO2(aq) + H2CO3 pool convention of Plummer & Busenberg 1982",),
+    sources=(_SOURCE,),
+)
+
+CITATIONS: tuple[Citation, ...] = (
+    _SOURCE,
 )

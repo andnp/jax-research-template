@@ -188,3 +188,5 @@ def make_aqueous_reaction_network[P](
         law_reads=tuple(law_reads),
         retained=retained,
     )
+
+CITATION_EXCEPTION: str = "No verified published source covers every equation and parameter in this module."

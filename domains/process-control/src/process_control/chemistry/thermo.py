@@ -5,6 +5,8 @@ from typing import NamedTuple
 import jax
 import jax.numpy as jnp
 
+from process_control.citations import Citation
+
 # CODATA 2018 molar gas constant, J/(mol K): https://physics.nist.gov/cgi-bin/cuu/Value?r
 GAS_CONSTANT_J_PER_MOL_K = 8.314462618
 
@@ -72,7 +74,7 @@ class EquilibriumConstant:
 
     expression: AnalyticLogK
     quantity: str
-    sources: tuple[str, ...]
+    sources: tuple[Citation, ...]
     t_min_k: float
     t_max_k: float
 
@@ -89,3 +91,5 @@ class EquilibriumConstant:
         numerically_valid = (t > 0.0) & jnp.isfinite(t) & jnp.isfinite(value)
         in_range = (t >= self.t_min_k) & (t <= self.t_max_k)
         return Evaluation(value, numerically_valid, numerically_valid & in_range)
+
+CITATION_EXCEPTION: str = "No verified published source covers every equation and parameter in this module."

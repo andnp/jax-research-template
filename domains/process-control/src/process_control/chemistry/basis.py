@@ -157,3 +157,5 @@ def compile_basis_stoichiometry(basis: AqueousBasis, reactions: ReactionSet):
 def compile_transfer(basis: AqueousBasis, molecules: tuple[str, ...]):
     """B = P T: basis amount change per mol of each transferred molecule, shape (rows, molecules)."""
     return basis.projection(molecules)
+
+CITATION_EXCEPTION: str = "No verified published source covers every equation and parameter in this module."

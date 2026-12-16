@@ -184,3 +184,5 @@ def caustic_from_mass_fraction(
     if chloride_mol_per_l is not None:
         values[_require("chloride", channels.chloride)] = chloride
     return _stock(values, density_kg_per_l, temperature_k, pressure_pa, "NaOH mass fraction and density", source, date)
+
+CITATION_EXCEPTION: str = "No verified published source covers every equation and parameter in this module."

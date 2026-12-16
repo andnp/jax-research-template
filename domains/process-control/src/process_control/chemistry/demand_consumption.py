@@ -60,3 +60,5 @@ def compute_consumption(
 
     new_chlorine = bulk_decay(chlorine_after_demand, params.bulk_decay_rate, dt)
     return new_chlorine, demand_after, demand_consumed
+
+CITATION_EXCEPTION: str = "No verified published source covers every equation and parameter in this module."

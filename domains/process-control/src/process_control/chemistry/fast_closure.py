@@ -206,3 +206,5 @@ def make_fixed_yield_closure(
     if unknown:
         raise ValueError(f"{unknown} are not changed by the fast reactions")
     return FastReactionClosure(schema, stoichiometry, index[reactant], index[oxidant], tuple(index[name] for name in oxidant_products))
+
+CITATION_EXCEPTION: str = "No verified published source covers every equation and parameter in this module."

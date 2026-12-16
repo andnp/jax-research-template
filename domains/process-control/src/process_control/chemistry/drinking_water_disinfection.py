@@ -21,3 +21,5 @@ def chlorine_residual(
     applied_chlorine = dose - demand
     residual = jnp.maximum(0.0, bulk_decay(applied_chlorine, decay_rate, contact_time))
     return residual, contact_time
+
+CITATION_EXCEPTION: str = "No verified published source covers every equation and parameter in this module."

@@ -22,3 +22,5 @@ _FAMILIES = (
 
 _HENRY = (*HENRY_RECORDS[:5], NO_HENRY, *HENRY_RECORDS[5:])
 DEFAULT_REGISTRY = Registry(AQUEOUS_SPECIES, (CARBON_DIOXIDE_STAR,), _FAMILIES, _HENRY, WATER_AUTOIONIZATION)
+
+CITATION_EXCEPTION: str = "No verified published source covers every equation and parameter in this module."

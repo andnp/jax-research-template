@@ -4,6 +4,7 @@ from fractions import Fraction
 import numpy as np
 
 from process_control.chemistry.species import AnalyticalPool, Registry
+from process_control.citations import Citation
 
 type Coefficient = int | Fraction
 
@@ -21,7 +22,7 @@ class Reaction:
     normalization: str
     reversible: bool = False
     elementary: bool = False
-    sources: tuple[str, ...] = ()
+    sources: tuple[Citation, ...] = ()
 
     def __post_init__(self):
         if not self.terms:
@@ -96,3 +97,5 @@ def compile_reactions(registry: Registry, reactions: tuple[Reaction, ...]):
         dtype=np.float64,
     ).reshape(len(species), len(reactions))
     return ReactionSet(reactions, species, matrix)
+
+CITATION_EXCEPTION: str = "No verified published source covers every equation and parameter in this module."

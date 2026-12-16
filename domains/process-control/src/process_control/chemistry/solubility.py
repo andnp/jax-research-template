@@ -29,3 +29,5 @@ def equilibrium_concentration(hcp: jax.Array, partial_pressure_pa: jax.Array):
 def equilibrium_partial_pressure(hcp: jax.Array, molecular_concentration_mol_per_m3: jax.Array):
     """Partial pressure in Pa in equilibrium with a molecular aqueous concentration."""
     return molecular_concentration_mol_per_m3 / hcp
+
+CITATION_EXCEPTION: str = "No verified published source covers every equation and parameter in this module."
