@@ -14,14 +14,16 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import FrameType
+from typing import Literal
 
 from experiment_definition.db import DatabaseManager, RunBatch
-from experiment_definition.ownership import local_owner
+from experiment_definition.ownership import OwnerState, local_owner, local_owner_state
 from experiment_definition.records import ExecutionArtifactRow
 from experiment_definition.status import ExecutionStatus
 from research_runner.types import ExperimentSpec
@@ -39,6 +41,8 @@ from research_cli.parallel_policy import (
 from research_cli.reclaim import reclaim_dead
 
 SUPERVISOR_PID_ENV = "RESEARCH_SUPERVISOR_PID"
+SUPERVISOR_OWNER_ENV = "RESEARCH_SUPERVISOR_OWNER"
+WORKER_WRAPPED_ENV = "RESEARCH_WORKER_WRAPPED"
 GIB = 2**30
 
 _PR_SET_PDEATHSIG = 1
@@ -119,8 +123,28 @@ def die_with_supervisor() -> None:
         errno = ctypes.get_errno()
         raise OSError(errno, os.strerror(errno))
     # A supervisor that died before prctl took effect never signals; its orphan has been reparented.
-    if os.getppid() != int(supervisor_pid):
+    guard = worker_guard(os.getppid(), int(supervisor_pid), os.environ.get(WORKER_WRAPPED_ENV) == "1")
+    if guard == "orphaned":
         raise SystemExit("supervisor exited before this worker started")
+    if guard == "watch":
+        owner = os.environ.get(SUPERVISOR_OWNER_ENV)
+        if owner is None:
+            raise SystemExit("wrapped worker has no supervisor owner to watch")
+        # The wrapper, not the supervisor, is the parent, so the parent-death signal cannot cover it.
+        threading.Thread(target=_stop_when_owner_dies, args=(owner,), daemon=True).start()
+
+
+def worker_guard(parent_pid: int, supervisor_pid: int, wrapped: bool) -> Literal["direct", "watch", "orphaned"]:
+    """How a worker notices its supervisor dying: a direct child needs nothing more, a wrapped one must watch."""
+    if parent_pid == supervisor_pid:
+        return "direct"
+    return "watch" if wrapped else "orphaned"
+
+
+def _stop_when_owner_dies(owner: str) -> None:
+    while local_owner_state(owner) is OwnerState.ALIVE:
+        time.sleep(_TICK_SECONDS)
+    os.kill(os.getpid(), signal.SIGTERM)
 
 
 def supervise(experiment_spec: ExperimentSpec, settings: SupervisorSettings) -> int:
@@ -245,6 +269,7 @@ class _Supervisor:
             "NPROC": str(threads),
             "JAX_PLATFORMS": "cpu",
             SUPERVISOR_PID_ENV: str(os.getpid()),
+            SUPERVISOR_OWNER_ENV: self._owner,
         }
         # The worker sets its own parent-death signal at startup, which avoids a preexec_fn in a
         # process whose imported libraries may already run threads.

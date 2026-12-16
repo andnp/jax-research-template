@@ -1,5 +1,5 @@
 from experiment_definition.db import RunBatch
-from research_cli.supervisor import PendingGroup, next_group, pending_groups, waiting_batches
+from research_cli.supervisor import PendingGroup, next_group, pending_groups, waiting_batches, worker_guard
 
 
 def _batch(group_key: str, runs: int) -> RunBatch:
@@ -39,3 +39,21 @@ class TestNextGroup:
     def test_first_group_wins_a_tie(self) -> None:
         """Among equally large groups, the one listed first is claimed next."""
         assert next_group([PendingGroup("a", 2), PendingGroup("b", 2)]) == PendingGroup("a", 2)
+
+
+class TestWorkerGuard:
+    def test_direct_child_of_the_supervisor_needs_no_watch(self) -> None:
+        """A worker whose parent is the supervisor is stopped by the parent-death signal alone."""
+        assert worker_guard(parent_pid=10, supervisor_pid=10, wrapped=False) == "direct"
+
+    def test_wrapping_does_not_change_a_direct_child(self) -> None:
+        """A worker launched directly stays direct even if the wrapped flag is set."""
+        assert worker_guard(parent_pid=10, supervisor_pid=10, wrapped=True) == "direct"
+
+    def test_unwrapped_worker_under_another_parent_is_orphaned(self) -> None:
+        """Without a wrapper, a worker whose parent is not the supervisor has been orphaned and must exit."""
+        assert worker_guard(parent_pid=11, supervisor_pid=10, wrapped=False) == "orphaned"
+
+    def test_wrapped_worker_under_another_parent_is_watched(self) -> None:
+        """A wrapper is the parent of a wrapped worker, so the worker must watch the supervisor itself."""
+        assert worker_guard(parent_pid=11, supervisor_pid=10, wrapped=True) == "watch"

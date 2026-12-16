@@ -126,8 +126,8 @@ def launch(tmp_path: Path) -> Iterator[Callable[..., _Supervisor]]:
             supervisor.process.wait()
 
 
-def _wait_until(condition: Callable[[], bool], what: str) -> None:
-    deadline = time.monotonic() + _DEADLINE_SECONDS
+def _wait_until(condition: Callable[[], bool], what: str, timeout: float = _DEADLINE_SECONDS) -> None:
+    deadline = time.monotonic() + timeout
     while not condition():
         if time.monotonic() > deadline:
             raise AssertionError(f"timed out waiting for {what}")
@@ -304,3 +304,74 @@ class TestWorkerDeath:
 
         assert relaunch.wait() == 0, relaunch.output()
         assert len(_completed_runs(tmp_path)) == 6
+
+
+_WORKER_CODE = textwrap.dedent("""\
+    import os
+    import time
+    from pathlib import Path
+
+    from research_cli.supervisor import die_with_supervisor
+
+    die_with_supervisor()
+    Path(os.environ["WORKER_PID_FILE"]).write_text(str(os.getpid()))
+    time.sleep(600)
+""")
+
+# The stand-in supervisor starts its worker through bash without exec, so bash stays between them as in a real wrapper.
+_STAND_IN_SUPERVISOR = textwrap.dedent("""\
+    import os
+    import subprocess
+    import sys
+    import time
+
+    from experiment_definition.ownership import local_owner
+
+    env = {
+        **os.environ,
+        "RESEARCH_SUPERVISOR_PID": str(os.getpid()),
+        "RESEARCH_SUPERVISOR_OWNER": local_owner(),
+        "RESEARCH_WORKER_WRAPPED": "1",
+    }
+    subprocess.Popen(["bash", "-c", '"$@"; exit $?', "_", sys.executable, "-c", sys.argv[1]], env=env)
+    time.sleep(600)
+""")
+
+
+class TestWrappedWorkerWatchdog:
+    def test_wrapped_worker_stops_when_its_supervisor_is_sigkilled(self, tmp_path: Path) -> None:
+        """A wrapped worker is not covered by the parent-death signal, so it watches its supervisor and stops once it dies."""
+        pid_file = tmp_path / "worker.pid"
+        supervisor = subprocess.Popen(
+            [sys.executable, "-c", _STAND_IN_SUPERVISOR, _WORKER_CODE],
+            env={**os.environ, "WORKER_PID_FILE": str(pid_file)},
+        )
+        try:
+            _wait_until(lambda: pid_file.exists() and pid_file.read_text() != "", "the wrapped worker to start", timeout=10.0)
+            worker = int(pid_file.read_text())
+            time.sleep(2.0)
+            assert _alive(worker), "the watchdog stopped the worker while its supervisor was alive"
+
+            supervisor.send_signal(signal.SIGKILL)
+            supervisor.wait(timeout=10.0)
+
+            _wait_until(lambda: not _alive(worker), "the wrapped worker to stop", timeout=10.0)
+        finally:
+            if supervisor.poll() is None:
+                supervisor.kill()
+                supervisor.wait()
+            if pid_file.exists() and pid_file.read_text() and _alive(int(pid_file.read_text())):
+                os.kill(int(pid_file.read_text()), signal.SIGKILL)
+
+    def test_wrapped_worker_without_the_wrapped_flag_exits_as_an_orphan(self, tmp_path: Path) -> None:
+        """A worker whose parent is not the supervisor exits at startup when it is not marked as wrapped."""
+        pid_file = tmp_path / "worker.pid"
+        env = {**os.environ, "RESEARCH_SUPERVISOR_PID": str(os.getpid()), "WORKER_PID_FILE": str(pid_file)}
+        env.pop("RESEARCH_WORKER_WRAPPED", None)
+
+        result = subprocess.run(
+            ["bash", "-c", '"$@"; exit $?', "_", sys.executable, "-c", _WORKER_CODE], env=env, timeout=10.0, check=False
+        )
+
+        assert result.returncode != 0
+        assert not pid_file.exists()
