@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import resource
+import sqlite3
 import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -25,7 +26,15 @@ from .batch import BatchTiming, ChunkProgress, _run_batch
 from .config import _build_config
 from .git import capture_git_metadata
 from .host_load import CpuTimes, mean_busy_cores, read_cpu_times
-from .types import ExperimentSpec
+from .observations import (
+    Observation,
+    current_host,
+    current_jax_version,
+    job_key,
+    record_observation,
+    runtime_db_path,
+)
+from .types import ChunkedTrain, ExperimentSpec
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,6 +126,9 @@ def execute_batch(
             static_config = planned.static_config
             points = _resolve_points(database, runs, static_config)
             resolved_metrics_db = spec.metrics_db_path
+            algorithm = _snapshot_hash(database, runs[0].algo_version_id)
+            environment = _snapshot_hash(database, runs[0].env_version_id)
+            job = job_key(algorithm, environment, runs[0].ablation, static_config)
 
             if capture_git:
                 git_commit, git_diff = capture_git_metadata()
@@ -153,10 +165,9 @@ def execute_batch(
             run_ids=[point.run_id for point in points],
             seeds=seeds,
         )
+        runtime = _measure_runtime(time.perf_counter() - started, timing, cpu_start=cpu_start, cpu_end=cpu_end)
         metadata: dict[str, object] = {
-            "runtime": _runtime_telemetry(
-                len(points), time.perf_counter() - started, timing, cpu_start=cpu_start, cpu_end=cpu_end,
-            ),
+            "runtime": _runtime_telemetry(len(points), runtime),
             "metrics": {metric.name: {"every": metric.every, "ema": metric.ema} for metric in metrics},
         }
 
@@ -176,6 +187,29 @@ def execute_batch(
             database.fail_execution(planned.execution_id)
         raise
 
+    runtime_db = runtime_db_path(os.environ)
+    if runtime_db is not None:
+        chunked = spec.train if isinstance(spec.train, ChunkedTrain) else None
+        _record_observation(
+            runtime_db,
+            Observation(
+                job=job,
+                algorithm=algorithm,
+                device=jax.default_backend(),
+                width=len(points),
+                chunk_steps=chunked.chunk if chunked else None,
+                run_steps=chunked.steps(configs[0]) if chunked else None,
+                nproc=runtime.nproc,
+                mean_load=runtime.mean_load,
+                wall_seconds=runtime.wall_seconds,
+                compile_seconds=timing.compile_seconds,
+                chunk_seconds=timing.chunk_seconds,
+                host=current_host(),
+                jax_version=current_jax_version(),
+                probe=False,
+                recorded_at=_utc_now(),
+            ),
+        )
     return execution_root
 
 
@@ -240,14 +274,23 @@ def _write_metrics(
     write_execution_scalars(metrics_db_path, execution_scalars, experiment_id=experiment_id, execution_id=execution_id)
 
 
-def _runtime_telemetry(
-    batch_runs: int,
+@dataclass(frozen=True, slots=True)
+class _Runtime:
+    """One batch's timing and load, shared by the execution's metadata and its runtime observation."""
+
+    nproc: int | None
+    mean_load: float | None
+    wall_seconds: float
+    timing: BatchTiming
+
+
+def _measure_runtime(
     wall_seconds: float,
     timing: BatchTiming,
     *,
     cpu_start: CpuTimes | None,
     cpu_end: CpuTimes | None,
-) -> dict[str, int | float | str | list[float] | None]:
+) -> _Runtime:
     nproc = os.environ.get("NPROC")
     cpus = os.cpu_count()
     mean_load = (
@@ -255,17 +298,43 @@ def _runtime_telemetry(
         if cpu_start is not None and cpu_end is not None and cpus is not None
         else None
     )
+    return _Runtime(
+        nproc=int(nproc) if nproc is not None else None,
+        mean_load=mean_load,
+        wall_seconds=wall_seconds,
+        timing=timing,
+    )
+
+
+def _runtime_telemetry(batch_runs: int, runtime: _Runtime) -> dict[str, int | float | str | list[float] | None]:
     return {
-        "nproc": int(nproc) if nproc is not None else None,
+        "nproc": runtime.nproc,
         "batch_runs": batch_runs,
-        "wall_seconds": wall_seconds,
-        "compile_seconds": timing.compile_seconds,
-        "chunk_seconds": list(timing.chunk_seconds),
+        "wall_seconds": runtime.wall_seconds,
+        "compile_seconds": runtime.timing.compile_seconds,
+        "chunk_seconds": list(runtime.timing.chunk_seconds),
         # ru_maxrss is in KiB on Linux
         "peak_rss_bytes": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024,
         "device": jax.default_backend(),
-        "mean_load": mean_load,
+        "mean_load": runtime.mean_load,
     }
+
+
+def _snapshot_hash(database: DatabaseManager, version_id: int | None) -> str:
+    if version_id is None:
+        return ""
+    provenance = database.get_component_version_provenance(version_id)
+    if provenance is None:
+        raise RuntimeError(f"Component version id {version_id!r} is missing from the registry.")
+    return provenance.code_snapshot_hash
+
+
+def _record_observation(path: Path, observation: Observation) -> None:
+    # Observations are advisory; a full or locked store must not fail a completed execution.
+    try:
+        record_observation(path, observation)
+    except (sqlite3.Error, OSError) as error:
+        print(f"warning: runtime observation not recorded: {error}", file=sys.stderr)
 
 
 def _utc_now():
