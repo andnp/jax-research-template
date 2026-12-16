@@ -1,7 +1,20 @@
 """Contracts for ground-truth Rule 1 fidelity checks."""
 
 import jax.numpy as jnp
-from process_control.sysid.fidelity import BlockCheckSpec, Rule1Tolerance, check_rule1_block
+import numpy as np
+from process_control.sysid.fidelity import (
+    BlockCheckResult,
+    BlockCheckSpec,
+    FidelityMetric,
+    FidelityReport,
+    Rule1Tolerance,
+    Rule2Tolerance,
+    assess_intervention,
+    check_rule1_block,
+    compare_regression,
+    first_paired_departure,
+    render_fidelity_report,
+)
 from process_control.sysid.resampling import canonicalize
 from process_control.sysid.trace import SignalRole, SignalSeries, SignalSpec
 from process_control.sysid.windows import TraceWindow
@@ -42,3 +55,64 @@ def test_rule1_fails_when_the_block_has_no_measured_rows() -> None:
 
     assert result[0].valid_count == 0
     assert not result[0].passed
+
+
+def test_rule2_regression_does_not_change_ground_truth_report_status() -> None:
+    """Keep baseline regressions separate from the Rule 1 acceptance verdict."""
+    regression = compare_regression(
+        (FidelityMetric("cost", 2.0, "currency", 4),),
+        (FidelityMetric("cost", 3.0, "currency", 4),),
+        (Rule2Tolerance("cost", 0.5),),
+    )
+    report = FidelityReport((), metrics=(FidelityMetric("cost", 3.0, "currency", 4),))
+
+    assert regression[0].delta == 1.0
+    assert not regression[0].passed
+    assert not report.passed
+    assert "Rule 1: FAIL" in render_fidelity_report(report)
+
+
+def test_rule2_failure_does_not_fail_a_passing_rule1_report() -> None:
+    """A Rule 2 baseline delta never gates the ground-truth Rule 1 verdict."""
+    result = compare_regression(
+        (FidelityMetric("cost", 2.0, "currency", 4),),
+        (FidelityMetric("cost", 4.0, "currency", 4),),
+        (Rule2Tolerance("cost", 0.5),),
+    )
+    report = FidelityReport(
+        (BlockCheckResult("sensor", 2, 0.0, 0.0, True),),
+        regressions=result,
+    )
+
+    assert report.passed
+    assert "Rule 2 regressions" in render_fidelity_report(report)
+
+
+def test_paired_departure_uses_float64_and_names_the_first_state_term() -> None:
+    """Find the earliest above-tolerance departure without losing float64 resolution."""
+    result = first_paired_departure(
+        np.array([0.0, 1.0]),
+        {"inventory": np.array([1.0, 1.0], dtype=np.float64)},
+        {"inventory": np.array([1.0, 1.00000001], dtype=np.float64)},
+        (Rule1Tolerance("inventory", 1e-9, 0.0),),
+    )
+    assert result.row_index == 1
+    assert result.term == "inventory"
+    assert result.absolute_gap is not None and result.absolute_gap > 1e-9
+
+
+def test_intervention_requires_matching_cause_and_closed_state_gap() -> None:
+    """Report closure only after the suspected input matches the measured cause."""
+    result = assess_intervention(
+        "feed_flow",
+        "inventory",
+        np.array([2.0, 3.0]),
+        np.array([2.0, 3.0]),
+        np.array([0.0, 0.0]),
+        np.array([1.0, 0.5]),
+        np.array([0.0, 0.0]),
+        cause_tolerance=0.0,
+        state_tolerance=1e-6,
+    )
+    assert result.cause_match
+    assert result.gap_closed
