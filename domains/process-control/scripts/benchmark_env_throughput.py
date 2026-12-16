@@ -1,61 +1,78 @@
-"""Measure warm env-steps per second for each migrated benchmark under a vmapped scan.
-
-Run from the package directory: `uv run python scripts/benchmark_env_throughput.py [--seeds 4] [--steps 1200]`.
-Compile time is reported separately from the warm runs; the fastest of `--repeats` is reported, since on a
-shared machine interference only ever slows a run down.
-"""
+"""Measure vmapped benchmark throughput with one independently keyed rollout per lane."""
 
 import argparse
 import time
+from collections.abc import Callable
+from typing import Protocol, runtime_checkable
 
 import jax
 import jax.numpy as jnp
 from process_control_benchmarks.registry import BENCHMARK_REGISTRY, create_environment
 
 
-def _midpoint_action(environment: object) -> jax.Array:
-    space = environment.action_space  # type: ignore[attr-defined]
-    return (jnp.asarray(space.low) + jnp.asarray(space.high)) / 2.0
+@runtime_checkable
+class _Space(Protocol):
+    low: jax.Array
+    high: jax.Array
 
 
-def measure(name: str, seeds: int, steps: int, repeats: int) -> tuple[float, float]:
+@runtime_checkable
+class _Environment(Protocol):
+    action_space: _Space
+
+    def default_params(self) -> object: ...
+
+    def reset(self, key: jax.Array, params: object) -> tuple[jax.Array, object]: ...
+
+    def step(
+        self, key: jax.Array, state: object, action: jax.Array, params: object
+    ) -> tuple[jax.Array, object, jax.Array, jax.Array, dict[str, jax.Array]]: ...
+
+
+def measure(name: str, lanes: int, steps: int, repeats: int) -> tuple[float, float]:
     entry = next(entry for entry in BENCHMARK_REGISTRY if entry.name == name)
-    environment = create_environment(entry, {})
-    params = environment.default_params()  # type: ignore[attr-defined]
-    action = _midpoint_action(environment)
+    with jax.enable_x64(entry.requires_x64):
+        environment = create_environment(entry, {})
+        if not isinstance(environment, _Environment):
+            raise TypeError(f"{name} does not implement the benchmark environment protocol")
+        params = environment.default_params()
+        action = (jnp.asarray(environment.action_space.low) + jnp.asarray(environment.action_space.high)) / 2
 
-    def episode(seed: jax.Array) -> jax.Array:
-        _, state = environment.reset(jax.random.fold_in(jax.random.PRNGKey(0), seed), params)  # type: ignore[attr-defined]
+        def episode(seed: jax.Array) -> jax.Array:
+            root_key = jax.random.fold_in(jax.random.PRNGKey(0), seed)
+            _, state = environment.reset(root_key, params)
 
-        def advance(current: object, index: jax.Array) -> tuple[object, jax.Array]:
-            _, next_state, reward, _, _ = environment.step(jax.random.fold_in(jax.random.PRNGKey(1), index), current, action, params)  # type: ignore[attr-defined]
-            return next_state, reward
+            def advance(current: object, index: jax.Array) -> tuple[object, jax.Array]:
+                key = jax.random.fold_in(jax.random.fold_in(jax.random.PRNGKey(1), seed), index)
+                _, next_state, reward, _, _ = environment.step(key, current, action, params)
+                return next_state, reward
 
-        return jax.lax.scan(advance, state, jnp.arange(steps))[1]
+            return jax.lax.scan(advance, state, jnp.arange(steps))[1]
 
-    rollout = jax.jit(jax.vmap(episode))
-    keys = jnp.arange(seeds)
-    start = time.perf_counter()
-    jax.block_until_ready(rollout(keys))
-    compile_s = time.perf_counter() - start
-    timings = []
-    for _ in range(repeats):
+        rollout: Callable[[jax.Array], jax.Array] = jax.jit(jax.vmap(episode))
+        keys = jnp.arange(lanes)
         start = time.perf_counter()
         jax.block_until_ready(rollout(keys))
-        timings.append(time.perf_counter() - start)
-    return seeds * steps / min(timings), compile_s
+        compile_s = time.perf_counter() - start
+        timings = []
+        for _ in range(repeats):
+            start = time.perf_counter()
+            jax.block_until_ready(rollout(keys))
+            timings.append(time.perf_counter() - start)
+    return lanes * steps / min(timings), compile_s
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--seeds", type=int, default=4)
-    parser.add_argument("--steps", type=int, default=1200)
-    parser.add_argument("--repeats", type=int, default=5)
+    parser.add_argument("--lanes", type=int, nargs="+", default=[4, 256])
+    parser.add_argument("--steps", type=int, default=600)
+    parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("names", nargs="*", default=[entry.name for entry in BENCHMARK_REGISTRY])
     args = parser.parse_args()
     for name in args.names:
-        rate, compile_s = measure(name, args.seeds, args.steps, args.repeats)
-        print(f"{name:20s} {rate:12.0f} env-steps/s   first call {compile_s:6.1f} s")
+        for lanes in args.lanes:
+            rate, compile_s = measure(name, lanes, args.steps, args.repeats)
+            print(f"{name:20s} lanes={lanes:3d} {rate:12.0f} env-steps/s compile {compile_s:6.1f}s")
 
 
 if __name__ == "__main__":
