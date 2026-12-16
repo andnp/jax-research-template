@@ -161,9 +161,9 @@ To run a hyperparameter sweep instead of a single training script, define it dec
 
    To use several cores, give the run a thread budget: `uv run research experiment run sweep.py --spec my_sweep --workers 8`. The supervisor starts one worker process per pending group (runs sharing a static config), gives each an `NPROC` so the workers' threads sum to at most the budget, and starts a worker only when free memory fits it. `--max-runs N` splits each group into vmapped batches of N, so a kill loses at most one batch. Cancelling the one command stops every worker, and a worker that dies has its unfinished executions marked FAILED, so the next launch retries them. See [the spec](specs/parallel-experiment-runner.md) for the policy.
 
-   To run on an AMD GPU, launch through `scripts/rocm-run.sh` and pass `--gpu` (which cannot be combined with `--workers`):
+   To run on an AMD GPU, launch through `scripts/rocm-run.sh` and pass `--devices gpu` (which cannot be combined with `--workers`):
    ```bash
-   core/scripts/rocm-run.sh research experiment run sweep.py --spec my_sweep --gpu --max-runs 50
+   core/scripts/rocm-run.sh research experiment run sweep.py --spec my_sweep --devices gpu --max-runs 50
    ```
    The script overlays AMD's ROCm pip wheels and the matching JAX plugin without changing the shared environment. JAX 0.12's ROCm plugin links libraries that only AMD's builds bundle, not a system ROCm; the 0.12.1 plugin also needs `rocm` 7.14 or later, which AMD has not yet published for gfx110X, so the script pins JAX 0.12.0 with ROCm 7.13. Override `ROCM_JAX_VERSION`, `ROCM_SDK_VERSION` or `ROCM_INDEX` when that changes. It sets `ROCR_VISIBLE_DEVICES=0` to hide an unsupported integrated GPU, and turns off XLA command buffers (HIP graphs), which abort with `Stream ID wasn't initialized` on ROCm 7.2.
 

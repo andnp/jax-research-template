@@ -26,6 +26,7 @@ from research_runner.types import ExperimentSpec
 from rich.console import Console
 from rich.markdown import Markdown
 
+from research_cli.devices import parse_devices
 from research_cli.reclaim import reclaim_dead
 from research_cli.supervisor import GIB, SupervisorSettings, supervise
 
@@ -339,11 +340,16 @@ def run(
         4.0, "--worker-memory", help="With --workers, GiB a worker is projected to need until one has reported its peak."
     ),
     memory_reserve: float = typer.Option(4.0, "--memory-reserve", help="With --workers, GiB of memory kept free."),
-    # Unused here: the real JAX_PLATFORMS decision must happen in main.py before jax is
-    # ever imported, so this is declared only so typer accepts/documents the flag.
-    gpu: bool = typer.Option(False, "--gpu", help="Use the GPU backend for JAX instead of CPU."),
+    # The JAX_PLATFORMS decision happens in main.py before jax is imported; this only validates the value.
+    devices: str = typer.Option("cpu", "--devices", help="Device backend for JAX: cpu or gpu."),
 ):
     from research_runner.runner import run_experiment
+
+    try:
+        device = parse_devices(devices)
+    except ValueError as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(code=1) from None
 
     only_clauses = _parse_key_value_options(only, "--only") if only else None
 
@@ -351,8 +357,8 @@ def run(
     specs = _discover_specs(module, spec)
 
     if workers is not None:
-        if gpu:
-            typer.echo("Error: --workers runs CPU workers; drop --gpu.", err=True)
+        if device == "gpu":
+            typer.echo("Error: --workers runs CPU workers; drop --devices gpu.", err=True)
             raise typer.Exit(code=1)
         if cores_per_worker is not None and cores_per_worker > workers:
             typer.echo(f"Error: --cores-per-worker {cores_per_worker} exceeds --workers {workers}.", err=True)

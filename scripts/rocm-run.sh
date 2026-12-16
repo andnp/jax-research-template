@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run a command under ROCm JAX without changing the shared environment:
-#   core/scripts/rocm-run.sh research experiment run sweep.py --spec my_sweep --gpu
+#   core/scripts/rocm-run.sh research experiment run sweep.py --spec my_sweep --devices gpu
 set -euo pipefail
 
 # The 0.12.1 plugin needs rocm>=7.14, which AMD has not published for gfx110X; 0.12.0 runs on 7.13.
