@@ -25,6 +25,30 @@ class Rule1Tolerance:
 
 
 @dataclass(frozen=True, slots=True)
+class Rule2Tolerance:
+    """Maximum permitted regression from a named reference scorecard metric."""
+
+    metric: str
+    absolute: float
+
+    def __post_init__(self) -> None:
+        if not self.metric or not isfinite(self.absolute) or self.absolute < 0.0:
+            raise ValueError("Rule 2 metric and finite non-negative tolerance are required")
+
+
+@dataclass(frozen=True, slots=True)
+class RegressionResult:
+    """Metric delta against a reference, independent of Rule 1 acceptance."""
+
+    metric: str
+    reference: float
+    candidate: float
+    delta: float
+    tolerance: float
+    passed: bool
+
+
+@dataclass(frozen=True, slots=True)
 class BlockCheckSpec:
     """Named Rule 1 tolerances applied to each selected trace block."""
 
@@ -96,6 +120,42 @@ def render_fidelity_report(report: FidelityReport) -> str:
     )
     lines.extend(("", f"Replay failures: {report.failure_count}"))
     return "\n".join(lines) + "\n"
+
+
+def compare_regression(
+    reference: tuple[FidelityMetric, ...],
+    candidate: tuple[FidelityMetric, ...],
+    tolerances: tuple[Rule2Tolerance, ...],
+) -> tuple[RegressionResult, ...]:
+    """Measure Rule 2 deltas without changing the ground-truth Rule 1 result."""
+    reference_by_name = {item.name: item for item in reference}
+    candidate_by_name = {item.name: item for item in candidate}
+    tolerance_by_name = {item.metric: item for item in tolerances}
+    if len(tolerance_by_name) != len(tolerances):
+        raise ValueError("Rule 2 metrics must be unique")
+    if (
+        set(tolerance_by_name) - reference_by_name.keys()
+        or set(tolerance_by_name) - candidate_by_name.keys()
+    ):
+        raise ValueError("each Rule 2 metric must exist in both scorecards")
+    results = []
+    for name, tolerance in tolerance_by_name.items():
+        baseline = reference_by_name[name]
+        current = candidate_by_name[name]
+        if baseline.unit != current.unit:
+            raise ValueError(f"Rule 2 metric {name!r} units must match")
+        delta = current.value - baseline.value
+        results.append(
+            RegressionResult(
+                name,
+                baseline.value,
+                current.value,
+                delta,
+                tolerance.absolute,
+                abs(delta) <= tolerance.absolute,
+            )
+        )
+    return tuple(results)
 
 
 def check_rule1_block(
