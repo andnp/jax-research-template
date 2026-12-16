@@ -15,7 +15,7 @@ import subprocess
 import sys
 import textwrap
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -104,7 +104,15 @@ def launch(tmp_path: Path) -> Iterator[Callable[..., _Supervisor]]:
     launched: list[_Supervisor] = []
     spec_file = _write_spec(tmp_path)
 
-    def start(*, sleep: float, budget: int = _BUDGET, worker_memory: str = "0.01", max_runs: int | None = None, **toy_env: str) -> _Supervisor:
+    def start(
+        *,
+        sleep: float,
+        budget: int = _BUDGET,
+        worker_memory: str = "0.01",
+        max_runs: int | None = None,
+        extra: Sequence[str] = (),
+        **toy_env: str,
+    ) -> _Supervisor:
         log = tmp_path / f"supervisor-{len(launched)}.log"
         env = {**os.environ, "TOY_SLEEP": str(sleep), **toy_env}
         command = [
@@ -113,6 +121,7 @@ def launch(tmp_path: Path) -> Iterator[Callable[..., _Supervisor]]:
         ]
         if max_runs is not None:
             command += ["--max-runs", str(max_runs)]
+        command += extra
         with log.open("wb") as handle:
             process = subprocess.Popen(command, stdout=handle, stderr=subprocess.STDOUT, env=env)
         supervisor = _Supervisor(process, log)
@@ -375,3 +384,54 @@ class TestWrappedWorkerWatchdog:
 
         assert result.returncode != 0
         assert not pid_file.exists()
+
+
+_TWO_DEVICES = ("--devices", "cpu,gpu", "--gpu-max-runs", "1")
+_WORKER_DEVICE = re.compile(r"worker start .* device=(cpu|gpu)\b")
+
+
+def _launcher(tmp_path: Path, script: str) -> str:
+    path = tmp_path / "gpu-launcher"
+    path.write_text(script)
+    path.chmod(0o755)
+    return str(path)
+
+
+class TestTwoDevices:
+    def test_gpu_and_cpu_workers_share_the_sweep(self, launch: Callable[..., _Supervisor], tmp_path: Path) -> None:
+        """A GPU worker runs beside CPU workers, and together they complete every run of the sweep."""
+        launcher = _launcher(tmp_path, f'#!/usr/bin/env bash\nshift\n"{sys.executable}" "$@"; exit $?\n')
+        supervisor = launch(sleep=1.0, budget=3, max_runs=1, extra=_TWO_DEVICES, RESEARCH_GPU_LAUNCHER=launcher)
+
+        assert supervisor.wait() == 0, supervisor.output()
+
+        assert len(_completed_runs(tmp_path)) == 6
+        devices = _WORKER_DEVICE.findall(supervisor.output())
+        assert "gpu" in devices
+        assert "cpu" in devices
+
+    def test_failing_gpu_falls_back_to_cpu(self, launch: Callable[..., _Supervisor], tmp_path: Path) -> None:
+        """A GPU worker that exits nonzero closes the GPU slot, and its runs finish on the CPU without a nonzero exit."""
+        launcher = _launcher(tmp_path, "#!/usr/bin/env bash\nexit 3\n")
+        supervisor = launch(sleep=0.1, budget=3, max_runs=1, extra=_TWO_DEVICES, RESEARCH_GPU_LAUNCHER=launcher)
+
+        assert supervisor.wait() == 0, supervisor.output()
+
+        assert len(_completed_runs(tmp_path)) == 6
+        assert "gpu slot closed" in supervisor.output()
+        assert _WORKER_DEVICE.findall(supervisor.output()).count("gpu") == 1
+
+    def test_missing_gpu_launcher_falls_back_to_cpu(self, launch: Callable[..., _Supervisor], tmp_path: Path) -> None:
+        """A GPU launcher that does not exist fails to start, which closes the GPU slot and finishes the runs on the CPU."""
+        supervisor = launch(
+            sleep=0.1,
+            budget=3,
+            max_runs=1,
+            extra=_TWO_DEVICES,
+            RESEARCH_GPU_LAUNCHER=str(tmp_path / "no-such-launcher"),
+        )
+
+        assert supervisor.wait() == 0, supervisor.output()
+
+        assert len(_completed_runs(tmp_path)) == 6
+        assert "gpu slot closed" in supervisor.output()
