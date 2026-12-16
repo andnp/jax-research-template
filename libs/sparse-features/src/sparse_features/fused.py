@@ -78,3 +78,61 @@ def _fused_bwd(boxes: FuzzyBoxes, residuals: tuple[jax.Array, jax.Array], g: jax
 
 
 _fused.defvjp(_fused_fwd, _fused_bwd)
+
+
+def read_for_sgd(boxes: FuzzyBoxes, head: jax.Array, z: jax.Array):
+    if not _fits(boxes, head):
+        return _einsum(boxes, jax.lax.stop_gradient(head), z)
+    q = _sgd_read(boxes, head, z.reshape(-1, z.shape[-1]))
+    return q.reshape(*z.shape[:-1], head.shape[-1])
+
+
+def sgd_boxes(boxes: FuzzyBoxes, head: jax.Array, z: jax.Array, g: jax.Array, step: jax.Array):
+    flat_z = z.reshape(-1, z.shape[-1])
+    flat_g = step * g.reshape(-1, g.shape[-1])
+    if not _fits(boxes, head):
+        return _einsum_sgd(boxes, head, flat_z, flat_g)
+    return jax.lax.platform_dependent(
+        head, flat_z, flat_g, cpu=partial(_rust_sgd, boxes), default=partial(_einsum_sgd, boxes)
+    )
+
+
+def _einsum_sgd(boxes: FuzzyBoxes, head: jax.Array, z: jax.Array, g: jax.Array):
+    return head - _einsum_grad(boxes, head, z, g)[0]
+
+
+def _rust_sgd(boxes: FuzzyBoxes, head: jax.Array, z: jax.Array, g: jax.Array):
+    out = (jax.ShapeDtypeStruct(head.shape, head.dtype),)
+    call = jax.ffi.ffi_call("sparse_features_boxes_sgd", out, vmap_method="broadcast_all", input_output_aliases={0: 0})
+    (new_head,) = call(head, z, _config(boxes), g)
+    return new_head
+
+
+def _rust_units_grad(boxes: FuzzyBoxes, head: jax.Array, z: jax.Array, g: jax.Array):
+    out = (jax.ShapeDtypeStruct(z.shape, z.dtype),)
+    (dz,) = jax.ffi.ffi_call("sparse_features_boxes_units_grad", out, vmap_method="broadcast_all")(
+        head, z, _config(boxes), g
+    )
+    return dz
+
+
+def _einsum_units_grad(boxes: FuzzyBoxes, head: jax.Array, z: jax.Array, g: jax.Array):
+    return _einsum_grad(boxes, head, z, g)[1]
+
+
+_sgd_read = jax.custom_vjp(_read, nondiff_argnums=(0,))
+
+
+def _sgd_read_fwd(boxes: FuzzyBoxes, head: jax.Array, z: jax.Array):
+    return _read(boxes, head, z), (head, z)
+
+
+def _sgd_read_bwd(boxes: FuzzyBoxes, residuals: tuple[jax.Array, jax.Array], g: jax.Array):
+    head, z = residuals
+    dz = jax.lax.platform_dependent(
+        head, z, g, cpu=partial(_rust_units_grad, boxes), default=partial(_einsum_units_grad, boxes)
+    )
+    return jnp.zeros_like(head), dz
+
+
+_sgd_read.defvjp(_sgd_read_fwd, _sgd_read_bwd)
