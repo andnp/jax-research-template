@@ -1,6 +1,7 @@
 # Technical Specification: Parallel local experiment runs
 
-- **Status:** Implemented (2026-09-29); decision recorded in ADR 013. Device balancing (4.6) proposed 2026-12-15, ADR 019
+- **Status:** Implemented (2026-09-29); decision recorded in ADR 013. Device balancing (4.6) proposed 2026-12-15, ADR 019;
+  runtime estimator (4.7) proposed 2026-12-15
 - **Owner:** Andy
 - **Created:** 2026-09-29
 - **Touches:** `cli/` (`research experiment run`), `libs/research-runner`, `libs/experiment-definition`
@@ -106,7 +107,7 @@ CCD's physical cores), not a topology guarantee. Running workers keep their `c`,
 JAX starts. `--cores-per-worker C` sets `c` for every worker instead.
 
 **Seeds per batch.** `b` is fixed for the sweep: `--max-runs` if given, else the spec's `max_runs_per_batch`, else the
-whole group (today's default). Sizing `b` automatically is deferred (8.1).
+whole group (today's default). With `--strategy auto`, the runtime estimator chooses it (4.7).
 
 **Order.** A free slot takes the group with the most pending runs. This is a heuristic; run count is not cost.
 
@@ -176,6 +177,60 @@ change, but a different vmap batch size requires a distinct executable.
 - **Memory.** A GPU worker is admitted by the same host-memory rule (4.3), with its own projection. GPU memory is not
   checked; one GPU worker at a time is the guard, since concurrent GPU jobs fail.
 
+### 4.7 Runtime estimator and strategy choice
+
+Pulling (4.6) balances devices only while batches outnumber slots, and not how a sweep is split: in a 160-run
+MinAtar sweep each CPU worker took over two hours for a batch the GPU ran in 17 minutes, so the sweep could not
+finish before the slowest CPU batch did. Choosing devices and batch widths well needs a prediction of each batch's
+time before it runs.
+`--strategy auto` makes that choice from a **runtime model** fitted to real measurements; `--strategy pull`, the
+default, is 4.6 unchanged.
+
+**Model.** The wall time of one call of `steps` steps at width `w` on device `d`, excluding compilation, is
+
+`T = steps · s(job, d) · g_d(w) · h_d(L)`
+
+- `s(job, d)`: the **job's own cost**, seconds per step of one run on `d`. A job is a group key (4.5), which
+  already hashes the static config and component versions.
+- `g_d(w)`: the device's **width curve**, shared by every job: the cost of `w` runs in one call relative to one run.
+  Near `w` on a CPU; well below `w` on a GPU, whose cost per call grows slowly with width.
+- `h_d(L)`: the device's **contention curve**, shared by every job: the slowdown when `L` cores of the host are busy,
+  with `h_d(1) = 1`. On this machine a MinAtar worker ran at least 2.3× slower beside eleven others than alone, so
+  `h_cpu(L) ≈ 1 + βL` with `β` near 0.12 is a plausible first form. `L` counts the sweep's own workers and other load
+  (`/proc/loadavg`).
+
+The model is fitted by least squares on `log T`, which makes the job, width and contention terms additive. The shared
+curves are fitted from every job's measurements, so a new job needs only its own `s` per device. Until it has one,
+it takes the mean `s` of jobs with the same algorithm version, and its projections are marked as borrowed.
+
+**Measurements.** Every completed execution adds one observation: its group key, algorithm version, device, width,
+steps, `NPROC`, the mean `L` while it ran, its wall time, its compile time, the host and the JAX and ROCm versions. The
+telemetry (4.2) gains `runtime.device`, `runtime.compile_seconds` and `runtime.mean_load` to supply them.
+Observations live in one SQLite file beside the compile cache (`$XDG_CACHE_HOME/research-runner/runtime.sqlite`),
+shared by every results root, because a network costs the same in every experiment. The file stores observations,
+not fitted values, so every fit uses all the data; observations from another host or another JAX version are not
+used.
+
+**Probe.** For each pending job and device with no observation, `--strategy auto` first runs a **probe**: one chunk of
+the real program, at the width the device would use, on all devices at once so that contention is measured as it
+will occur. The probe times a window after compilation and after the agent starts learning (a window inside a
+warm-up of pure acting would underestimate the cost). Probe results are observations like any other, so a job is
+probed once per host and device, ever.
+
+**Choosing a strategy.** With every job's `T` predicted, the supervisor simulates the queue (slots pulling batches,
+`L` following the number of busy slots) under each candidate: CPU only, GPU only, and both, with CPU widths 1, 2, 5
+and the whole group. It runs the candidate that minimizes the objective and prints every candidate's projection, so
+the choice can be checked. `--objective time` (default) minimizes the projected finish; `--objective cores`
+minimizes CPU core-hours among the candidates within 10% of the fastest finish.
+
+**Checking the model.** Each execution records its predicted time beside its measured one, and
+`research experiment estimate SPEC --spec NAME` prints the candidates' projections, the model's median error over
+recent executions, and which jobs are borrowed, without running anything. While the median error exceeds a factor of
+1.5, `--strategy auto` warns and falls back to `pull`.
+
+Not modelled: how a job's own memory traffic changes its contention (one curve per device for now), GPU memory, and
+more than one host.
+
 ## 5. CLI
 
 ```
@@ -188,6 +243,10 @@ research experiment run SPEC --spec NAME
     [--only key=value ...]         # restricts which groups the supervisor schedules
     [--devices cpu|gpu|cpu,gpu]    # default cpu; cpu,gpu needs --workers (4.6)
     [--gpu-max-runs B]             # GPU batch width with cpu,gpu (default: whole group)
+    [--strategy pull|auto]         # auto: devices and widths from the runtime model (4.7)
+    [--objective time|cores]       # with auto: soonest finish, or fewest CPU core-hours near it
+
+research experiment estimate SPEC --spec NAME   # projections and model error, without running
 ```
 
 `--devices` replaces `--gpu`; `--devices gpu` is the old `--gpu`.
@@ -205,7 +264,12 @@ research experiment run SPEC --spec NAME
   - dispatch: a free slot takes the group with the most pending runs and plans at its own device's width; a GPU
     failure closes the GPU slot and replans its runs once on CPU; a CPU failure is not replanned;
   - `--devices` validation: `cpu,gpu` without `--workers`, `gpu` with `--workers`, and an unknown device all fail;
-  - telemetry keys present in a completed execution's metadata.
+  - telemetry keys present in a completed execution's metadata, including device, compile time and mean load;
+  - runtime model: a fit on synthetic observations recovers known job costs and width and contention curves; a job
+    with no observation borrows its algorithm's mean and is marked; other hosts' and JAX versions' observations are
+    ignored;
+  - the queue simulation matches hand-computed finishes; strategy choice picks GPU only when the CPU is far slower,
+    both when they are comparable, and the cheapest in core-hours within 10% under `--objective cores`;
 - **medium:** the supervisor end to end, on a toy spec (a dataclass config and a `train` function) with three groups:
   - every run completes, each worker saw its `NPROC` (the toy `train` records `os.environ`), and the sum of running
     workers' `NPROC` never exceeds `W`;
@@ -216,7 +280,9 @@ research experiment run SPEC --spec NAME
   - SIGTERM with groups not yet admitted leaves no `PENDING` execution for them;
   - an admission larger than the machine can hold exits without planning anything;
   - two devices on the toy spec, the second a CPU process standing in for the GPU (its launch command is injectable)
-    whose `train` runs faster: every run completes, and the faster device completes more batches.
+    whose `train` runs faster: every run completes, and the faster device completes more batches;
+  - `--strategy auto` on the toy spec probes each job once, records the probes, and does not probe on a second
+    launch.
 - **performance (targeted, not a PR gate):** `NPROC` caps a real critic update under concurrent load, measured as
   CPU time over wall time per worker.
 
@@ -228,22 +294,17 @@ research experiment run SPEC --spec NAME
 - Record the decision as an ADR (local parallel execution).
 - Devices (4.6): replace `--gpu` with `--devices` in the CLI, `main.py`'s backend choice and `docs/workflow.md`, and
   record the decision as ADR 019.
+- Runtime estimator (4.7): add `runtime.sqlite` and `research experiment estimate`, seed it from existing
+  executions' telemetry where the fields exist, and record the decision as an ADR.
 
 ## 8. Deferred
 
-1. **Automatic batch size.** Measuring one batch and resizing the next doesn't work inside one worker: `b` is fixed
-   for the worker's life, every new width recompiles, and the first batch's wall time includes compilation. v2 can
-   pick `b` at launch from the telemetry recorded by earlier executions of the same group (per-seed time and memory,
-   with compile time separated), which needs no protocol between supervisor and worker.
-2. **Growing running workers.** When groups finish, the last workers keep their small `c`. Restarting a worker
+1. **Growing running workers.** When groups finish, the last workers keep their small `c`. Restarting a worker
    between batches with a larger `NPROC` costs a process start and a (cached) compile. Revisit if telemetry shows
    the tail underusing the budget.
-3. **Long-lived workers.** One process per batch costs a process start and a cache-served compile per batch, which
+2. **Long-lived workers.** One process per batch costs a process start and a cache-served compile per batch, which
    is negligible for long batches but not for batches of a few seconds. A worker that reads batch ids from a pipe
    would remove it, at the cost of a protocol between supervisor and worker.
-4. **Draining the tail by speed.** When the queue empties, a slow CPU worker may still hold the last batch while the
-   GPU idles. With per-device throughput measured from earlier batches (telemetry, 4.2), a CPU slot could decline a
-   claim that the GPU would finish sooner.
-5. **Liveness beyond one supervisor.** Fail-on-death (4.1) covers workers the supervisor started. A killed
+3. **Liveness beyond one supervisor.** Fail-on-death (4.1) covers workers the supervisor started. A killed
    supervisor's in-flight executions are failed by the ownership reclaim on the next launch, once their owner process is
    gone; a supervisor on another host is UNKNOWN and needs `invalidate`.
