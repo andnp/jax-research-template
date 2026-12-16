@@ -5,12 +5,6 @@ from dataclasses import replace
 import jax
 import jax.numpy as jnp
 import pytest
-from process_control.benchmarks.h2s_scrubber import (
-    H2SScrubberConfig,
-    H2SScrubberState,
-    make_h2s_scrubber_benchmark,
-    scrubber_sump_params,
-)
 from process_control.fields import Phase
 from process_control.inventory import HoldupState
 from process_control.streams import Stream
@@ -18,15 +12,22 @@ from process_control.units.h2s_scrubber.bulk_chlorine_decay import BulkChlorineD
 from process_control.units.h2s_scrubber.chlorine_demand import FreeChlorineDemandParams
 from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA
 from process_control.units.h2s_scrubber.orp import liquor_readings
-from process_control.units.h2s_scrubber.speciation import speciate
 from process_control.units.h2s_scrubber.sulfide_oxidation import oxidation, sulfate_yield
-from process_control.units.h2s_scrubber.sump import absorbed_load, advance_sump, initial_sump, sump_concentrations
+from process_control.units.h2s_scrubber.sump import absorbed_load, advance_sump, initial_sump, sump_concentrations, sump_params
 from process_control.units.h2s_scrubber.thiosulfate_oxidation import ThiosulfateOxidationParams
+from process_control_benchmarks.h2s_scrubber.config import H2SScrubberConfig
 
 CONFIG = H2SScrubberConfig(
     caustic=replace(H2SScrubberConfig.caustic, sensor_noise=0.0, sensor_drift_std_per_sqrt_h=0.0),
     bleach=replace(H2SScrubberConfig.bleach, sensor_noise=0.0, sensor_drift_std_per_sqrt_h=0.0),
     makeup=replace(H2SScrubberConfig.makeup, sensor_noise=0.0, sensor_drift_std_per_sqrt_h=0.0),
+)
+SUMP_PARAMS = sump_params(
+    CONFIG.sump.level_min_m,
+    CONFIG.sump.geometry,
+    CONFIG.sump.overflow_crest_m,
+    CONFIG.sump.overflow_pipe_diameter_m,
+    CONFIG.sump.overflow_discharge_coefficient,
 )
 TEMPERATURE_C = jnp.array(25.0)
 INDEX = {name: i for i, name in enumerate(LIQUID_SCHEMA.names)}
@@ -60,7 +61,7 @@ def _amounts(state: HoldupState, sulfate_fraction: float = CONFIG.sulfate_fracti
 
 
 def _absorb(state: HoldupState, mol_per_h: float, hours: float, sulfate_fraction: float = CONFIG.sulfate_fraction) -> HoldupState:
-    params = scrubber_sump_params(CONFIG)
+    params = SUMP_PARAMS
     result = advance_sump(state, _no_flow(), _sulfide_load(mol_per_h), TEMPERATURE_C, params, jnp.asarray(hours), 10, sulfate_fraction)
     assert int(result.status) == 0
     return result.state
@@ -115,56 +116,17 @@ class TestSulfateYield:
         assert sulfate_yield(1.0) == 1.0
 
 
-class TestChargeBalance:
-    def test_operating_liquor_closes_its_charge_balance(self):
-        """After a day of closed-loop operation the speciated liquor carries no net charge."""
-        reset_fn, step_fn = make_h2s_scrubber_benchmark(CONFIG)
-        rng = jax.random.key(0)
-        state, _ = reset_fn(rng)
-        action = jnp.array([CONFIG.caustic.setpoint.operator, CONFIG.bleach.setpoint.operator, CONFIG.makeup.setpoint.operator])
-
-        def body(current: H2SScrubberState, i: jax.Array):
-            return step_fn(current, action, jax.random.fold_in(rng, i))[0], None
-
-        state, _ = jax.lax.scan(body, state, jnp.arange(CONFIG.steps_per_day))
-        result = speciate(sump_concentrations(state.sump, CONFIG.sulfate_fraction), state.sump_temperature_c + 273.15)
-
-        assert bool(result.converged)
-        assert float(jnp.abs(result.residual_eq_per_m3)) < 1e-3
-
-
-class TestCausticDemand:
-    @staticmethod
-    def _steady_caustic_rpm(inlet_co2_ppm: float) -> float:
-        config = replace(CONFIG, inlet_co2_ppm=inlet_co2_ppm)
-        reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
-        rng = jax.random.key(0)
-        state, _ = reset_fn(rng)
-        action = jnp.array([config.caustic.setpoint.operator, config.bleach.setpoint.operator, config.makeup.setpoint.operator])
-
-        def body(current: H2SScrubberState, i: jax.Array):
-            current, _, _, _, info = step_fn(current, action, jax.random.fold_in(rng, i))
-            return current, info["caustic_pump"]
-
-        _, pumps = jax.lax.scan(body, state, jnp.arange(2 * config.steps_per_day))
-        return float(jnp.mean(pumps[-config.steps_per_day :]))
-
-    def test_steady_caustic_demand_rises_with_inlet_co2(self):
-        """At a fixed pH setpoint, more absorbed CO2 needs more caustic to neutralise."""
-        assert self._steady_caustic_rpm(2000.0) > self._steady_caustic_rpm(0.0)
-
-
 class TestBulkChlorineDecay:
     def test_sealed_sump_loses_free_chlorine_exponentially_into_chloride(self):
         """With no flows or load, 0.1 per hour at 20 C leaves exp(-0.2) of the free chlorine after two hours, the rest as chloride."""
         before = _below_crest(free_chlorine=10.0)
         decay = BulkChlorineDecayParams(rate_per_h=0.1, activation_temperature_k=9_000.0)
         no_load = jnp.zeros(len(LIQUID_SCHEMA.names))
-        result = advance_sump(before, _no_flow(), no_load, jnp.array(20.0), scrubber_sump_params(CONFIG), jnp.asarray(2.0), 10, CONFIG.sulfate_fraction, decay)
+        result = advance_sump(before, _no_flow(), no_load, jnp.array(20.0), SUMP_PARAMS, jnp.asarray(2.0), 10, CONFIG.sulfate_fraction, decay)
         start, end = _amounts(before), _amounts(result.state)
 
         assert int(result.status) == 0
-        assert end["free_chlorine"] / start["free_chlorine"] == pytest.approx(jnp.exp(-0.2), rel=1e-3)
+        assert end["free_chlorine"] / start["free_chlorine"] == pytest.approx(float(jnp.exp(-0.2)), rel=1e-3)
         assert end["chloride"] - start["chloride"] == pytest.approx(start["free_chlorine"] - end["free_chlorine"], rel=1e-4)
 
 
@@ -173,7 +135,7 @@ class TestFreeChlorineDemand:
         """0.5 mol/m3/h for two hours removes one mol/m3 of free chlorine from an oxidising liquor, all as chloride."""
         before = _below_crest(free_chlorine=10.0)
         no_load = jnp.zeros(len(LIQUID_SCHEMA.names))
-        params = scrubber_sump_params(CONFIG)
+        params = SUMP_PARAMS
         result = advance_sump(before, _no_flow(), no_load, jnp.array(20.0), params, jnp.asarray(2.0), 10, CONFIG.sulfate_fraction, demand=FreeChlorineDemandParams(0.5))
         start, end = _amounts(before), _amounts(result.state)
         volume = float(before.volume_m3)
@@ -200,7 +162,7 @@ def _absorb_split(state: HoldupState, mol_per_h: float, hours: float, retained: 
     load = absorbed_load(jnp.asarray(mol_per_h), jnp.asarray(0.0), jnp.asarray(retained))
     pool = ThiosulfateOxidationParams(rate)
     substeps = max(10, int(20 * hours))
-    result = advance_sump(state, _no_flow(), load, TEMPERATURE_C, scrubber_sump_params(CONFIG), jnp.asarray(hours), substeps, CONFIG.sulfate_fraction, thiosulfate=pool)
+    result = advance_sump(state, _no_flow(), load, TEMPERATURE_C, SUMP_PARAMS, jnp.asarray(hours), substeps, CONFIG.sulfate_fraction, thiosulfate=pool)
     assert int(result.status) == 0
     return result.state
 
@@ -261,7 +223,7 @@ class TestRetainedSulfurPool:
             _no_flow(),
             jnp.zeros(len(LIQUID_SCHEMA.names)),
             TEMPERATURE_C,
-            scrubber_sump_params(CONFIG),
+            SUMP_PARAMS,
             jnp.asarray(CONFIG.dt),
             CONFIG.sump.substeps,
             CONFIG.sulfate_fraction,

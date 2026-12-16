@@ -6,19 +6,21 @@ from dataclasses import replace
 import jax
 import jax.numpy as jnp
 import pytest
-from process_control.benchmarks.h2s_scrubber import (
-    H2SScrubberConfig,
-    H2SScrubberState,
-    make_h2s_scrubber_benchmark,
-    scrubber_sump_params,
-)
 from process_control.fields import Phase
 from process_control.integration_records import AdvanceStatus
 from process_control.inventory import HoldupState
 from process_control.streams import Stream
 from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA
-from process_control.units.h2s_scrubber.sump import advance_sump, initial_sump, sump_concentrations
+from process_control.units.h2s_scrubber.sump import (
+    advance_sump,
+    initial_sump,
+    makeup_and_evaporation_streams,
+    sump_concentrations,
+    sump_params,
+)
 from process_control.units.hydraulics import GRAVITY_M_PER_S2, RectangularWeir
+from process_control_benchmarks.h2s_scrubber.config import H2SScrubberConfig
+from process_control_benchmarks.h2s_scrubber.makeup_valve import MakeupValveController, MakeupValveParams
 
 CONFIG = H2SScrubberConfig(
     caustic=replace(H2SScrubberConfig.caustic, sensor_noise=0.0, sensor_drift_std_per_sqrt_h=0.0),
@@ -30,7 +32,13 @@ WEIR = RectangularWeir(
     math.pi * CONFIG.sump.overflow_pipe_diameter_m,
     CONFIG.sump.overflow_discharge_coefficient,
 )
-PARAMS = scrubber_sump_params(CONFIG)
+PARAMS = sump_params(
+    CONFIG.sump.level_min_m,
+    CONFIG.sump.geometry,
+    CONFIG.sump.overflow_crest_m,
+    CONFIG.sump.overflow_pipe_diameter_m,
+    CONFIG.sump.overflow_discharge_coefficient,
+)
 MAKEUP_L_PER_MIN = 23.0
 TEMPERATURE_C = jnp.array(25.0)
 
@@ -112,16 +120,16 @@ class TestOverflowLaw:
 class TestMakeupValveLevels:
     @staticmethod
     def _closed_after_step_at(level_m: float, valve_closed: bool) -> bool:
-        rng = jax.random.key(42)
-        reset_fn, step_fn = make_h2s_scrubber_benchmark(CONFIG)
-        state, _ = reset_fn(rng)
-        at_level = replace(
-            state,
-            sump=replace(state.sump, volume_m3=jnp.asarray(CONFIG.sump.geometry.volume_m3(level_m))),
-            makeup_valve_closed=jnp.array(valve_closed),
+        controller = MakeupValveController()
+        params = MakeupValveParams(CONFIG.makeup.close_level_mm, CONFIG.makeup.reopen_level_mm, valve_closed)
+        closed, _ = controller.update(
+            jnp.asarray(valve_closed),
+            jnp.asarray(level_m),
+            jnp.asarray(CONFIG.makeup.setpoint.default),
+            params,
+            jnp.asarray(CONFIG.dt),
         )
-        _, _, _, _, info = step_fn(at_level, jnp.zeros(3), rng)
-        return bool(info["makeup_valve_closed"])
+        return bool(closed)
 
     def test_default_valve_closes_at_695_mm(self):
         """An open valve stays open just under 695 mm and closes just over it."""
@@ -135,9 +143,14 @@ class TestMakeupValveLevels:
 
     def test_default_reset_level_leaves_the_valve_open(self):
         """The default start level (595 mm) is under the close threshold, so makeup flows."""
-        reset_fn, _ = make_h2s_scrubber_benchmark(CONFIG)
-        state, _ = reset_fn(jax.random.key(42))
-        assert not bool(state.makeup_valve_closed)
+        params = MakeupValveParams(CONFIG.makeup.close_level_mm, CONFIG.makeup.reopen_level_mm, False)
+        state = MakeupValveController().reset(jax.random.key(42), params)
+        closed, opening = MakeupValveController().update(
+            state, jnp.asarray(CONFIG.sump.nominal_level_m), jnp.asarray(CONFIG.makeup.setpoint.default), params, jnp.asarray(CONFIG.dt)
+        )
+
+        assert not bool(closed)
+        assert float(opening) == 1.0
 
 
 class TestEvaporation:
@@ -158,16 +171,31 @@ class TestEvaporation:
         """The water the gas carries off leaves its sodium behind, so a day's liquor ends richer than without it."""
 
         def sodium_after_a_day(gain: float):
-            config = replace(CONFIG, liquid=replace(CONFIG.liquid, gas_humidity_gain_g_per_m3=gain))
-            reset_fn, step_fn = make_h2s_scrubber_benchmark(config)
+            zero = _water(0.0)
+            makeup, evaporation = makeup_and_evaporation_streams(
+                jnp.asarray(0.0), jnp.asarray(0.0), TEMPERATURE_C + 273.15, jnp.asarray(101325.0), jnp.asarray(500.0), gain
+            )
+            inlets = {"makeup": makeup, "caustic": zero, "bleach": zero, "evaporation": evaporation}
+            start = _at_level(CONFIG.sump.nominal_level_m)
+            no_load = jnp.zeros(len(LIQUID_SCHEMA.names))
 
-            def body(carry: H2SScrubberState, i: jax.Array):
-                return step_fn(carry, jnp.array([9.8, 700.0, 20.0]), jax.random.fold_in(jax.random.key(1), i))[0], None
+            def body(state: HoldupState, _: None):
+                result = advance_sump(
+                    state,
+                    inlets,
+                    no_load,
+                    TEMPERATURE_C,
+                    PARAMS,
+                    jnp.asarray(CONFIG.dt),
+                    CONFIG.sump.substeps,
+                    CONFIG.sulfate_fraction,
+                )
+                return result.state, None
 
-            def day(start: H2SScrubberState):
-                return jax.lax.scan(body, start, jnp.arange(288))[0]
+            def rollout(initial: HoldupState) -> HoldupState:
+                return jax.lax.scan(body, initial, None, length=CONFIG.steps_per_day)[0]
 
-            state = jax.jit(day)(reset_fn(jax.random.key(0))[0])
-            return float(sump_concentrations(state.sump, config.sulfate_fraction)[LIQUID_SCHEMA.index("sodium")])
+            state = jax.jit(rollout)(start)
+            return float(sump_concentrations(state, CONFIG.sulfate_fraction)[LIQUID_SCHEMA.index("sodium")])
 
         assert sodium_after_a_day(5.0) > sodium_after_a_day(0.0)

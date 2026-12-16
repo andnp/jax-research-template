@@ -4,7 +4,6 @@ from typing import Literal
 import jax
 import jax.numpy as jnp
 import pytest
-from process_control.benchmarks.h2s_scrubber import H2SScrubberConfig, scrubber_sump_params
 from process_control.event_registry import EventRegistry, RegisteredEvent
 from process_control.events import CrossingDirection, EventSpec, EventTolerance
 from process_control.fields import LocalField, Phase
@@ -27,9 +26,10 @@ from process_control.units.h2s_scrubber.bulk_chlorine_decay import BulkChlorineD
 from process_control.units.h2s_scrubber.chlorine_demand import FreeChlorineDemandParams
 from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA
 from process_control.units.h2s_scrubber.sulfide_oxidation import oxidation
-from process_control.units.h2s_scrubber.sump import advance_sump, sump_concentrations, sump_unit
+from process_control.units.h2s_scrubber.sump import advance_sump, sump_concentrations, sump_params, sump_unit
 from process_control.units.h2s_scrubber.thiosulfate_oxidation import ThiosulfateOxidationParams
 from process_control.units.holdup import load_signal
+from process_control_benchmarks.h2s_scrubber.config import H2SScrubberConfig
 
 
 def test_reverse_mode_differentiates_a_guarded_advance_parameter() -> None:
@@ -220,7 +220,13 @@ def test_reverse_gradients_match_forward_mode_and_finite_differences_on_m1b_retr
     """Differentiate a two-interval H2S sump rollout from the M1b retry state."""
     with jax.enable_x64(True):
         config = H2SScrubberConfig()
-        params = scrubber_sump_params(config)
+        params = sump_params(
+            config.sump.level_min_m,
+            config.sump.geometry,
+            config.sump.overflow_crest_m,
+            config.sump.overflow_pipe_diameter_m,
+            config.sump.overflow_discharge_coefficient,
+        )
         volume = config.sump.geometry.volume_m3(config.sump.overflow_crest_m - 0.1)
         chart = oxidation(config.sulfate_fraction)
         amounts = jnp.zeros(len(LIQUID_SCHEMA.names))
@@ -304,7 +310,13 @@ def test_accepted_path_replay_matches_m1b_retry_primal() -> None:
     """
     with jax.enable_x64(True):
         config = H2SScrubberConfig()
-        params = scrubber_sump_params(config)
+        params = sump_params(
+            config.sump.level_min_m,
+            config.sump.geometry,
+            config.sump.overflow_crest_m,
+            config.sump.overflow_pipe_diameter_m,
+            config.sump.overflow_discharge_coefficient,
+        )
         volume = config.sump.geometry.volume_m3(config.sump.overflow_crest_m - 0.1)
         chart = oxidation(config.sulfate_fraction)
         chlorine = 457.4320068359375

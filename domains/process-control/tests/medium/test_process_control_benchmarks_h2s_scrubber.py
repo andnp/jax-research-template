@@ -9,7 +9,12 @@ from process_control.controllers.loop_mode import LoopModeCodes
 from process_control.integration_records import AdvanceStatus
 from process_control.model import Handle, Params, StepStatus
 from process_control_benchmarks.environment import EnvParams
-from process_control_benchmarks.h2s_scrubber.config import H2SScrubberConfig
+from process_control_benchmarks.h2s_scrubber.config import (
+    ARC0879C_OBJECTIVE,
+    DEPLOYMENT_OBJECTIVE,
+    HISTORICAL_OBJECTIVE,
+    H2SScrubberConfig,
+)
 from process_control_benchmarks.h2s_scrubber.environment import (
     H2SScrubberEnvironment,
     _reward,
@@ -129,3 +134,196 @@ def test_reward_charges_each_held_flow_for_one_advance() -> None:
     )
 
     assert jnp.allclose(reward, -config.costs.weight * expected_cost)
+
+
+def test_remote_and_local_modes_select_their_own_caustic_setpoint(compiled_scrubber: CompiledScrubber) -> None:
+    """Remote mode follows the action, while local mode follows its exogenous setpoint."""
+    config = compiled_scrubber.config
+    model = compiled_scrubber.environment.model
+    params = compiled_scrubber.params.model_params
+    exogenous = initial_exogenous(config)
+    key = jax.random.key(101)
+    handle, _, _ = model.init(key, params, exogenous)
+    base_action = {
+        "ph_setpoint": jnp.asarray(config.caustic.setpoint.low),
+        "orp_setpoint": jnp.asarray(config.bleach.setpoint.default),
+        "makeup_setpoint": jnp.asarray(config.makeup.setpoint.default),
+    }
+    high_action = base_action | {"ph_setpoint": jnp.asarray(config.caustic.setpoint.high)}
+    _, low_remote, _ = compiled_scrubber.step(
+        handle, base_action, exogenous, jax.random.fold_in(key, 1), params
+    )
+    _, high_remote, _ = compiled_scrubber.step(
+        handle, high_action, exogenous, jax.random.fold_in(key, 1), params
+    )
+    local = exogenous | {
+        "caustic_mode": jnp.asarray(config.loop_modes.local),
+        "caustic_local_setpoint": jnp.asarray(config.caustic.setpoint.high),
+    }
+    _, local_low_action, _ = compiled_scrubber.step(
+        handle, base_action, local, jax.random.fold_in(key, 1), params
+    )
+    _, local_high_action, _ = compiled_scrubber.step(
+        handle, high_action, local, jax.random.fold_in(key, 1), params
+    )
+
+    assert low_remote["caustic_pump"] != high_remote["caustic_pump"]
+    assert jnp.array_equal(local_low_action["caustic_pump"], local_high_action["caustic_pump"])
+    assert local_low_action["caustic_pump"] != low_remote["caustic_pump"]
+
+
+def test_makeup_flow_setpoint_changes_realized_water_flow(compiled_scrubber: CompiledScrubber) -> None:
+    """Drive makeup flow from the supervisory setpoint.
+
+    A higher requested makeup rate must produce more water through the
+    bound valve and plant stream.
+    """
+    config = compiled_scrubber.config
+    model = compiled_scrubber.environment.model
+    params = compiled_scrubber.params.model_params
+    key = jax.random.key(106)
+    exogenous = initial_exogenous(config)
+    handle, _, _ = model.init(key, params, exogenous)
+    low_action = {
+        "ph_setpoint": jnp.asarray(config.caustic.setpoint.default),
+        "orp_setpoint": jnp.asarray(config.bleach.setpoint.default),
+        "makeup_setpoint": jnp.asarray(config.makeup.setpoint.low),
+    }
+    high_action = low_action | {"makeup_setpoint": jnp.asarray(config.makeup.setpoint.high)}
+
+    _, low_flow, _ = compiled_scrubber.step(handle, low_action, exogenous, key, params)
+    _, high_flow, _ = compiled_scrubber.step(handle, high_action, exogenous, key, params)
+
+    assert high_flow["makeup_flow"] > low_flow["makeup_flow"]
+
+
+def test_manual_caustic_output_uses_the_selected_pump_flow_curve(compiled_scrubber: CompiledScrubber) -> None:
+    """Manual mode passes its output through the selected caustic pump curve."""
+    config = compiled_scrubber.config
+    model = compiled_scrubber.environment.model
+    params = compiled_scrubber.params.model_params
+    exogenous = initial_exogenous(config) | {
+        "caustic_mode": jnp.asarray(config.loop_modes.manual[0]),
+        "caustic_manual_output": jnp.asarray(60.0),
+        "caustic_device": jnp.asarray(1.0),
+    }
+    key = jax.random.key(111)
+    handle, _, _ = model.init(key, params, exogenous)
+    _, sensors, status = compiled_scrubber.step(
+        handle,
+        {
+            "ph_setpoint": jnp.asarray(config.caustic.setpoint.default),
+            "orp_setpoint": jnp.asarray(config.bleach.setpoint.default),
+            "makeup_setpoint": jnp.asarray(config.makeup.setpoint.default),
+        },
+        exogenous,
+        jax.random.fold_in(key, 1),
+        params,
+    )
+
+    assert status.integration_status == AdvanceStatus.SUCCESS
+    assert sensors["caustic_pump"] == 60.0
+    assert jnp.isclose(sensors["caustic_flow"], 60.0 * config.caustic.flow_l_per_h_per_rpm[1])
+
+
+def test_declared_plant_inputs_change_dosing_and_column_behavior(compiled_scrubber: CompiledScrubber) -> None:
+    """Declared operation inputs affect realized flows and treatment.
+
+    Pump selection, activity, calibrated bleach flow, contactor scale, and
+    controller setpoint weight are all applied within the same bound step.
+    """
+    config = compiled_scrubber.config
+    model = compiled_scrubber.environment.model
+    params = compiled_scrubber.params.model_params
+    key = jax.random.key(131)
+    action = {
+        "ph_setpoint": jnp.asarray(config.caustic.setpoint.high),
+        "orp_setpoint": jnp.asarray(config.bleach.setpoint.default),
+        "makeup_setpoint": jnp.asarray(config.makeup.setpoint.default),
+    }
+    handle, _, _ = model.init(key, params, initial_exogenous(config))
+
+    _, default, _ = compiled_scrubber.step(handle, action, initial_exogenous(config), key, params)
+    weighted = initial_exogenous(config) | {"caustic_setpoint_weight": jnp.asarray(2.0)}
+    _, kick, _ = compiled_scrubber.step(handle, action, weighted, key, params)
+    inactive = initial_exogenous(config) | {"caustic_active": jnp.asarray(0.0)}
+    _, stopped, _ = compiled_scrubber.step(handle, action, inactive, key, params)
+    bleach_manual = initial_exogenous(config) | {
+        "bleach_mode": jnp.asarray(config.loop_modes.manual[0]),
+        "bleach_manual_output": jnp.asarray(60.0),
+    }
+    _, standard_rate, _ = compiled_scrubber.step(handle, action, bleach_manual, key, params)
+    alternate_rate = bleach_manual | {
+        "bleach_pump_flow_rates": 2.0 * bleach_manual["bleach_pump_flow_rates"]
+    }
+    _, doubled_rate, _ = compiled_scrubber.step(handle, action, alternate_rate, key, params)
+    _, base_transfer, _ = compiled_scrubber.step(handle, action, initial_exogenous(config), key, params)
+    _, scaled_transfer, _ = compiled_scrubber.step(
+        handle, action, initial_exogenous(config) | {"contactor_scale": jnp.asarray(2.0)}, key, params
+    )
+
+    assert kick["caustic_pump"] > default["caustic_pump"]
+    assert stopped["caustic_pump"] == stopped["caustic_flow"] == 0.0
+    assert jnp.isclose(doubled_rate["bleach_flow"], 2.0 * standard_rate["bleach_flow"])
+    assert scaled_transfer["outlet_h2s"] < base_transfer["outlet_h2s"]
+
+
+def test_objective_profiles_keep_distinct_targets_and_provenance() -> None:
+    """The named objective profiles preserve their target and source descriptions."""
+    assert ARC0879C_OBJECTIVE.target_efficiency == 0.85
+    assert DEPLOYMENT_OBJECTIVE.target_efficiency == 0.90
+    assert HISTORICAL_OBJECTIVE.target_efficiency == 0.95
+    assert all(profile.source for profile in (ARC0879C_OBJECTIVE, DEPLOYMENT_OBJECTIVE, HISTORICAL_OBJECTIVE))
+
+
+def test_outlet_limit_adjusts_the_efficiency_penalty_target() -> None:
+    """An attainable outlet limit can waive or lower the efficiency penalty target."""
+    sensors = {
+        "caustic_flow": jnp.asarray(0.0),
+        "bleach_flow": jnp.asarray(0.0),
+        "makeup_flow": jnp.asarray(0.0),
+        "inlet_h2s": jnp.asarray(50.0),
+        "removal": jnp.asarray(0.4),
+    }
+    config = H2SScrubberConfig(
+        objective=replace(H2SScrubberConfig().objective, target_efficiency=1.0, outlet_h2s_limit_ppm=100.0)
+    )
+    waived = _reward(sensors, config)
+    zero_limit = _reward(
+        sensors,
+        replace(config, objective=replace(config.objective, outlet_h2s_limit_ppm=0.0)),
+    )
+    intermediate = _reward(
+        sensors,
+        replace(config, objective=replace(config.objective, outlet_h2s_limit_ppm=25.0)),
+    )
+
+    assert waived == 0.0
+    assert jnp.isclose(zero_limit, -60.0)
+    assert jnp.isclose(intermediate, -10.0)
+
+
+def test_bound_analyzers_clip_inlet_and_outlet_to_their_configured_ranges(
+    compiled_scrubber: CompiledScrubber,
+) -> None:
+    """Analyzer readings never exceed their configured measurement spans."""
+    config = compiled_scrubber.config
+    model = compiled_scrubber.environment.model
+    params = compiled_scrubber.params.model_params
+    exogenous = initial_exogenous(config) | {"inlet_h2s": jnp.asarray(150.0)}
+    key = jax.random.key(121)
+    handle, _, _ = model.init(key, params, exogenous)
+    _, sensors, _ = compiled_scrubber.step(
+        handle,
+        {
+            "ph_setpoint": jnp.asarray(config.caustic.setpoint.default),
+            "orp_setpoint": jnp.asarray(config.bleach.setpoint.default),
+            "makeup_setpoint": jnp.asarray(config.makeup.setpoint.default),
+        },
+        exogenous,
+        jax.random.fold_in(key, 1),
+        params,
+    )
+
+    assert sensors["inlet_h2s"] <= config.analyzers.inlet_max_ppm
+    assert sensors["outlet_h2s"] <= config.analyzers.outlet_max_ppm
