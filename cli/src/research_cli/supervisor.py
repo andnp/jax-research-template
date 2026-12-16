@@ -1,7 +1,7 @@
-"""Parallel local experiment runs: one worker subprocess per pending group, within a thread and memory budget.
+"""Parallel local experiment runs: one worker subprocess per batch of pending runs, within a thread and memory budget.
 
 The supervisor process only syncs, plans and reads the database; it never initialises a JAX backend.
-It plans a group's batches, owned by itself, when it admits the group, and fails a worker's executions
+It plans each worker's batch, owned by itself, when it admits the worker, and fails a worker's executions
 that are still live when the worker exits nonzero or the supervisor stops.
 """
 
@@ -9,12 +9,12 @@ from __future__ import annotations
 
 import ctypes
 import json
+import math
 import os
 import signal
 import subprocess
 import sys
 import time
-from collections import deque
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -53,8 +53,23 @@ class PendingGroup:
 
 
 def pending_groups(batches: Sequence[RunBatch]) -> list[PendingGroup]:
-    """One schedulable item per pending batch, largest first."""
-    return sorted((PendingGroup(batch.group_key, len(batch.run_ids)) for batch in batches), key=_most_pending_first)
+    """One schedulable item per group holding all its pending runs, largest first; ties keep listing order."""
+    runs_by_key: dict[str, int] = {}
+    for batch in batches:
+        runs_by_key[batch.group_key] = runs_by_key.get(batch.group_key, 0) + len(batch.run_ids)
+    return sorted((PendingGroup(key, runs) for key, runs in runs_by_key.items()), key=_most_pending_first)
+
+
+def waiting_batches(groups: Sequence[PendingGroup], width: int | None) -> int:
+    """Batches left if each group is cut into batches of at most width runs; one per group when width is None."""
+    if width is None:
+        return len(groups)
+    return sum(math.ceil(group.pending_runs / width) for group in groups)
+
+
+def next_group(groups: Sequence[PendingGroup]) -> PendingGroup:
+    """The group with the most pending runs; the first of them on ties."""
+    return min(groups, key=_most_pending_first)
 
 
 def _most_pending_first(group: PendingGroup) -> int:
@@ -107,13 +122,10 @@ def die_with_supervisor() -> None:
 
 
 def supervise(experiment_spec: ExperimentSpec, settings: SupervisorSettings) -> int:
-    """Run every pending group of the spec in its own worker process; the exit code is nonzero if any failed."""
+    """Run the spec's pending runs in worker processes, one batch each; the exit code is nonzero if any failed."""
     experiment_id = _prepare(experiment_spec, settings)
-    max_runs = settings.max_runs if settings.max_runs is not None else experiment_spec.max_runs_per_batch
     with DatabaseManager(experiment_spec.db_path) as database:
-        batches = database.list_unsatisfied_run_batches(
-            experiment_id, max_runs_per_batch=max_runs, only=settings.only_clauses
-        )
+        batches = database.list_unsatisfied_run_batches(experiment_id, only=settings.only_clauses)
     return _Supervisor(experiment_spec, settings, experiment_id).run(pending_groups(batches))
 
 
@@ -144,7 +156,7 @@ class _Supervisor:
 
     def run(self, groups: list[PendingGroup]) -> int:
         _log(f"supervisor: {len(groups)} group(s), {sum(g.pending_runs for g in groups)} pending run(s), budget {self._settings.budget}")
-        waiting = deque(groups)
+        waiting = list(groups)
         stop = _StopRequest()
         reserve = self._settings.memory_reserve_bytes
 
@@ -162,12 +174,12 @@ class _Supervisor:
         _log(f"supervisor: done, {self._failed} worker(s) failed")
         return 1 if self._failed else 0
 
-    def _admit(self, waiting: deque[PendingGroup], reserve: int) -> Admission | None:
-        """Start the next waiting group if threads and memory allow; None when the thread budget is spent."""
+    def _admit(self, waiting: list[PendingGroup], reserve: int) -> Admission | None:
+        """Start a worker for the next waiting group if threads and memory allow; None when the thread budget is spent."""
         threads = worker_threads(
             self._settings.budget,
             [worker.threads for worker in self._running],
-            len(waiting),
+            waiting_batches(waiting, self._max_runs_per_batch),
             fixed=self._settings.cores_per_worker,
         )
         if threads is None:
@@ -188,13 +200,15 @@ class _Supervisor:
             )
         self._waiting_on_others = admission is Admission.WAIT and not self._running
         if admission is Admission.ADMIT:
-            worker = self._start(waiting.popleft(), threads)
+            worker = self._start(waiting, threads)
             if worker is not None:
                 self._running.append(worker)
         return admission
 
-    def _start(self, group: PendingGroup, threads: int) -> _Worker | None:
+    def _start(self, waiting: list[PendingGroup], threads: int) -> _Worker | None:
         settings = self._settings
+        group = next_group(waiting)
+        position = waiting.index(group)
         with DatabaseManager(self._db_path) as database:
             planned = database.plan_next_execution_batch(
                 self._experiment_id,
@@ -205,8 +219,15 @@ class _Supervisor:
                 owner=self._owner,
             )
         if planned is None:
+            del waiting[position]
             _log(f"worker skip group={group.key}: nothing left to plan")
             return None
+        batch_runs = len(planned.run_ids)
+        remaining = group.pending_runs - batch_runs
+        if remaining > 0:
+            waiting[position] = PendingGroup(group.key, remaining)
+        else:
+            del waiting[position]
         execution_ids = [planned.execution_id]
 
         command = [
@@ -231,8 +252,8 @@ class _Supervisor:
             self._failed += 1
             _log(f"worker start failed group={group.key}: {error}; {self._fail(execution_ids)}", err=True)
             return None
-        _log(f"worker start group={group.key} pending={group.pending_runs} nproc={threads} pid={process.pid}")
-        return _Worker(group, threads, process, execution_ids)
+        _log(f"worker start group={group.key} pending={batch_runs} nproc={threads} pid={process.pid}")
+        return _Worker(PendingGroup(group.key, batch_runs), threads, process, execution_ids)
 
     def _reap(self) -> bool:
         finished = [worker for worker in self._running if worker.process.poll() is not None]
