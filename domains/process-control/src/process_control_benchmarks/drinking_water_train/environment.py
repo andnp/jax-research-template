@@ -45,10 +45,7 @@ class DrinkingWaterMetrics:
     chlorine_residual: jax.Array
     sensed_chlorine: jax.Array
     backwash_age_h: jax.Array
-    backwash_time_total_h: jax.Array
-    permeate_volume_total_m3: jax.Array
     delivered_volume_m3: jax.Array
-    pumping_energy_total_kwh: jax.Array
     pumping_energy_kwh: jax.Array
     coagulant_dose: jax.Array
     coagulant_mass_kg: jax.Array
@@ -59,7 +56,7 @@ class DrinkingWaterMetrics:
     @classmethod
     def zeros(cls, dtype: jnp.dtype) -> DrinkingWaterMetrics:
         zero = jnp.zeros((), dtype=dtype)
-        return cls(*(zero for _ in range(21)))
+        return cls(*(zero for _ in range(18)))
 
 
 @jax_dataclass
@@ -221,12 +218,9 @@ def _metrics(
     config: DrinkingWaterTrainConfig,
     inflow: jax.Array,
 ) -> DrinkingWaterMetrics:
-    volume_total = sensors["permeate_volume"]
-    delivered_volume = jnp.maximum(volume_total - previous.permeate_volume_total_m3, 0.0)
-    pumping_total = sensors["pumping_energy"]
-    pumping_energy = jnp.maximum(pumping_total - previous.pumping_energy_total_kwh, 0.0)
-    backwash_time_total = sensors["backwash_time"]
-    backwash_elapsed = jnp.maximum(backwash_time_total - previous.backwash_time_total_h, 0.0)
+    delivered_volume = jnp.maximum(sensors["permeate_volume"], 0.0)
+    pumping_energy = jnp.maximum(sensors["pumping_energy"], 0.0)
+    backwash_elapsed = jnp.maximum(sensors["backwash_time"], 0.0)
     backwash_age = jnp.where(
         backwash_elapsed > 0.0,
         jnp.maximum(config.dt_h - backwash_elapsed, 0.0),
@@ -248,10 +242,7 @@ def _metrics(
         chlorine_residual=sensors["cl2_ideal"],
         sensed_chlorine=sensors["cl2_residual"],
         backwash_age_h=backwash_age,
-        backwash_time_total_h=backwash_time_total,
-        permeate_volume_total_m3=volume_total,
         delivered_volume_m3=delivered_volume,
-        pumping_energy_total_kwh=pumping_total,
         pumping_energy_kwh=pumping_energy,
         coagulant_dose=coagulant_dose,
         coagulant_mass_kg=coagulant_mass,

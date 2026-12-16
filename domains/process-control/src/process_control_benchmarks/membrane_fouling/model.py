@@ -90,7 +90,7 @@ def build_membrane_model(config: MembraneFoulingConfig) -> BoundModel:
             ),
             "permeate_volume": SensorBinding(
                 PassthroughInstrument(),
-                "membrane.permeate_volume_m3",
+                "ledger.membrane.permeate_volume",
                 "permeate_volume",
                 (),
                 "m3",
@@ -98,7 +98,7 @@ def build_membrane_model(config: MembraneFoulingConfig) -> BoundModel:
             ),
             "pumping_energy": SensorBinding(
                 PassthroughInstrument(),
-                "membrane.pumping_energy_kwh",
+                "ledger.membrane.pumping_energy",
                 "pumping_energy",
                 (),
                 "kWh",

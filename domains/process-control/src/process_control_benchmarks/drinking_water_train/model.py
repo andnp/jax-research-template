@@ -9,6 +9,7 @@ from process_control.instrumentation import (
     ActuatorBinding,
     InputSignalSpec,
     Instrumentation,
+    IntervalIntegral,
     PassthroughInstrument,
     RampLimitedPump,
     RampPumpParams,
@@ -45,6 +46,7 @@ from process_control.units.membrane import (
     SCOUR_INPUT,
     MembraneFiltration,
     initial_unit_state,
+    membrane_ledger,
     membrane_policy,
 )
 from process_control.units.reactive_cstr import ReactiveCSTR, ReactiveCSTRParams, nonnegative
@@ -128,6 +130,7 @@ def build_drinking_water_model(config: DrinkingWaterTrainConfig) -> BoundModel:
             "finished_water": Port("chlorine", "out"),
             "retentate": Port("membrane", "retentate"),
         },
+        ledgers=(membrane_ledger(),),
     )
     flow_high = config.max_flow
     tss_high = config.turbidity_max * config.coagulation.tss_per_turbidity
@@ -177,16 +180,16 @@ def build_drinking_water_model(config: DrinkingWaterTrainConfig) -> BoundModel:
                 _outlet_component("finished_water", schema.index("free_chlorine")),
             ),
             "backwash_time": SensorBinding(
-                PassthroughInstrument(), "membrane.backwash_time_h", "backwash_time", (), "h",
-                _diagnostic_read("backwash_time_h"),
+                PassthroughInstrument(), "ledger.membrane.backwash_time", "backwash_time", (), "h",
+                IntervalIntegral("membrane", "backwash_time"),
             ),
             "permeate_volume": SensorBinding(
-                PassthroughInstrument(), "membrane.permeate_volume_m3", "permeate_volume", (), "m3",
-                _diagnostic_read("permeate_volume_m3"),
+                PassthroughInstrument(), "ledger.membrane.permeate_volume", "permeate_volume", (), "m3",
+                IntervalIntegral("membrane", "permeate_volume"),
             ),
             "pumping_energy": SensorBinding(
-                PassthroughInstrument(), "membrane.pumping_energy_kwh", "pumping_energy", (), "kWh",
-                _diagnostic_read("pumping_energy_kwh"),
+                PassthroughInstrument(), "ledger.membrane.pumping_energy", "pumping_energy", (), "kWh",
+                IntervalIntegral("membrane", "pumping_energy"),
             ),
             "coagulant_dose": SensorBinding(
                 PassthroughInstrument(), actuator_output_signal(COAGULANT_DOSE_INPUT), "coagulant_dose_sensor",

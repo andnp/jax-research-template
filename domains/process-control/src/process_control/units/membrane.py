@@ -23,6 +23,7 @@ from process_control._jax_dataclass import jax_dataclass
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.events import CrossingDirection, EventSpec, EventTolerance, Modes
 from process_control.fields import EvaluationGroup, GroupResult, LocalField, Phase, PortSpec, StreamField
+from process_control.flowsheet import Port
 from process_control.fluids.water_viscosity import water_viscosity
 from process_control.integration_policy import IntegrationPolicy
 from process_control.integration_records import check_result
@@ -88,12 +89,11 @@ class MembraneUnitState:
     backwash_time: jax.Array
     cip_time: jax.Array
     elapsed_time: jax.Array
-    permeate_volume: jax.Array
-    pumping_energy_kwh: jax.Array
 
 
 class _RhsEvaluation(Protocol):
-    derivative: Mapping[str, MembraneUnitState]
+    streams: Mapping[Port, Stream]
+    diagnostics: Mapping[tuple[str, str], jax.Array]
 
 
 def membrane_ledger() -> LedgerSpec[Mapping[str, object], _RhsEvaluation]:
@@ -104,12 +104,12 @@ def membrane_ledger() -> LedgerSpec[Mapping[str, object], _RhsEvaluation]:
         context: object,
     ) -> Mapping[str, jax.Array]:
         del state, inputs, context
-        derivative = evaluation.derivative["membrane"]
+        permeate_flow = evaluation.streams[Port("membrane", "permeate")].flow
         return {
-            "backwash_time": derivative.backwash_time,
-            "cip_time": derivative.cip_time,
-            "permeate_volume": derivative.permeate_volume,
-            "pumping_energy": derivative.pumping_energy_kwh,
+            "backwash_time": evaluation.diagnostics[("membrane", "backwash_rate")],
+            "cip_time": evaluation.diagnostics[("membrane", "cip_rate")],
+            "permeate_volume": permeate_flow,
+            "pumping_energy": evaluation.diagnostics[("membrane", "pumping_power_kw")],
         }
 
     return LedgerSpec(
@@ -149,7 +149,7 @@ def membrane_schema() -> ComponentSchema:
 
 def initial_unit_state(dtype: jax.typing.DTypeLike = jnp.float32) -> MembraneUnitState:
     zero = jnp.zeros((), dtype=dtype)
-    return MembraneUnitState(zero, zero, zero, zero, zero, zero, zero)
+    return MembraneUnitState(zero, zero, zero, zero, zero)
 
 
 @dataclass(frozen=True)
@@ -176,10 +176,9 @@ class MembraneFiltration:
                 input_names=(FLUX_INPUT, BACKWASH_ACTIVE, CIP_ACTIVE),
                 diagnostic_names=(
                     "tmp_pa",
-                    "backwash_time_h",
-                    "cip_time_h",
-                    "permeate_volume_m3",
-                    "pumping_energy_kwh",
+                    "backwash_rate",
+                    "cip_rate",
+                    "pumping_power_kw",
                 ),
             ),
             EvaluationGroup(
@@ -231,9 +230,10 @@ class MembraneFiltration:
                 feed_flow = reads[LocalField("feed", StreamField.FLOW)]
                 permeate_flow = _permeate_flow(feed_flow, inputs, params)
                 tmp = _unit_tmp(state, inputs, params)
+                pumping_power = tmp * permeate_flow / (3.6e6 * params.pump_efficiency)
                 return GroupResult(
                     (permeate_flow, feed_flow - permeate_flow),
-                    (tmp, state.backwash_time, state.cip_time, state.permeate_volume, state.pumping_energy_kwh),
+                    (tmp, inputs[BACKWASH_ACTIVE], inputs[CIP_ACTIVE], pumping_power),
                 )
             case "composition":
                 feed_flow = reads[LocalField("feed", StreamField.FLOW)]
@@ -269,16 +269,12 @@ class MembraneFiltration:
         cip_duration = 1.0 if params.forced_cip_duration is None else params.forced_cip_duration
         cip_decay = _decay_rate(params.cip_reversible_recovery, cip_duration)
         cip_irreversible_decay = _decay_rate(params.cip_recovery, cip_duration)
-        permeate_flow = _permeate_flow(feed.flow, inputs, params)
-        tmp = _unit_tmp(state, inputs, params)
         return MembraneUnitState(
             r_reversible=deposition * depositing - wash_decay * state.r_reversible * washing - cip_decay * state.r_reversible * cleaning,
             r_irreversible=(params.irr_fraction * deposition * depositing - cip_irreversible_decay * state.r_irreversible * cleaning),
             backwash_time=inputs[BACKWASH_ACTIVE].astype(state.backwash_time.dtype),
             cip_time=inputs[CIP_ACTIVE].astype(state.cip_time.dtype),
             elapsed_time=jnp.ones_like(state.elapsed_time),
-            permeate_volume=permeate_flow,
-            pumping_energy_kwh=tmp * permeate_flow / (3.6e6 * params.pump_efficiency),
         )
 
     def project(self, state: MembraneUnitState, params: MembraneParams) -> MembraneUnitState:
@@ -289,8 +285,6 @@ class MembraneFiltration:
             backwash_time=jnp.maximum(state.backwash_time, 0.0),
             cip_time=jnp.maximum(state.cip_time, 0.0),
             elapsed_time=jnp.maximum(state.elapsed_time, 0.0),
-            permeate_volume=jnp.maximum(state.permeate_volume, 0.0),
-            pumping_energy_kwh=jnp.maximum(state.pumping_energy_kwh, 0.0),
         )
 
 
@@ -311,8 +305,6 @@ def membrane_policy(
         nonnegative = (
             (state.r_reversible >= -resistance_tolerance)
             & (state.r_irreversible >= -resistance_tolerance)
-            & (state.permeate_volume >= 0.0)
-            & (state.pumping_energy_kwh >= 0.0)
         )
         return check_result((~finite, ~nonnegative))
 
