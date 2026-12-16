@@ -325,7 +325,7 @@ def build_dewatering_model(config: DewateringConfig) -> BoundModel:
         substeps=1,
         initial_state=initial_state,
         initial_modes={"tank.capacity_active": 0, f"tank.{DRAW_INTERLOCK}": 0},
-        integrator="euler",
+        integrator="rk4",
     )
 
 
