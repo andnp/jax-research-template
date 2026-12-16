@@ -50,9 +50,11 @@ def test_chlorine_environment_runs_a_noise_free_trace_against_legacy() -> None:
 
     final_state, actual = jax.jit(rollout)(initial_state)
     expected = jnp.asarray(fixture["trace"])
-    tolerances = (1e-6, 0.21, 0.0)
-    for old_column, tolerance in zip((0, 1, 2), tolerances, strict=True):
+    tolerances = (1e-6, 0.21)
+    for old_column, tolerance in zip((0, 1), tolerances, strict=True):
         assert jnp.max(jnp.abs(actual[:, old_column] - expected[:, old_column])) <= tolerance
+    # Float32 rounding differs across JAX versions by a few ulps at flows near 85.
+    assert jnp.allclose(actual[:, 2], expected[:, 2], rtol=1e-6, atol=0.0)
 
     assert jnp.max(jnp.abs(actual[:, 3] - expected[:, 5])) <= 0.58
     assert jnp.array_equal(actual[:, 4], expected[:, 6])

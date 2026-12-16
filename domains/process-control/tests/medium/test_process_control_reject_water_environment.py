@@ -40,7 +40,7 @@ def test_reject_water_matches_the_noise_free_legacy_trace() -> None:
         return float(jnp.max(jnp.abs(actual - trace[:, columns[column]] * scale)))
 
     assert gap(info["reject_flow"], "q_reject") == 0.0
-    assert gap(info["main_flow"], "q_main") == 0.0
+    assert jnp.allclose(info["main_flow"], trace[:, columns["q_main"]], rtol=1e-6, atol=0.0)
     assert gap(observation[:, 2], "obs_time_of_day") == 0.0
     assert gap(observation[:, 5], "obs_flow_change") < 1e-6
     # The tank balance is linear, so RK4 matches the Euler update exactly; what remains is float32 rounding

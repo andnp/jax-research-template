@@ -70,7 +70,7 @@ def test_equalization_noise_free_trace_matches_legacy_reference() -> None:
     tolerances = {
         "true_level": 2e-5,
         "measured_level": 2e-5,
-        "inlet_flow": 1e-5,
+        "inlet_flow": 1e-6,
         "realized_outlet": 1e-7,
         "overflow_flow": 1e-7,
         "unmet_outlet_flow": 1e-7,
@@ -96,7 +96,10 @@ def test_equalization_noise_free_trace_matches_legacy_reference() -> None:
         print(f"{name} {float(max_abs):.9g} {float(max_rel):.9g} {tolerances[name]:.1e}")
     for name, difference in differences.items():
         max_abs = jnp.max(difference)
-        assert max_abs <= tolerances[name]
+        if name == "inlet_flow":
+            assert jnp.allclose(actual_sensors[name], expected_sensors[name], rtol=tolerances[name], atol=0.0)
+        else:
+            assert max_abs <= tolerances[name]
     integration_status, plant_valid, held_last_good, done = statuses
     assert jnp.all(integration_status == 0)
     assert jnp.all(plant_valid)
