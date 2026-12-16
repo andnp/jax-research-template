@@ -190,6 +190,20 @@ Status (2026-12-15): all benchmarks are rebuilt and `process_control.benchmarks`
 4. Bring the default suite within its 3–5 minute budget, and fail the suite when it exceeds it.
 5. Bump the core pointer and migrate `process-control-baselines`.
 
+### M5b — SDK step performance
+
+The rebuilt steps run 8–25× slower than legacy on membrane fouling, dewatering and H₂S. Profiling attributes the
+gap to the step's structure, not to the plants: far larger HLO, branches lowered to per-lane selects under
+`vmap`, event location synchronised across lanes, and unconditional auto-reset and reward work.
+
+1. Write an ADR for the step redesign, carrying the M5 instruction counts, HLO counts and ablations as its
+   evidence.
+2. Commit the throughput harness with per-lane keys, and track every benchmark against a recorded baseline.
+3. Implement the ADR, one measured change per commit, with traces bit-for-bit unchanged or a measured NUMERIC
+   CHANGE.
+
+Acceptance: every benchmark runs within 3× of the last recorded legacy throughput at 4 and 256 lanes.
+
 ### M6 — System identification
 
 1. Lift the 015 machinery into `process_control.sysid`:
