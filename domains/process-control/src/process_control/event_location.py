@@ -50,9 +50,10 @@ class EventSelection:
 
 
 @jax_dataclass
-class ChainResult:
+class ChainResult[S]:
     """Context after the zero-time transition chain, and why the chain stopped if it did not settle."""
 
+    state: S
     context: IntegrationContext
     transitions: jax.Array
     exhausted: jax.Array
@@ -190,9 +191,13 @@ def select_earliest(found: jax.Array, times: jax.Array, tie_h: float) -> EventSe
     return EventSelection(jnp.any(found), jnp.argmax(simultaneous), simultaneous)
 
 
-def run_zero_time_chain(
-    registry: EventRegistry, context: IntegrationContext, fires: Callable[[IntegrationContext], jax.Array], max_transitions: int
-) -> ChainResult:
+def run_zero_time_chain[S](
+    registry: EventRegistry,
+    state: S,
+    context: IntegrationContext,
+    fires: Callable[[S, IntegrationContext], jax.Array],
+    max_transitions: int,
+) -> ChainResult[S]:
     """Apply transitions of events firing at the current instant until none fires, within a static budget.
 
     `fires(context)` says which events' surfaces sit on their boundary with an outgoing crossing. Running out
@@ -200,18 +205,20 @@ def run_zero_time_chain(
     mode is incompatible and halts the chain unapplied.
     """
     if not registry.events:
-        return ChainResult(context, jnp.zeros((), jnp.int32), jnp.zeros((), bool), jnp.zeros((), bool))
+        return ChainResult(state, context, jnp.zeros((), jnp.int32), jnp.zeros((), bool), jnp.zeros((), bool))
 
-    def firing(current: IntegrationContext) -> jax.Array:
-        return fires(current) & registry.active(current)
+    def firing(plant: S, current: IntegrationContext) -> jax.Array:
+        return fires(plant, current) & registry.active(current)
 
-    def chaining(carry: tuple[IntegrationContext, jax.Array, jax.Array, jax.Array]) -> jax.Array:
-        _, count, _, stopped = carry
+    def chaining(carry: tuple[S, IntegrationContext, jax.Array, jax.Array, jax.Array]) -> jax.Array:
+        _, _, count, _, stopped = carry
         return (count < max_transitions) & ~stopped
 
-    def step(carry: tuple[IntegrationContext, jax.Array, jax.Array, jax.Array]) -> tuple[IntegrationContext, jax.Array, jax.Array, jax.Array]:
-        current, count, incompatible, _ = carry
-        pending = firing(current)
+    def step(
+        carry: tuple[S, IntegrationContext, jax.Array, jax.Array, jax.Array]
+    ) -> tuple[S, IntegrationContext, jax.Array, jax.Array, jax.Array]:
+        plant, current, count, incompatible, _ = carry
+        pending = firing(plant, current)
         clash = incompatible | registry.conflicts(pending)
         go = jnp.any(pending) & ~clash
         def apply(current: IntegrationContext):
@@ -221,8 +228,9 @@ def run_zero_time_chain(
             return current
 
         advanced = jax.lax.cond(go, apply, preserve, current)
-        return advanced, count + go.astype(jnp.int32), clash, ~go
+        selected = (jnp.arange(len(registry.events)) == jnp.argmax(pending)) & go
+        return registry.reset(selected, plant), advanced, count + go.astype(jnp.int32), clash, ~go
 
-    start = (context, jnp.zeros((), jnp.int32), jnp.zeros((), bool), jnp.zeros((), bool))
-    final, count, incompatible, _ = jax.lax.while_loop(chaining, step, start)
-    return ChainResult(final, count, jnp.any(firing(final)) & ~incompatible, incompatible)
+    start = (state, context, jnp.zeros((), jnp.int32), jnp.zeros((), bool), jnp.zeros((), bool))
+    plant, final, count, incompatible, _ = jax.lax.while_loop(chaining, step, start)
+    return ChainResult(plant, final, count, jnp.any(firing(plant, final)) & ~incompatible, incompatible)

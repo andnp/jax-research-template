@@ -868,17 +868,29 @@ def _fire_past_events[S](system: GuardedSystem[S], budget: AdvanceBudget, segmen
     registry = system.registry
     terminal = _terminal(registry.events)
 
-    def past(context: IntegrationContext) -> jax.Array:
-        return _past(registry, _surfaces(system, segment.state, context, segment.remaining))
+    def past(state: S, context: IntegrationContext) -> jax.Array:
+        return _past(registry, _surfaces(system, state, context, segment.remaining))
 
-    chain = run_zero_time_chain(registry, segment.context, lambda context: past(context) & ~terminal, budget.transitions)
-    depleted = jnp.any(past(chain.context) & registry.active(chain.context) & terminal)
+    chain = run_zero_time_chain(
+        registry,
+        segment.state,
+        segment.context,
+        lambda state, context: past(state, context) & ~terminal,
+        budget.transitions,
+    )
+    depleted = jnp.any(past(chain.state, chain.context) & registry.active(chain.context) & terminal)
     status = jnp.select(
         [chain.incompatible, chain.exhausted, depleted],
         [AdvanceStatus.EVENT_LOCATION_FAILED, AdvanceStatus.EVENT_BUDGET_EXHAUSTED, AdvanceStatus.DEPLETED],
         segment.status,
     )
-    return replace(segment, context=chain.context, status=status.astype(jnp.int32), transitions=segment.transitions + chain.transitions)
+    return replace(
+        segment,
+        state=chain.state,
+        context=chain.context,
+        status=status.astype(jnp.int32),
+        transitions=segment.transitions + chain.transitions,
+    )
 
 
 def _locate_and_split[S](
@@ -1004,6 +1016,7 @@ def _apply_events[S](registry: EventRegistry, budget: AdvanceBudget, segment: _S
     )
     return replace(
         segment,
+        state=registry.reset(firing & ~terminal, segment.state),
         context=context,
         status=jnp.where(segment.status == AdvanceStatus.SUCCESS, status, segment.status).astype(jnp.int32),
         event_index=jnp.where(fired, index, segment.event_index).astype(jnp.int32),

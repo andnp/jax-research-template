@@ -1,5 +1,6 @@
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from typing import overload
 
 import jax
 import jax.numpy as jnp
@@ -8,6 +9,10 @@ import numpy as np
 from process_control.events import EventPoint, EventSpec
 from process_control.integration_policy import IntegrationPolicy
 from process_control.integration_records import IntegrationContext
+
+
+def _preserve_state[S](value: S) -> S:
+    return value
 
 
 @dataclass(frozen=True)
@@ -63,6 +68,26 @@ class EventRegistry:
         count = len(self.events)
         shared = np.array([[i != j and bool(a.written & b.written) for j, b in enumerate(self.events)] for i, a in enumerate(self.events)], dtype=bool)
         return jnp.any(selected[:, None] & selected[None, :] & shared.reshape(count, count))
+
+    @overload
+    def reset(self, selected: jax.Array, state: Mapping[str, object]) -> Mapping[str, object]: ...
+
+    @overload
+    def reset[S](self, selected: jax.Array, state: S) -> S: ...
+
+    def reset(self, selected: jax.Array, state: object) -> object:
+        if not any(event.spec.reset_state is not None for event in self.events):
+            return state
+        if not isinstance(state, Mapping):
+            raise TypeError("event state resets require node-keyed plant state")
+        result = dict(state)
+        for index, event in enumerate(self.events):
+            reset_state = event.spec.reset_state
+            if reset_state is not None:
+                result[event.node] = jax.lax.cond(
+                    selected[index], reset_state, _preserve_state, result[event.node]
+                )
+        return result
 
     def apply(self, index: jax.Array, context: IntegrationContext) -> IntegrationContext:
         """Apply the transition of event `index`; modes keep their dtypes."""

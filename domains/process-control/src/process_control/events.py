@@ -37,7 +37,7 @@ class EventSpec[S, P]:
 
     `surface` reads the node's state and parameters, its local modes, its routed inputs and the resolved
     fields named in `stage_reads`. It is evaluated only while `active` holds for the local modes. `transition`
-    returns new values for exactly the modes in `sets_modes`; it never changes continuous state.
+    returns new values for exactly the modes in `sets_modes`; `reset_state` applies a hybrid jump to the node state.
     """
 
     name: str
@@ -50,6 +50,7 @@ class EventSpec[S, P]:
     sets_modes: tuple[str, ...]
     stage_reads: tuple[LocalField, ...] = ()
     continuation: Continuation = Continuation.TRANSITION
+    reset_state: Callable[[S], S] | None = None
 
 
 @dataclass(frozen=True)

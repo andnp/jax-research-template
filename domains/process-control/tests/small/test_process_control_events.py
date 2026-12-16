@@ -179,6 +179,7 @@ def _event(
     fires_when: Callable[[Mapping[str, jax.Array]], jax.Array],
     direction: CrossingDirection = CrossingDirection.DOWN,
     continuation: Continuation = Continuation.TRANSITION,
+    reset_state: Callable[[jax.Array], jax.Array] | None = None,
 ) -> EventSpec[jax.Array, float]:
     def surface(state: jax.Array, params: float, modes: Mapping[str, jax.Array], inputs: Mapping[str, jax.Array], fields: Mapping[LocalField, jax.Array]) -> jax.Array:
         return params - state
@@ -186,7 +187,18 @@ def _event(
     def transition(modes: Mapping[str, jax.Array]) -> Mapping[str, jax.Array]:
         return {mode: jnp.array(value) for mode, value in sets.items()}
 
-    return EventSpec(name, surface, "m3", direction, fires_when, TOLERANCE, transition, tuple(sets), continuation=continuation)
+    return EventSpec(
+        name,
+        surface,
+        "m3",
+        direction,
+        fires_when,
+        TOLERANCE,
+        transition,
+        tuple(sets),
+        continuation=continuation,
+        reset_state=reset_state,
+    )
 
 
 def _policy(modes: Mapping[str, str], *events: EventSpec[jax.Array, float]) -> IntegrationPolicy[jax.Array, float]:
@@ -279,16 +291,22 @@ class TestEventRegistry:
 
 class TestZeroTimeChain:
     def test_event_that_disarms_itself_fires_once(self) -> None:
-        """A start-on-surface event moves its mode, which deactivates it, so it does not fire again."""
-        registry = compile_registry({"tank": _policy({"cap": "p"}, _event("enter", {"cap": 1}, _inactive))})
+        """A zero-time transition updates its mode and applies its node-state reset once."""
+        def reset(state: jax.Array) -> jax.Array:
+            return jnp.zeros_like(state)
 
-        def fires(context: IntegrationContext) -> jax.Array:
+        event = _event("enter", {"cap": 1}, _inactive, reset_state=reset)
+        registry = compile_registry({"tank": _policy({"cap": "p"}, event)})
+
+        def fires(state: Mapping[str, object], context: IntegrationContext) -> jax.Array:
+            del state, context
             return jnp.array([True])
 
-        result = run_zero_time_chain(registry, _context(tank_cap=0), fires, max_transitions=4)
+        result = run_zero_time_chain(registry, {"tank": jnp.asarray(1.0)}, _context(tank_cap=0), fires, max_transitions=4)
 
         assert int(result.transitions) == 1
         assert int(result.context.modes["tank.cap"]) == 1
+        assert float(jnp.asarray(result.state["tank"])) == 0.0
         assert not bool(result.exhausted)
         assert not bool(result.incompatible)
 
@@ -307,10 +325,11 @@ class TestZeroTimeChain:
         toggler = EventSpec("toggle", surface, "m3", CrossingDirection.DOWN, always, TOLERANCE, flip, ("cap",))
         registry = compile_registry({"tank": _policy({"cap": "p"}, toggler)})
 
-        def fires(context: IntegrationContext) -> jax.Array:
+        def fires(state: Mapping[str, object], context: IntegrationContext) -> jax.Array:
+            del state, context
             return jnp.array([True])
 
-        result = run_zero_time_chain(registry, _context(tank_cap=0), fires, max_transitions=3)
+        result = run_zero_time_chain(registry, {"tank": jnp.asarray(1.0)}, _context(tank_cap=0), fires, max_transitions=3)
 
         assert int(result.transitions) == 3
         assert bool(result.exhausted)
@@ -321,10 +340,11 @@ class TestZeroTimeChain:
             {"tank": _policy({"cap": "p"}, _event("a", {"cap": 1}, _inactive), _event("b", {"cap": 2}, _inactive))}
         )
 
-        def fires(context: IntegrationContext) -> jax.Array:
+        def fires(state: Mapping[str, object], context: IntegrationContext) -> jax.Array:
+            del state, context
             return jnp.array([True, True])
 
-        result = run_zero_time_chain(registry, _context(tank_cap=0), fires, max_transitions=4)
+        result = run_zero_time_chain(registry, {"tank": jnp.asarray(1.0)}, _context(tank_cap=0), fires, max_transitions=4)
 
         assert bool(result.incompatible)
         assert int(result.transitions) == 0
@@ -334,10 +354,11 @@ class TestZeroTimeChain:
         """A plant with no events needs no chain."""
         context = _context()
 
-        def fires(context: IntegrationContext) -> jax.Array:
+        def fires(state: Mapping[str, object], context: IntegrationContext) -> jax.Array:
+            del state, context
             return jnp.zeros((0,), bool)
 
-        result = run_zero_time_chain(compile_registry({}), context, fires, max_transitions=2)
+        result = run_zero_time_chain(compile_registry({}), {}, context, fires, max_transitions=2)
 
         assert int(result.transitions) == 0
         assert not bool(result.exhausted)
