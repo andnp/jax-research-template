@@ -58,16 +58,27 @@ def cross_entropy_search(
         noise = jax.random.normal(sample_key, (population_size, len(space.coordinates)))
         candidates = jnp.clip(mean + noise * scale, lower, upper)
         scores = score_candidates(space, base, candidates, objective)
-        elite_indices = np.argsort(np.asarray(scores))[:elite_count]
+        score_values = np.asarray(scores)
+        finite_indices = np.flatnonzero(np.isfinite(score_values))
+        if finite_indices.size == 0:
+            candidate_sets.append(candidates)
+            score_sets.append(scores)
+            history.append(float("inf"))
+            continue
+        ordered_indices = finite_indices[np.argsort(score_values[finite_indices])]
+        elite_indices = ordered_indices[: min(elite_count, len(ordered_indices))]
         elites = candidates[jnp.asarray(elite_indices)]
         mean = smoothing * mean + (1.0 - smoothing) * elites.mean(axis=0)
         scale = smoothing * scale + (1.0 - smoothing) * jnp.maximum(elites.std(axis=0), 1e-8)
         candidate_sets.append(candidates)
         score_sets.append(scores)
-        history.append(float(jnp.min(scores)))
+        history.append(float(np.min(score_values[finite_indices])))
     candidates = jnp.concatenate(candidate_sets)
     scores = jnp.concatenate(score_sets)
-    best = int(jnp.argmin(scores))
+    finite_scores = np.isfinite(np.asarray(scores))
+    if not finite_scores.any():
+        raise ValueError("cross-entropy search produced no finite candidate scores")
+    best = int(np.flatnonzero(finite_scores)[np.argmin(np.asarray(scores)[finite_scores])])
     return SearchResult(candidates, scores, candidates[best], scores[best], tuple(history))
 
 
@@ -85,7 +96,11 @@ def near_optimal_parameters(
         raise ValueError("quantiles must be ordered within [0, 1]")
     scores = np.asarray(result.scores)
     vectors = np.asarray(result.candidates)
-    selected = vectors[scores <= scores.min() + score_excess]
+    finite_scores = np.isfinite(scores)
+    if not finite_scores.any():
+        raise ValueError("near-optimal selection requires at least one finite candidate score")
+    best_score = scores[finite_scores].min()
+    selected = vectors[finite_scores & (scores <= best_score + score_excess)]
     ranges = tuple(
         RandomizationRange(
             coordinate.name,

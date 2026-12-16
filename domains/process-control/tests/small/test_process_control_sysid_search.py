@@ -5,6 +5,7 @@ import jax.numpy as jnp
 from process_control.model import Params
 from process_control.sysid.parameter_space import ParameterCoordinate, ParameterSpace
 from process_control.sysid.search import (
+    SearchResult,
     _sobol_unit_points,
     score_candidates,
     sobol_candidates,
@@ -71,3 +72,24 @@ def test_cross_entropy_returns_near_optimal_ranges_from_scored_sets() -> None:
     assert selected.vectors.shape[0] > 0
     assert selected.ranges[0].sample_count == selected.vectors.shape[0]
     assert selected.ranges[0].lower <= selected.ranges[0].upper
+
+
+def test_near_optimal_selection_ignores_non_finite_scores() -> None:
+    """Keep invalid objective values out of empirical parameter ranges."""
+    space, params = _space_and_params()
+    candidates = jnp.asarray([[1.0], [3.0]])
+
+    def objective(candidate: Params) -> jax.Array:
+        node = candidate.nodes["n"]
+        assert isinstance(node, dict)
+        gain = node["gain"]
+        assert isinstance(gain, jax.Array)
+        return jnp.where(gain < 2.0, 0.0, jnp.nan)
+
+    scores = score_candidates(space, params, candidates, objective)
+    result = SearchResult(candidates, scores, candidates[0], scores[0], (0.0,))
+    selected = near_optimal_parameters(result, space, score_excess=0.1, quantiles=(0.0, 1.0))
+
+    assert scores[0] == 0.0
+    assert jnp.isnan(scores[1])
+    assert jnp.array_equal(selected.vectors, candidates[:1])
