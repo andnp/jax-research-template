@@ -9,6 +9,7 @@ from process_control.instrumentation import (
     ActuatorBinding,
     InputSignalSpec,
     Instrumentation,
+    IntervalIntegral,
     PassthroughInstrument,
     RampLimitedPump,
     RampPumpParams,
@@ -31,6 +32,7 @@ from process_control.units.membrane import (
     SCOUR_INPUT,
     MembraneFiltration,
     initial_unit_state,
+    membrane_ledger,
     membrane_policy,
     membrane_schema,
 )
@@ -54,6 +56,7 @@ def build_membrane_model(config: MembraneFoulingConfig) -> BoundModel:
         (),
         {"feed": Port("membrane", "feed")},
         {"permeate": Port("membrane", "permeate"), "retentate": Port("membrane", "retentate")},
+        ledgers=(membrane_ledger(),),
     )
     instrumentation = Instrumentation(
         sensors={
@@ -78,10 +81,12 @@ def build_membrane_model(config: MembraneFoulingConfig) -> BoundModel:
                 PassthroughInstrument(), "permeate.tss", "permeate_tss", (), "g/m3", _outlet_tss(schema)
             ),
             "backwash_time": SensorBinding(
-                PassthroughInstrument(), "membrane.backwash_time_h", "backwash_time", (), "h", _diagnostic_read("backwash_time_h")
+                PassthroughInstrument(), "ledger.membrane.backwash_time", "backwash_time", (), "h",
+                IntervalIntegral("membrane", "backwash_time"),
             ),
             "cip_time": SensorBinding(
-                PassthroughInstrument(), "membrane.cip_time_h", "cip_time", (), "h", _diagnostic_read("cip_time_h")
+                PassthroughInstrument(), "ledger.membrane.cip_time", "cip_time", (), "h",
+                IntervalIntegral("membrane", "cip_time"),
             ),
             "permeate_volume": SensorBinding(
                 PassthroughInstrument(),
@@ -89,7 +94,7 @@ def build_membrane_model(config: MembraneFoulingConfig) -> BoundModel:
                 "permeate_volume",
                 (),
                 "m3",
-                _diagnostic_read("permeate_volume_m3"),
+                IntervalIntegral("membrane", "permeate_volume"),
             ),
             "pumping_energy": SensorBinding(
                 PassthroughInstrument(),
@@ -97,7 +102,7 @@ def build_membrane_model(config: MembraneFoulingConfig) -> BoundModel:
                 "pumping_energy",
                 (),
                 "kWh",
-                _diagnostic_read("pumping_energy_kwh"),
+                IntervalIntegral("membrane", "pumping_energy"),
             ),
             "flux": SensorBinding(
                 PassthroughInstrument(), actuator_output_signal(FLUX_INPUT), "flux", (), "m/h", _actuator_read(FLUX_INPUT)

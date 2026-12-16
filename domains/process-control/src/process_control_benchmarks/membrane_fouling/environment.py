@@ -36,15 +36,11 @@ class MembraneMetrics:
     tmp: jax.Array
     sensed_tmp: jax.Array
     permeate_flow: jax.Array
-    permeate_volume_total_m3: jax.Array
-    pumping_energy_total_kwh: jax.Array
     permeate_volume_m3: jax.Array
     pumping_energy_kwh: jax.Array
     feed_tss: jax.Array
     permeate_tss: jax.Array
     demand: jax.Array
-    backwash_time: jax.Array
-    cip_time: jax.Array
     flux: jax.Array
     air_scour: jax.Array
     backwash_age: jax.Array
@@ -56,10 +52,6 @@ class MembraneMetrics:
     def zeros(cls, dtype: jnp.dtype) -> MembraneMetrics:
         zero = jnp.zeros((), dtype=dtype)
         return cls(
-            zero,
-            zero,
-            zero,
-            zero,
             zero,
             zero,
             zero,
@@ -217,10 +209,10 @@ def make_membrane_fouling_environment(config: MembraneFoulingConfig | None = Non
 def _metrics(
     sensors: Mapping[str, jax.Array], previous: MembraneMetrics, config: MembraneFoulingConfig, dtype: jnp.dtype
 ) -> MembraneMetrics:
-    backwash_delta = jnp.maximum(sensors["backwash_time"] - previous.backwash_time, 0.0)
-    cip_delta = jnp.maximum(sensors["cip_time"] - previous.cip_time, 0.0)
-    permeate_volume = jnp.maximum(sensors["permeate_volume"] - previous.permeate_volume_total_m3, 0.0)
-    pumping_energy = jnp.maximum(sensors["pumping_energy"] - previous.pumping_energy_total_kwh, 0.0)
+    backwash_delta = jnp.maximum(sensors["backwash_time"], 0.0)
+    cip_delta = jnp.maximum(sensors["cip_time"], 0.0)
+    permeate_volume = jnp.maximum(sensors["permeate_volume"], 0.0)
+    pumping_energy = jnp.maximum(sensors["pumping_energy"], 0.0)
     cip_duration = config.membrane.forced_cip_duration or 1.0
     backwash_age = jnp.where(backwash_delta > 0.0, 0.0, previous.backwash_age + config.dt_h)
     cip_remaining = jnp.where(cip_delta > 0.0, jnp.maximum(cip_duration - cip_delta, 0.0), jnp.maximum(previous.cip_remaining - config.dt_h, 0.0))
@@ -228,15 +220,11 @@ def _metrics(
         sensors["tmp_ideal"].astype(dtype),
         sensors["tmp"].astype(dtype),
         sensors["permeate_flow"].astype(dtype),
-        sensors["permeate_volume"].astype(dtype),
-        sensors["pumping_energy"].astype(dtype),
         permeate_volume.astype(dtype),
         pumping_energy.astype(dtype),
         sensors["feed_tss"].astype(dtype),
         sensors["permeate_tss"].astype(dtype),
         previous.demand,
-        sensors["backwash_time"].astype(dtype),
-        sensors["cip_time"].astype(dtype),
         sensors["flux"].astype(dtype),
         sensors["air_scour"].astype(dtype),
         backwash_age.astype(dtype),
