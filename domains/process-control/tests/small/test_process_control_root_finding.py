@@ -21,7 +21,7 @@ def _two_minus_square(x: jax.Array) -> jax.Array:
 def test_finds_known_root_within_bisection_resolution():
     root = bisect_decreasing(_two_minus_square, 0.0, 3.0, _STEPS)
 
-    assert float(root) == pytest.approx(jnp.sqrt(2.0), abs=3.0 / 2**_STEPS)
+    assert float(root) == pytest.approx(float(jnp.sqrt(2.0)), abs=3.0 / 2**_STEPS)
 
 
 def test_vmap_over_brackets_matches_eager_solves():

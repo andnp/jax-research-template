@@ -136,10 +136,10 @@ class TestTransformations:
 
     def test_vmap_over_gas_flow_matches_eager(self):
         gas_flows = jnp.array([26060.0, 52120.0, 78180.0])
-        eager = jnp.array([float(_plant_films(gas_m3_per_h=g).gas_side_beta_a_per_s) for g in gas_flows])
+        eager = [float(_plant_films(gas_m3_per_h=g).gas_side_beta_a_per_s) for g in gas_flows]
 
         def gas_side(gas_flow: jax.Array):
             return _plant_films(gas_m3_per_h=gas_flow).gas_side_beta_a_per_s
 
         batched = jax.vmap(gas_side)(gas_flows)
-        assert batched == pytest.approx(eager, rel=1e-9)
+        assert batched.tolist() == pytest.approx(eager, rel=1e-9)

@@ -178,4 +178,4 @@ class TestSensorDrift:
             next_state, _ = step(state, jnp.array(0.0), params, dt)
             return next_state.drift_bias
 
-        assert walk(0.25) == pytest.approx(0.5 * walk(1.0), abs=1e-6)
+        assert float(walk(0.25)) == pytest.approx(float(0.5 * walk(1.0)), abs=1e-6)
