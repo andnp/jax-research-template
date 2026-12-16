@@ -9,7 +9,8 @@ eta = fuzziness * delta (the cliff). The ramp shape is 1 - d / eta over the same
 The hat shape is the ramp measured from the bin's centre, so it peaks mid-bin.
 With fuzziness 0 the tiling is crisp: 1 for z's own bin and 0 for the rest, whatever the shape.
 The test is strict, so z excites exactly the 2r + 1 bins around its own,
-r = ceil(fuzziness), and the layer can be read by gathering those bins instead of all of them.
+r = ceil(fuzziness), or ceil(fuzziness - 0.5) for a hat, whose distances are measured from bin centres.
+The layer can be read by gathering those bins instead of all of them.
 """
 
 import math
@@ -34,12 +35,16 @@ class FuzzyTiling:
         return 2.0 / self.bins
 
     @property
-    def window(self):
-        return 2 * math.ceil(self.fuzziness) + 1
-
-    @property
     def centred(self):
         return self.membership == 'hat' and self.fuzziness > 0
+
+    @property
+    def reach(self):
+        return math.ceil(self.fuzziness - 0.5) if self.centred else math.ceil(self.fuzziness)
+
+    @property
+    def window(self):
+        return 2 * self.reach + 1
 
     def _offsets(self, shift: jax.Array | None):
         if shift is None:
@@ -63,7 +68,7 @@ class FuzzyTiling:
         offsets = self._offsets(shift)[:, None]
         position = (z[..., None, None] + 1.0 + offsets) / self.delta
         own = jnp.floor(jax.lax.stop_gradient(position)).astype(jnp.int32)
-        step = jnp.arange(self.window) - math.ceil(self.fuzziness)
+        step = jnp.arange(self.window) - self.reach
         index = own + step
 
         # Distances from the same fractional position that chose the window, so the two always agree.
@@ -89,7 +94,7 @@ class FuzzyTiling:
         position = (z[..., None] + 1.0 + offsets) / self.delta
         own = jnp.floor(jax.lax.stop_gradient(position)).astype(jnp.int32)
         # Clipping a window into its tiling drops only unexcited bins.
-        first = jnp.clip(own - math.ceil(self.fuzziness), 0, self.bins + 1 - self.window)
+        first = jnp.clip(own - self.reach, 0, self.bins + 1 - self.window)
 
         index = first[..., None] + jnp.arange(self.window)
         lower = -1.0 - offsets[:, None] + index * self.delta
