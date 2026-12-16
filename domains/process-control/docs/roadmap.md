@@ -264,6 +264,17 @@ Acceptance: the citation test passes for the whole package, and every benchmark'
 
 Acceptance: a fresh agent builds the equalization tank from the guide alone.
 
+### M10 — Release
+
+1. Resolve the BSM1 influent profiles' release blocker in `DATA.md`: confirm the redistribution terms with the
+   rights holder, or replace the files.
+2. Audit licences and notices across the package and its dependencies for Apache-2.0.
+3. Package `process_control` and `process_control_benchmarks` for installation outside the monorepo, with
+   versions and a changelog.
+
+Acceptance: `DATA.md` lists no release blocker, and a benchmark runs from wheels installed into a fresh
+environment.
+
 ## Execution
 
 - **Codex agents work one milestone at a time on core `main`.** The repository forbids branches and worktrees,
