@@ -23,10 +23,6 @@ the invariant was invisible: a fusion that replaces just the boundary observatio
 precisely the value the loop stores as ``bootstrap_observation`` -- passed every existing
 test of ``BraxAdapter``, ``MujocoPlaygroundAdapter`` and ``ProcessControlEnv``, because
 those tests read the returned flags rather than the returned observation.
-
-``PythonEnvBridge`` is deliberately absent: its emulator lives in mutable Python, so
-``tests/medium/test_rl_envs_python_env_bridge.py`` pins the same invariant more
-strongly still, by counting the real resets the environment performs.
 """
 
 from __future__ import annotations
@@ -45,6 +41,7 @@ from rl_components.agent_protocol import AgentStep
 from rl_components.env_protocol import EnvSpec
 from rl_components.loop import run
 from rl_components.timestep import Timestep
+from rl_envs.atari_ale import AleAtariConfig, make_atari_adapter
 from rl_envs.brax import BraxAdapter, BraxConfig
 from rl_envs.frame_stack import FrameStackWrapper
 from rl_envs.gymnax_bridge import make_gymnax_env
@@ -236,15 +233,19 @@ def _process_control_boundary() -> Boundary:
 
 @dataclass(frozen=True)
 class _BootstrapObservationAgent:
+    fixed_action: jax.Array | None = None
+
     def init(self, key: chex.PRNGKey, spec: EnvSpec):
         del key
-        return jnp.zeros((), dtype=jnp.int32)
+        if self.fixed_action is not None:
+            return self.fixed_action
+        return jnp.asarray((75.0,), dtype=jnp.float32)
 
     def step(self, state: jax.Array, timestep: Timestep[jax.Array], step_index: jax.Array):
         del step_index
         return AgentStep(
             state=state,
-            action=jnp.asarray((75.0,), dtype=jnp.float32),
+            action=state,
             metrics={"seen/bootstrap_observation": timestep.bootstrap_observation},
         )
 
@@ -331,3 +332,40 @@ def test_step_returns_the_terminal_state_not_a_fresh_one(
     assert not jnp.allclose(boundary.observation, boundary.reset_observation), (
         "step returned the post-reset observation, so the terminal one never reaches the loop"
     )
+
+
+def test_atari_ale_step_never_resets_at_truncation_boundary() -> None:
+    """AtariVectorEnv NEXT_STEP autoreset does not leak into step or double-reset under loop.run."""
+    env = make_atari_adapter(
+        AleAtariConfig(
+            game="Pong",
+            frame_skip=4,
+            max_episode_frames=8,
+            sticky_action_prob=0.0,
+        )
+    )
+    key = jax.random.key(0)
+    reset = env.reset(key)
+    first_step = env.step(key, reset.state, jnp.asarray(2, dtype=jnp.int32))
+    boundary_step = env.step(key, first_step.state, jnp.asarray(2, dtype=jnp.int32))
+
+    assert not bool(first_step.truncated)
+    assert bool(boundary_step.truncated)
+    assert not jnp.array_equal(boundary_step.observation, reset.observation)
+
+    def rollout(run_key: chex.PRNGKey):
+        return run(
+            _BootstrapObservationAgent(fixed_action=jnp.asarray(2, dtype=jnp.int32)),
+            env,
+            run_key,
+            steps=4,
+            gamma=0.99,
+        )
+
+    _, metrics = jax.jit(rollout)(key)
+
+    assert not bool(metrics["loop/truncated"][0])
+    assert bool(metrics["loop/truncated"][1])
+    assert not bool(metrics["loop/truncated"][2])
+    assert jnp.array_equal(metrics["seen/bootstrap_observation"][2], boundary_step.observation)
+    assert not jnp.array_equal(metrics["seen/bootstrap_observation"][2], reset.observation)
