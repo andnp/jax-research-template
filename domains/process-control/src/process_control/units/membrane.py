@@ -14,6 +14,7 @@ where J = flux (m/s), mu = viscosity, R = resistance.
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Protocol
 
 import jax
 import jax.numpy as jnp
@@ -25,6 +26,7 @@ from process_control.fields import EvaluationGroup, GroupResult, LocalField, Pha
 from process_control.fluids.water_viscosity import water_viscosity
 from process_control.integration_policy import IntegrationPolicy
 from process_control.integration_records import check_result
+from process_control.ledger import LedgerSpec
 from process_control.streams import Stream
 
 
@@ -88,6 +90,38 @@ class MembraneUnitState:
     elapsed_time: jax.Array
     permeate_volume: jax.Array
     pumping_energy_kwh: jax.Array
+
+
+class _RhsEvaluation(Protocol):
+    derivative: Mapping[str, MembraneUnitState]
+
+
+def membrane_ledger() -> LedgerSpec[Mapping[str, object], _RhsEvaluation]:
+    def rates(
+        state: Mapping[str, object],
+        evaluation: _RhsEvaluation,
+        inputs: Mapping[str, jax.Array],
+        context: object,
+    ) -> Mapping[str, jax.Array]:
+        del state, inputs, context
+        derivative = evaluation.derivative["membrane"]
+        return {
+            "backwash_time": derivative.backwash_time,
+            "cip_time": derivative.cip_time,
+            "permeate_volume": derivative.permeate_volume,
+            "pumping_energy": derivative.pumping_energy_kwh,
+        }
+
+    return LedgerSpec(
+        "membrane",
+        {
+            "backwash_time": "h/h",
+            "cip_time": "h/h",
+            "permeate_volume": "m3/h",
+            "pumping_energy": "kWh/h",
+        },
+        rates,
+    )
 
 
 BACKWASH_ACTIVE = "backwash_active"
