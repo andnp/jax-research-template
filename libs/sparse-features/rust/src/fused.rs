@@ -100,6 +100,23 @@ fn transpose(z: &[f32], b: usize, u: usize) -> Vec<f32> {
     out
 }
 
+/// Eight independent partial sums so the reduction vectorises without reordering any one sum.
+#[inline(always)]
+fn dot(x: &[f32], y: &[f32]) -> f32 {
+    let mut acc = [0.0f32; 8];
+    let (xc, xr) = x.as_chunks::<8>();
+    let (yc, yr) = y.as_chunks::<8>();
+    for (cx, cy) in xc.iter().zip(yc) {
+        for k in 0..8 {
+            acc[k] += cx[k] * cy[k];
+        }
+    }
+    for (p, q) in xr.iter().zip(yr) {
+        acc[0] += p * q;
+    }
+    acc.iter().sum()
+}
+
 pub struct Read<'a, const A: usize, const W: usize> {
     pub bx: &'a Boxes,
     pub table: &'a [f32],
@@ -281,6 +298,84 @@ impl<const A: usize, const W: usize> WithSimd for Grad<'_, A, W> {
                                         d += *table.get_unchecked(at + a) * ga;
                                         *dtable.get_unchecked_mut(at + a) += vs[s] * ga;
                                     }
+                                }
+                                cell[s] = d;
+                            }
+                            dv1[w1] = simd.mul_add_f32s(dcell, v0[w0], dv1[w1]);
+                            dv0[w0] = simd.mul_add_f32s(dcell, v1[w1], dv0[w0]);
+                        }
+                    }
+                    for w in 0..W {
+                        dza = simd.mul_add_f32s(dv0[w], s0[w], dza);
+                        dzb = simd.mul_add_f32s(dv1[w], s1[w], dzb);
+                    }
+                }
+                let (da, db) = (lanes_f32::<S>(&dza), lanes_f32::<S>(&dzb));
+                for s in 0..live {
+                    dz[(b0 + s) * u + 2 * gi] = da[s];
+                    dz[(b0 + s) * u + 2 * gi + 1] = db[s];
+                }
+            }
+            b0 += lanes;
+        }
+    }
+}
+
+/// Grad for a head wider than the eight actions Grad is monomorphised over.
+pub struct GradWide<'a, const W: usize> {
+    pub bx: &'a Boxes,
+    pub table: &'a [f32],
+    pub dtable: &'a mut [f32],
+    pub z: &'a [f32],
+    pub g: &'a [f32],
+    pub dz: &'a mut [f32],
+    pub a: usize,
+    pub b: usize,
+    pub u: usize,
+}
+
+impl<const W: usize> WithSimd for GradWide<'_, W> {
+    type Output = ();
+
+    #[inline(always)]
+    fn with_simd<S: Simd>(self, simd: S) {
+        let GradWide { bx, table, dtable, z, g, dz, a, b, u } = self;
+        let zt = transpose(z, b, u);
+        let lanes = S::F32_LANES;
+        let side = simd.splat_i32s(bx.bins as i32 + 1);
+        let cells = bx.cells();
+        let zero = simd.splat_f32s(0.0);
+        let mut gl = vec![0.0f32; MAX_LANES * a];
+        let mut b0 = 0;
+        while b0 < b {
+            let live = lanes.min(b - b0);
+            for s in 0..live {
+                gl[s * a..(s + 1) * a].copy_from_slice(&g[(b0 + s) * a..(b0 + s + 1) * a]);
+            }
+            for gi in 0..u / 2 {
+                let za = simd.partial_load_f32s(&zt[2 * gi * b + b0..2 * gi * b + b0 + live]);
+                let zb = simd.partial_load_f32s(&zt[(2 * gi + 1) * b + b0..(2 * gi + 1) * b + b0 + live]);
+                let (mut dza, mut dzb) = (zero, zero);
+                for t in 0..bx.tilings {
+                    let (i0, v0, s0) = active::<S, W>(simd, bx, za, bx.offsets[0][t]);
+                    let (i1, v1, s1) = active::<S, W>(simd, bx, zb, bx.offsets[1][t]);
+                    let base = simd.splat_i32s(((gi * bx.tilings + t) * cells) as i32);
+                    let mut dv0 = [zero; W];
+                    let mut dv1 = [zero; W];
+                    for w1 in 0..W {
+                        let line = simd.add_i32s(base, simd.mul_i32s(i1[w1], side));
+                        for w0 in 0..W {
+                            let v = simd.mul_f32s(v1[w1], v0[w0]);
+                            let row = simd.add_i32s(line, i0[w0]);
+                            let (rows, vs) = (lanes_i32::<S>(&row), lanes_f32::<S>(&v));
+                            let mut dcell = zero;
+                            let cell: &mut [f32] = bytemuck::cast_slice_mut(core::slice::from_mut(&mut dcell));
+                            for s in 0..live {
+                                let at = rows[s] as usize * a;
+                                let ga_s = &gl[s * a..(s + 1) * a];
+                                let d = dot(&table[at..at + a], ga_s);
+                                for (dt, ga) in dtable[at..at + a].iter_mut().zip(ga_s) {
+                                    *dt += vs[s] * ga;
                                 }
                                 cell[s] = d;
                             }

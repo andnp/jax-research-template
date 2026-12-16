@@ -127,8 +127,8 @@ unsafe extern "C" fn boxes_read_grad(frame: *mut XLA_FFI_CallFrame) -> *mut XLA_
     let Some(bx) = Boxes::from(config.data as *const f32) else {
         return error(frame, b"boxes_read_grad: only pairs, with windows of at most 5 bins\0");
     };
-    if a > 8 || u % 2 != 0 || n != u / 2 * bx.tilings * bx.cells() {
-        return error(frame, b"boxes_read_grad: bad head shape or more than 8 actions\0");
+    if u % 2 != 0 || n != u / 2 * bx.tilings * bx.cells() {
+        return error(frame, b"boxes_read_grad: bad head shape\0");
     }
     let (head, z, g) = (head.data as *const f32, z.data as *const f32, g.data as *const f32);
     let (dhead, dz) = (dhead.data as *mut f32, dz.data as *mut f32);
@@ -139,7 +139,11 @@ unsafe extern "C" fn boxes_read_grad(frame: *mut XLA_FFI_CallFrame) -> *mut XLA_
         let zs = slice::from_raw_parts(z.add(run * b * u), b * u);
         let gs = slice::from_raw_parts(g.add(run * b * a), b * a);
         let dzs = slice::from_raw_parts_mut(dz.add(run * b * u), b * u);
-        simd_dispatch!(a, bx.window, Grad { bx: &bx, table: table, dtable: dtable, z: zs, g: gs, dz: dzs, b: b, u: u });
+        if a > 8 {
+            wide_dispatch!(bx.window, GradWide { bx: &bx, table: table, dtable: dtable, z: zs, g: gs, dz: dzs, a: a, b: b, u: u });
+        } else {
+            simd_dispatch!(a, bx.window, Grad { bx: &bx, table: table, dtable: dtable, z: zs, g: gs, dz: dzs, b: b, u: u });
+        }
     }
     null_mut()
 }
