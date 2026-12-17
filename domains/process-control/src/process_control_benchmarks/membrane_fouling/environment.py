@@ -6,10 +6,9 @@ from dataclasses import dataclass, replace
 import jax
 import jax.numpy as jnp
 from process_control._jax_dataclass import jax_dataclass
-from process_control.integration_records import AdvanceStatus
 from process_control.model import BoundModel, Handle, Params, StepStatus
 from process_control_benchmarks.environment import EnvParams, EnvState
-from process_control_benchmarks.episode import auto_reset, status_info
+from process_control_benchmarks.episode import status_info
 from process_control_benchmarks.membrane_fouling.config import MembraneFoulingConfig
 from process_control_benchmarks.membrane_fouling.model import build_membrane_model
 from process_control_benchmarks.membrane_fouling.scenario import (
@@ -134,14 +133,13 @@ class MembraneFoulingEnvironment:
             raise ValueError(f"membrane action must have shape (3,), got {action.shape}")
         action = jnp.clip(action, jnp.asarray(self.action_space.low), jnp.asarray(self.action_space.high))
         action = jnp.asarray(action, dtype=self.observation_space.dtype)
-        interval_root_key, reset_key = split_step_keys(key)
+        interval_root_key, _ = split_step_keys(key)
         scenario = state.scenario_state
         initial = IntervalCarry(
             handle=state.handle,
             scenario_state=scenario,
             reward_sum=jnp.zeros((), dtype=self.observation_space.dtype),
-            active=(scenario.initial_status.integration_status == AdvanceStatus.SUCCESS)
-            & ~scenario.initial_status.held_last_good,
+            active=jnp.asarray(True),
             status=scenario.initial_status,
             observation=scenario.last_observation,
             metrics=scenario.last_metrics,
@@ -182,7 +180,7 @@ class MembraneFoulingEnvironment:
             return IntervalProposal(next_handle, next_scenario, observation, reward, status, metrics)
 
         final = scan_intervals(initial, jnp.arange(1, dtype=jnp.int32), transition)
-        done = ~final.active
+        done = jnp.asarray(False)
         next_state = EnvState(
             final.handle,
             final.scenario_state,
@@ -194,9 +192,7 @@ class MembraneFoulingEnvironment:
             | _step_info(final.metrics, done)
             | {"terminal_observation": final.observation}
         )
-        reset_observation, reset_state = self.reset(reset_key, params)
-        observation, next_state = auto_reset(done, final.observation, next_state, reset_observation, reset_state)
-        return observation, next_state, final.reward_sum, done, info
+        return final.observation, next_state, final.reward_sum, done, info
 
 
 def make_membrane_fouling_environment(config: MembraneFoulingConfig | None = None) -> MembraneFoulingEnvironment:
