@@ -224,6 +224,23 @@ Acceptance: every benchmark runs within 3× of the last recorded legacy throughp
 Acceptance (revised 2026-12-15): the re-identified H₂S model passes Rule 1 against the historian on every 015
 span. The original "015 reproduces r1's comparison table" compared against unvalidated code that is now deleted.
 
+Status (2026-12-17): closed with a documented limitation, by Andy's decision; the acceptance check is not met.
+Items 1–5 landed, and experiment 029 in process-control-baselines re-identified H₂S (r12: 128 Sobol plus 32 × 16
+cross-entropy candidates, ORP lag searched).
+
+- Rule 1 per span: train passes all 13 checks. The four held-out spans pass 11–12 checks each but fail median log
+  H₂S penetration by 0.19–0.28 against the 0.15 tolerance, with the model absorbing too much.
+- Seven checks are NOT EVALUABLE and count as satisfied, by Andy's decision:
+  - heldout_winter has no scored inlet H₂S below 2 ppm;
+  - the three post-outlet-change spans have no rows in either bleach-pump regime.
+- Leads, none of them confirmed:
+  - a post-event pH residual already present at warmup end (+0.9 after acid clean, +0.5 after media);
+  - unverified caustic strength;
+  - measured recirculation (FI0872) above the model's fixed 132 m³/h;
+  - event-specific contactor transfer, where ×0.9 closes penetration but worsens pH.
+- Resolving these needs plant data: raw pH A/B transmitters with calibration logs, a caustic assay, and the
+  recirculation pump's rated range. The 029 diary records the evidence.
+
 ### M7 — State estimation
 
 1. Add an ensemble Kalman filter over a model's handle, extended with drifting `Params`:
@@ -268,6 +285,13 @@ Acceptance: the citation test passes for the whole package, and every benchmark'
 Correction (2026-12-16): the 2,400-step terminal split above does not reproduce. Euler, RK4×64 and RK4×128 all
 finish with mean `done = 0`. Dewatering's real gap was accuracy: Euler×1's one-interval error was 43× the RK4
 reference floor. Dewatering now runs RK4×1, which passes the sensor-scaled accuracy rule.
+
+Status (2026-12-17): done, apart from the H₂S limitation recorded under M6.
+
+- The citation test passes for the whole package, and every published and synthetic benchmark's validation suite
+  passes.
+- The identified H₂S plant's Rule 1 check lives in experiment 029, because its historian is private customer
+  data that this package cannot hold, so the core placeholder test is removed.
 
 ### M9 — Agent-facing SDK
 
