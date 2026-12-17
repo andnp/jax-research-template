@@ -4,8 +4,10 @@ import importlib
 import inspect
 import json
 import pkgutil
-from dataclasses import asdict, dataclass, fields, is_dataclass
+from collections.abc import Mapping
+from dataclasses import asdict, dataclass, is_dataclass
 from types import ModuleType
+from typing import Protocol, runtime_checkable
 
 import jax
 import numpy as np
@@ -192,14 +194,23 @@ def render_unit_type_catalog_markdown(units: tuple[CatalogUnitType, ...]) -> str
     return "\n".join(lines)
 
 
-def _parameters(params: object) -> tuple[CatalogParameter, ...]:
-    if isinstance(params, type) or not is_dataclass(params):
-        return (CatalogParameter("value", str(params), "undeclared"),)
-    values: dict[str, object] = vars(params)
-    return tuple(
-        CatalogParameter(field.name, _catalog_value(values[field.name]), "undeclared")
-        for field in fields(params)
-    )
+def _parameters(params: object, prefix: str = "") -> tuple[CatalogParameter, ...]:
+    if is_dataclass(params) and not isinstance(params, type):
+        params = asdict(params)
+    elif isinstance(params, tuple) and isinstance(params, _NamedTupleLike):
+        params = params._asdict()
+    if isinstance(params, Mapping):
+        return tuple(
+            parameter
+            for name, child in params.items()
+            for parameter in _parameters(child, f"{prefix}.{name}" if prefix else str(name))
+        )
+    return (CatalogParameter(prefix or "value", _catalog_value(params), "undeclared"),)
+
+
+@runtime_checkable
+class _NamedTupleLike(Protocol):
+    def _asdict(self) -> Mapping[str, object]: ...
 
 
 def _catalog_value(value: object) -> object:
