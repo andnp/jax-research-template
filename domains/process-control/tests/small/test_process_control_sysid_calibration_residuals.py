@@ -139,3 +139,14 @@ def test_replay_rmse_sum_rejects_failed_or_unsupported_scores() -> None:
     assert jnp.isnan(replay_score(errors, valid, failure_count=jnp.asarray(1)))
     assert jnp.isnan(replay_score(errors, valid.at[2, 1].set(True), failure_count=jnp.asarray(0)))
     assert jnp.isnan(replay_score(errors, valid.at[:, 1].set(False), failure_count=jnp.asarray(0)))
+
+
+def test_replay_rmse_sum_rejects_invalid_shapes() -> None:
+    """Require nonempty signal axes and matching error and validity shapes.
+
+    Shape mismatches should fail before compiled score calculation.
+    """
+    with pytest.raises(ValueError, match="matching"):
+        replay_rmse_sum(jnp.ones((2, 0)), jnp.ones((2, 0), dtype=bool), failure_count=jnp.asarray(0))
+    with pytest.raises(ValueError, match="matching"):
+        replay_rmse_sum(jnp.ones((2, 1)), jnp.ones((2, 2), dtype=bool), failure_count=jnp.asarray(0))
