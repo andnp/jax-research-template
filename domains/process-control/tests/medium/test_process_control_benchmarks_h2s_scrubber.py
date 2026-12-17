@@ -5,7 +5,7 @@ from typing import NamedTuple
 import jax
 import jax.numpy as jnp
 import pytest
-from process_control.chemistry.stocks import CL2_MOLAR_MASS_G_PER_MOL
+from process_control.chemistry.stocks import CL2_MOLAR_MASS_G_PER_MOL, NAOH_MOLAR_MASS_G_PER_MOL
 from process_control.conservation.continuity import inventory_residual
 from process_control.controllers.loop_mode import LoopModeCodes
 from process_control.integration_records import AdvanceStatus
@@ -145,6 +145,7 @@ def below_crest_step() -> BelowCrestStep:
         base,
         sump=replace(base.sump, nominal_level_m=0.4),
         liquid=replace(base.liquid, gas_humidity_gain_g_per_m3=2.0, sulfide_retained_fraction=0.25),
+        makeup_alkalinity_mol_per_m3=2.0,
     )
     model = make_h2s_scrubber_environment(config).model
     params = model.default_params()
@@ -238,6 +239,34 @@ def test_h2s_sulfur_inventory_matches_absorbed_gas(below_crest_step: BelowCrestS
     assert absorbed_mol > 0.0
     assert final["thiosulfate"] > initial["thiosulfate"]
     assert jnp.allclose(inventory_residual(initial_total, final_total, absorbed=absorbed_mol), 0.0, atol=5e-5)
+
+
+def test_h2s_sodium_inventory_matches_dosing_and_makeup(below_crest_step: BelowCrestStep) -> None:
+    """
+    Sodium inventory tracks caustic, bleach, and alkaline makeup additions.
+    """
+    config = below_crest_step.config
+    liquid = config.liquid
+    initial_sodium = _sump_amounts(below_crest_step, below_crest_step.initial_handle)["sodium"]
+    final_sodium = _sump_amounts(below_crest_step, below_crest_step.final_handle)["sodium"]
+    sensors = below_crest_step.final_sensors
+    caustic_l = sensors["caustic_volume_total"]
+    bleach_l = sensors["bleach_volume_total"]
+    makeup_l = sensors["makeup_volume_total"]
+    caustic_mol = caustic_l * liquid.caustic_density_kg_per_l * 1000.0 * liquid.caustic_mass_fraction / NAOH_MOLAR_MASS_G_PER_MOL
+    bleach_mol = bleach_l * (
+        2.0 * liquid.hypochlorite_available_cl2_g_per_l / CL2_MOLAR_MASS_G_PER_MOL
+        + liquid.hypochlorite_excess_naoh_g_per_l / NAOH_MOLAR_MASS_G_PER_MOL
+    )
+    makeup_mol = makeup_l / 1000.0 * config.makeup_alkalinity_mol_per_m3 * liquid.makeup_alkalinity_scale
+
+    assert caustic_l > 0.0
+    assert makeup_l > 0.0
+    assert jnp.allclose(
+        inventory_residual(initial_sodium, final_sodium, caustic=caustic_mol, bleach=bleach_mol, makeup=makeup_mol),
+        0.0,
+        atol=1e-4,
+    )
 
 
 def test_reward_charges_each_held_flow_for_one_advance() -> None:
