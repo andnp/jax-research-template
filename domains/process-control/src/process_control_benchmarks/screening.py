@@ -6,6 +6,7 @@ from typing import NamedTuple
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,6 +65,38 @@ class PairedScores(NamedTuple):
         delta = self.candidate.score - self.incumbent.score
         valid = self.incumbent.valid & self.candidate.valid & jnp.isfinite(delta)
         return jnp.where(valid, delta, jnp.nan)
+
+
+@dataclass(frozen=True, slots=True)
+class RegimeSummary:
+    """Host-side aggregate for one regime's matched policy scores."""
+
+    valid_pairs: int
+    invalid_pairs: int
+    model_deltas: tuple[float | None, ...]
+    mean_delta: float | None
+    worst_delta: float | None
+    win_fraction: float | None
+
+
+def summarize_regime(scores: PairedScores) -> RegimeSummary:
+    """Summarize only models with complete seed-paired policy scores."""
+    delta = np.asarray(scores.delta, dtype=np.float64)
+    valid = np.isfinite(delta)
+    means = delta.mean(axis=1)
+    complete = valid.all(axis=1)
+    matched = means[complete]
+    model_deltas = tuple(
+        float(value) if ok else None for value, ok in zip(means, complete, strict=True)
+    )
+    return RegimeSummary(
+        int(valid.sum()),
+        int((~valid).sum()),
+        model_deltas,
+        float(matched.mean()) if matched.size else None,
+        float(matched.min()) if matched.size else None,
+        float((matched > 0.0).mean()) if matched.size else None,
+    )
 
 
 def screen_policies(
