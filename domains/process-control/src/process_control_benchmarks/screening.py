@@ -1,6 +1,6 @@
 """Paired policy-screening score contracts."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import NamedTuple
 
@@ -77,6 +77,22 @@ class RegimeSummary:
     mean_delta: float | None
     worst_delta: float | None
     win_fraction: float | None
+
+
+def has_rank_reversal(deltas: tuple[float | None, ...]) -> bool:
+    """Return whether complete model deltas contain both strict wins and losses."""
+    values = tuple(value for value in deltas if value is not None)
+    return any(value > 0.0 for value in values) and any(value < 0.0 for value in values)
+
+
+def reversing_models(summaries: Mapping[str, RegimeSummary]) -> tuple[int, ...]:
+    """Return model indices whose policy ranking reverses across regimes."""
+    rows = (summary.model_deltas for summary in summaries.values())
+    return tuple(
+        index
+        for index, deltas in enumerate(zip(*rows, strict=True))
+        if has_rank_reversal(deltas)
+    )
 
 
 def summarize_regime(scores: PairedScores) -> RegimeSummary:
