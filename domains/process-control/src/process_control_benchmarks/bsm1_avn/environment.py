@@ -17,7 +17,6 @@ from process_control.economics.methanex_methanol_2026q4 import METHANOL_EUR_PER_
 from process_control.feeds.bsm1_external_carbon import EXTERNAL_CARBON_COD_G_M3
 from process_control.feeds.bsm1_external_carbon import stream as external_carbon_stream
 from process_control.feeds.bsm1_profiles import bsm1_influent, bsm1_influent_profiles
-from process_control.integration_records import AdvanceStatus
 from process_control.kinetics import ZERO_CELSIUS
 from process_control.model import BoundModel, Handle, Params, StepStatus
 from process_control.permits.de_abwv_annex1 import ABWV_CLASS_4
@@ -99,7 +98,7 @@ class BSM1AvNEnvironment:
         wastage = action[3] if self.action_space.shape[0] == 4 else jnp.asarray(
             self.config.wastage.value if isinstance(self.config.wastage, Fixed) else 385.0 / 24.0
         )
-        key_root, reset_key = split_step_keys(key)
+        key_root, _ = split_step_keys(key)
         action_values = {
             "do_setpoint": do_setpoint.astype(jnp.float64),
             "aerated_fraction": aerated_fraction.astype(jnp.float64),
@@ -194,7 +193,7 @@ class BSM1AvNEnvironment:
         handle, scenario = final.handle, final.scenario_state
         observation = final.observation
         status = final.status
-        done = status.integration_status != AdvanceStatus.SUCCESS
+        done = jnp.asarray(False)
         scenario = AvNScenarioState(
             scenario.influent,
             scenario.temperature_phase,

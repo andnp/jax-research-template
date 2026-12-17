@@ -96,6 +96,24 @@ def test_jitted_hourly_decision_runs_with_asmg1_state(bound_run: BoundRun) -> No
     assert jnp.isfinite(info["n2o_n_kg"])
 
 
+def test_failed_interval_holds_state_and_keeps_task_open(bound_run: BoundRun) -> None:
+    """A nonfinite action reports failure without resetting the last accepted AvN state."""
+    _, _, _, state, compiled_step = bound_run
+    action = jnp.asarray((jnp.nan, 1.0, 0.0), dtype=jnp.float32)
+
+    _, next_state, _, done, info = compiled_step(jax.random.key(21), state, action)
+
+    assert not bool(done)
+    assert bool(info["held_last_good"])
+    assert next_state.scenario_state.time_h == state.scenario_state.time_h
+    assert all(
+        bool(jnp.array_equal(next_leaf, state_leaf))
+        for next_leaf, state_leaf in zip(
+            jax.tree.leaves(next_state.handle), jax.tree.leaves(state.handle), strict=True
+        )
+    )
+
+
 def test_bound_avn_has_three_actions_and_complete_observations(bound_run: BoundRun) -> None:
     """
     A bound AvN hour exposes all three actions and fifteen observation channels.
