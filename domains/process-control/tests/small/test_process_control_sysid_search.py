@@ -62,7 +62,21 @@ def test_unscrambled_sobol_points_match_known_sequences() -> None:
 def test_cross_entropy_returns_near_optimal_ranges_from_scored_sets() -> None:
     """Keep search candidates bounded and derive ranges from explicit selection."""
     space, params = _space_and_params()
-    result = cross_entropy_search(space, params, _objective, jax.random.key(3), 16, 0.25, 3)
+    generations: list[tuple[int, jax.Array, jax.Array]] = []
+
+    def record_generation(index: int, candidates: jax.Array, scores: jax.Array) -> None:
+        generations.append((index, candidates, scores))
+
+    result = cross_entropy_search(
+        space,
+        params,
+        _objective,
+        jax.random.key(3),
+        16,
+        0.25,
+        3,
+        generation_callback=record_generation,
+    )
 
     selected = near_optimal_parameters(result, space, score_excess=0.1, quantiles=(0.0, 1.0))
 
@@ -72,6 +86,10 @@ def test_cross_entropy_returns_near_optimal_ranges_from_scored_sets() -> None:
     assert selected.vectors.shape[0] > 0
     assert selected.ranges[0].sample_count == selected.vectors.shape[0]
     assert selected.ranges[0].lower <= selected.ranges[0].upper
+    assert len(generations) == 3
+    assert [generation for generation, _, _ in generations] == [1, 2, 3]
+    assert all(candidates.shape == (16, 1) for _, candidates, _ in generations)
+    assert all(scores.shape == (16,) for _, _, scores in generations)
 
 
 def test_near_optimal_selection_ignores_non_finite_scores() -> None:

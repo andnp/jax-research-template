@@ -40,6 +40,7 @@ def cross_entropy_search(
     elite_fraction: float,
     iterations: int,
     smoothing: float = 0.7,
+    generation_callback: Callable[[int, jax.Array, jax.Array], None] | None = None,
 ) -> SearchResult:
     """Minimize a scalar objective with bounded cross-entropy sampling."""
     if population_size < 2 or iterations < 1:
@@ -53,11 +54,13 @@ def cross_entropy_search(
     candidate_sets = []
     score_sets = []
     history = []
-    for _ in range(iterations):
+    for generation in range(iterations):
         key, sample_key = jax.random.split(key)
         noise = jax.random.normal(sample_key, (population_size, len(space.coordinates)))
         candidates = jnp.clip(mean + noise * scale, lower, upper)
         scores = score_candidates(space, base, candidates, objective)
+        if generation_callback is not None:
+            generation_callback(generation + 1, candidates, scores)
         score_values = np.asarray(scores)
         finite_indices = np.flatnonzero(np.isfinite(score_values))
         if finite_indices.size == 0:
