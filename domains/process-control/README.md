@@ -32,6 +32,9 @@ print(info["true_level"])
 
 See the [product specification](SPEC.md) for the SDK vision and the [roadmap](docs/roadmap.md) for accepted decisions and milestones.
 
+See the [policy screening example](docs/policy-screening.md) for matched
+incumbent-versus-candidate evaluation across model vectors and regimes.
+
 ## H₂S policy-screening caveat
 
 The packed-contact model switches its stripping branch when free chlorine is
