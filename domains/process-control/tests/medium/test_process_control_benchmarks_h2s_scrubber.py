@@ -115,6 +115,55 @@ def test_bound_scrubber_integrates_cost_accumulators_under_jit(compiled_scrubber
     assert inactive_sensors["bleach_flow"] == 0.0
 
 
+def test_h2s_sump_volume_matches_liquid_fluxes() -> None:
+    """A closed sump's volume change matches dosing, makeup, and evaporation.
+
+    The level sensors provide a public volume measurement while the overflow
+    crest keeps this interval free of an unmeasured discharge.
+    """
+    base = H2SScrubberConfig()
+    config = replace(
+        base,
+        sump=replace(base.sump, nominal_level_m=0.4),
+        liquid=replace(base.liquid, gas_humidity_gain_g_per_m3=2.0),
+    )
+    environment = make_h2s_scrubber_environment(config)
+    params = environment.default_params().model_params
+    exogenous = initial_exogenous(config)
+    key = jax.random.key(141)
+    handle, initial_sensors, initial_status = environment.model.init(key, params, exogenous)
+    action = {
+        "ph_setpoint": jnp.asarray(config.caustic.setpoint.default),
+        "orp_setpoint": jnp.asarray(config.bleach.setpoint.default),
+        "makeup_setpoint": jnp.asarray(config.makeup.setpoint.default),
+    }
+    _, sensors, status = environment.model.step(
+        handle, action, exogenous, jax.random.fold_in(key, 1), params
+    )
+    assert initial_status.integration_status == AdvanceStatus.SUCCESS
+    assert status.integration_status == AdvanceStatus.SUCCESS
+    assert not status.held_last_good
+    assert initial_sensors["level"] < config.sump.overflow_crest_m
+    assert sensors["level"] < config.sump.overflow_crest_m
+    initial_volume_m3 = config.sump.geometry.volume_m3(initial_sensors["level"])
+    final_volume_m3 = config.sump.geometry.volume_m3(sensors["level"])
+
+    input_volume_m3 = (
+        sensors["caustic_volume_total"]
+        + sensors["bleach_volume_total"]
+        + sensors["makeup_volume_total"]
+    ) / 1000.0
+    evaporation_m3 = sensors["gas_flow"] * config.liquid.gas_humidity_gain_g_per_m3 * config.dt / 1_000_000.0
+    assert input_volume_m3 > 0.0
+    assert evaporation_m3 > 0.0
+    assert jnp.allclose(
+        final_volume_m3 - initial_volume_m3,
+        input_volume_m3 - evaporation_m3,
+        atol=2e-5,
+        rtol=2e-5,
+    )
+
+
 def test_reward_charges_each_held_flow_for_one_advance() -> None:
     """The reward prices realized rates over the held five-minute advance."""
     config = H2SScrubberConfig()
