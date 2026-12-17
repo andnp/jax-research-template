@@ -37,6 +37,8 @@ def test_catalog_discovers_unit_and_plant_model_types_from_the_package() -> None
         "process_control.units.holdup.VariableHoldup",
         "process_control.units.h2s_scrubber.plant.ScrubberPlantUnit",
         "process_control.plants.bsm1_totalizer.BSM1Totalizer",
+        "process_control.flowsheet.Mixer",
+        "process_control.flowsheet.Splitter",
     } <= implementations
     totalizer = next(item for item in declarations if item.implementation.endswith("BSM1Totalizer"))
     assert query_unit_type(declarations, "BSM1Totalizer") == totalizer

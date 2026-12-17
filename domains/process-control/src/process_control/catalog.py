@@ -5,7 +5,9 @@ import inspect
 import json
 import pkgutil
 from dataclasses import asdict, dataclass, fields, is_dataclass
+from types import ModuleType
 
+from process_control import flowsheet as flowsheet_module
 from process_control import plants, units
 from process_control.flowsheet import Flowsheet
 
@@ -47,29 +49,31 @@ class CatalogUnitType:
 
 
 def catalog_unit_types() -> tuple[CatalogUnitType, ...]:
-    """Discover concrete unit declarations under `units/` and unit-like models under `plants/`."""
+    """Discover flowsheet primitives, units, and unit-like plant models."""
     entries = []
+    modules: list[ModuleType] = [flowsheet_module]
     for package in (units, plants):
         for module_info in pkgutil.walk_packages(package.__path__, f"{package.__name__}."):
-            module = importlib.import_module(module_info.name)
-            for _, candidate in inspect.getmembers(module, inspect.isclass):
-                protocol_marker = inspect.getattr_static(candidate, "_is_protocol", False)
-                if candidate.__module__ != module.__name__ or protocol_marker is True:
-                    continue
-                if not _is_unit_type(candidate):
-                    continue
-                declarations = vars(module)
-                citations = tuple(asdict(item) for item in declarations.get("CITATIONS", ()))
-                entries.append(
-                    CatalogUnitType(
-                        f"{candidate.__module__}.{candidate.__qualname__}",
-                        "instance.inlet_ports",
-                        "instance.outlet_ports",
-                        "configured node.params",
-                        citations,
-                        declarations.get("CITATION_EXCEPTION"),
-                    )
+            modules.append(importlib.import_module(module_info.name))
+    for module in modules:
+        for _, candidate in inspect.getmembers(module, inspect.isclass):
+            protocol_marker = inspect.getattr_static(candidate, "_is_protocol", False)
+            if candidate.__module__ != module.__name__ or protocol_marker is True:
+                continue
+            if not _is_unit_type(candidate):
+                continue
+            declarations = vars(module)
+            citations = tuple(asdict(item) for item in declarations.get("CITATIONS", ()))
+            entries.append(
+                CatalogUnitType(
+                    f"{candidate.__module__}.{candidate.__qualname__}",
+                    "instance.inlet_ports",
+                    "instance.outlet_ports",
+                    "configured node.params",
+                    citations,
+                    declarations.get("CITATION_EXCEPTION"),
                 )
+            )
     return tuple(sorted(entries, key=lambda item: item.implementation))
 
 
