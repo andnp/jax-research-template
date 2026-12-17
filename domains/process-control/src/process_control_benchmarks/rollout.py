@@ -39,7 +39,7 @@ def commit_interval[HandleT, ScenarioStateT, MetricsT](
     current: IntervalCarry[HandleT, ScenarioStateT, MetricsT],
     proposal: IntervalProposal[HandleT, ScenarioStateT, MetricsT],
 ):
-    valid = (proposal.status.integration_status == AdvanceStatus.SUCCESS) & ~proposal.status.held_last_good
+    valid = current.active & (proposal.status.integration_status == AdvanceStatus.SUCCESS) & ~proposal.status.held_last_good
 
     def commit(_: None):
         return IntervalCarry(
@@ -53,7 +53,15 @@ def commit_interval[HandleT, ScenarioStateT, MetricsT](
         )
 
     def hold(_: None):
-        return current._replace(active=jnp.asarray(False), status=proposal.status)
+        def status_leaf(proposed: jax.Array, previous: jax.Array):
+            return jnp.where(current.active, proposed, previous)
+
+        status = jax.tree.map(
+            status_leaf,
+            proposal.status,
+            current.status,
+        )
+        return current._replace(active=jnp.asarray(False), status=status)
 
     return jax.lax.cond(valid, commit, hold, operand=None)
 
@@ -67,13 +75,7 @@ def scan_intervals[HandleT, ScenarioStateT, MetricsT](
     ],
 ):
     def interval(current: IntervalCarry[HandleT, ScenarioStateT, MetricsT], index: jax.Array):
-        def advance(current: IntervalCarry[HandleT, ScenarioStateT, MetricsT]):
-            return commit_interval(current, transition(current, index))
-
-        def hold(current: IntervalCarry[HandleT, ScenarioStateT, MetricsT]):
-            return current
-
-        next_carry = jax.lax.cond(current.active, advance, hold, current)
+        next_carry = commit_interval(current, transition(current, index))
         return next_carry, None
 
     final, _ = jax.lax.scan(interval, carry, indices)
