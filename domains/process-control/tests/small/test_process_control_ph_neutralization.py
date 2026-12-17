@@ -403,9 +403,9 @@ def test_alkalinity_bounds_remain_finite_at_both_pump_extremes(STEADY: PhNeutral
     assert jnp.all(jnp.isfinite(ph_1)) and jnp.all(jnp.isfinite(ph_2))
 
 
-def test_failed_sensor_step_holds_last_good_metrics_and_truncates(STEADY: PhNeutralizationConfig) -> None:
+def test_failed_sensor_step_holds_last_good_metrics_and_continues(STEADY: PhNeutralizationConfig) -> None:
     """
-    A failed sensor step returns zero reward and the last good terminal record.
+    A failed sensor step returns zero reward and preserves the last good state for retry.
     """
     environment = make_ph_neutralization_environment(STEADY)
     params = environment.default_params()
@@ -422,11 +422,17 @@ def test_failed_sensor_step_holds_last_good_metrics_and_truncates(STEADY: PhNeut
         jax.random.PRNGKey(81), state, jnp.zeros((2,)), failing_params
     )
 
-    assert bool(done)
-    assert bool(info["truncated"])
+    assert not bool(done)
     assert bool(info["held_last_good"])
     assert reward == 0.0
     assert jnp.array_equal(info["terminal_observation"], observation)
     assert jnp.array_equal(info["measured_ph_2"], state.scenario_state.last_metrics.measured_ph_2)
-    assert next_state.episode_step == 0
+    assert next_state.episode_step == 1
+    assert all(
+        bool(jnp.array_equal(next_leaf, state_leaf))
+        for next_leaf, state_leaf in zip(
+            jax.tree.leaves(next_state.handle), jax.tree.leaves(state.handle), strict=True
+        )
+    )
+    assert next_state.scenario_state.step_count == state.scenario_state.step_count
     assert jnp.all(jnp.isfinite(next_observation))

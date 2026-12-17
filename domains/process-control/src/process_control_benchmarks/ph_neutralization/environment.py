@@ -4,12 +4,11 @@ from dataclasses import dataclass, replace
 import jax
 import jax.numpy as jnp
 from process_control.chemistry.stocks import NAOH_MOLAR_MASS_G_PER_MOL
-from process_control.integration_records import AdvanceStatus
 from process_control.model import BoundModel, Handle, Params, StepStatus
 from process_control.scenarios import pulse_train
 
 from process_control_benchmarks.environment import EnvParams, EnvState
-from process_control_benchmarks.episode import auto_reset, initial_status, status_info
+from process_control_benchmarks.episode import initial_status, status_info
 from process_control_benchmarks.observations import normalize_observation
 from process_control_benchmarks.ph_neutralization.config import (
     HOURS_PER_MINUTE,
@@ -130,13 +129,12 @@ class PhNeutralizationEnvironment:
         if action.shape != (2,):
             raise ValueError(f"pH neutralization action must have shape (2,), got {action.shape}")
         action = jnp.clip(action, jnp.asarray((0.0, 0.0)), jnp.asarray((self.config.pump_1_max, self.config.pump_2_max)))
-        interval_root_key, reset_key = split_step_keys(key)
+        interval_root_key, _ = split_step_keys(key)
         initial = IntervalCarry(
             handle=state.handle,
             scenario_state=state.scenario_state,
             reward_sum=jnp.zeros((), dtype=self.observation_space.dtype),
-            active=(state.scenario_state.initial_status.integration_status == AdvanceStatus.SUCCESS)
-            & ~state.scenario_state.initial_status.held_last_good,
+            active=jnp.asarray(True),
             status=state.scenario_state.initial_status,
             observation=state.scenario_state.last_observation,
             metrics=state.scenario_state.last_metrics,
@@ -179,17 +177,15 @@ class PhNeutralizationEnvironment:
             return IntervalProposal(next_handle, next_scenario, observation, reward, status, metrics)
 
         final = scan_intervals(initial, jnp.arange(1, dtype=jnp.int32), transition)
-        done = ~final.active
+        done = jnp.asarray(False)
         next_state = EnvState(
             handle=final.handle,
             scenario_state=final.scenario_state,
             time_index=state.time_index + 1,
             episode_step=state.episode_step + 1,
         )
-        info = _step_info(final.status, final.metrics, final.observation, done)
-        reset_observation, reset_state = self.reset(reset_key, params)
-        observation, next_state = auto_reset(done, final.observation, next_state, reset_observation, reset_state)
-        return observation, next_state, final.reward_sum, done, info
+        info = _step_info(final.status, final.metrics, final.observation, jnp.asarray(False))
+        return final.observation, next_state, final.reward_sum, done, info
 
 
 def make_ph_neutralization_environment(
