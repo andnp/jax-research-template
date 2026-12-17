@@ -5,6 +5,7 @@ from typing import NamedTuple
 import jax
 import jax.numpy as jnp
 import pytest
+from process_control.conservation.continuity import inventory_residual
 from process_control.controllers.loop_mode import LoopModeCodes
 from process_control.integration_records import AdvanceStatus
 from process_control.model import BoundModel, Handle, Params, StepStatus
@@ -175,10 +176,14 @@ def test_h2s_sump_volume_matches_liquid_fluxes(below_crest_step: BelowCrestStep)
     assert input_volume_m3 > 0.0
     assert evaporation_m3 > 0.0
     assert jnp.allclose(
-        final_volume_m3 - initial_volume_m3,
-        input_volume_m3 - evaporation_m3,
+        inventory_residual(
+            initial_volume_m3,
+            final_volume_m3,
+            dosing=input_volume_m3,
+            evaporation=-evaporation_m3,
+        ),
+        0.0,
         atol=2e-5,
-        rtol=2e-5,
     )
 
 
