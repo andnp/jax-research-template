@@ -6,6 +6,7 @@ from process_control.model import Params
 from process_control.sysid.parameter_space import ParameterCoordinate, ParameterSpace
 from process_control.sysid.search import (
     SearchResult,
+    SearchState,
     _sobol_unit_points,
     score_candidates,
     sobol_candidates,
@@ -62,10 +63,12 @@ def test_unscrambled_sobol_points_match_known_sequences() -> None:
 def test_cross_entropy_returns_near_optimal_ranges_from_scored_sets() -> None:
     """Keep search candidates bounded and derive ranges from explicit selection."""
     space, params = _space_and_params()
-    generations: list[tuple[int, jax.Array, jax.Array]] = []
+    generations: list[tuple[int, jax.Array, jax.Array, SearchState]] = []
 
-    def record_generation(index: int, candidates: jax.Array, scores: jax.Array) -> None:
-        generations.append((index, candidates, scores))
+    def record_generation(
+        index: int, candidates: jax.Array, scores: jax.Array, state: SearchState
+    ) -> None:
+        generations.append((index, candidates, scores, state))
 
     result = cross_entropy_search(
         space,
@@ -88,8 +91,45 @@ def test_cross_entropy_returns_near_optimal_ranges_from_scored_sets() -> None:
     assert selected.ranges[0].lower <= selected.ranges[0].upper
     assert len(generations) == 3
     assert [generation for generation, _, _ in generations] == [1, 2, 3]
-    assert all(candidates.shape == (16, 1) for _, candidates, _ in generations)
-    assert all(scores.shape == (16,) for _, _, scores in generations)
+    assert all(candidates.shape == (16, 1) for _, candidates, _, _ in generations)
+    assert all(scores.shape == (16,) for _, _, scores, _ in generations)
+
+
+def test_cross_entropy_resume_matches_uninterrupted_search() -> None:
+    """Resume from a two-generation checkpoint and match one four-generation run bitwise.
+
+    Generation callbacks restart numbering at one on each resumed invocation.
+    """
+    space, params = _space_and_params()
+    whole = cross_entropy_search(space, params, _objective, jax.random.key(11), 8, 0.25, 4)
+    first = cross_entropy_search(space, params, _objective, jax.random.key(11), 8, 0.25, 2)
+    resumed_generations: list[int] = []
+
+    def record_generation(
+        index: int, candidates: jax.Array, scores: jax.Array, state: SearchState
+    ) -> None:
+        resumed_generations.append(index)
+
+    resumed = cross_entropy_search(
+        space,
+        params,
+        _objective,
+        jax.random.key(999),
+        8,
+        0.25,
+        2,
+        initial_state=first.state,
+        generation_callback=record_generation,
+    )
+
+    assert jnp.array_equal(whole.candidates, jnp.concatenate((first.candidates, resumed.candidates)))
+    assert jnp.array_equal(whole.scores, jnp.concatenate((first.scores, resumed.scores)))
+    assert whole.state is not None
+    assert resumed.state is not None
+    assert jnp.array_equal(jax.random.key_data(whole.state.key), jax.random.key_data(resumed.state.key))
+    assert jnp.array_equal(whole.state.mean, resumed.state.mean)
+    assert jnp.array_equal(whole.state.scale, resumed.state.scale)
+    assert resumed_generations == [1, 2]
 
 
 def test_near_optimal_selection_ignores_non_finite_scores() -> None:
