@@ -1,5 +1,6 @@
 """Paired policy-screening score contracts."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import NamedTuple
 
@@ -48,6 +49,9 @@ class RolloutScore(NamedTuple):
         return valid
 
 
+type PolicyRollout = Callable[[str, jax.Array, jax.Array], RolloutScore]
+
+
 class PairedScores(NamedTuple):
     """Scores for two policies evaluated on the same plant and scenario."""
 
@@ -60,3 +64,40 @@ class PairedScores(NamedTuple):
         delta = self.candidate.score - self.incumbent.score
         valid = self.incumbent.valid & self.candidate.valid & jnp.isfinite(delta)
         return jnp.where(valid, delta, jnp.nan)
+
+
+def screen_policies(
+    design: ScreeningDesign,
+    *,
+    incumbent: PolicyRollout,
+    candidate: PolicyRollout,
+) -> dict[str, PairedScores]:
+    """Evaluate each rollout(regime, parameter_vector, scenario_key) on a matched grid.
+
+    Each regime retains model rows and seed columns in design order.
+    """
+    keys = jax.vmap(jax.random.key)(jnp.asarray(design.seeds, dtype=jnp.uint32))
+
+    def evaluate(regime: str, policy: PolicyRollout) -> RolloutScore:
+        by_model = jax.vmap(
+            jax.vmap(policy, in_axes=(None, None, 0)),
+            in_axes=(None, 0, None),
+        )
+        scores = by_model(regime, design.vectors, keys)
+        values = (scores.score, scores.failure_code, *scores.metrics.values())
+        expected_shape = (design.vectors.shape[0], len(design.seeds))
+        if any(value.shape != expected_shape for value in values):
+            raise ValueError("batched rollout values must have model-by-seed shape")
+        if not jnp.issubdtype(scores.score.dtype, jnp.floating):
+            raise TypeError("rollout scores must have a floating-point dtype")
+        if not jnp.issubdtype(scores.failure_code.dtype, jnp.integer):
+            raise TypeError("failure codes must have an integer dtype")
+        return scores
+
+    return {
+        regime: PairedScores(
+            evaluate(regime, incumbent),
+            evaluate(regime, candidate),
+        )
+        for regime in design.regimes
+    }
