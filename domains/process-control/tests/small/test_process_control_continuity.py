@@ -1,7 +1,8 @@
 """Tests for reusable Petersen-matrix continuity residuals."""
 
+import jax
 import jax.numpy as jnp
-from process_control.conservation.continuity import continuity_residuals
+from process_control.conservation.continuity import continuity_residuals, inventory_residual
 
 
 def test_continuity_residuals_project_each_process_row():
@@ -14,3 +15,23 @@ def test_continuity_residuals_project_each_process_row():
     residuals = continuity_residuals(stoichiometry, composition)
 
     assert jnp.array_equal(residuals, jnp.array([[0.0], [1.0]]))
+
+
+def test_inventory_residual_jit_handles_batched_signed_transfers():
+    """
+    JIT evaluation preserves positive-inlet and negative-outlet signs.
+    """
+    residual = jax.jit(inventory_residual)(
+        jnp.array([1.0, 2.0]),
+        jnp.array([4.0, 1.5]),
+        inlet=jnp.array([5.0, 2.0]),
+        outlet=jnp.array([-2.0, -3.0]),
+    )
+    assert jnp.array_equal(residual, jnp.array([0.0, 0.5]))
+
+
+def test_inventory_residual_supports_closed_scalar_inventory():
+    """
+    A closed inventory has no transfer terms and a direct delta residual.
+    """
+    assert inventory_residual(jnp.asarray(2.0), jnp.asarray(5.0)) == 3.0
