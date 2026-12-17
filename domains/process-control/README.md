@@ -30,7 +30,7 @@ print(observation, reward, done)
 print(info["true_level"])
 ```
 
-See the [product specification](SPEC.md) for the SDK vision and the [roadmap](docs/roadmap.md) for accepted decisions and milestones.
+See the [product specification](SPEC.md) for the SDK vision and the [roadmap](docs/roadmap.md) for open work and acceptance checks.
 
 See the [policy screening example](docs/policy-screening.md) for matched
 incumbent-versus-candidate evaluation across model vectors and regimes.
