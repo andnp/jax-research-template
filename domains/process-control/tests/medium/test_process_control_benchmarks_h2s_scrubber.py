@@ -128,7 +128,7 @@ def test_bound_scrubber_integrates_cost_accumulators_under_jit(compiled_scrubber
 @pytest.fixture(scope="module")
 def below_crest_step() -> BelowCrestStep:
     """Advance a low-level scrubber interval without overflow."""
-    base = H2SScrubberConfig()
+    base = H2SScrubberConfig(loop_modes=LoopModeCodes(remote=32, local=16, manual=(8, 4, 2, 0)))
     config = replace(
         base,
         sump=replace(base.sump, nominal_level_m=0.4),
@@ -136,7 +136,10 @@ def below_crest_step() -> BelowCrestStep:
     )
     model = make_h2s_scrubber_environment(config).model
     params = model.default_params()
-    exogenous = initial_exogenous(config)
+    exogenous = initial_exogenous(config) | {
+        "bleach_mode": jnp.asarray(config.loop_modes.manual[0]),
+        "bleach_manual_output": jnp.asarray(5.0),
+    }
     key = jax.random.key(141)
     initial_handle, initial_sensors, initial_status = model.init(key, params, exogenous)
     action = {
