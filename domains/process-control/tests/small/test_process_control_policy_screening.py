@@ -69,3 +69,23 @@ def test_summarize_regime_reports_coverage_and_reversals() -> None:
     assert has_rank_reversal(summary.model_deltas)
     reverse = summarize_regime(PairedScores(candidate, incumbent))
     assert reversing_models({"low": summary, "high": reverse}) == (0, 1)
+
+
+def test_invalid_scores_have_no_complete_model_aggregates() -> None:
+    """
+    Nonfinite scores, diagnostics, and failure codes invalidate seed pairs.
+
+    An incomplete model cannot win or create a rank reversal.
+    """
+    incumbent = RolloutScore(jnp.zeros((2, 2)), jnp.zeros((2, 2), dtype=jnp.int32), {})
+    candidate = RolloutScore(
+        jnp.asarray([[jnp.nan, 1.0], [2.0, 3.0]]),
+        jnp.asarray([[0, 0], [1, 0]], dtype=jnp.int32),
+        {"metric": jnp.asarray([[0.0, jnp.nan], [0.0, 0.0]])},
+    )
+    summary = summarize_regime(PairedScores(incumbent, candidate))
+
+    assert (summary.valid_pairs, summary.invalid_pairs) == (1, 3)
+    assert summary.model_deltas == (None, None)
+    assert summary.mean_delta is None and summary.worst_delta is None and summary.win_fraction is None
+    assert not has_rank_reversal(summary.model_deltas)
