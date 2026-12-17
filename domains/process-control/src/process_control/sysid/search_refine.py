@@ -1,15 +1,13 @@
 """Cross-entropy refinement and near-optimal parameter summaries."""
 
 from collections.abc import Callable
-from dataclasses import dataclass
-
 import jax
 import jax.numpy as jnp
 import numpy as np
 
 from process_control.model import Params
 from process_control.sysid.parameter_space import ParameterSpace
-from process_control.sysid.search import SearchResult, score_candidates
+from process_control.sysid.search import SearchResult, SearchState, score_candidates
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,7 +38,8 @@ def cross_entropy_search(
     elite_fraction: float,
     iterations: int,
     smoothing: float = 0.7,
-    generation_callback: Callable[[int, jax.Array, jax.Array], None] | None = None,
+    generation_callback: Callable[[int, jax.Array, jax.Array, SearchState], None] | None = None,
+    initial_state: SearchState | None = None,
 ) -> SearchResult:
     """Minimize a scalar objective with bounded cross-entropy sampling."""
     if population_size < 2 or iterations < 1:
@@ -48,8 +47,15 @@ def cross_entropy_search(
     if not 0.0 < elite_fraction <= 1.0 or not 0.0 <= smoothing < 1.0:
         raise ValueError("elite_fraction must be in (0, 1] and smoothing in [0, 1)")
     lower, upper = space.bounds
-    mean = jnp.clip(space.encode(base), lower, upper)
-    scale = (upper - lower) / 2.0
+    if initial_state is None:
+        mean = jnp.clip(space.encode(base), lower, upper)
+        scale = (upper - lower) / 2.0
+    else:
+        mean = initial_state.mean
+        scale = initial_state.scale
+        key = initial_state.key
+        if mean.shape != lower.shape or scale.shape != lower.shape:
+            raise ValueError("initial CEM state must match the search space")
     elite_count = max(1, int(np.ceil(population_size * elite_fraction)))
     candidate_sets = []
     score_sets = []
@@ -59,14 +65,16 @@ def cross_entropy_search(
         noise = jax.random.normal(sample_key, (population_size, len(space.coordinates)))
         candidates = jnp.clip(mean + noise * scale, lower, upper)
         scores = score_candidates(space, base, candidates, objective)
-        if generation_callback is not None:
-            generation_callback(generation + 1, candidates, scores)
         score_values = np.asarray(scores)
         finite_indices = np.flatnonzero(np.isfinite(score_values))
         if finite_indices.size == 0:
             candidate_sets.append(candidates)
             score_sets.append(scores)
             history.append(float("inf"))
+            if generation_callback is not None:
+                generation_callback(
+                    generation + 1, candidates, scores, SearchState(key, mean, scale)
+                )
             continue
         ordered_indices = finite_indices[np.argsort(score_values[finite_indices])]
         elite_indices = ordered_indices[: min(elite_count, len(ordered_indices))]
@@ -76,13 +84,24 @@ def cross_entropy_search(
         candidate_sets.append(candidates)
         score_sets.append(scores)
         history.append(float(np.min(score_values[finite_indices])))
+        if generation_callback is not None:
+            generation_callback(
+                generation + 1, candidates, scores, SearchState(key, mean, scale)
+            )
     candidates = jnp.concatenate(candidate_sets)
     scores = jnp.concatenate(score_sets)
     finite_scores = np.isfinite(np.asarray(scores))
     if not finite_scores.any():
         raise ValueError("cross-entropy search produced no finite candidate scores")
     best = int(np.flatnonzero(finite_scores)[np.argmin(np.asarray(scores)[finite_scores])])
-    return SearchResult(candidates, scores, candidates[best], scores[best], tuple(history))
+    return SearchResult(
+        candidates,
+        scores,
+        candidates[best],
+        scores[best],
+        tuple(history),
+        SearchState(key, mean, scale),
+    )
 
 
 def near_optimal_parameters(

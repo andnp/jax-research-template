@@ -77,6 +77,15 @@ def _sobol_unit_points(dimension: int, count: int, seed: int, scramble: bool) ->
 
 
 @dataclass(frozen=True, slots=True)
+class SearchState:
+    """Random key and sampling distribution for resumable search."""
+
+    key: jax.Array
+    mean: jax.Array
+    scale: jax.Array
+
+
+@dataclass(frozen=True, slots=True)
 class SearchResult:
     """Scored candidate vectors and their objective history."""
 
@@ -85,6 +94,7 @@ class SearchResult:
     best_vector: jax.Array
     best_score: jax.Array
     history: tuple[float, ...]
+    state: SearchState | None = None
 
 
 def sobol_candidates(space: ParameterSpace, count: int, seed: int = 0) -> jax.Array:
