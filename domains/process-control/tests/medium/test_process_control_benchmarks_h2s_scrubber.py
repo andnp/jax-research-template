@@ -481,3 +481,22 @@ def test_bound_analyzers_clip_inlet_and_outlet_to_their_configured_ranges(
 
     assert sensors["inlet_h2s"] <= config.analyzers.inlet_max_ppm
     assert sensors["outlet_h2s"] <= config.analyzers.outlet_max_ppm
+
+
+def test_h2s_task_continues_across_diurnal_period() -> None:
+    """Check the scenario period does not end the supervisory task."""
+    config = replace(
+        H2SScrubberConfig(),
+        supervisory_period_hours=H2SScrubberConfig.dt,
+        steps_per_day=1,
+    )
+    environment = make_h2s_scrubber_environment(config)
+    params = environment.default_params()
+    _, state = environment.reset(jax.random.key(1), params)
+
+    _, next_state, _, done, _ = environment.step(
+        jax.random.key(2), state, jnp.full((3,), 0.5), params
+    )
+
+    assert not bool(done)
+    assert int(next_state.time_index) == 1

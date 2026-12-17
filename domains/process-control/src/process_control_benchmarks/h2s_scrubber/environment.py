@@ -98,10 +98,9 @@ class H2SScrubberEnvironment:
             return IntervalProposal(handle, next_state, observation, reward, status, totals)
 
         final = scan_intervals(carry, jnp.arange(interval_steps, dtype=jnp.int32), transition)
-        horizon = state.episode_step + 1 >= self.config.steps_per_day / interval_steps
-        done = ~final.active | horizon
+        done = ~final.active
         next_state = EnvState(final.handle, final.scenario_state, state.time_index + interval_steps, state.episode_step + 1)
-        info = status_info(final.status, horizon) | {"terminal_observation": final.observation}
+        info = status_info(final.status, jnp.asarray(False)) | {"terminal_observation": final.observation}
         reset_observation, reset_state = self.reset(reset_key, params)
         observation, next_state = auto_reset(done, final.observation, next_state, reset_observation, reset_state)
         return observation, next_state, final.reward_sum, done, info
