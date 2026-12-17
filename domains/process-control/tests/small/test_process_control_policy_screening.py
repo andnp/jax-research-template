@@ -2,6 +2,7 @@
 
 import jax
 import jax.numpy as jnp
+import pytest
 from process_control_benchmarks.screening import (
     PairedScores,
     RolloutScore,
@@ -89,3 +90,22 @@ def test_invalid_scores_have_no_complete_model_aggregates() -> None:
     assert summary.model_deltas == (None, None)
     assert summary.mean_delta is None and summary.worst_delta is None and summary.win_fraction is None
     assert not has_rank_reversal(summary.model_deltas)
+
+
+def test_screening_design_and_rollout_shape_validation() -> None:
+    """
+    Reject ambiguous designs and vector-valued scalar diagnostics.
+    """
+    with pytest.raises(ValueError):
+        ScreeningDesign(jnp.ones((1, 1)), ("low",), (1, 1))
+    with pytest.raises(ValueError):
+        ScreeningDesign(jnp.ones((1, 1)), (" ",), (1,))
+    with pytest.raises(ValueError):
+        ScreeningDesign(jnp.asarray([[jnp.nan]]), ("low",), (1,))
+
+    def malformed(regime: str, vector: jax.Array, key: jax.Array) -> RolloutScore:
+        del regime, vector, key
+        return RolloutScore(jnp.asarray(0.0), jnp.asarray(0), {"bad": jnp.ones(2)})
+
+    with pytest.raises(ValueError, match="model-by-seed"):
+        screen_policies(ScreeningDesign(jnp.ones((1, 1)), ("low",), (1,)), incumbent=malformed, candidate=malformed)
