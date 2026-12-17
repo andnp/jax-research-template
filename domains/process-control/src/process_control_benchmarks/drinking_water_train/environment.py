@@ -6,7 +6,6 @@ from dataclasses import dataclass, replace
 import jax
 import jax.numpy as jnp
 from process_control._jax_dataclass import jax_dataclass
-from process_control.integration_records import AdvanceStatus
 from process_control.model import BoundModel, Handle, Params, StepStatus
 
 from process_control_benchmarks.drinking_water_train.config import DrinkingWaterTrainConfig
@@ -122,14 +121,13 @@ class DrinkingWaterTrainEnvironment:
             raise ValueError(f"drinking-water action must have shape (3,), got {action.shape}")
         action = jnp.clip(action, jnp.asarray(self.action_space.low), jnp.asarray(self.action_space.high))
         action = jnp.asarray(action, dtype=self.observation_space.dtype)
-        interval_root_key, reset_key = split_step_keys(key)
+        interval_root_key, _ = split_step_keys(key)
         scenario = state.scenario_state
         initial = IntervalCarry(
             handle=state.handle,
             scenario_state=scenario,
             reward_sum=jnp.zeros((), dtype=self.observation_space.dtype),
-            active=(scenario.initial_status.integration_status == AdvanceStatus.SUCCESS)
-            & ~scenario.initial_status.held_last_good,
+            active=jnp.asarray(True),
             status=scenario.initial_status,
             observation=scenario.last_observation,
             metrics=scenario.last_metrics,
@@ -174,7 +172,7 @@ class DrinkingWaterTrainEnvironment:
         final = scan_intervals(
             initial, jnp.arange(self.config.decision_intervals, dtype=jnp.int32), transition
         )
-        done = ~final.active
+        done = jnp.asarray(False)
         next_state = EnvState(
             final.handle,
             final.scenario_state,
@@ -184,19 +182,7 @@ class DrinkingWaterTrainEnvironment:
         info = status_info(final.status, jnp.asarray(False)) | _step_info(final.metrics, done) | {
             "terminal_observation": final.observation
         }
-        def reset_episode(_: None) -> tuple[jax.Array, EnvState[Handle, DrinkingWaterEnvironmentScenario]]:
-            return self.reset(reset_key, params)
-
-        def continue_episode(_: None) -> tuple[jax.Array, EnvState[Handle, DrinkingWaterEnvironmentScenario]]:
-            return final.observation, next_state
-
-        observation, next_state = jax.lax.cond(
-            done,
-            reset_episode,
-            continue_episode,
-            operand=None,
-        )
-        return observation, next_state, final.reward_sum, done, info
+        return final.observation, next_state, final.reward_sum, done, info
 
 
 def make_drinking_water_environment(
