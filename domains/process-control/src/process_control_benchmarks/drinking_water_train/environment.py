@@ -174,15 +174,14 @@ class DrinkingWaterTrainEnvironment:
         final = scan_intervals(
             initial, jnp.arange(self.config.decision_intervals, dtype=jnp.int32), transition
         )
-        horizon = state.episode_step + 1 >= self.config.steps_per_day
-        done = ~final.active | horizon
+        done = ~final.active
         next_state = EnvState(
             final.handle,
             final.scenario_state,
             state.time_index + self.config.decision_intervals,
             state.episode_step + 1,
         )
-        info = status_info(final.status, horizon) | _step_info(final.metrics, done) | {
+        info = status_info(final.status, jnp.asarray(False)) | _step_info(final.metrics, done) | {
             "terminal_observation": final.observation
         }
         def reset_episode(_: None) -> tuple[jax.Array, EnvState[Handle, DrinkingWaterEnvironmentScenario]]:

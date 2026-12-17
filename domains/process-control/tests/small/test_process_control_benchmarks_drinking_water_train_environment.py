@@ -74,6 +74,25 @@ def test_reset_step_and_interval_quantity_accounting(drinking_train: DrinkingTra
     )
 
 
+def test_drinking_water_task_continues_across_diurnal_period() -> None:
+    """Check a diurnal period boundary does not end the continuing task."""
+    config = DrinkingWaterTrainConfig(steps_per_day=1, tmp_noise_std=0.0, cl2_noise_std=0.0)
+    environment = make_drinking_water_environment(config)
+    params = environment.default_params()
+    _, state = environment.reset(jax.random.PRNGKey(8), params)
+
+    for index in range(2):
+        _, state, _, done, _ = environment.step(
+            jax.random.fold_in(jax.random.PRNGKey(9), index),
+            state,
+            jnp.asarray([0.3, 0.0, 0.5]),
+            params,
+        )
+        assert not bool(done)
+
+    assert int(state.time_index) == 2
+
+
 def test_backwash_reduces_delivered_volume_and_rearms_after_low_command(
     drinking_train: DrinkingTrainFixture,
 ) -> None:
