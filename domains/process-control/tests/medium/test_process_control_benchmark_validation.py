@@ -38,11 +38,3 @@ def test_synthetic_reset_and_step_remain_inside_declared_physical_envelope(entry
         assert np.all(values >= bounds.low), entry.name
         assert np.all(values <= bounds.high), entry.name
     assert int(info["integration_status"]) == 0, entry.name
-
-
-@pytest.mark.skip(reason="M6 must supply historian spans and fixed Rule 1 tolerances")
-def test_h2s_matches_historian_rule_one() -> None:
-    """M6 owns the historian-backed Rule 1 validation boundary for identified H2S.
-
-    The placeholder must remain skipped until M6 supplies spans and Rule 1 tolerances.
-    """
