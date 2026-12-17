@@ -12,15 +12,17 @@ pub(crate) struct Boxes {
     pub(crate) scale: f32,
     pub(crate) reach: i32,
     pub(crate) window: usize,
+    // Pairs split into contiguous groups; each group reads its own slice of the output columns.
+    pub(crate) groups: usize,
     // offsets[member][t] in input units, as FuzzyTiling._offsets.
     pub(crate) offsets: [[f32; MAX_TILINGS]; 2],
 }
 
 impl Boxes {
     pub(crate) unsafe fn from(config: *const f32) -> Option<Boxes> {
-        let (bins, tilings, fuzziness, members, ramp) =
-            (*config, *config.add(1), *config.add(2), *config.add(3), *config.add(4));
-        if members != 2.0 || bins < 1.0 || tilings < 1.0 || tilings as usize > MAX_TILINGS {
+        let (bins, tilings, fuzziness, members, ramp, groups) =
+            (*config, *config.add(1), *config.add(2), *config.add(3), *config.add(4), *config.add(5));
+        if members != 2.0 || bins < 1.0 || tilings < 1.0 || tilings as usize > MAX_TILINGS || groups < 1.0 {
             return None;
         }
         let ramp = match ramp {
@@ -42,7 +44,7 @@ impl Boxes {
                 offsets[member][t] = ((t * (2 * member + 1)) % tilings) as f32 / tilings as f32 * delta;
             }
         }
-        Some(Boxes { bins, tilings, fuzziness, delta, scale, reach, window, offsets })
+        Some(Boxes { bins, tilings, fuzziness, delta, scale, reach, window, groups: groups as usize, offsets })
     }
 
     pub(crate) fn cells(&self) -> usize {

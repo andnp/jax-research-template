@@ -88,14 +88,18 @@ unsafe extern "C" fn boxes_read(frame: *mut XLA_FFI_CallFrame) -> *mut XLA_FFI_E
     let Some(bx) = Boxes::from(config.data as *const f32) else {
         return error(frame, b"boxes_read: only pairs, with windows of at most 5 bins\0");
     };
-    if u % 2 != 0 || n != u / 2 * bx.tilings * bx.cells() {
-        return error(frame, b"boxes_read: head rows must be units/2 * tilings * (bins+1)^2\0");
+    if u % 2 != 0 || (u / 2) % bx.groups != 0 || n != u / 2 * bx.tilings * bx.cells() {
+        return error(frame, b"boxes_read: pairs must split into groups, head rows must be units/2 * tilings * (bins+1)^2\0");
+    }
+    let stride = bx.groups * a;
+    if q.dims.last() != Some(&(stride as i64)) {
+        return error(frame, b"boxes_read: q must end in groups * table width\0");
     }
     let (head, z, q) = (head.data as *const f32, z.data as *const f32, q.data as *mut f32);
     for run in 0..runs {
         let table = slice::from_raw_parts(head.add(run * n * a), n * a);
         let zs = slice::from_raw_parts(z.add(run * b * u), b * u);
-        let out = slice::from_raw_parts_mut(q.add(run * b * a), b * a);
+        let out = slice::from_raw_parts_mut(q.add(run * b * stride), b * stride);
         if a > 8 {
             wide_dispatch!(bx.window, ReadWide { bx: &bx, table: table, z: zs, q: out, a: a, b: b, u: u });
         } else {
@@ -127,14 +131,18 @@ unsafe extern "C" fn boxes_units_grad(frame: *mut XLA_FFI_CallFrame) -> *mut XLA
     let Some(bx) = Boxes::from(config.data as *const f32) else {
         return error(frame, b"boxes_units_grad: only pairs, with windows of at most 5 bins\0");
     };
-    if u % 2 != 0 || n != u / 2 * bx.tilings * bx.cells() {
+    if u % 2 != 0 || (u / 2) % bx.groups != 0 || n != u / 2 * bx.tilings * bx.cells() {
         return error(frame, b"boxes_units_grad: bad head shape\0");
+    }
+    let stride = bx.groups * a;
+    if g.dims.last() != Some(&(stride as i64)) {
+        return error(frame, b"boxes_units_grad: g must end in groups * table width\0");
     }
     let (head, z, g, dz) = (head.data as *const f32, z.data as *const f32, g.data as *const f32, dz.data as *mut f32);
     for run in 0..runs {
         let table = slice::from_raw_parts(head.add(run * n * a), n * a);
         let zs = slice::from_raw_parts(z.add(run * b * u), b * u);
-        let gs = slice::from_raw_parts(g.add(run * b * a), b * a);
+        let gs = slice::from_raw_parts(g.add(run * b * stride), b * stride);
         let dzs = slice::from_raw_parts_mut(dz.add(run * b * u), b * u);
         wide_dispatch!(bx.window, UnitsGrad { bx: &bx, table: table, z: zs, g: gs, dz: dzs, a: a, b: b, u: u });
     }
@@ -163,8 +171,12 @@ unsafe extern "C" fn boxes_sgd(frame: *mut XLA_FFI_CallFrame) -> *mut XLA_FFI_Er
     let Some(bx) = Boxes::from(config.data as *const f32) else {
         return error(frame, b"boxes_sgd: only pairs, with windows of at most 5 bins\0");
     };
-    if u % 2 != 0 || n != u / 2 * bx.tilings * bx.cells() {
+    if u % 2 != 0 || (u / 2) % bx.groups != 0 || n != u / 2 * bx.tilings * bx.cells() {
         return error(frame, b"boxes_sgd: bad head shape\0");
+    }
+    let stride = bx.groups * a;
+    if g.dims.last() != Some(&(stride as i64)) {
+        return error(frame, b"boxes_sgd: g must end in groups * table width\0");
     }
     let (head, z, g, out) = (head.data as *const f32, z.data as *const f32, g.data as *const f32, out.data as *mut f32);
     if !std::ptr::eq(head, out) {
@@ -173,7 +185,7 @@ unsafe extern "C" fn boxes_sgd(frame: *mut XLA_FFI_CallFrame) -> *mut XLA_FFI_Er
     for run in 0..runs {
         let table = slice::from_raw_parts_mut(out.add(run * n * a), n * a);
         let zs = slice::from_raw_parts(z.add(run * b * u), b * u);
-        let gs = slice::from_raw_parts(g.add(run * b * a), b * a);
+        let gs = slice::from_raw_parts(g.add(run * b * stride), b * stride);
         wide_dispatch!(bx.window, Sgd { bx: &bx, table: table, z: zs, g: gs, a: a, b: b, u: u });
     }
     null_mut()

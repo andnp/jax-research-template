@@ -140,37 +140,41 @@ impl<const A: usize, const W: usize> WithSimd for Read<'_, A, W> {
         let lanes = S::F32_LANES;
         let side = simd.splat_i32s(bx.bins as i32 + 1);
         let cells = bx.cells();
+        let per = u / 2 / bx.groups;
+        let stride = bx.groups * A;
         let mut b0 = 0;
         while b0 < b {
             let live = lanes.min(b - b0);
-            // Per-lane sums in scalar registers: the SIMD work is the bin arithmetic, the reads are scalar.
-            let mut acc = [[0.0f32; A]; MAX_LANES];
-            for g in 0..u / 2 {
-                let za = simd.partial_load_f32s(&zt[2 * g * b + b0..2 * g * b + b0 + live]);
-                let zb = simd.partial_load_f32s(&zt[(2 * g + 1) * b + b0..(2 * g + 1) * b + b0 + live]);
-                for t in 0..bx.tilings {
-                    let (i0, v0, _) = active::<S, W>(simd, bx, za, bx.offsets[0][t]);
-                    let (i1, v1, _) = active::<S, W>(simd, bx, zb, bx.offsets[1][t]);
-                    let base = simd.splat_i32s(((g * bx.tilings + t) * cells) as i32);
-                    for w1 in 0..W {
-                        let line = simd.add_i32s(base, simd.mul_i32s(i1[w1], side));
-                        for w0 in 0..W {
-                            let v = simd.mul_f32s(v1[w1], v0[w0]);
-                            let row = simd.add_i32s(line, i0[w0]);
-                            let (rows, vs) = (lanes_i32::<S>(&row), lanes_f32::<S>(&v));
-                            for s in 0..live {
-                                let at = rows[s] as usize * A;
-                                for a in 0..A {
-                                    acc[s][a] += vs[s] * unsafe { *table.get_unchecked(at + a) };
+            for grp in 0..bx.groups {
+                // Per-lane sums in scalar registers: the SIMD work is the bin arithmetic, the reads are scalar.
+                let mut acc = [[0.0f32; A]; MAX_LANES];
+                for g in grp * per..(grp + 1) * per {
+                    let za = simd.partial_load_f32s(&zt[2 * g * b + b0..2 * g * b + b0 + live]);
+                    let zb = simd.partial_load_f32s(&zt[(2 * g + 1) * b + b0..(2 * g + 1) * b + b0 + live]);
+                    for t in 0..bx.tilings {
+                        let (i0, v0, _) = active::<S, W>(simd, bx, za, bx.offsets[0][t]);
+                        let (i1, v1, _) = active::<S, W>(simd, bx, zb, bx.offsets[1][t]);
+                        let base = simd.splat_i32s(((g * bx.tilings + t) * cells) as i32);
+                        for w1 in 0..W {
+                            let line = simd.add_i32s(base, simd.mul_i32s(i1[w1], side));
+                            for w0 in 0..W {
+                                let v = simd.mul_f32s(v1[w1], v0[w0]);
+                                let row = simd.add_i32s(line, i0[w0]);
+                                let (rows, vs) = (lanes_i32::<S>(&row), lanes_f32::<S>(&v));
+                                for s in 0..live {
+                                    let at = rows[s] as usize * A;
+                                    for a in 0..A {
+                                        acc[s][a] += vs[s] * unsafe { *table.get_unchecked(at + a) };
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
-            for s in 0..live {
-                for a in 0..A {
-                    q[(b0 + s) * A + a] = acc[s][a];
+                for s in 0..live {
+                    for a in 0..A {
+                        q[(b0 + s) * stride + grp * A + a] = acc[s][a];
+                    }
                 }
             }
             b0 += lanes;
@@ -200,36 +204,41 @@ impl<const W: usize> WithSimd for ReadWide<'_, W> {
         let lanes = S::F32_LANES;
         let side = simd.splat_i32s(bx.bins as i32 + 1);
         let cells = bx.cells();
+        let per = u / 2 / bx.groups;
+        let stride = bx.groups * a;
         let mut acc = vec![0.0f32; MAX_LANES * a];
         let mut b0 = 0;
         while b0 < b {
             let live = lanes.min(b - b0);
-            acc.fill(0.0);
-            for g in 0..u / 2 {
-                let za = simd.partial_load_f32s(&zt[2 * g * b + b0..2 * g * b + b0 + live]);
-                let zb = simd.partial_load_f32s(&zt[(2 * g + 1) * b + b0..(2 * g + 1) * b + b0 + live]);
-                for t in 0..bx.tilings {
-                    let (i0, v0, _) = active::<S, W>(simd, bx, za, bx.offsets[0][t]);
-                    let (i1, v1, _) = active::<S, W>(simd, bx, zb, bx.offsets[1][t]);
-                    let base = simd.splat_i32s(((g * bx.tilings + t) * cells) as i32);
-                    for w1 in 0..W {
-                        let line = simd.add_i32s(base, simd.mul_i32s(i1[w1], side));
-                        for w0 in 0..W {
-                            let v = simd.mul_f32s(v1[w1], v0[w0]);
-                            let row = simd.add_i32s(line, i0[w0]);
-                            let (rows, vs) = (lanes_i32::<S>(&row), lanes_f32::<S>(&v));
-                            for s in 0..live {
-                                let at = rows[s] as usize * a;
-                                for (dst, t) in acc[s * a..(s + 1) * a].iter_mut().zip(&table[at..at + a]) {
-                                    *dst += vs[s] * t;
+            for grp in 0..bx.groups {
+                acc.fill(0.0);
+                for g in grp * per..(grp + 1) * per {
+                    let za = simd.partial_load_f32s(&zt[2 * g * b + b0..2 * g * b + b0 + live]);
+                    let zb = simd.partial_load_f32s(&zt[(2 * g + 1) * b + b0..(2 * g + 1) * b + b0 + live]);
+                    for t in 0..bx.tilings {
+                        let (i0, v0, _) = active::<S, W>(simd, bx, za, bx.offsets[0][t]);
+                        let (i1, v1, _) = active::<S, W>(simd, bx, zb, bx.offsets[1][t]);
+                        let base = simd.splat_i32s(((g * bx.tilings + t) * cells) as i32);
+                        for w1 in 0..W {
+                            let line = simd.add_i32s(base, simd.mul_i32s(i1[w1], side));
+                            for w0 in 0..W {
+                                let v = simd.mul_f32s(v1[w1], v0[w0]);
+                                let row = simd.add_i32s(line, i0[w0]);
+                                let (rows, vs) = (lanes_i32::<S>(&row), lanes_f32::<S>(&v));
+                                for s in 0..live {
+                                    let at = rows[s] as usize * a;
+                                    for (dst, t) in acc[s * a..(s + 1) * a].iter_mut().zip(&table[at..at + a]) {
+                                        *dst += vs[s] * t;
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
-            for s in 0..live {
-                q[(b0 + s) * a..(b0 + s + 1) * a].copy_from_slice(&acc[s * a..(s + 1) * a]);
+                for s in 0..live {
+                    let at = (b0 + s) * stride + grp * a;
+                    q[at..at + a].copy_from_slice(&acc[s * a..(s + 1) * a]);
+                }
             }
             b0 += lanes;
         }
@@ -259,14 +268,17 @@ impl<const W: usize> WithSimd for UnitsGrad<'_, W> {
         let side = simd.splat_i32s(bx.bins as i32 + 1);
         let cells = bx.cells();
         let zero = simd.splat_f32s(0.0);
-        let mut gl = vec![0.0f32; MAX_LANES * a];
+        let per = u / 2 / bx.groups;
+        let stride = bx.groups * a;
+        let mut gl = vec![0.0f32; MAX_LANES * stride];
         let mut b0 = 0;
         while b0 < b {
             let live = lanes.min(b - b0);
             for s in 0..live {
-                gl[s * a..(s + 1) * a].copy_from_slice(&g[(b0 + s) * a..(b0 + s + 1) * a]);
+                gl[s * stride..(s + 1) * stride].copy_from_slice(&g[(b0 + s) * stride..(b0 + s + 1) * stride]);
             }
             for gi in 0..u / 2 {
+                let off = (gi / per) * a;
                 let za = simd.partial_load_f32s(&zt[2 * gi * b + b0..2 * gi * b + b0 + live]);
                 let zb = simd.partial_load_f32s(&zt[(2 * gi + 1) * b + b0..(2 * gi + 1) * b + b0 + live]);
                 let (mut dza, mut dzb) = (zero, zero);
@@ -285,7 +297,7 @@ impl<const W: usize> WithSimd for UnitsGrad<'_, W> {
                             let cell: &mut [f32] = bytemuck::cast_slice_mut(core::slice::from_mut(&mut dcell));
                             for s in 0..live {
                                 let at = rows[s] as usize * a;
-                                cell[s] = dot(&table[at..at + a], &gl[s * a..(s + 1) * a]);
+                                cell[s] = dot(&table[at..at + a], &gl[s * stride + off..s * stride + off + a]);
                             }
                             dv1[w1] = simd.mul_add_f32s(dcell, v0[w0], dv1[w1]);
                             dv0[w0] = simd.mul_add_f32s(dcell, v1[w1], dv0[w0]);
@@ -328,14 +340,17 @@ impl<const W: usize> WithSimd for Sgd<'_, W> {
         let lanes = S::F32_LANES;
         let side = simd.splat_i32s(bx.bins as i32 + 1);
         let cells = bx.cells();
-        let mut gl = vec![0.0f32; MAX_LANES * a];
+        let per = u / 2 / bx.groups;
+        let stride = bx.groups * a;
+        let mut gl = vec![0.0f32; MAX_LANES * stride];
         let mut b0 = 0;
         while b0 < b {
             let live = lanes.min(b - b0);
             for s in 0..live {
-                gl[s * a..(s + 1) * a].copy_from_slice(&g[(b0 + s) * a..(b0 + s + 1) * a]);
+                gl[s * stride..(s + 1) * stride].copy_from_slice(&g[(b0 + s) * stride..(b0 + s + 1) * stride]);
             }
             for gi in 0..u / 2 {
+                let off = (gi / per) * a;
                 let za = simd.partial_load_f32s(&zt[2 * gi * b + b0..2 * gi * b + b0 + live]);
                 let zb = simd.partial_load_f32s(&zt[(2 * gi + 1) * b + b0..(2 * gi + 1) * b + b0 + live]);
                 for t in 0..bx.tilings {
@@ -350,7 +365,7 @@ impl<const W: usize> WithSimd for Sgd<'_, W> {
                             let (rows, vs) = (lanes_i32::<S>(&row), lanes_f32::<S>(&v));
                             for s in 0..live {
                                 let at = rows[s] as usize * a;
-                                for (dst, ga) in table[at..at + a].iter_mut().zip(&gl[s * a..(s + 1) * a]) {
+                                for (dst, ga) in table[at..at + a].iter_mut().zip(&gl[s * stride + off..s * stride + off + a]) {
                                     *dst -= vs[s] * ga;
                                 }
                             }
@@ -465,51 +480,55 @@ pub fn read_rows<S: Simd, const A: usize, const W: usize>(simd: S, bx: &Boxes, t
     let lanes = S::F32_LANES;
     let n = chunks::<S, A, W>();
     let cells = bx.cells();
+    let per = u / 2 / bx.groups;
+    let stride = bx.groups * A;
     let zero = simd.splat_f32s(0.0);
     let mut tiles: Vec<Rows<S, W>> = Vec::with_capacity(bx.tilings);
     let mut b0 = 0;
     while b0 < b {
         let live = lanes.min(b - b0);
-        // sums[s][k]: row lanes weighted by cell k's member-0 value, folded to actions at the end.
-        let mut sums = vec![[[zero; 2]; W]; live];
-        for g in 0..u / 2 {
-            let za = simd.partial_load_f32s(&zt[2 * g * b + b0..2 * g * b + b0 + live]);
-            let zb = simd.partial_load_f32s(&zt[(2 * g + 1) * b + b0..(2 * g + 1) * b + b0 + live]);
-            tiles.clear();
-            for t in 0..bx.tilings {
-                tiles.push(rows::<S, A, W>(simd, bx, za, zb, t, ((g * bx.tilings + t) * cells) as i32));
-            }
-            for s in 0..live {
-                let mut sum = sums[s];
-                for tile in &tiles {
-                    let mut r = [zero; 2];
-                    for w1 in 0..W {
-                        let row = load_row::<S, A, W>(simd, table, lane_i::<S>(&tile.starts[w1], s));
-                        let v = simd.splat_f32s(lane_f::<S>(&tile.values[w1], s));
-                        for c in 0..n {
-                            r[c] = simd.mul_add_f32s(v, row[c], r[c]);
+        for grp in 0..bx.groups {
+            // sums[s][k]: row lanes weighted by cell k's member-0 value, folded to actions at the end.
+            let mut sums = vec![[[zero; 2]; W]; live];
+            for g in grp * per..(grp + 1) * per {
+                let za = simd.partial_load_f32s(&zt[2 * g * b + b0..2 * g * b + b0 + live]);
+                let zb = simd.partial_load_f32s(&zt[(2 * g + 1) * b + b0..(2 * g + 1) * b + b0 + live]);
+                tiles.clear();
+                for t in 0..bx.tilings {
+                    tiles.push(rows::<S, A, W>(simd, bx, za, zb, t, ((g * bx.tilings + t) * cells) as i32));
+                }
+                for s in 0..live {
+                    let mut sum = sums[s];
+                    for tile in &tiles {
+                        let mut r = [zero; 2];
+                        for w1 in 0..W {
+                            let row = load_row::<S, A, W>(simd, table, lane_i::<S>(&tile.starts[w1], s));
+                            let v = simd.splat_f32s(lane_f::<S>(&tile.values[w1], s));
+                            for c in 0..n {
+                                r[c] = simd.mul_add_f32s(v, row[c], r[c]);
+                            }
                         }
-                    }
-                    for k in 0..W {
-                        let e = simd.splat_f32s(lane_f::<S>(&tile.cells[k], s));
-                        for c in 0..n {
-                            if overlaps::<S, A>(k, c) {
-                                sum[k][c] = simd.mul_add_f32s(e, r[c], sum[k][c]);
+                        for k in 0..W {
+                            let e = simd.splat_f32s(lane_f::<S>(&tile.cells[k], s));
+                            for c in 0..n {
+                                if overlaps::<S, A>(k, c) {
+                                    sum[k][c] = simd.mul_add_f32s(e, r[c], sum[k][c]);
+                                }
                             }
                         }
                     }
+                    sums[s] = sum;
                 }
-                sums[s] = sum;
             }
-        }
-        for s in 0..live {
-            for k in 0..W {
-                let mut flat = [0.0f32; 2 * MAX_LANES];
-                for c in 0..n {
-                    flat[c * lanes..(c + 1) * lanes].copy_from_slice(lanes_f32::<S>(&sums[s][k][c]));
-                }
-                for a in 0..A {
-                    q[(b0 + s) * A + a] += flat[k * A + a];
+            for s in 0..live {
+                for k in 0..W {
+                    let mut flat = [0.0f32; 2 * MAX_LANES];
+                    for c in 0..n {
+                        flat[c * lanes..(c + 1) * lanes].copy_from_slice(lanes_f32::<S>(&sums[s][k][c]));
+                    }
+                    for a in 0..A {
+                        q[(b0 + s) * stride + grp * A + a] += flat[k * A + a];
+                    }
                 }
             }
         }

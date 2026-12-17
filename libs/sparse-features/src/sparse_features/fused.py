@@ -15,12 +15,22 @@ for _name, _target in _native.targets().items():
     jax.ffi.register_ffi_target(_name, _target, platform="cpu")
 
 
-def read_boxes(boxes: FuzzyBoxes, head: jax.Array, z: jax.Array):
-    """Action values (..., actions) from units z (..., units) and a head (groups · tilings · cells, actions)."""
+def read_boxes(boxes: FuzzyBoxes, head: jax.Array, z: jax.Array, groups: int = 1):
+    """Action values (..., groups · actions) from units z (..., units) and a head (groups · tilings · cells, actions).
+
+    Group i reads its own contiguous tuples of units and its own slice of the head's rows, into its own actions.
+    """
+    _check_groups(boxes, z, groups)
     if not _fits(boxes, head):
-        return _einsum(boxes, head, z)
-    q = _fused(boxes, head, z.reshape(-1, z.shape[-1]))
-    return q.reshape(*z.shape[:-1], head.shape[-1])
+        return _einsum(boxes, head, z, groups)
+    q = _fused(boxes, groups, head, z.reshape(-1, z.shape[-1]))
+    return q.reshape(*z.shape[:-1], groups * head.shape[-1])
+
+
+def _check_groups(boxes: FuzzyBoxes, z: jax.Array, groups: int):
+    tuples = z.shape[-1] // boxes.members
+    if tuples % groups:
+        raise ValueError(f'{tuples} unit tuples do not split into {groups} groups')
 
 
 def _fits(boxes: FuzzyBoxes, head: jax.Array):
@@ -33,45 +43,66 @@ def _fits(boxes: FuzzyBoxes, head: jax.Array):
     )
 
 
-def _einsum(boxes: FuzzyBoxes, head: jax.Array, z: jax.Array):
+def _einsum(boxes: FuzzyBoxes, head: jax.Array, z: jax.Array, groups: int):
     rows, values = boxes.rows(z)
-    return jnp.einsum("...f,...fa->...a", values, head[rows])
+    per_group = rows.shape[-1] // groups
+    parts = [
+        jnp.einsum(
+            "...f,...fa->...a",
+            values[..., i * per_group : (i + 1) * per_group],
+            head[rows[..., i * per_group : (i + 1) * per_group]],
+        )
+        for i in range(groups)
+    ]
+    return jnp.concatenate(parts, axis=-1)
 
 
-def _einsum_grad(boxes: FuzzyBoxes, head: jax.Array, z: jax.Array, g: jax.Array):
-    return jax.vjp(partial(_einsum, boxes), head, z)[1](g)
+def _einsum_grad(boxes: FuzzyBoxes, head: jax.Array, z: jax.Array, g: jax.Array, groups: int):
+    return jax.vjp(partial(_einsum, boxes, groups=groups), head, z)[1](g)
 
 
-def _config(boxes: FuzzyBoxes):
+def _config(boxes: FuzzyBoxes, groups: int):
     tiling = boxes.tiling
     ramp = 1.0 if tiling.membership == 'ramp' else 0.0
-    return jnp.array([tiling.bins, tiling.tilings, tiling.fuzziness, boxes.members, ramp], jnp.float32)
+    return jnp.array([tiling.bins, tiling.tilings, tiling.fuzziness, boxes.members, ramp, groups], jnp.float32)
 
 
-def _rust(boxes: FuzzyBoxes, head: jax.Array, z: jax.Array):
-    out = (jax.ShapeDtypeStruct((z.shape[0], head.shape[-1]), head.dtype),)
-    (q,) = jax.ffi.ffi_call("sparse_features_boxes_read", out, vmap_method="broadcast_all")(head, z, _config(boxes))
+def _rust(boxes: FuzzyBoxes, groups: int, head: jax.Array, z: jax.Array):
+    out = (jax.ShapeDtypeStruct((z.shape[0], groups * head.shape[-1]), head.dtype),)
+    (q,) = jax.ffi.ffi_call("sparse_features_boxes_read", out, vmap_method="broadcast_all")(
+        head, z, _config(boxes, groups)
+    )
     return q
 
 
-def _read(boxes: FuzzyBoxes, head: jax.Array, z: jax.Array):
-    return jax.lax.platform_dependent(head, z, cpu=partial(_rust, boxes), default=partial(_einsum, boxes))
+def _read(boxes: FuzzyBoxes, groups: int, head: jax.Array, z: jax.Array):
+    return jax.lax.platform_dependent(
+        head, z, cpu=partial(_rust, boxes, groups), default=partial(_einsum, boxes, groups=groups)
+    )
 
 
-_fused = jax.custom_vjp(_read, nondiff_argnums=(0,))
+_fused = jax.custom_vjp(_read, nondiff_argnums=(0, 1))
 
 
-def _fused_fwd(boxes: FuzzyBoxes, head: jax.Array, z: jax.Array):
-    return _fused(boxes, head, z), (head, z)
+def _fused_fwd(boxes: FuzzyBoxes, groups: int, head: jax.Array, z: jax.Array):
+    return _fused(boxes, groups, head, z), (head, z)
 
 
-def _fused_bwd(boxes: FuzzyBoxes, residuals: tuple[jax.Array, jax.Array], g: jax.Array):
+def _fused_bwd(boxes: FuzzyBoxes, groups: int, residuals: tuple[jax.Array, jax.Array], g: jax.Array):
     head, z = residuals
     dz = jax.lax.platform_dependent(
-        head, z, g, cpu=partial(_rust_units_grad, boxes), default=partial(_einsum_units_grad, boxes)
+        head,
+        z,
+        g,
+        cpu=partial(_rust_units_grad, boxes, groups),
+        default=partial(_einsum_units_grad, boxes, groups),
     )
     dhead = jax.lax.platform_dependent(
-        head, z, g, cpu=partial(_rust_table_grad, boxes), default=partial(_einsum_table_grad, boxes)
+        head,
+        z,
+        g,
+        cpu=partial(_rust_table_grad, boxes, groups),
+        default=partial(_einsum_table_grad, boxes, groups),
     )
     return dhead, dz
 
@@ -85,36 +116,36 @@ def sgd_boxes(boxes: FuzzyBoxes, head: jax.Array, z: jax.Array, g: jax.Array, st
     if not _fits(boxes, head):
         return _einsum_sgd(boxes, head, flat_z, flat_g)
     return jax.lax.platform_dependent(
-        head, flat_z, flat_g, cpu=partial(_rust_sgd, boxes), default=partial(_einsum_sgd, boxes)
+        head, flat_z, flat_g, cpu=partial(_rust_sgd, boxes, 1), default=partial(_einsum_sgd, boxes)
     )
 
 
 def _einsum_sgd(boxes: FuzzyBoxes, head: jax.Array, z: jax.Array, g: jax.Array):
-    return head - _einsum_grad(boxes, head, z, g)[0]
+    return head - _einsum_grad(boxes, head, z, g, 1)[0]
 
 
-def _rust_sgd(boxes: FuzzyBoxes, head: jax.Array, z: jax.Array, g: jax.Array):
+def _rust_sgd(boxes: FuzzyBoxes, groups: int, head: jax.Array, z: jax.Array, g: jax.Array):
     out = (jax.ShapeDtypeStruct(head.shape, head.dtype),)
     call = jax.ffi.ffi_call("sparse_features_boxes_sgd", out, vmap_method="broadcast_all", input_output_aliases={0: 0})
-    (new_head,) = call(head, z, _config(boxes), g)
+    (new_head,) = call(head, z, _config(boxes, groups), g)
     return new_head
 
 
-def _rust_units_grad(boxes: FuzzyBoxes, head: jax.Array, z: jax.Array, g: jax.Array):
+def _rust_units_grad(boxes: FuzzyBoxes, groups: int, head: jax.Array, z: jax.Array, g: jax.Array):
     out = (jax.ShapeDtypeStruct(z.shape, z.dtype),)
     (dz,) = jax.ffi.ffi_call("sparse_features_boxes_units_grad", out, vmap_method="broadcast_all")(
-        head, z, _config(boxes), g
+        head, z, _config(boxes, groups), g
     )
     return dz
 
 
-def _einsum_units_grad(boxes: FuzzyBoxes, head: jax.Array, z: jax.Array, g: jax.Array):
-    return _einsum_grad(boxes, head, z, g)[1]
+def _einsum_units_grad(boxes: FuzzyBoxes, groups: int, head: jax.Array, z: jax.Array, g: jax.Array):
+    return _einsum_grad(boxes, head, z, g, groups)[1]
 
 
-def _rust_table_grad(boxes: FuzzyBoxes, head: jax.Array, z: jax.Array, g: jax.Array):
-    return _rust_sgd(boxes, jnp.zeros_like(head), z, -g)
+def _rust_table_grad(boxes: FuzzyBoxes, groups: int, head: jax.Array, z: jax.Array, g: jax.Array):
+    return _rust_sgd(boxes, groups, jnp.zeros_like(head), z, -g)
 
 
-def _einsum_table_grad(boxes: FuzzyBoxes, head: jax.Array, z: jax.Array, g: jax.Array):
-    return _einsum_grad(boxes, head, z, g)[0]
+def _einsum_table_grad(boxes: FuzzyBoxes, groups: int, head: jax.Array, z: jax.Array, g: jax.Array):
+    return _einsum_grad(boxes, head, z, g, groups)[0]
