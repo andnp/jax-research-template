@@ -24,7 +24,6 @@ from process_control.instrumentation import (
     RampPumpParams,
     SensorBinding,
 )
-from process_control.integration_records import AdvanceStatus
 from process_control.inventory import HoldupState, IdentityChart
 from process_control.model import (
     ActionSpec,
@@ -45,7 +44,7 @@ from process_control.streams import Stream
 from process_control.units.holdup import DRAW_INTERLOCK, HoldupParams, OverflowLaw, VariableHoldup, holdup_policy
 
 from process_control_benchmarks.environment import EnvParams, EnvState
-from process_control_benchmarks.episode import auto_reset, initial_status, status_info
+from process_control_benchmarks.episode import initial_status, status_info
 from process_control_benchmarks.observations import normalize_observation
 from process_control_benchmarks.rollout import (
     IntervalCarry,
@@ -305,13 +304,12 @@ class EqualizationTankEnvironment:
         if action.shape != (1,):
             raise ValueError(f"equalization action must have shape (1,), got {action.shape}")
         latched_action = jnp.clip(action[0], self.config.pump_min_flow, self.config.pump_max_flow)
-        interval_root_key, reset_key = split_step_keys(key)
+        interval_root_key, _ = split_step_keys(key)
         initial = IntervalCarry(
             handle=state.handle,
             scenario_state=state.scenario_state,
             reward_sum=jnp.zeros((), dtype=params.constants["target_level"].dtype),
-            active=(state.scenario_state.initial_status.integration_status == AdvanceStatus.SUCCESS)
-            & ~state.scenario_state.initial_status.held_last_good,
+            active=jnp.asarray(True),
             status=state.scenario_state.initial_status,
             observation=state.scenario_state.last_observation,
             metrics=state.scenario_state.last_metrics,
@@ -407,19 +405,14 @@ class EqualizationTankEnvironment:
         handle, scenario_state, reward, _, model_status, observation, metrics = final
         next_time = state.time_index + self.config.decision_intervals
         next_episode_step = state.episode_step + self.config.decision_intervals
-        held_failure = model_status.held_last_good | (model_status.integration_status != AdvanceStatus.SUCCESS)
-        time_limit = jnp.asarray(False)
-        truncated = held_failure
-        done = truncated
+        done = jnp.asarray(False)
         next_state = EnvState(
             handle=handle,
             scenario_state=scenario_state,
             time_index=next_time,
             episode_step=next_episode_step,
         )
-        info = _step_info(model_status, metrics, observation, truncated, time_limit)
-        reset_observation, reset_state = self.reset(reset_key, params)
-        observation, next_state = auto_reset(done, observation, next_state, reset_observation, reset_state)
+        info = _step_info(model_status, metrics, observation, jnp.asarray(False), jnp.asarray(False))
         return observation, next_state, reward, done, info
 
 

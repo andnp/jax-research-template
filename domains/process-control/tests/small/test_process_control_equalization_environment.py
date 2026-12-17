@@ -140,7 +140,7 @@ def test_equalization_continues_past_old_episode_boundary() -> None:
     assert bool(jnp.isfinite(reward))
 
 
-def test_equalization_held_failure_truncates_mid_decision() -> None:
+def test_equalization_held_failure_continues_mid_decision() -> None:
     """Invalid exogenous input holds later decision intervals and returns finite telemetry.
 
     A two-interval decision verifies the failed first interval prevents the second advance.
@@ -161,8 +161,8 @@ def test_equalization_held_failure_truncates_mid_decision() -> None:
         jax.random.key(92), state, jnp.asarray((75.0,)), params
     )
 
-    assert bool(done)
-    assert bool(info["truncated"])
+    assert not bool(done)
+    assert not bool(info["truncated"])
     assert int(info["terminal_cause"]) == 2
     assert bool(info["held_last_good"])
     assert not bool(info["exogenous_valid"])
@@ -324,7 +324,7 @@ def test_equalization_held_first_interval_has_zero_reward_and_reset_telemetry() 
 
     _, _, reward, done, info = env.step(jax.random.key(104), state, jnp.asarray((jnp.nan,)), params)
 
-    assert bool(done)
+    assert not bool(done)
     assert bool(info["held_last_good"])
     assert int(info["terminal_cause"]) == 2
     assert reward == 0.0
@@ -360,7 +360,7 @@ def test_equalization_held_later_interval_keeps_only_valid_reward_and_metrics() 
     expected = reference.step(key, reference_state, jnp.asarray((75.0,)), reference_params)
     actual = failed.step(key, failed_state, jnp.asarray((75.0,)), failed_params)
 
-    assert bool(actual[3])
+    assert not bool(actual[3])
     assert not bool(actual[4]["exogenous_valid"])
     assert jnp.allclose(actual[2], expected[2])
     assert jnp.allclose(actual[4]["flow_rate_penalty"], expected[4]["flow_rate_penalty"])
@@ -382,7 +382,7 @@ def test_equalization_invalid_initial_state_keeps_reset_telemetry() -> None:
         jax.random.key(107), state, jnp.asarray((75.0,)), invalid_params
     )
 
-    assert bool(done)
+    assert not bool(done)
     assert int(info["integration_status"]) == AdvanceStatus.INVALID_INITIAL_STATE
     assert reward == 0.0
     assert jnp.array_equal(info["terminal_observation"], initial_observation)
