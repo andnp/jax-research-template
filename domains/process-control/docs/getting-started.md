@@ -264,7 +264,7 @@ replay_score = replay_rmse_sum(
 )
 print("Normalized replay RMSE:", replay_score)
 
-window = TraceWindow(1, trace.n_steps, trace.n_steps - 1, trace.n_steps - 1)
+window = TraceWindow(0, trace.n_steps, int(level_valid.sum()), trace.n_steps)
 rule1 = check_rule1_block(
     trace,
     replay,
