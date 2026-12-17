@@ -99,13 +99,13 @@ Apply the [screening guide](policy-screening.md) to the two-vessel fixture. Read
 ## 6. Resolve the H₂S evidence gaps before drawing site conclusions
 
 Read the project's `docs/notes/h2s-evidence-ledger.md` and `docs/experiments/029-h2s-sysid-reidentification/029-diary.md`.
-All four held-out spans fail the ±0.15 median log penetration check. Keep the official score frozen.
+Keep the official r12 score frozen. All four held-out spans miss the ±0.15 median log penetration check. The measured FI0872 diagnostic replay still misses three. After resolving the evidence gaps, evaluate an independent fresh span.
 Require a reason for each unavailable check and a pass for every evaluable check before claiming held-out fidelity.
 
 - Obtain raw pH A/B readings, voting logic and calibration logs, caustic assay, the recirculation pump curve and FI0872 scaling and bypass details. Verify the tag basis before converting L/min to m³/h. Observed maxima cannot establish pump capacity.
 - Test event-specific transfer against fresh evidence. The 0.9 multiplier was selected using held-out data and leaves the pH residual unexplained. Bracket zero versus trace oxidant in `units/h2s_scrubber/contactor.py` and check ranking sensitivity before changing chemistry.
 - For a new study, verify the manifest and coordinate order of `results/029-h2s-sysid-reidentification/refine-r12-budget/near_optimal.npz`, including ORP lag and the inlet CO₂ exogenous input. Preserve joint rows. Check `process_control_baselines/h2s_replay.py` for forced doses before wiring closed-loop control. Leave the historical 029 objective intact.
-- If estimating drifting parameters, use experiment 030 to choose a smaller identifiable set or additional sensors. Require recovery and interval coverage checks on synthetic truth before trusting site estimates.
+- The corrected experiment 030 simulation found local rank 2 for 17 coordinates with pH and ORP. Before another long sweep, run a synthetic pilot with fewer estimated coordinates or an independent sensor. Predeclare recovery tolerances and check empirical coverage of nominal 90% intervals across seeds against those criteria.
 
 **Exit check** — report held-out performance by regime and show whether the unresolved mechanisms change the control decision. Keep H₂S rankings exploratory wherever validation is missing.
 
