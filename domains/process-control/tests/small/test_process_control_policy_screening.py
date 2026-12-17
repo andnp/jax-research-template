@@ -3,9 +3,13 @@
 import jax
 import jax.numpy as jnp
 from process_control_benchmarks.screening import (
+    PairedScores,
     RolloutScore,
     ScreeningDesign,
+    has_rank_reversal,
+    reversing_models,
     screen_policies,
+    summarize_regime,
 )
 
 
@@ -43,3 +47,25 @@ def test_screen_policies_matches_keys_across_models_and_regimes() -> None:
         assert jnp.allclose(paired.delta, expected_delta)
         assert jnp.allclose(paired.incumbent.score, noise[None, :] + design.vectors[:, 0, None] * (regime == "high"))
         assert jnp.allclose(paired.incumbent.metrics["constraint"], noise[None, :] + design.vectors[:, 1, None])
+
+
+def test_summarize_regime_reports_coverage_and_reversals() -> None:
+    """
+    Summaries retain wins, losses, ties, and failed-seed coverage.
+    """
+    incumbent = RolloutScore(jnp.zeros((4, 2)), jnp.zeros((4, 2), dtype=jnp.int32), {})
+    candidate = RolloutScore(
+        jnp.asarray([[1.0, 3.0], [-1.0, -1.0], [1.0, -1.0], [100.0, 100.0]]),
+        jnp.asarray([[0, 0], [0, 0], [0, 0], [0, 1]], dtype=jnp.int32),
+        {},
+    )
+    summary = summarize_regime(PairedScores(incumbent, candidate))
+
+    assert (summary.valid_pairs, summary.invalid_pairs) == (7, 1)
+    assert summary.model_deltas == (2.0, -1.0, 0.0, None)
+    assert summary.mean_delta == 1.0 / 3.0
+    assert summary.worst_delta == -1.0
+    assert summary.win_fraction == 1.0 / 3.0
+    assert has_rank_reversal(summary.model_deltas)
+    reverse = summarize_regime(PairedScores(candidate, incumbent))
+    assert reversing_models({"low": summary, "high": reverse}) == (0, 1)
