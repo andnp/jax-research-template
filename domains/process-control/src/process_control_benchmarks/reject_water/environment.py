@@ -4,14 +4,13 @@ from dataclasses import dataclass, replace
 import jax
 import jax.numpy as jnp
 from process_control._jax_dataclass import jax_dataclass
-from process_control.integration_records import AdvanceStatus
 from process_control.model import BoundModel, Handle, Params, StepStatus
 from process_control.scenarios.diurnal_phase import diurnal_phase
 from process_control.scenarios.diurnal_source import DiurnalSourceState
 from process_control.scenarios.diurnal_source import reset as reset_source
 
 from process_control_benchmarks.environment import EnvParams, EnvState
-from process_control_benchmarks.episode import auto_reset, status_info
+from process_control_benchmarks.episode import status_info
 from process_control_benchmarks.reject_water.config import RejectWaterConfig
 from process_control_benchmarks.reject_water.model import build_reject_water_model
 from process_control_benchmarks.reject_water.scenario import (
@@ -102,14 +101,13 @@ class RejectWaterEnvironment:
             raise ValueError(f"reject-water action must have shape (1,), got {action.shape}")
         fraction = jnp.clip(action[0], self.action_space.low[0], self.action_space.high[0])
         dtype = self.observation_space.dtype
-        interval_root_key, reset_key = split_step_keys(key)
+        interval_root_key, _ = split_step_keys(key)
         scenario_state = state.scenario_state
         initial = IntervalCarry(
             handle=state.handle,
             scenario_state=scenario_state,
             reward_sum=jnp.zeros((), dtype=dtype),
-            active=(scenario_state.initial_status.integration_status == AdvanceStatus.SUCCESS)
-            & ~scenario_state.initial_status.held_last_good,
+            active=jnp.asarray(True),
             status=scenario_state.initial_status,
             observation=scenario_state.last_observation,
             metrics=scenario_state.last_metrics,
@@ -145,18 +143,15 @@ class RejectWaterEnvironment:
             return IntervalProposal(next_handle, next_scenario_state, observation, reward, status, metrics)
 
         final = scan_intervals(initial, jnp.arange(self.config.decision_intervals, dtype=jnp.int32), transition)
-        time_limit = jnp.asarray(False)
-        done = ~final.active | time_limit
+        done = jnp.asarray(False)
         next_state = EnvState(
             handle=final.handle,
             scenario_state=final.scenario_state,
             time_index=state.time_index + self.config.decision_intervals,
             episode_step=state.episode_step + 1,
         )
-        info = _step_info(final.status, final.metrics, final.observation, time_limit, done)
-        reset_observation, reset_state = self.reset(reset_key, params)
-        observation, next_state = auto_reset(done, final.observation, next_state, reset_observation, reset_state)
-        return observation, next_state, final.reward_sum, done, info
+        info = _step_info(final.status, final.metrics, final.observation, jnp.asarray(False), done)
+        return final.observation, next_state, final.reward_sum, done, info
 
 
 def make_reject_water_environment(config: RejectWaterConfig | None = None) -> RejectWaterEnvironment:

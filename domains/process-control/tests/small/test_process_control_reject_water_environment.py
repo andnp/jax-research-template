@@ -43,6 +43,21 @@ def test_observed_tank_level_is_the_post_step_volume() -> None:
     assert observation[1] == pytest.approx(0.5 + config.reject_production * config.dt_h / config.reject_tank_max, rel=1e-5)
 
 
+def test_reject_water_step_continues_across_decisions() -> None:
+    """Keep the same tank and advance its scenario clock after every decision."""
+    config = RejectWaterConfig()
+    environment, reset, step = _environment(config)
+    params = environment.default_params()
+    _, state = reset(jax.random.PRNGKey(0), params)
+    action = jnp.asarray((0.3,))
+
+    _, first_state, _, first_done, _ = step(jax.random.PRNGKey(1), state, action, params)
+    _, second_state, _, second_done, _ = step(jax.random.PRNGKey(2), first_state, action, params)
+
+    assert not bool(first_done) and not bool(second_done)
+    assert second_state.scenario_state.step_count == 2 * config.decision_intervals
+
+
 def test_overflow_is_priced_as_lost_production() -> None:
     """A shut valve on a full tank spills production; the reward charges the spill as a fraction of production."""
     config = RejectWaterConfig(reject_tank_max=1.0, reject_tank_initial_fraction=1.0)
