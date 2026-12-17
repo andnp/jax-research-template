@@ -124,7 +124,7 @@ class BSM1Environment:
             for index, spec in enumerate(self.model.specs.actions)
         }
         action_handles = _handle_values(self.config, action_mapping)
-        root_key, reset_key = split_step_keys(key)
+        root_key, _ = split_step_keys(key)
 
         initial = IntervalCarry(
             state.handle,
@@ -183,20 +183,15 @@ class BSM1Environment:
         final = scan_intervals(initial, jnp.arange(self.config.decision_intervals, dtype=jnp.int32), transition)
         handle, scenario = final.handle, final.scenario_state
         info = _decision_metrics(state.scenario_state.last_sensors, scenario.last_sensors, self.config)
-        failure = final.status.integration_status != 0
         reward = _reward(info, self.config)
-        done = failure
-        reset_observation, reset_state = self.reset(reset_key, params)
-        observation = jnp.where(done, reset_observation, scenario.last_observation)
-        def choose(proposed: jax.Array, reset: jax.Array) -> jax.Array:
-            return jnp.where(done, reset, proposed)
-
-        next_state = jax.tree.map(choose, EnvState(
+        done = jnp.asarray(False)
+        observation = final.observation
+        next_state = EnvState(
             handle,
             scenario,
             state.time_index + self.config.decision_intervals,
             state.episode_step + 1,
-        ), reset_state)
+        )
 
         info.update(status_info(final.status, jnp.asarray(False)))
         info["terminal_observation"] = observation
