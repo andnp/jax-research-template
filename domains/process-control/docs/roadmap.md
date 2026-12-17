@@ -35,6 +35,17 @@ supersede the 2026-12-11 "Numerics after a rebuild" row.
 | Performance | An SDK step-performance milestone (M5b) runs after M5 and before M6, whose batched searches it makes affordable. |
 | Project code | `process-control-baselines` is prototype code: each file is ported or deleted, with git history as the record. |
 
+## Decisions (2026-12-17, Andy)
+
+These amend the acceptance checks of M5b, M6 and M8 after the original checks proved unreachable within those
+milestones. Each milestone's status entry records the evidence.
+
+| Milestone | Amended acceptance |
+|---|---|
+| M5b | The remaining throughput gap is attributed by matched instruction counts, and the attribution and the changes made are recorded. The 3× gate stays a target, not a gate: the remaining gap is a fixed per-step SDK cost, and closing it means changing SDK contracts. |
+| M6 | The re-identified H₂S model passes Rule 1 on its training span. Held-out span failures are recorded with diagnostics and the plant data that would resolve them, and NOT EVALUABLE checks are listed with their reasons. |
+| M8 | Every published and synthetic benchmark's validation suite passes. The identified H₂S plant is judged under M6's amended acceptance in experiment 029, because its historian cannot live in this package. |
+
 ## Design: the bound model
 
 A bound model is a plant plus its instrumentation, advanced once per control interval and exposing sensors only. The control interval is independent of the benchmark agent's decision period; a benchmark with multiple intervals per decision scans the model and aggregates sensors outside it.
