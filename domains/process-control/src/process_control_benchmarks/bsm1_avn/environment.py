@@ -40,6 +40,7 @@ from process_control_benchmarks.bsm1_avn.initial_state import BSM1AvNInitialStat
 from process_control_benchmarks.bsm1_avn.model import KLAParams, build_bsm1_avn_model
 from process_control_benchmarks.environment import EnvParams, EnvState
 from process_control_benchmarks.episode import status_info
+from process_control_benchmarks.rollout import IntervalCarry, IntervalProposal, interval_key, scan_intervals, split_step_keys
 from process_control_benchmarks.spaces import BoundedArraySpace
 
 REWARD_SCALE = 0.03
@@ -47,17 +48,6 @@ _CARBON_COD_KG_M3 = EXTERNAL_CARBON_COD_G_M3 / 1000.0
 _DAY_H = 24.0
 _INTERVAL_H = 1.0 / 60.0
 _INTERVALS_PER_DECISION = 60
-type AvNIntervalCarry = tuple[
-    Handle,
-    TabularInfluentState,
-    jax.Array,
-    dict[str, jax.Array],
-    AvNComplianceState,
-    dict[str, jax.Array],
-    StepStatus,
-]
-
-
 @jax_dataclass
 class AvNScenarioState:
     influent: TabularInfluentState
@@ -109,77 +99,121 @@ class BSM1AvNEnvironment:
         wastage = action[3] if self.action_space.shape[0] == 4 else jnp.asarray(
             self.config.wastage.value if isinstance(self.config.wastage, Fixed) else 385.0 / 24.0
         )
-        key_root, reset_key = jax.random.split(key)
+        key_root, reset_key = split_step_keys(key)
         action_values = {
             "do_setpoint": do_setpoint.astype(jnp.float64),
             "aerated_fraction": aerated_fraction.astype(jnp.float64),
             "carbon_flow": carbon_flow.astype(jnp.float64),
             "q_w": wastage.astype(jnp.float64),
         }
-        initial = (
+        scenario_state = state.scenario_state
+        initial_observation = _observation(
+            scenario_state.last_sensors,
+            scenario_state.compliance,
+            scenario_state.time_h,
+            action_values,
+            self.config,
+            self.action_space,
+        )
+        initial = IntervalCarry(
             state.handle,
-            state.scenario_state.influent,
-            state.scenario_state.time_h,
-            state.scenario_state.last_sensors,
-            state.scenario_state.compliance,
-            state.scenario_state.last_sensors,
-            state.scenario_state.initial_status,
+            scenario_state,
+            jnp.asarray(0.0),
+            jnp.asarray(True),
+            scenario_state.initial_status,
+            initial_observation,
+            jnp.asarray(0.0),
         )
 
-        def interval(carry: AvNIntervalCarry, index: jax.Array) -> tuple[AvNIntervalCarry, None]:
-            handle, influent, time_h, old_sensors, compliance, observation_sensors, _status = carry
-            interval_key = jax.random.fold_in(key_root, index)
-            exogenous = _exogenous(self.config, self.influent_params, influent, state.scenario_state.temperature_phase, time_h, action_values)
-            active = is_on(time_h, action_values["aerated_fraction"], 24.0 / 60.0)
-            interval_params = _interval_params(params.model_params, active)
+        def transition(
+            carry: IntervalCarry[Handle, AvNScenarioState, jax.Array], index: jax.Array
+        ) -> IntervalProposal[Handle, AvNScenarioState, jax.Array]:
+            current = carry.scenario_state
+            key = interval_key(key_root, index)
+            exogenous = _exogenous(
+                self.config,
+                self.influent_params,
+                current.influent,
+                current.temperature_phase,
+                current.time_h,
+                action_values,
+            )
+            active_mode = is_on(current.time_h, action_values["aerated_fraction"], 24.0 / 60.0)
+            interval_params = _interval_params(params.model_params, active_mode)
             model_action = {
                 f"do_setpoint_{index}": action_values["do_setpoint"] for index in (3, 4, 5)
             } | {"carbon_flow": action_values["carbon_flow"]}
             if self.action_space.shape[0] == 4:
                 model_action["q_w"] = action_values["q_w"]
-            next_handle, sensors, status = self.model.step(
-                handle, model_action, exogenous, interval_key, interval_params
+            handle, sensors, status = self.model.step(
+                carry.handle, model_action, exogenous, key, interval_params
             )
-            next_influent = tabular_influent.advance(
-                influent, self.influent_params, jnp.asarray(_INTERVAL_H), jax.random.fold_in(interval_key, 1)
-            )
-            next_time = time_h + _INTERVAL_H
-            updated_compliance = _advance_interval_compliance(
-                compliance, old_sensors, sensors, self.config, self.record_years,
-                state.scenario_state.temperature_phase, next_time, action_values,
-            )
-            return (
-                next_handle,
-                next_influent,
-                next_time,
+            time_h = current.time_h + _INTERVAL_H
+            compliance = _advance_interval_compliance(
+                current.compliance,
+                current.last_sensors,
                 sensors,
-                updated_compliance,
-                old_sensors,
+                self.config,
+                self.record_years,
+                current.temperature_phase,
+                time_h,
+                action_values,
+            )
+            scenario = AvNScenarioState(
+                tabular_influent.advance(
+                    current.influent,
+                    self.influent_params,
+                    jnp.asarray(_INTERVAL_H),
+                    jax.random.fold_in(key, 1),
+                ),
+                current.temperature_phase,
+                time_h,
+                current.step_count + 1,
                 status,
-            ), None
+                sensors,
+                compliance,
+            )
+            observation = _observation(
+                current.last_sensors,
+                compliance,
+                current.time_h,
+                action_values,
+                self.config,
+                self.action_space,
+            )
+            return IntervalProposal(
+                handle,
+                scenario,
+                observation,
+                jnp.asarray(0.0),
+                status,
+                jnp.asarray(0.0),
+            )
 
-        final, _ = jax.lax.scan(interval, initial, jnp.arange(_INTERVALS_PER_DECISION, dtype=jnp.int32))
-        handle, influent, time_h, sensors, compliance, last_interval_start_sensors, status = final
-        observation = _observation(
-            last_interval_start_sensors,
-            compliance,
-            time_h - _INTERVAL_H,
-            action_values,
-            self.config,
-            self.action_space,
-        )
+        final = scan_intervals(initial, jnp.arange(_INTERVALS_PER_DECISION, dtype=jnp.int32), transition)
+        handle, scenario = final.handle, final.scenario_state
+        observation = final.observation
+        status = final.status
         done = status.integration_status != AdvanceStatus.SUCCESS
         scenario = AvNScenarioState(
-            influent,
-            state.scenario_state.temperature_phase,
-            time_h,
+            scenario.influent,
+            scenario.temperature_phase,
+            scenario.time_h,
             state.scenario_state.step_count + 1,
             status,
-            sensors,
-            compliance,
+            scenario.last_sensors,
+            scenario.compliance,
         )
         next_state = EnvState(handle, scenario, state.time_index + _INTERVALS_PER_DECISION, state.episode_step + 1)
-        info = _score_decision(state.scenario_state.last_sensors, sensors, state.scenario_state.compliance, compliance, self.annual_influent_flow_m3, self.config, action_values)
+        info = _score_decision(
+            state.scenario_state.last_sensors,
+            scenario.last_sensors,
+            state.scenario_state.compliance,
+            scenario.compliance,
+            self.annual_influent_flow_m3,
+            self.config,
+            action_values,
+        )
         info.update(status_info(status, jnp.asarray(False)))
         info["terminal_observation"] = observation
         return observation, next_state, info["reward"].astype(jnp.float32), done, info
