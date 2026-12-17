@@ -2,6 +2,7 @@
 
 import jax
 import jax.numpy as jnp
+import pytest
 from process_control.conservation.continuity import continuity_residuals, inventory_residual
 
 
@@ -35,3 +36,13 @@ def test_inventory_residual_supports_closed_scalar_inventory():
     A closed inventory has no transfer terms and a direct delta residual.
     """
     assert inventory_residual(jnp.asarray(2.0), jnp.asarray(5.0)) == 3.0
+
+
+def test_inventory_residual_rejects_shape_mismatches():
+    """
+    Mismatched state or transfer shapes cannot broadcast silently.
+    """
+    with pytest.raises(ValueError, match="after shape"):
+        inventory_residual(jnp.ones(2), jnp.ones(3))
+    with pytest.raises(ValueError, match="transfer 'inlet' shape"):
+        inventory_residual(jnp.ones(2), jnp.ones(2), inlet=jnp.asarray(1.0))
