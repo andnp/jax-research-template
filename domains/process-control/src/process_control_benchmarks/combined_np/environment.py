@@ -6,7 +6,6 @@ from dataclasses import dataclass, replace
 import jax
 import jax.numpy as jnp
 from process_control._jax_dataclass import jax_dataclass
-from process_control.integration_records import AdvanceStatus
 from process_control.model import BoundModel, Handle, Params, StepStatus
 from process_control.scenarios.diurnal_source import DiurnalSourceState
 from process_control.scenarios.diurnal_source import reset as reset_source
@@ -19,7 +18,7 @@ from process_control_benchmarks.combined_np.scenario import (
     initial_exogenous,
 )
 from process_control_benchmarks.environment import EnvParams, EnvState
-from process_control_benchmarks.episode import auto_reset, status_info
+from process_control_benchmarks.episode import status_info
 from process_control_benchmarks.observations import normalize_observation
 from process_control_benchmarks.rollout import IntervalCarry, IntervalProposal, interval_key, scan_intervals, split_step_keys
 from process_control_benchmarks.spaces import BoundedArraySpace
@@ -119,13 +118,12 @@ class CombinedNPEnvironment:
             jnp.clip(action, jnp.asarray(self.action_space.low), jnp.asarray(self.action_space.high)),
             dtype=self.observation_space.dtype,
         )
-        interval_root_key, reset_key = split_step_keys(key)
+        interval_root_key, _ = split_step_keys(key)
         initial = IntervalCarry(
             handle=state.handle,
             scenario_state=state.scenario_state,
             reward_sum=jnp.zeros((), dtype=self.observation_space.dtype),
-            active=(state.scenario_state.initial_status.integration_status == AdvanceStatus.SUCCESS)
-            & ~state.scenario_state.initial_status.held_last_good,
+            active=jnp.asarray(True),
             status=state.scenario_state.initial_status,
             observation=state.scenario_state.last_observation,
             metrics=state.scenario_state.last_metrics,
@@ -182,7 +180,7 @@ class CombinedNPEnvironment:
             jnp.arange(self.config.decision_intervals, dtype=jnp.int32),
             transition,
         )
-        done = ~final.active
+        done = jnp.asarray(False)
         next_state = EnvState(
             handle=final.handle,
             scenario_state=final.scenario_state,
@@ -190,9 +188,7 @@ class CombinedNPEnvironment:
             episode_step=state.episode_step + 1,
         )
         info = _step_info(final.status, final.metrics, final.observation, done)
-        reset_observation, reset_state = self.reset(reset_key, params)
-        observation, next_state = auto_reset(done, final.observation, next_state, reset_observation, reset_state)
-        return observation, next_state, final.reward_sum, done, info
+        return final.observation, next_state, final.reward_sum, done, info
 
 
 def make_combined_np_environment(config: CombinedNPConfig | None = None) -> CombinedNPEnvironment:
