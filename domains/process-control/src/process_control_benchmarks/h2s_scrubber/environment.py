@@ -6,10 +6,9 @@ from dataclasses import dataclass
 import jax
 import jax.numpy as jnp
 from process_control._jax_dataclass import jax_dataclass
-from process_control.integration_records import AdvanceStatus
 from process_control.model import BoundModel, Handle, Params, StepStatus
 from process_control_benchmarks.environment import EnvParams, EnvState
-from process_control_benchmarks.episode import auto_reset, status_info
+from process_control_benchmarks.episode import status_info
 from process_control_benchmarks.h2s_scrubber.config import H2SScrubberConfig
 from process_control_benchmarks.h2s_scrubber.model import build_h2s_scrubber_model
 from process_control_benchmarks.h2s_scrubber.scenario import (
@@ -67,14 +66,14 @@ class H2SScrubberEnvironment:
         if action.shape != (3,):
             raise ValueError(f"H2S action must have shape (3,), got {action.shape}")
         action = jnp.clip(action, 0.0, 1.0).astype(self.observation_space.dtype)
-        interval_root, reset_key = split_step_keys(key)
+        interval_root, _ = split_step_keys(key)
         interval_steps = round(self.config.supervisory_period_hours / self.config.dt)
         prior = state.scenario_state
         carry = IntervalCarry(
             state.handle,
             prior,
             jnp.asarray(0.0, self.observation_space.dtype),
-            (prior.status.integration_status == AdvanceStatus.SUCCESS) & ~prior.status.held_last_good,
+            jnp.asarray(True),
             prior.status,
             prior.observation,
             prior.totals,
@@ -98,12 +97,10 @@ class H2SScrubberEnvironment:
             return IntervalProposal(handle, next_state, observation, reward, status, totals)
 
         final = scan_intervals(carry, jnp.arange(interval_steps, dtype=jnp.int32), transition)
-        done = ~final.active
+        done = jnp.asarray(False)
         next_state = EnvState(final.handle, final.scenario_state, state.time_index + interval_steps, state.episode_step + 1)
         info = status_info(final.status, jnp.asarray(False)) | {"terminal_observation": final.observation}
-        reset_observation, reset_state = self.reset(reset_key, params)
-        observation, next_state = auto_reset(done, final.observation, next_state, reset_observation, reset_state)
-        return observation, next_state, final.reward_sum, done, info
+        return final.observation, next_state, final.reward_sum, done, info
 
 
 def make_h2s_scrubber_environment(config: H2SScrubberConfig | None = None) -> H2SScrubberEnvironment:
