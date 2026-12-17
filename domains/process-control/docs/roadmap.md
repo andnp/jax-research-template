@@ -204,6 +204,40 @@ gap to the step's structure, not to the plants: far larger HLO, branches lowered
 
 Acceptance: every benchmark runs within 3× of the last recorded legacy throughput at 4 and 256 lanes.
 
+Status (2026-12-17): closed on attribution, by Andy's decision; the 3× gate is not met for every benchmark.
+
+- **Where the gap comes from.** Matched instruction counts per lane-step at 256 lanes put plant derivatives plus
+  RK arithmetic at 0.3–6% of a current step. Most legacy synthetic plants took one discrete update per step,
+  where the rebuild integrates with RK4, which accounts for up to 4×. The rest is a roughly fixed per-step SDK
+  cost:
+  - event guards and the locator;
+  - policy and validity checks;
+  - reset and the auto-reset select under `vmap`;
+  - sensors that feed observations, reward and metrics;
+  - scenario.
+
+  Plants with heavy physics hide that cost, and tiny ones expose it: BSM1 is 1.23× legacy, pH 3.7×, and
+  dewatering 13×.
+- **Changes made:**
+  - B3 stage checks (ADR 006), worth 1.0–1.56×;
+  - removing the per-interval `lax.cond` in `scan_intervals`, which cut instructions by 46% for H₂S, 46% for
+    chlorine, 42% for pH and 12% for combined_np.
+
+  H₂S trajectories shift within the parent build's own rounding sensitivity. Status and event leaves match, and
+  output statistics are unchanged. The other benchmarks stay bit-for-bit.
+- **Dead ends:**
+  - lazy reset is exact but 1% slower at 256 lanes;
+  - hoisting the constant reset gave no gain;
+  - batching the locator cannot pass callables through `lax.map`.
+- **Gate share at 256 lanes** (wall-clock, orientation only):
+
+  | Group | Benchmarks |
+  |---|---|
+  | Passing | pH, reject water, BSM1, combined_np and BSM1 AvN |
+  | Below the gate | H₂S 56%, chlorine 53%, membrane 34%, equalization 27%, dewatering 20%, drinking water 18% |
+- **What would still pay off:** making event location and guards opt-in for plants that declare no events, and
+  a lighter environment layer. Both touch SDK contracts.
+
 ### M6 — System identification
 
 1. Lift the 015 machinery into `process_control.sysid`:
