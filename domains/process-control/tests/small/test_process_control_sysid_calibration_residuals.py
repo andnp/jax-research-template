@@ -6,6 +6,7 @@ import pytest
 from process_control.sysid.calibration_residuals import (
     TraceResidualArrays,
     TraceResidualSpec,
+    replay_rmse_sum,
     summarize_trace_residuals,
     trace_residuals,
 )
@@ -122,3 +123,19 @@ def test_residual_payload_is_jit_compatible() -> None:
 
     assert int(objective.valid_count) == 2
     assert jnp.allclose(objective.mean_squared_error, jnp.array(5.0))
+
+
+def test_replay_rmse_sum_rejects_failed_or_unsupported_scores() -> None:
+    """Keep masked NaNs harmless while rejecting failed, nonfinite, or empty evidence.
+
+    Failed replays must remain invalid even when held readings are finite.
+    """
+    errors = jnp.array([[1.0, jnp.nan], [3.0, 4.0], [jnp.nan, jnp.nan]])
+    valid = jnp.array([[True, False], [True, True], [False, False]])
+    replay_score = jax.jit(replay_rmse_sum)
+    score = replay_score(errors, valid, failure_count=jnp.asarray(0))
+
+    assert jnp.allclose(score, jnp.sqrt(5.0) + 4.0)
+    assert jnp.isnan(replay_score(errors, valid, failure_count=jnp.asarray(1)))
+    assert jnp.isnan(replay_score(errors, valid.at[2, 1].set(True), failure_count=jnp.asarray(0)))
+    assert jnp.isnan(replay_score(errors, valid.at[:, 1].set(False), failure_count=jnp.asarray(0)))
