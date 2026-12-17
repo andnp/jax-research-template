@@ -32,12 +32,13 @@ class RejectWaterMetrics:
     reject_shortfall_volume: jax.Array
     overflow_flow: jax.Array
     nh4_cost: jax.Array
+    reject_shortfall_cost: jax.Array
     overflow_cost: jax.Array
 
     @classmethod
     def zeros(cls, dtype: jnp.dtype):
         zero = jnp.zeros((), dtype=dtype)
-        return cls(zero, zero, zero, zero, zero, zero, zero, zero)
+        return cls(zero, zero, zero, zero, zero, zero, zero, zero, zero)
 
 
 @jax_dataclass
@@ -64,6 +65,7 @@ class RejectWaterEnvironment:
                 "nh4_limit": jnp.asarray(self.config.nh4_limit),
                 "reward_w_nh4": jnp.asarray(self.config.reward_w_nh4),
                 "reward_w_overflow": jnp.asarray(self.config.reward_w_overflow),
+                "dt_h": jnp.asarray(self.config.dt_h),
             },
         )
 
@@ -139,7 +141,7 @@ class RejectWaterEnvironment:
                 last_observation=observation,
                 last_metrics=metrics,
             )
-            reward = -(metrics.nh4_cost + metrics.overflow_cost)
+            reward = -(metrics.nh4_cost + metrics.reject_shortfall_cost + metrics.overflow_cost)
             return IntervalProposal(next_handle, next_scenario_state, observation, reward, status, metrics)
 
         final = scan_intervals(initial, jnp.arange(self.config.decision_intervals, dtype=jnp.int32), transition)
@@ -198,7 +200,15 @@ def _metrics(
         reject_shortfall_volume=sensors["reject_shortfall_volume"].astype(dtype),
         overflow_flow=sensors["overflow_flow"].astype(dtype),
         nh4_cost=(constants["reward_w_nh4"] * jnp.square(violation / limit)).astype(dtype),
-        overflow_cost=(constants["reward_w_overflow"] * sensors["overflow_flow"] / reject_production).astype(dtype),
+        reject_shortfall_cost=(
+            constants["reward_w_overflow"]
+            * sensors["reject_shortfall_volume"]
+            / (reject_production * constants["dt_h"])
+        ).astype(dtype),
+        overflow_cost=(
+            constants["reward_w_overflow"]
+            * sensors["overflow_flow"] / reject_production
+        ).astype(dtype),
     )
 
 
@@ -210,5 +220,6 @@ def _step_info(status: StepStatus, metrics: RejectWaterMetrics) -> dict[str, jax
         "main_flow": metrics.main_flow,
         "reject_flow": metrics.reject_flow,
         "reject_shortfall_volume": metrics.reject_shortfall_volume,
+        "reject_shortfall_cost": metrics.reject_shortfall_cost,
         "overflow_flow": metrics.overflow_flow,
     }

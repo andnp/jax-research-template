@@ -69,6 +69,10 @@ def test_equalization_capacity_and_minimum_interlock_remain_physical() -> None:
             assert info["true_level"] <= event_tolerance
             assert info["unmet_outlet_flow"] > 0.0
             assert info["unmet_outlet_penalty"] > 0.0
+            assert info["unmet_outlet_penalty"] == jnp.asarray(
+                minimum_env.config.unmet_outlet_penalty
+                * (info["unmet_outlet_flow"] / minimum_env.config.pump_max_flow) ** 2
+            )
             reached_interlock = True
             break
         assert info["integration_status"] == AdvanceStatus.SUCCESS

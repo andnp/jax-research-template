@@ -217,7 +217,8 @@ def _metrics(sensors: Mapping[str, jax.Array], constants: Mapping[str, jax.Array
     disposal_cost = constants["disposal_cost"] * sensors["cake_volume"]
     haul_cost = constants["haul_cost"] * sensors["overflow_volume"]
     recycle_cost = constants["recycle_cost"] * sensors["filtrate_solids_kg"]
-    cost = polymer_cost + disposal_cost + haul_cost + recycle_cost
+    # The existing haul charge is 15 cost units per m³, so unmet press feed uses the same service-loss basis.
+    cost = polymer_cost + disposal_cost + haul_cost + recycle_cost + constants["haul_cost"] * sensors["press_shortfall_volume"]
     return DewateringMetrics(
         dryness=sensors["dryness"].astype(dtype),
         filtrate_tss=sensors["filtrate_tss"].astype(dtype),

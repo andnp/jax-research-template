@@ -6,7 +6,7 @@ import jax
 import jax.numpy as jnp
 import pytest
 from process_control_benchmarks.reject_water.config import RejectWaterConfig
-from process_control_benchmarks.reject_water.environment import RejectWaterEnvironment, make_reject_water_environment
+from process_control_benchmarks.reject_water.environment import RejectWaterEnvironment, _metrics, make_reject_water_environment
 
 
 @cache
@@ -78,3 +78,25 @@ def test_reward_scores_ideal_ammonia_not_the_noisy_analyzer() -> None:
     assert float(quiet_reward) < 0.0
     assert float(noisy_reward) == pytest.approx(float(quiet_reward))
     assert float(noisy_observation[0]) != pytest.approx(float(quiet_observation[0]))
+
+
+def test_shortfall_uses_the_lost_production_volume_rate() -> None:
+    """A cubic meter of unmet return uses the overflow's existing lost-production price."""
+    config = RejectWaterConfig()
+    constants = _environment(config)[0].default_params().constants
+    sensors = {
+        "nh4_ideal": jnp.asarray(0.0),
+        "nh4": jnp.asarray(0.0),
+        "tank_volume": jnp.asarray(1.0),
+        "main_flow": jnp.asarray(1.0),
+        "reject_flow": jnp.asarray(0.0),
+        "reject_shortfall_volume": jnp.asarray(2.0),
+        "overflow_flow": jnp.asarray(0.0),
+    }
+
+    metrics = _metrics(sensors, constants, jnp.asarray(config.reject_production), jnp.dtype(jnp.float32))
+
+    assert float(metrics.reject_shortfall_cost) == pytest.approx(
+        config.reward_w_overflow * 2.0 / (config.reject_production * config.dt_h)
+    )
+    assert float(metrics.overflow_cost) == 0.0

@@ -115,8 +115,7 @@ def test_equalization_reward_matches_named_costs() -> None:
         + ((outlet - config.mean_flow) / config.mean_flow) ** 2
         + config.level_band_weight * band_excursion**2
         + config.overflow_penalty * (info["overflow_flow"] / config.pump_max_flow) ** 2
-        + config.unmet_outlet_penalty
-        * (jnp.maximum(info["requested_outlet"] - outlet, 0.0) / config.pump_max_flow) ** 2
+        + config.unmet_outlet_penalty * (info["unmet_outlet_flow"] / config.pump_max_flow) ** 2
     )
 
     assert jnp.allclose(reward, expected)

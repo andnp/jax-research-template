@@ -41,7 +41,7 @@ def test_dewatering_cost_uses_interval_amounts() -> None:
         "tank_tss": jnp.asarray(100.0),
         "tank_volume": jnp.asarray(1.0),
         "throughput": jnp.asarray(2.0),
-        "press_shortfall_volume": jnp.asarray(0.0),
+        "press_shortfall_volume": jnp.asarray(2.0),
         "cake_flow": jnp.asarray(0.4),
         "filtrate_flow": jnp.asarray(1.6),
         "overflow": jnp.asarray(0.2),
@@ -52,7 +52,7 @@ def test_dewatering_cost_uses_interval_amounts() -> None:
         "filtrate_solids_kg": jnp.asarray(0.16),
     }
     metrics = _metrics(sensors, constants, jnp.dtype(jnp.float32))
-    expected = 5.0 * 0.02 + 80.0 * 0.02 + 15.0 * 0.01 + 1.0 * 0.16
+    expected = 5.0 * 0.02 + 80.0 * 0.02 + 15.0 * 0.01 + 1.0 * 0.16 + 15.0 * 2.0
     assert float(metrics.cost) == pytest.approx(expected)
 
     zero_amounts = {
@@ -61,5 +61,6 @@ def test_dewatering_cost_uses_interval_amounts() -> None:
         "cake_volume": jnp.asarray(0.0),
         "overflow_volume": jnp.asarray(0.0),
         "filtrate_solids_kg": jnp.asarray(0.0),
+        "press_shortfall_volume": jnp.asarray(0.0),
     }
     assert float(_metrics(zero_amounts, constants, jnp.dtype(jnp.float32)).cost) == 0.0
