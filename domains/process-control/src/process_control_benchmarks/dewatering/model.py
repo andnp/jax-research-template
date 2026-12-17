@@ -101,7 +101,6 @@ def build_dewatering_model(config: DewateringConfig) -> BoundModel:
         overflow="overflow",
         chart=IdentityChart(),
         overflow_law=OverflowLaw.CAPACITY,
-        interlocked_draws=(PRESS_DRAW,),
         context=context,
     )
     press = DewateringPress(schema, context)

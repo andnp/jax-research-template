@@ -58,7 +58,6 @@ def build_reject_water_model(config: RejectWaterConfig) -> BoundModel:
         overflow="overflow",
         chart=IdentityChart(),
         overflow_law=OverflowLaw.CAPACITY,
-        interlocked_draws=(RETURN_DRAW,),
         context=context,
     )
     plant = ReactiveCSTR(

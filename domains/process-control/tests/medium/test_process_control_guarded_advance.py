@@ -90,7 +90,7 @@ class TestFixedCapacity:
         plant = _sump_plant(unit, HoldupParams(v_min_m3=V_MIN, capacity_m3=10.0))
         state = {"sump": HoldupState(jnp.asarray(9.0), jnp.array([9.0 * self.START_A, 0.0]))}
         inputs = {"temperature_k": TEMPERATURE, "q_pump": jnp.asarray(1.0)}
-        context = plant.initial_context({f"sump.{CAPACITY_ACTIVE}": 0})
+        context = plant.initial_context({f"sump.{CAPACITY_ACTIVE}": 0, f"sump.{DRAW_INTERLOCK}": 0})
         return plant, plant.advance(state, {"feed": _stream(2.0, [self.FEED_A, 0.0])}, inputs, 2.0, 8, context)
 
     def test_capacity_is_reached_and_held_without_clipping(self):
@@ -125,78 +125,75 @@ class TestFixedCapacity:
 
 class TestWetBoundary:
     def _drain(
-        self, interlocked: tuple[str, ...], volume: float = 2.0, draw: float | jax.Array = 3.0, recorder: "ConcentrationRecorder | None" = None
+        self, volume: float = 2.0, draw: float | jax.Array = 3.0, recorder: "ConcentrationRecorder | None" = None
     ) -> AdvanceResult[Mapping[str, object]]:
         sources = (KineticSource.bind(recorder, None, SCHEMA),) if recorder is not None else ()
-        unit = VariableHoldup(SCHEMA, ("feed",), ("pump",), sources=sources, interlocked_draws=interlocked, context=CONTEXT)
+        unit = VariableHoldup(SCHEMA, ("feed",), ("pump",), sources=sources, context=CONTEXT)
         plant = _sump_plant(unit, HoldupParams(v_min_m3=V_MIN))
         state = {"sump": HoldupState(jnp.asarray(volume), jnp.array([2.0 * volume, volume]))}
-        modes = {f"sump.{DRAW_INTERLOCK}": 0} if interlocked else {}
+        modes = {f"sump.{DRAW_INTERLOCK}": 0}
         inputs = {"temperature_k": TEMPERATURE, "q_pump": jnp.asarray(draw)}
         return plant.advance(state, {"feed": _stream(0.0, [0.0, 0.0])}, inputs, 1.0, 1, plant.initial_context(modes))
 
-    def test_oversized_step_stops_at_the_wet_boundary_as_depleted(self):
-        """Draining 3 m3/h from 2 m3 over one 1 h step reaches V_min at 0.5 h: the advance stops there, not below it."""
-        result = self._drain(())
+    def test_oversized_step_interlocks_at_the_wet_floor_and_continues(self):
+        """Draining 3 m3/h reaches V_min at 0.5 h, then the draw is starved for the rest of the interval."""
+        result = self._drain()
 
-        assert int(result.status) == AdvanceStatus.DEPLETED
-        assert float(result.completed_time_h) == pytest.approx(0.5, abs=1e-8)
+        assert int(result.status) == AdvanceStatus.SUCCESS
+        assert float(result.completed_time_h) == pytest.approx(1.0, abs=1e-8)
         assert V_MIN <= _volume(result) <= V_MIN + 1e-8
         assert np.allclose(_amounts(result) / _volume(result), [2.0, 1.0])
 
-    def test_rejected_stage_can_reach_chemistry_before_endpoint_rejection(self):
-        """B3 may evaluate chemistry at an invalid intermediate stage, then reject the trial at its endpoint."""
+    def test_floor_interlock_keeps_chemistry_stages_in_the_valid_domain(self):
+        """The wet-boundary event prevents later chemistry stages from seeing negative inventories."""
         recorder = ConcentrationRecorder()
 
-        result = self._drain((), recorder=recorder)
-
-        seen = np.concatenate(recorder.seen)
-        assert seen.size > 0
-        assert int(result.status) == AdvanceStatus.DEPLETED
-        assert int(result.checks.retries) > 0
-        assert np.any(~np.isfinite(seen) | (seen < 0.0))
-
-    def test_rejected_trials_contribute_nothing_to_the_ledger(self):
-        """After rejections and an event split, the drawn volume equals the volume actually lost, so no rejected trial leaked in."""
-        result = self._drain(())
-
-        assert int(result.checks.retries) > 0
-        assert float(result.quadratures["boundary"]["pump_m3"]) == pytest.approx(2.0 - _volume(result), abs=1e-12)
-
-    def test_interlock_shuts_the_draw_and_the_advance_continues(self):
-        """With the draw interlocked, reaching V_min trips it and the holdup rests there for the rest of the step."""
-        result = self._drain(("pump",))
+        result = self._drain(recorder=recorder)
 
         assert int(result.status) == AdvanceStatus.SUCCESS
-        assert float(result.completed_time_h) == 1.0
-        assert int(result.context.modes[f"sump.{DRAW_INTERLOCK}"]) == 1
-        assert V_MIN <= _volume(result) <= V_MIN + 1e-8
+        assert np.all(np.isfinite(_amounts(result)) & (_amounts(result) >= 0.0))
+
+    def test_draw_ledger_counts_only_the_delivered_volume(self):
+        """The draw ledger integrates 1.5 m3 before the wet-floor interlock starves the pump."""
+        result = self._drain()
+
+        assert float(result.quadratures["boundary"]["pump_m3"]) == pytest.approx(1.5, abs=1e-8)
+
+    def test_lane_at_floor_does_not_fail_beside_a_wet_lane(self):
+        """Under jit and vmap, a floor-interlocked lane remains successful beside a lane with sufficient volume."""
+        def run(draw: jax.Array) -> AdvanceResult[Mapping[str, object]]:
+            return self._drain(draw=draw)
+
+        batched = jax.jit(jax.vmap(run))(jnp.array([1.0, 3.0]))
+
+        assert np.all(np.asarray(batched.status) == AdvanceStatus.SUCCESS)
+        assert np.allclose(np.asarray(batched.state["sump"].volume_m3), [1.0, V_MIN], atol=1e-8)
 
     def test_invalid_initial_state_completes_no_time(self):
         """A state already outside the wet domain is returned untouched with zero completed time."""
-        result = self._drain((), volume=0.4)
+        result = self._drain(volume=0.4)
 
         assert int(result.status) == AdvanceStatus.INVALID_INITIAL_STATE
         assert float(result.completed_time_h) == 0.0
         assert _volume(result) == 0.4
 
-    def test_failing_lane_does_not_disturb_a_successful_lane(self):
-        """Under jit and vmap each lane matches its own scalar advance, a depleting lane beside a successful one."""
+    def test_batched_lanes_match_their_scalar_advances(self):
+        """Under jit and vmap each lane matches its own scalar advance, including the floor-interlocked lane."""
 
         def run(draw: jax.Array) -> AdvanceResult[Mapping[str, object]]:
-            return self._drain((), draw=draw)
+            return self._drain(draw=draw)
 
         batched = jax.jit(jax.vmap(run))(jnp.array([1.0, 3.0]))
 
         for lane, draw in enumerate((1.0, 3.0)):
-            single = self._drain((), draw=draw)
+            single = self._drain(draw=draw)
             assert int(batched.status[lane]) == int(single.status)
             assert float(batched.completed_time_h[lane]) == pytest.approx(float(single.completed_time_h), abs=1e-12)
             lane_state = batched.state["sump"]
             assert isinstance(lane_state, HoldupState)
             assert np.allclose(lane_state.amount_coordinates[lane], _amounts(single), atol=1e-12)
         assert int(batched.status[0]) == AdvanceStatus.SUCCESS
-        assert int(batched.status[1]) == AdvanceStatus.DEPLETED
+        assert int(batched.status[1]) == AdvanceStatus.SUCCESS
 
 
 @dataclass(frozen=True, eq=False)
@@ -240,7 +237,7 @@ class TestFastChartCrossing:
         state = {"sump": HoldupState(jnp.asarray(5.0), start.coordinates)}
         inputs = {"temperature_k": TEMPERATURE, "q_pump": jnp.asarray(1.0)}
 
-        result = plant.advance(state, {"feed": feed}, inputs, 2.0, 4, plant.initial_context({}))
+        result = plant.advance(state, {"feed": feed}, inputs, 2.0, 4, plant.initial_context({f"sump.{DRAW_INTERLOCK}": 0}))
 
         assert int(result.status) == AdvanceStatus.SUCCESS
         invariant = len(closure.untouched)

@@ -12,7 +12,7 @@ from process_control.event_location import (
     select_earliest,
 )
 from process_control.event_registry import compile_registry
-from process_control.events import Continuation, CrossingDirection, EventPoint, EventSpec, EventTolerance
+from process_control.events import CrossingDirection, EventPoint, EventSpec, EventTolerance
 from process_control.fields import LocalField
 from process_control.integration_policy import IntegrationPolicy, legacy_policy
 from process_control.integration_records import IntegrationContext
@@ -178,7 +178,6 @@ def _event(
     sets: Mapping[str, int],
     fires_when: Callable[[Mapping[str, jax.Array]], jax.Array],
     direction: CrossingDirection = CrossingDirection.DOWN,
-    continuation: Continuation = Continuation.TRANSITION,
     reset_state: Callable[[jax.Array], jax.Array] | None = None,
 ) -> EventSpec[jax.Array, float]:
     def surface(state: jax.Array, params: float, modes: Mapping[str, jax.Array], inputs: Mapping[str, jax.Array], fields: Mapping[LocalField, jax.Array]) -> jax.Array:
@@ -196,7 +195,6 @@ def _event(
         TOLERANCE,
         transition,
         tuple(sets),
-        continuation=continuation,
         reset_state=reset_state,
     )
 

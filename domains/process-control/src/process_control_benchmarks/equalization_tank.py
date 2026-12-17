@@ -450,7 +450,6 @@ def _build_model(config: EqualizationTankConfig) -> BoundModel:
         overflow="overflow",
         chart=IdentityChart(),
         overflow_law=OverflowLaw.CAPACITY,
-        interlocked_draws=("outlet",),
         context=PrescribedContext(pressure_pa=101_325.0),
     )
     flowsheet = build_flowsheet(

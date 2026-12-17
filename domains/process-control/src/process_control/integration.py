@@ -17,8 +17,8 @@ from jax.flatten_util import ravel_pytree
 
 from process_control._jax_dataclass import jax_dataclass
 from process_control.event_location import Bracket, LocatorStatus, Trial, locate_crossing, run_zero_time_chain, select_earliest
-from process_control.event_registry import EventRegistry, RegisteredEvent
-from process_control.events import Continuation, CrossingDirection
+from process_control.event_registry import EventRegistry
+from process_control.events import CrossingDirection
 from process_control.integration_records import NO_REASON, AdvanceChecks, AdvanceResult, AdvanceStatus, CheckResult, IntegrationContext
 from process_control.ledger import commit_if_accepted, rk4_weighted_rate, segment_integral
 
@@ -891,8 +891,6 @@ def _commit(
 def _fire_past_events[S](system: GuardedSystem[S], budget: AdvanceBudget, segment: _Segment[S]) -> _Segment[S]:
     """Apply, at zero time, transitions whose surface already lies strictly past its crossing, as when inputs changed between calls."""
     registry = system.registry
-    terminal = _terminal(registry.events)
-
     def past(state: S, context: IntegrationContext) -> jax.Array:
         return _past(registry, _surfaces(system, state, context, segment.remaining))
 
@@ -900,13 +898,12 @@ def _fire_past_events[S](system: GuardedSystem[S], budget: AdvanceBudget, segmen
         registry,
         segment.state,
         segment.context,
-        lambda state, context: past(state, context) & ~terminal,
+        lambda state, context: past(state, context),
         budget.transitions,
     )
-    depleted = jnp.any(past(chain.state, chain.context) & registry.active(chain.context) & terminal)
     status = jnp.select(
-        [chain.incompatible, chain.exhausted, depleted],
-        [AdvanceStatus.EVENT_LOCATION_FAILED, AdvanceStatus.EVENT_BUDGET_EXHAUSTED, AdvanceStatus.DEPLETED],
+        [chain.incompatible, chain.exhausted],
+        [AdvanceStatus.EVENT_LOCATION_FAILED, AdvanceStatus.EVENT_BUDGET_EXHAUSTED],
         segment.status,
     )
     return replace(
@@ -1022,36 +1019,31 @@ def _no_crossing(h: jax.Array) -> Bracket:
 
 
 def _apply_events[S](registry: EventRegistry, budget: AdvanceBudget, segment: _Segment[S], firing: jax.Array, index: jax.Array) -> _Segment[S]:
-    """Apply the firing events' transitions in registry order, or end the advance if one is terminal, two collide, or events run out."""
-    terminal = _terminal(registry.events)
+    """Apply firing event transitions in registry order, failing if two events collide or events run out."""
     context = segment.context
     for position in range(len(registry.events)):
 
         def apply(current: IntegrationContext, position: int = position) -> IntegrationContext:
             return registry.apply(jnp.asarray(position), current)
 
-        context = jax.lax.cond(firing[position] & ~terminal[position], apply, _keep, context)
+        context = jax.lax.cond(firing[position], apply, _keep, context)
 
     fired = jnp.any(firing)
     events = segment.events + fired.astype(jnp.int32)
     status = jnp.select(
-        [registry.conflicts(firing), jnp.any(firing & terminal), events > budget.events],
-        [AdvanceStatus.EVENT_LOCATION_FAILED, AdvanceStatus.DEPLETED, AdvanceStatus.EVENT_BUDGET_EXHAUSTED],
+        [registry.conflicts(firing), events > budget.events],
+        [AdvanceStatus.EVENT_LOCATION_FAILED, AdvanceStatus.EVENT_BUDGET_EXHAUSTED],
         segment.status,
     )
     return replace(
         segment,
-        state=registry.reset(firing & ~terminal, segment.state),
+        state=registry.reset(firing, segment.state),
         context=context,
         status=jnp.where(segment.status == AdvanceStatus.SUCCESS, status, segment.status).astype(jnp.int32),
         event_index=jnp.where(fired, index, segment.event_index).astype(jnp.int32),
         events=events,
-        transitions=segment.transitions + jnp.sum(firing & ~terminal).astype(jnp.int32),
+        transitions=segment.transitions + jnp.sum(firing).astype(jnp.int32),
     )
-
-
-def _terminal(events: tuple[RegisteredEvent, ...]) -> jax.Array:
-    return jnp.asarray([event.spec.continuation is Continuation.TERMINAL for event in events], dtype=bool)
 
 
 def _candidates(registry: EventRegistry, eligible: jax.Array, start: jax.Array, end: jax.Array) -> tuple[jax.Array, jax.Array]:

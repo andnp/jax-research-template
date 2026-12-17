@@ -11,6 +11,7 @@ from process_control.integration_records import AdvanceStatus
 from process_control.inventory import HoldupState
 from process_control.streams import Stream
 from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA
+from process_control.units.h2s_scrubber.plant import ScrubberPlantUnit
 from process_control.units.h2s_scrubber.sump import (
     advance_sump,
     initial_sump,
@@ -154,6 +155,16 @@ class TestMakeupValveLevels:
 
 
 class TestEvaporation:
+    def test_wet_floor_caps_evaporation_to_positive_inflow(self):
+        """At the model floor, evaporation cannot draw volume below the sump's representable domain."""
+        unit = ScrubberPlantUnit(CONFIG.sulfate_fraction)
+        feeds = _makeup_only(0.0) | {"makeup": _water(1.0), "evaporation": _water(-2.0)}
+        sump = _at_level(CONFIG.sump.level_min_m)
+
+        limited = unit._floor_limited_feeds(sump, feeds, PARAMS)
+
+        assert float(limited["evaporation"].flow) == 0.0
+
     def test_evaporation_removes_water_and_keeps_the_solutes(self):
         """A negative pure-water inlet lowers the stored volume by its flow and leaves every solute amount unchanged."""
         start = _at_level(CONFIG.sump.overflow_crest_m - 0.1)

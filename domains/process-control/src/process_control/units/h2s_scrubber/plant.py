@@ -214,7 +214,7 @@ class ScrubberPlantUnit(ContinuousUnit[ScrubberPlantState, ScrubberPlantParams])
         del inlets
         temperature_k = state.temperature_c + 273.15
         column = inputs[STEP_COLUMN]
-        streams = self._held_feeds(inputs[STEP_FEEDS])
+        streams = self._floor_limited_feeds(state.sump, self._held_feeds(inputs[STEP_FEEDS]), params.sump)
         sump_inputs = {
             "temperature_k": temperature_k,
             "n_absorbed": column[4 : 4 + len(LIQUID_SCHEMA.names)],
@@ -367,6 +367,20 @@ class ScrubberPlantUnit(ContinuousUnit[ScrubberPlantState, ScrubberPlantParams])
             )
             for index, name in enumerate(self._feed_names)
         }
+
+    def _floor_limited_feeds(self, sump: HoldupState, feeds: Mapping[str, Stream], params: HoldupParams) -> dict[str, Stream]:
+        evaporation = feeds["evaporation"]
+        delta = 0.01 * params.v_min_m3
+        floor_scale = jnp.clip((sump.volume_m3 - params.v_min_m3) / delta, 0.0, 1.0)
+        limited_evaporation = Stream(
+            evaporation.flow * floor_scale,
+            evaporation.components,
+            evaporation.temperature_k,
+            evaporation.pressure_pa,
+            evaporation.schema,
+            evaporation.phase,
+        )
+        return dict(feeds) | {"evaporation": limited_evaporation}
 
     def _overflow_flow(self, state: ScrubberPlantState, inputs: Mapping[str, jax.Array], params: ScrubberPlantParams) -> jax.Array:
         flows = self._held_feeds(inputs[STEP_FEEDS])

@@ -71,8 +71,7 @@ This is not numerically identical to `units/tank.py`. That helper performs an ex
 ```text
 datasheet/config
   -> VariableHoldup(schema, inlets=("inlet",), draws=("outlet",), overflow="overflow",
-                    chart=IdentityChart(), overflow_law=CAPACITY,
-                    interlocked_draws=("outlet",))
+                    chart=IdentityChart(), overflow_law=CAPACITY)
   -> HoldupParams(v_min_m3=area * min_level, capacity_m3=area * max_level)
   -> build_flowsheet({"tank": Node(holdup, params, policy=holdup_policy(holdup))},
                      inlet/outlet ports, ledgers)

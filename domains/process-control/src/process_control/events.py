@@ -16,13 +16,6 @@ class CrossingDirection(IntEnum):
     UP = 1
 
 
-class Continuation(IntEnum):
-    """What an event allows after it fires: apply its transition and go on, or end the advance."""
-
-    TRANSITION = 0
-    TERMINAL = 1
-
-
 @dataclass(frozen=True)
 class EventTolerance:
     """Narrowest time bracket (h) and largest surface residual (in the surface's units) that count as located."""
@@ -49,7 +42,6 @@ class EventSpec[S, P]:
     transition: Callable[[Modes], Modes]
     sets_modes: tuple[str, ...]
     stage_reads: tuple[LocalField, ...] = ()
-    continuation: Continuation = Continuation.TRANSITION
     reset_state: Callable[[S], S] | None = None
 
 

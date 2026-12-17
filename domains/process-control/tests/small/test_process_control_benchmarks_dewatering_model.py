@@ -23,4 +23,5 @@ def test_dewatering_model_declares_bounded_actions_and_sensors() -> None:
         "cake_volume",
         "overflow_volume",
         "filtrate_solids_kg",
+        "press_shortfall_volume",
     }

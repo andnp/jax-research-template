@@ -1,4 +1,9 @@
-"""Variable-volume scrubber sump; air Cp follows Engineering ToolBox, with standard liquid-water heat capacity."""
+"""Variable-volume scrubber sump; air Cp follows Engineering ToolBox, with standard liquid-water heat capacity.
+
+Evaporation fades linearly to zero over 1% of `v_min_m3` above the configured wet floor. Volumes below that
+floor are outside the model's valid state; the omitted evaporation is an approximation error accumulated in
+that narrow band, not an operator service shortfall.
+"""
 
 from collections.abc import Mapping
 from functools import cache, partial

@@ -34,11 +34,10 @@ from process_control.model import ActionSpec, BoundModel, ExogenousSpec, FieldSp
 from process_control.sensors.response_time import SensorState
 from process_control.streams import Stream
 from process_control.units.contract import ContinuousUnit
-from process_control.units.holdup import CAPACITY_ACTIVE, DRAW_INTERLOCK, HoldupParams, OverflowLaw, VariableHoldup, holdup_policy
+from process_control.units.holdup import CAPACITY_ACTIVE, HoldupParams, OverflowLaw, VariableHoldup, holdup_policy
 
 
 def _equalization_model(
-    interlocked: bool = True,
     initial_concentration: float = 1.0,
     initial_volume: float = 150.0,
     minimum_volume: float = 1e-3,
@@ -63,7 +62,6 @@ def _equalization_model(
         overflow="overflow" if capacity_overflow else None,
         chart=IdentityChart(),
         overflow_law=OverflowLaw.CAPACITY if capacity_overflow else OverflowLaw.WEIR,
-        interlocked_draws=("outlet",) if interlocked else (),
         context=PrescribedContext(pressure_pa=101_325.0),
     )
     node_params = HoldupParams(
@@ -165,7 +163,7 @@ def _equalization_model(
         initial_state=initial_state,
         initial_modes={
             **({"tank.capacity_active": 0} if capacity_overflow else {}),
-            **({f"tank.{DRAW_INTERLOCK}": 0} if interlocked else {}),
+            "tank.draw_interlock": 0,
         },
     )
 
@@ -870,11 +868,10 @@ def test_held_failed_capacity_step_has_finite_gradients_through_previous_state()
     )
 
 
-def test_bound_model_holds_the_last_good_state_at_depletion():
-    """DEPLETED reports its terminal status without committing a partial control interval."""
+def test_bound_model_holds_the_wet_floor_without_failing():
+    """A dry tank interlocks its outlet at the wet floor and completes the control interval."""
     with jax.enable_x64(True):
         model = _equalization_model(
-                interlocked=False,
                 initial_concentration=0.0,
                 initial_volume=2.0,
                 minimum_volume=0.5,
@@ -893,19 +890,15 @@ def test_bound_model_holds_the_last_good_state_at_depletion():
         )
         key = jax.random.key(29)
         handle, _, _ = model.init(key, params, _inlet(0.0))
-        status = None
-        sensors = None
-        for _ in range(3):
-            handle, sensors, status = model.step(handle, {"outlet": jnp.asarray(150.0)}, _inlet(0.0), key, params)
-            if status.integration_status != 0:
-                break
+        handle, sensors, status = model.step(handle, {"outlet": jnp.asarray(150.0)}, _inlet(0.0), key, params)
 
-        assert status is not None
-        assert sensors is not None
-        assert status.integration_status == AdvanceStatus.DEPLETED
-        assert status.held_last_good
+        assert status.integration_status == AdvanceStatus.SUCCESS
+        assert not status.held_last_good
         assert jnp.isfinite(sensors["level"])
-        assert model.inspect(handle)["step_count"].value == 0
+        tank = model.inspect(handle)["plant.tank"].value
+        assert isinstance(tank, HoldupState)
+        assert float(tank.volume_m3) == pytest.approx(0.5, abs=1e-8)
+        assert model.inspect(handle)["step_count"].value == 1
 
 
 def test_handle_is_opaque_and_init_checks_validity_and_sensor_range():

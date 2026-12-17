@@ -2,7 +2,6 @@ import jax
 import jax.numpy as jnp
 from process_control.integration_records import AdvanceStatus
 from process_control.model import StepStatus
-from process_control_benchmarks.status import initial_status, status_info
 from process_control_benchmarks.observations import normalize_observation
 from process_control_benchmarks.rollout import (
     IntervalCarry,
@@ -12,6 +11,7 @@ from process_control_benchmarks.rollout import (
     scan_intervals,
     split_step_keys,
 )
+from process_control_benchmarks.status import initial_status, status_info
 
 
 def test_split_step_keys_returns_stable_distinct_keys() -> None:
@@ -86,14 +86,14 @@ def test_commit_interval_updates_last_good_state_and_reward() -> None:
 
 
 def test_commit_interval_holds_last_good_values_on_failure() -> None:
-    """Reject a depleted proposal without changing state, reward, observation, or metrics."""
+    """Reject a failed proposal without changing state, reward, observation, or metrics."""
     current = IntervalCarry(jnp.asarray(1), jnp.asarray(2), jnp.asarray(3.0), jnp.asarray(True), _status(), jnp.asarray(4.0), jnp.asarray(5.0))
     proposal = IntervalProposal(
         jnp.asarray(6),
         jnp.asarray(7),
         jnp.asarray(8.0),
         jnp.asarray(9.0),
-        _status(AdvanceStatus.DEPLETED, True),
+        _status(AdvanceStatus.EVENT_LOCATION_FAILED, True),
         jnp.asarray(10.0),
     )
 
@@ -105,7 +105,7 @@ def test_commit_interval_holds_last_good_values_on_failure() -> None:
     assert not result.active
     assert result.observation == 4.0
     assert result.metrics == 5.0
-    assert result.status.integration_status == AdvanceStatus.DEPLETED
+    assert result.status.integration_status == AdvanceStatus.EVENT_LOCATION_FAILED
 
 
 def test_scan_intervals_stops_after_a_held_failure() -> None:
@@ -115,7 +115,7 @@ def test_scan_intervals_stops_after_a_held_failure() -> None:
     def transition(carry: IntervalCarry[jax.Array, jax.Array, jax.Array], index: jax.Array):
         failed = index == 1
         status = _status(
-            jnp.where(failed, AdvanceStatus.DEPLETED, AdvanceStatus.SUCCESS),
+            jnp.where(failed, AdvanceStatus.EVENT_LOCATION_FAILED, AdvanceStatus.SUCCESS),
             failed,
         )
         return IntervalProposal(
@@ -134,7 +134,7 @@ def test_scan_intervals_stops_after_a_held_failure() -> None:
     assert not result.active
     assert result.observation == 1.0
     assert result.metrics == 1.0
-    assert result.status.integration_status == AdvanceStatus.DEPLETED
+    assert result.status.integration_status == AdvanceStatus.EVENT_LOCATION_FAILED
 
 
 def _status(code: AdvanceStatus | jax.Array = AdvanceStatus.SUCCESS, held: bool | jax.Array = False) -> StepStatus:

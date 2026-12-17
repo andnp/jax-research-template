@@ -12,7 +12,6 @@ import pytest
 from process_control.binding import NamedAccess, Requirement
 from process_control.chemistry.fast_closure import FastReactionClosure
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
-from process_control.events import Continuation
 from process_control.fields import LocalField, Phase, PortSpec, PrescribedContext, StreamField
 from process_control.flowsheet import Mixer, Node, Port, advance_unit, build_flowsheet
 from process_control.integration_records import AdvanceStatus
@@ -54,7 +53,7 @@ def _stream(flow: float, *components: float, schema: ComponentSchema = SCHEMA) -
 
 
 def _inputs(**signals: float) -> dict[str, jax.Array]:
-    return {"temperature_k": TEMPERATURE} | {name: jnp.asarray(value) for name, value in signals.items()}
+    return {"temperature_k": TEMPERATURE, DRAW_INTERLOCK: jnp.asarray(0)} | {name: jnp.asarray(value) for name, value in signals.items()}
 
 
 @dataclass(frozen=True)
@@ -77,13 +76,14 @@ def _holdup(
     overflow: str | None = None,
     sources: tuple[KineticSource[None], ...] = (),
     loads: tuple[str, ...] = (),
+    recycle_draws: tuple[str, ...] = (),
 ) -> VariableHoldup:
-    return VariableHoldup(SCHEMA, inlets, draws, overflow, sources, loads=loads, context=CONTEXT)
+    return VariableHoldup(SCHEMA, inlets, draws, overflow, sources, recycle_draws=recycle_draws, loads=loads, context=CONTEXT)
 
 
 class TestFieldGraph:
     def _recycle(self):
-        sump = _holdup(inlets=("makeup", "return"), draws=("recirc", "blowdown"), overflow="overflow")
+        sump = _holdup(inlets=("makeup", "return"), draws=("recirc", "blowdown"), overflow="overflow", recycle_draws=("recirc",))
         passthrough = Mixer(PortSpec(SCHEMA, Phase.LIQUID), ("in",), CONTEXT)
         return build_flowsheet(
             {"sump": Node(sump, PARAMS), "column": Node(passthrough, None)},
@@ -96,7 +96,7 @@ class TestFieldGraph:
         """Draw flows and composition read no inlet, so holdup -> pass-through -> holdup has a valid group order."""
         flowsheet = self._recycle()
         sump_groups = {gid.group for gid in flowsheet.plan.order if gid.node == "sump"}
-        assert sump_groups == {"draw_flows", "weir_flow", "composition", "context"}
+        assert sump_groups == {"draw_flows", "recycle_draw_flows", "weir_flow", "composition", "context"}
 
         state = {"sump": HoldupState(jnp.asarray(5.0), jnp.array([10.0, 5.0]))}
         signals = _inputs(q_recirc=6.0, q_blowdown=0.5)
@@ -281,9 +281,9 @@ class TestFastChart:
 CAPACITY_PARAMS = HoldupParams(v_min_m3=0.5, capacity_m3=10.0)
 
 
-def _capacity_holdup(interlocked: tuple[str, ...] = ()) -> VariableHoldup:
+def _capacity_holdup() -> VariableHoldup:
     return VariableHoldup(
-        SCHEMA, ("feed",), ("pump",), "spill", overflow_law=OverflowLaw.CAPACITY, interlocked_draws=interlocked, context=CONTEXT
+        SCHEMA, ("feed",), ("pump",), "spill", overflow_law=OverflowLaw.CAPACITY, context=CONTEXT
     )
 
 
@@ -340,30 +340,27 @@ class TestCapacityLaw:
 
 
 class TestWetInterlock:
-    def test_interlock_shuts_only_the_declared_draws(self):
-        """With the interlock mode set, interlocked draws stop and the others keep running."""
-        unit = VariableHoldup(SCHEMA, ("feed",), ("recirc", "blowdown"), interlocked_draws=("blowdown",), context=CONTEXT)
+    def test_interlock_scales_every_draw_proportionally(self):
+        """With the wet interlock set, all commanded draws share the remaining supply proportionally."""
+        unit = VariableHoldup(SCHEMA, ("feed",), ("recirc", "blowdown"), context=CONTEXT)
         state = HoldupState(jnp.asarray(5.0), jnp.ones(2))
-        feed = {"feed": _stream(0.0, 0.0, 0.0)}
+        feed = {"feed": _stream(1.5, 0.0, 0.0)}
         signals = _inputs(q_recirc=2.0, q_blowdown=1.0)
         running = unit_outlets(unit, state, feed, signals | {DRAW_INTERLOCK: jnp.asarray(0)}, PLAIN_PARAMS)
         tripped = unit_outlets(unit, state, feed, signals | {DRAW_INTERLOCK: jnp.asarray(1)}, PLAIN_PARAMS)
         assert (float(running["recirc"].flow), float(running["blowdown"].flow)) == (2.0, 1.0)
-        assert (float(tripped["recirc"].flow), float(tripped["blowdown"].flow)) == (2.0, 0.0)
+        assert (float(tripped["recirc"].flow), float(tripped["blowdown"].flow)) == pytest.approx((1.0, 0.5))
 
-    def test_interlock_starves_the_draw_to_the_remaining_supply(self):
-        """At the wet level an interlocked draw takes only what the inflow leaves after the other draws, holding the volume."""
-        unit = VariableHoldup(SCHEMA, ("feed",), ("recirc", "blowdown"), interlocked_draws=("blowdown",), context=CONTEXT)
+    def test_zero_net_inlet_starves_service_draws(self):
+        """When positive and negative inlets cancel, service draws stop at the wet boundary."""
+        unit = VariableHoldup(SCHEMA, ("feed", "evaporation"), ("recirc", "blowdown"), context=CONTEXT)
         state = HoldupState(jnp.asarray(5.0), jnp.ones(2))
-        feed = {"feed": _stream(2.5, 0.0, 0.0)}
+        feed = {"feed": _stream(2.0, 0.0, 0.0), "evaporation": _stream(-2.0, 0.0, 0.0)}
         signals = _inputs(q_recirc=2.0, q_blowdown=1.0) | {DRAW_INTERLOCK: jnp.asarray(1)}
         starved = unit_outlets(unit, state, feed, signals, PLAIN_PARAMS)
-        assert (float(starved["recirc"].flow), float(starved["blowdown"].flow)) == pytest.approx((2.0, 0.5))
-
-    def test_interlocked_draw_must_be_a_draw(self):
-        """An interlock can only shut a declared withdrawal."""
-        with pytest.raises(ValueError, match="interlocked draws"):
-            VariableHoldup(SCHEMA, ("feed",), ("pump",), interlocked_draws=("other",), context=CONTEXT)
+        assert float(starved["recirc"].flow + starved["blowdown"].flow) == pytest.approx(0.0)
+        derivative = unit.derivatives(state, feed, signals, PLAIN_PARAMS)
+        assert float(derivative.volume_m3) == pytest.approx(0.0)
 
 
 class TestHoldupPolicy:
@@ -412,18 +409,14 @@ class TestHoldupPolicy:
     def test_events_follow_the_declared_laws(self):
         """A capacity holdup with an interlock and a fast chart declares both boundary pairs, depletion and the I = 0 branch."""
         schema, closure, _ = TestFastChart()._unit()
-        unit = VariableHoldup(
-            schema, ("feed",), ("pump",), "spill", chart=closure, overflow_law=OverflowLaw.CAPACITY, interlocked_draws=("pump",), context=CONTEXT
-        )
+        unit = VariableHoldup(schema, ("feed",), ("pump",), "spill", chart=closure, overflow_law=OverflowLaw.CAPACITY, context=CONTEXT)
         policy = holdup_policy(unit)
-        assert [event.name for event in policy.events] == ["capacity_entry", "capacity_release", "wet_interlock", "wet_release", "depletion", "fast_branch"]
+        assert [event.name for event in policy.events] == ["capacity_entry", "capacity_release", "wet_interlock", "wet_release", "fast_branch"]
         assert dict(policy.modes) == {CAPACITY_ACTIVE: CAPACITY_ACTIVE, DRAW_INTERLOCK: DRAW_INTERLOCK}
-        terminal = [event.name for event in policy.events if event.continuation is Continuation.TERMINAL]
-        assert terminal == ["depletion"]
 
     def test_event_surfaces_measure_their_physical_margins(self):
         """Capacity events measure headroom and net inflow, the wet level V - V_min and its release the commanded net inflow."""
-        policy = holdup_policy(_capacity_holdup(interlocked=("pump",)))
+        policy = holdup_policy(_capacity_holdup())
         events = {event.name: event for event in policy.events}
         state = HoldupState(jnp.asarray(9.0), jnp.ones(2))
         modes = {CAPACITY_ACTIVE: jnp.asarray(0), DRAW_INTERLOCK: jnp.asarray(0)}
@@ -435,7 +428,7 @@ class TestHoldupPolicy:
 
         assert surface("capacity_entry") == pytest.approx(1.0)
         assert surface("capacity_release") == pytest.approx(0.5)
-        assert surface("wet_interlock") == surface("depletion") == pytest.approx(8.5)
+        assert surface("wet_interlock") == pytest.approx(8.5)
         assert surface("wet_release") == pytest.approx(0.5)
         assert events["wet_release"].stage_reads == (LocalField("feed", StreamField.FLOW),)
         assert events["capacity_release"].stage_reads == (LocalField("feed", StreamField.FLOW),)
@@ -449,4 +442,7 @@ class TestHoldupPolicy:
             {"feed": Port("sump", "feed")},
             {"pump": Port("sump", "pump"), "spill": Port("sump", "spill")},
         )
-        assert plant.mode_ports == {f"sump.{CAPACITY_ACTIVE}": Port("sump", CAPACITY_ACTIVE)}
+        assert plant.mode_ports == {
+            f"sump.{CAPACITY_ACTIVE}": Port("sump", CAPACITY_ACTIVE),
+            f"sump.{DRAW_INTERLOCK}": Port("sump", DRAW_INTERLOCK),
+        }

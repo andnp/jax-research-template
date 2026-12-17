@@ -15,7 +15,6 @@ class AdvanceStatus(IntEnum):
     INVALID_STAGE = 2
     RETRY_EXHAUSTED = 3
     EVENT_LOCATION_FAILED = 4
-    DEPLETED = 5
     EVENT_BUDGET_EXHAUSTED = 6
 
 

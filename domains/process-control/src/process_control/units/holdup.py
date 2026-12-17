@@ -17,7 +17,7 @@ import jax.numpy as jnp
 from process_control._jax_dataclass import jax_dataclass
 from process_control.chemistry.fast_closure import FastReactionClosure
 from process_control.components import ComponentSchema
-from process_control.events import Continuation, CrossingDirection, EventSpec, EventTolerance, Modes
+from process_control.events import CrossingDirection, EventSpec, EventTolerance, Modes
 from process_control.fields import CONTEXT_TEMPERATURE, EvaluationGroup, GroupResult, LocalField, Phase, PortSpec, PrescribedContext, StreamField
 from process_control.integration_policy import IntegrationPolicy
 from process_control.integration_records import CheckResult, check_result
@@ -69,10 +69,10 @@ class VariableHoldup:
     """Well-mixed liquid inventory fed by ordered `inlets`, drained by prescribed `draws` and an optional `overflow`.
 
     Draw flows come from their `q_<draw>` signals without capping against the contents, so a draw above the
-    feed drains storage. At the wet level the `draw_interlock` mode starves the `interlocked_draws` to what
-    the inflow left after the other draws can supply, so the volume holds there, mirroring the capacity
-    law; reaching that level and the commanded draw falling back below the supply are events of
-    `holdup_policy`. Under the weir law the overflow follows from the stored volume over the weir in
+    feed drains storage. Every draw is interlocked unless listed in `recycle_draws`, which names flows
+    returned to this holdup and therefore removing no net volume. At the wet level the `draw_interlock` mode
+    scales service draws proportionally to positive inlet supply; reaching the level and the commanded net
+    flow becoming positive again are events of `holdup_policy`. Under the weir law the overflow follows from the stored volume over the weir in
     `HoldupParams`, a head over the crest rather than a hard capacity. Under the capacity law it is zero
     until the `capacity_active` mode holds, then spills the positive net inflow so the volume stays at the
     boundary; reaching and leaving the boundary are events of `holdup_policy`. Each of the `loads` is a
@@ -89,7 +89,7 @@ class VariableHoldup:
     sources: tuple[Source, ...] = ()
     chart: InventoryChart = field(default_factory=IdentityChart)
     overflow_law: OverflowLaw = OverflowLaw.WEIR
-    interlocked_draws: tuple[str, ...] = ()
+    recycle_draws: tuple[str, ...] = ()
     loads: tuple[str, ...] = ()
     context: PrescribedContext = field(kw_only=True)
 
@@ -104,8 +104,8 @@ class VariableHoldup:
         for source in self.sources:
             if source.schema != self.schema:
                 raise ValueError(f"a source bound to {source.schema.names} cannot act on a holdup carrying {self.schema.names}")
-        if not set(self.interlocked_draws) <= set(self.draws):
-            raise ValueError(f"interlocked draws {self.interlocked_draws} must be among the draws {self.draws}")
+        if not set(self.recycle_draws) <= set(self.draws):
+            raise ValueError(f"recycle draws {self.recycle_draws} must be among the draws {self.draws}")
         if self.overflow_law is OverflowLaw.CAPACITY and self.overflow is None:
             raise ValueError("VariableHoldup.overflow must name an overflow outlet when overflow_law is CAPACITY")
 
@@ -124,13 +124,22 @@ class VariableHoldup:
     @property
     def evaluation_groups(self) -> tuple[EvaluationGroup, ...]:
         groups: list[EvaluationGroup] = []
-        if self.draws:
+        if self._interlocked_draws:
             groups.append(
                 EvaluationGroup(
                     "draw_flows",
-                    outputs=tuple(LocalField(draw, StreamField.FLOW) for draw in self.draws),
-                    reads=self._inlet_flow_fields if self.interlocked_draws else (),
+                    outputs=tuple(LocalField(draw, StreamField.FLOW) for draw in self._interlocked_draws),
+                    reads=self._inlet_flow_fields,
                     input_names=self._draw_inputs,
+                )
+            )
+        if self.recycle_draws:
+            groups.append(
+                EvaluationGroup(
+                    "recycle_draw_flows",
+                    outputs=tuple(LocalField(draw, StreamField.FLOW) for draw in self.recycle_draws),
+                    reads=(),
+                    input_names=tuple(draw_signal(draw) for draw in self.recycle_draws),
                 )
             )
         if self.overflow is not None and self.overflow_law is OverflowLaw.WEIR:
@@ -172,7 +181,7 @@ class VariableHoldup:
         return {mode: mode for mode in self._mode_ports}
 
     def hydraulics(self, state: HoldupState, inlet_flows: jax.Array, inputs: Mapping[str, jax.Array], params: HoldupParams) -> Hydraulics:
-        """Realized draw and overflow flows; groups and derivatives share it. Only the capacity law reads `inlet_flows`."""
+        """Realized draw and overflow flows, including the wet-floor interlock."""
         draws = self._draw_flows(inlet_flows, inputs)
         return Hydraulics(draws, self._overflow_flow(state, inlet_flows, draws, inputs, params))
 
@@ -189,8 +198,11 @@ class VariableHoldup:
     ) -> GroupResult:
         match group_name:
             case "draw_flows":
-                inlet_flows = self._read_inlet_flows(reads) if self.interlocked_draws else jnp.zeros(0)
-                return GroupResult(tuple(self._draw_flows(inlet_flows, inputs)))
+                inlet_flows = self._read_inlet_flows(reads)
+                realized = self._draw_flows(inlet_flows, inputs)
+                return GroupResult(tuple(realized[self.draws.index(draw)] for draw in self._interlocked_draws))
+            case "recycle_draw_flows":
+                return GroupResult(tuple(inputs[draw_signal(draw)] for draw in self.recycle_draws))
             case "weir_flow":
                 return GroupResult((self._weir_flow(state, params),))
             case "capacity_overflow":
@@ -207,7 +219,8 @@ class VariableHoldup:
     def derivatives(self, state: HoldupState, inlets: Mapping[str, Stream], inputs: Mapping[str, jax.Array], params: HoldupParams) -> HoldupState:
         inventory = reconstruct(self.chart, state)
         inlet_flows = jnp.stack([inlets[name].flow for name in self.inlets])
-        hydraulics = self.hydraulics(state, inlet_flows, inputs, params)
+        draws = self._draw_flows(inlet_flows, inputs)
+        overflow = self._overflow_flow(state, inlet_flows, draws, inputs, params)
 
         source_rate = jnp.zeros_like(inventory.concentrations)
         for source in self.sources:
@@ -229,8 +242,8 @@ class VariableHoldup:
             inventory,
             inlet_flows,
             jnp.stack([inlets[name].components for name in self.inlets]),
-            hydraulics.draws,
-            hydraulics.overflow,
+            draws,
+            overflow,
             source_rate,
             amount_source=load_rate,
         )
@@ -241,12 +254,16 @@ class VariableHoldup:
 
     @property
     def _draw_inputs(self) -> tuple[str, ...]:
-        return (*(draw_signal(draw) for draw in self.draws), *((DRAW_INTERLOCK,) if self.interlocked_draws else ()))
+        return (*(draw_signal(draw) for draw in self.draws), *((DRAW_INTERLOCK,) if self._interlocked_draws else ()))
 
     @property
     def _mode_ports(self) -> tuple[str, ...]:
         capacity = (CAPACITY_ACTIVE,) if self.overflow_law is OverflowLaw.CAPACITY else ()
-        return (*capacity, *((DRAW_INTERLOCK,) if self.interlocked_draws else ()))
+        return (*capacity, *((DRAW_INTERLOCK,) if self._interlocked_draws else ()))
+
+    @property
+    def _interlocked_draws(self) -> tuple[str, ...]:
+        return tuple(draw for draw in self.draws if draw not in self.recycle_draws)
 
     @property
     def _inlet_flow_fields(self) -> tuple[LocalField, ...]:
@@ -256,18 +273,17 @@ class VariableHoldup:
         return jnp.stack([reads[field] for field in self._inlet_flow_fields]) if self.inlets else jnp.zeros(0)
 
     def _draw_flows(self, inlet_flows: jax.Array, inputs: Mapping[str, jax.Array]) -> jax.Array:
-        """Commanded draws, with the interlocked ones scaled to the remaining supply while the tank is at its wet level."""
+        """Commanded draws, scaled proportionally to positive supply while the wet interlock is active."""
         if not self.draws:
             return jnp.zeros(0)
         commanded = jnp.stack([inputs[draw_signal(draw)] for draw in self.draws])
-        if not self.interlocked_draws:
-            return commanded
-        interlocked = jnp.asarray([draw in self.interlocked_draws for draw in self.draws])
-        demand = jnp.sum(jnp.where(interlocked, commanded, 0.0))
-        supply = jnp.maximum(jnp.sum(inlet_flows) - jnp.sum(jnp.where(interlocked, 0.0, commanded)), 0.0)
+        interlocked = jnp.asarray([draw not in self.recycle_draws for draw in self.draws])
+        demand = jnp.sum(jnp.where(interlocked, jnp.maximum(commanded, 0.0), 0.0))
+        supply = jnp.maximum(jnp.sum(inlet_flows), 0.0)
         scale = jnp.where(demand > supply, supply / jnp.where(demand > 0.0, demand, 1.0), 1.0)
         starved = jnp.where(interlocked, commanded * scale, commanded)
-        return jnp.where(inputs[DRAW_INTERLOCK] != 0, starved, commanded)
+        active = inputs.get(DRAW_INTERLOCK, jnp.asarray(0)) != 0
+        return jnp.where(active, starved, commanded)
 
     def _overflow_flow(
         self, state: HoldupState, inlet_flows: jax.Array, draws: jax.Array, inputs: Mapping[str, jax.Array], params: HoldupParams
@@ -315,8 +331,8 @@ def holdup_policy(
     Volume and coordinates must be finite, the volume positive and the chart reconstructable within its
     roundoff tolerance; those are hard limits evaluated before any division. `V >= V_min` (admissible at
     equality) bounds the wet domain: it is a continuation check, located by the wet-level event, which
-    starves the interlocked draws to the supply until the commanded net inflow turns positive again, or,
-    with none or when the other draws alone exceed the inflow, ends the advance as depleted. A
+    proportionally caps draws and negative inlet flows to positive inflow until the commanded net inflow
+    turns positive again. A
     capacity law enters its boundary mode when `V_c - V` falls through zero and leaves it when the net
     inflow turns negative. Named nonnegative channels are hard stage checks, so a crossing trial is retried
     at a shorter interval. A fast chart segments trials where its signed invariant `I` changes sign.
@@ -347,7 +363,7 @@ def holdup_policy(
     events: list[EventSpec[HoldupState, HoldupParams]] = []
     if unit.overflow_law is OverflowLaw.CAPACITY:
         events += _capacity_events(unit, tolerance)
-    if unit.interlocked_draws:
+    if unit._interlocked_draws:
         inflows = tuple(LocalField(inlet, StreamField.FLOW) for inlet in unit.inlets)
 
         def commanded_net_inflow(
@@ -369,8 +385,6 @@ def holdup_policy(
                 stage_reads=inflows,
             ),
         ]
-    depleting = _mode_is(DRAW_INTERLOCK, 1) if unit.interlocked_draws else _always
-    events.append(EventSpec("depletion", wet_margin, "m3", CrossingDirection.DOWN, depleting, volume, _no_change, (), continuation=Continuation.TERMINAL))
     if isinstance(unit.chart, FastReactionClosure):
         events.append(_branch_event(unit.chart, tolerance))
 

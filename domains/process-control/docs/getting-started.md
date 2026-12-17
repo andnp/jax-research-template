@@ -100,7 +100,6 @@ tank = VariableHoldup(
     draws=("outlet",),
     overflow="overflow",
     overflow_law=OverflowLaw.CAPACITY,
-    interlocked_draws=("outlet",),
     context=PrescribedContext(pressure_pa=101325.0),
 )
 flowsheet = build_flowsheet(
