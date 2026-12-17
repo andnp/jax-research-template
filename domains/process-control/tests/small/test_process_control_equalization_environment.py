@@ -132,9 +132,7 @@ def test_equalization_continues_past_old_episode_boundary() -> None:
     observation, next_state, reward, done, info = env.step(key, state, jnp.asarray((75.0,)), params)
 
     assert not bool(done)
-    assert not bool(info["truncated"])
-    assert int(info["terminal_cause"]) == 0
-    assert bool(jnp.isfinite(info["terminal_observation"]).all())
+    assert bool(jnp.isfinite(observation).all())
     assert int(next_state.time_index) == int(state.time_index) + 1
     assert not jnp.array_equal(observation, state.scenario_state.last_observation)
     assert bool(jnp.isfinite(reward))
@@ -162,12 +160,9 @@ def test_equalization_held_failure_continues_mid_decision() -> None:
     )
 
     assert not bool(done)
-    assert not bool(info["truncated"])
-    assert int(info["terminal_cause"]) == 2
     assert bool(info["held_last_good"])
     assert not bool(info["exogenous_valid"])
     assert bool(jnp.isfinite(observation).all())
-    assert bool(jnp.isfinite(info["terminal_observation"]).all())
     assert bool(jnp.isfinite(info["true_level"]))
     assert bool(jnp.isfinite(reward))
 
@@ -210,7 +205,7 @@ def test_equalization_minimum_interlock_keeps_episode_running() -> None:
 
     assert not bool(jnp.any(done))
     assert bool(jnp.all(statuses == AdvanceStatus.SUCCESS))
-    assert int(next_state.episode_step) == 40
+    assert int(next_state.time_index) == 40
     assert bool(jnp.any((realized_outlet < 150.0) & (unmet_outlet > 0.0)))
 
 
@@ -316,19 +311,18 @@ def test_equalization_x64_keeps_observations_in_the_declared_dtype() -> None:
     assert step[0].dtype == env.observation_space.dtype
 
 
-def test_equalization_held_first_interval_has_zero_reward_and_reset_telemetry() -> None:
-    """An invalid first interval reports reset telemetry without charging a reward."""
+def test_equalization_held_first_interval_continues_with_zero_reward() -> None:
+    """An invalid first interval reports held telemetry and continues without charging a reward."""
     env = make_equalization_environment(EqualizationTankConfig(level_noise_std=0.0))
     params = env.default_params()
     reset_observation, state = env.reset(jax.random.key(103), params)
 
-    _, _, reward, done, info = env.step(jax.random.key(104), state, jnp.asarray((jnp.nan,)), params)
+    observation, _, reward, done, info = env.step(jax.random.key(104), state, jnp.asarray((jnp.nan,)), params)
 
     assert not bool(done)
     assert bool(info["held_last_good"])
-    assert int(info["terminal_cause"]) == 2
     assert reward == 0.0
-    assert jnp.array_equal(info["terminal_observation"], reset_observation)
+    assert jnp.array_equal(observation, reset_observation)
     assert info["flow_deviation_penalty"] == 0.0
     assert jnp.isfinite(info["true_level"])
 
@@ -364,10 +358,10 @@ def test_equalization_held_later_interval_keeps_only_valid_reward_and_metrics() 
     assert not bool(actual[4]["exogenous_valid"])
     assert jnp.allclose(actual[2], expected[2])
     assert jnp.allclose(actual[4]["flow_rate_penalty"], expected[4]["flow_rate_penalty"])
-    assert jnp.allclose(actual[4]["terminal_observation"], expected[4]["terminal_observation"])
+    assert jnp.allclose(actual[0], expected[0])
 
 
-def test_equalization_invalid_initial_state_keeps_reset_telemetry() -> None:
+def test_equalization_invalid_initial_state_reports_held_state() -> None:
     """A held step after invalid initialization reports the initial observation and level."""
     env = make_equalization_environment(EqualizationTankConfig(level_noise_std=0.0))
     params = env.default_params()
@@ -378,14 +372,14 @@ def test_equalization_invalid_initial_state_keeps_reset_telemetry() -> None:
     invalid_params = replace(params, model_params=replace(params.model_params, nodes=nodes))
     initial_observation, state = env.reset(jax.random.key(106), invalid_params)
 
-    _, _, reward, done, info = env.step(
+    observation, _, reward, done, info = env.step(
         jax.random.key(107), state, jnp.asarray((75.0,)), invalid_params
     )
 
     assert not bool(done)
     assert int(info["integration_status"]) == AdvanceStatus.INVALID_INITIAL_STATE
     assert reward == 0.0
-    assert jnp.array_equal(info["terminal_observation"], initial_observation)
+    assert jnp.array_equal(observation, initial_observation)
     assert jnp.isclose(info["true_level"], env.config.tank_max_level / 2.0)
 
 
@@ -431,7 +425,6 @@ def test_equalization_continues_after_multi_interval_decision() -> None:
     step = jax.jit(env.step)(key, state, jnp.asarray((75.0,)), params)
 
     assert not bool(step[3])
-    assert not bool(step[4]["truncated"])
     assert int(step[1].time_index) == 30
 
 

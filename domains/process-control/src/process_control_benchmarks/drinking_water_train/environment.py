@@ -19,7 +19,7 @@ from process_control_benchmarks.drinking_water_train.scenario import (
     initial_scenario_state,
 )
 from process_control_benchmarks.environment import EnvParams, EnvState
-from process_control_benchmarks.episode import status_info
+from process_control_benchmarks.status import status_info
 from process_control_benchmarks.observations import normalize_observation
 from process_control_benchmarks.rollout import (
     IntervalCarry,
@@ -108,7 +108,7 @@ class DrinkingWaterTrainEnvironment:
         metrics = _metrics(sensors, DrinkingWaterMetrics.zeros(self.observation_space.dtype), self.config, scenario_params.mean_flow)
         observation = _observation(metrics, self.config, self.observation_space.dtype)
         scenario = DrinkingWaterEnvironmentScenario(initial_scenario, status, observation, metrics)
-        return observation, EnvState(handle, scenario, jnp.asarray(0, jnp.int32), jnp.asarray(0, jnp.int32))
+        return observation, EnvState(handle, scenario, jnp.asarray(0, jnp.int32))
 
     def step(
         self,
@@ -177,11 +177,8 @@ class DrinkingWaterTrainEnvironment:
             final.handle,
             final.scenario_state,
             state.time_index + self.config.decision_intervals,
-            state.episode_step + 1,
         )
-        info = status_info(final.status, jnp.asarray(False)) | _step_info(final.metrics, done) | {
-            "terminal_observation": final.observation
-        }
+        info = status_info(final.status) | _step_info(final.metrics)
         return final.observation, next_state, final.reward_sum, done, info
 
 
@@ -291,9 +288,8 @@ def _reward(metrics: DrinkingWaterMetrics, constants: Mapping[str, jax.Array]) -
     )
 
 
-def _step_info(metrics: DrinkingWaterMetrics, done: jax.Array) -> dict[str, jax.Array]:
+def _step_info(metrics: DrinkingWaterMetrics) -> dict[str, jax.Array]:
     return {
-        "done": done,
         "raw_turbidity": metrics.raw_turbidity,
         "post_coag_tss": metrics.post_coag_tss,
         "post_coag_doc": metrics.post_coag_doc,

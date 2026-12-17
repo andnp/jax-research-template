@@ -36,4 +36,4 @@ def test_jitted_batched_scan_runs_bound_pH_environments() -> None:
     assert rewards.shape == dones.shape == (12, 4)
     assert jnp.all(jnp.isfinite(trace)) and jnp.all(jnp.isfinite(rewards))
     assert not jnp.any(dones)
-    assert jnp.all(final_states.episode_step == 12)
+    assert jnp.all(final_states.scenario_state.step_count == 12)

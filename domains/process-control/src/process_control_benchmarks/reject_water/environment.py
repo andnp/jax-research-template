@@ -10,7 +10,7 @@ from process_control.scenarios.diurnal_source import DiurnalSourceState
 from process_control.scenarios.diurnal_source import reset as reset_source
 
 from process_control_benchmarks.environment import EnvParams, EnvState
-from process_control_benchmarks.episode import status_info
+from process_control_benchmarks.status import status_info
 from process_control_benchmarks.reject_water.config import RejectWaterConfig
 from process_control_benchmarks.reject_water.model import build_reject_water_model
 from process_control_benchmarks.reject_water.scenario import (
@@ -87,7 +87,6 @@ class RejectWaterEnvironment:
             handle=handle,
             scenario_state=scenario_state,
             time_index=jnp.asarray(0, dtype=jnp.int32),
-            episode_step=jnp.asarray(0, dtype=jnp.int32),
         )
 
     def step(
@@ -148,9 +147,8 @@ class RejectWaterEnvironment:
             handle=final.handle,
             scenario_state=final.scenario_state,
             time_index=state.time_index + self.config.decision_intervals,
-            episode_step=state.episode_step + 1,
         )
-        info = _step_info(final.status, final.metrics, final.observation, jnp.asarray(False), done)
+        info = _step_info(final.status, final.metrics)
         return final.observation, next_state, final.reward_sum, done, info
 
 
@@ -202,13 +200,9 @@ def _metrics(
     )
 
 
-def _step_info(
-    status: StepStatus, metrics: RejectWaterMetrics, observation: jax.Array, time_limit: jax.Array, done: jax.Array
-) -> dict[str, jax.Array]:
+def _step_info(status: StepStatus, metrics: RejectWaterMetrics) -> dict[str, jax.Array]:
     return {
-        "terminal_observation": observation,
-        **status_info(status, time_limit),
-        "done": done,
+        **status_info(status),
         "measured_nh4": metrics.measured_nh4,
         "tank_volume": metrics.tank_volume,
         "main_flow": metrics.main_flow,

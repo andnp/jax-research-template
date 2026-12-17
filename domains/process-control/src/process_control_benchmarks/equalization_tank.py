@@ -44,7 +44,7 @@ from process_control.streams import Stream
 from process_control.units.holdup import DRAW_INTERLOCK, HoldupParams, OverflowLaw, VariableHoldup, holdup_policy
 
 from process_control_benchmarks.environment import EnvParams, EnvState
-from process_control_benchmarks.episode import initial_status, status_info
+from process_control_benchmarks.status import initial_status, status_info
 from process_control_benchmarks.observations import normalize_observation
 from process_control_benchmarks.rollout import (
     IntervalCarry,
@@ -284,7 +284,6 @@ class EqualizationTankEnvironment:
             handle=handle,
             scenario_state=scenario_state,
             time_index=jnp.asarray(0, dtype=jnp.int32),
-            episode_step=jnp.asarray(0, dtype=jnp.int32),
         )
         return observation, state
 
@@ -404,15 +403,13 @@ class EqualizationTankEnvironment:
         final = scan_intervals(initial, jnp.arange(self.config.decision_intervals, dtype=jnp.int32), transition)
         handle, scenario_state, reward, _, model_status, observation, metrics = final
         next_time = state.time_index + self.config.decision_intervals
-        next_episode_step = state.episode_step + self.config.decision_intervals
         done = jnp.asarray(False)
         next_state = EnvState(
             handle=handle,
             scenario_state=scenario_state,
             time_index=next_time,
-            episode_step=next_episode_step,
         )
-        info = _step_info(model_status, metrics, observation, jnp.asarray(False), jnp.asarray(False))
+        info = _step_info(model_status, metrics)
         return observation, next_state, reward, done, info
 
 
@@ -737,14 +734,9 @@ def _make_metrics(
 def _step_info(
     status: StepStatus,
     metrics: EqualizationMetrics,
-    terminal_observation: jax.Array,
-    truncated: jax.Array,
-    time_limit: jax.Array,
 ) -> dict[str, jax.Array]:
     return {
-        "terminal_observation": terminal_observation,
-        **status_info(status, time_limit),
-        "truncated": truncated,
+        **status_info(status),
         "measured_level": metrics.measured_level,
         "inlet_flow": metrics.inlet_flow,
         "true_level": metrics.true_level,

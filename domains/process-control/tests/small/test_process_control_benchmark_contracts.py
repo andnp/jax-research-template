@@ -82,16 +82,8 @@ def test_step_returns_observation_scalar_reward_and_bool_done(contract_trace: _C
     assert contract_trace.done.dtype == np.dtype(bool)
 
 
-def test_step_info_carries_terminal_observation_for_the_bridge(contract_trace: _ContractTrace) -> None:
-    """Step info includes terminal_observation with the observation's shape and dtype.
-
-    The bridge reads info["terminal_observation"] on every step. A benchmark that omits it,
-    as membrane_fouling once did, cannot run through the bridge at all.
-    """
-    expected = contract_trace.environment.observation_space
+def test_step_info_omits_episode_boundary_fields(contract_trace: _ContractTrace) -> None:
+    """Continuing benchmarks report process data without terminal-state metadata."""
     info = contract_trace.info
 
-    assert "terminal_observation" in info, "the bridge reads info['terminal_observation'] on every step"
-    terminal_observation = info["terminal_observation"]
-    assert terminal_observation.shape == expected.shape
-    assert terminal_observation.dtype == expected.dtype
+    assert not {"terminal_observation", "terminal_cause", "truncated"} & set(info)

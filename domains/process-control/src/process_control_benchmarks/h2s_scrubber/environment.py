@@ -8,7 +8,7 @@ import jax.numpy as jnp
 from process_control._jax_dataclass import jax_dataclass
 from process_control.model import BoundModel, Handle, Params, StepStatus
 from process_control_benchmarks.environment import EnvParams, EnvState
-from process_control_benchmarks.episode import status_info
+from process_control_benchmarks.status import status_info
 from process_control_benchmarks.h2s_scrubber.config import H2SScrubberConfig
 from process_control_benchmarks.h2s_scrubber.model import build_h2s_scrubber_model
 from process_control_benchmarks.h2s_scrubber.scenario import (
@@ -54,7 +54,7 @@ class H2SScrubberEnvironment:
         handle, sensors, status = self.model.init(model_key, params.model_params, initial_exogenous(self.config))
         observation = _observation(sensors, self.observation_space.dtype)
         next_scenario = H2SEnvironmentScenario(scenario, status, observation, _totals(sensors))
-        return observation, EnvState(handle, next_scenario, jnp.asarray(0, jnp.int32), jnp.asarray(0, jnp.int32))
+        return observation, EnvState(handle, next_scenario, jnp.asarray(0, jnp.int32))
 
     def step(
         self,
@@ -98,8 +98,8 @@ class H2SScrubberEnvironment:
 
         final = scan_intervals(carry, jnp.arange(interval_steps, dtype=jnp.int32), transition)
         done = jnp.asarray(False)
-        next_state = EnvState(final.handle, final.scenario_state, state.time_index + interval_steps, state.episode_step + 1)
-        info = status_info(final.status, jnp.asarray(False)) | {"terminal_observation": final.observation}
+        next_state = EnvState(final.handle, final.scenario_state, state.time_index + interval_steps)
+        info = status_info(final.status)
         return final.observation, next_state, final.reward_sum, done, info
 
 

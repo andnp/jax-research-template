@@ -62,8 +62,8 @@ def test_bound_environment_resets_and_advances_with_finite_public_outputs() -> N
     assert 0.0 <= observation[6] <= 1.0
     expected_time_fraction = next_state.time_index / config.steps_per_day
     assert jnp.isclose(next_observation[11], expected_time_fraction)
-    assert int(state.episode_step) == 0
-    assert int(next_state.episode_step) == 1
+    assert int(state.time_index) == 0
+    assert int(next_state.time_index) == 1
     assert reward.shape == () and jnp.isfinite(reward)
     assert not bool(done)
     assert "integration_status" in info

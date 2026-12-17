@@ -59,7 +59,6 @@ def test_reset_step_and_interval_quantity_accounting(drinking_train: DrinkingTra
     assert observation.shape == (8,)
     assert jnp.allclose(observation[4], 0.2)
     assert next_observation.shape == (8,)
-    assert info["terminal_observation"].shape == (8,)
     assert jnp.all((next_observation >= 0.0) & (next_observation <= 1.0))
     assert jnp.isfinite(reward)
     assert not done

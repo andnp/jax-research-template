@@ -15,7 +15,7 @@ from process_control.streams import Stream
 from process_control_benchmarks.bsm1.config import BSM1Config, Fixed, InfluentTemperature, Loop, Open, RecordedTemperature, SeasonalTemperature
 from process_control_benchmarks.bsm1.model import HANDLES, OPEN_LOOP_HANDLES, build_bsm1_model
 from process_control_benchmarks.environment import EnvParams, EnvState
-from process_control_benchmarks.episode import status_info
+from process_control_benchmarks.status import status_info
 from process_control_benchmarks.rollout import IntervalCarry, IntervalProposal, interval_key, scan_intervals, split_step_keys
 from process_control_benchmarks.spaces import BoundedArraySpace
 
@@ -107,7 +107,7 @@ class BSM1Environment:
             last_observation=observation,
             last_sensors=sensors,
         )
-        return observation, EnvState(handle, scenario, jnp.asarray(0, jnp.int32), jnp.asarray(0, jnp.int32))
+        return observation, EnvState(handle, scenario, jnp.asarray(0, jnp.int32))
 
     def step(
         self,
@@ -190,11 +190,9 @@ class BSM1Environment:
             handle,
             scenario,
             state.time_index + self.config.decision_intervals,
-            state.episode_step + 1,
         )
 
-        info.update(status_info(final.status, jnp.asarray(False)))
-        info["terminal_observation"] = observation
+        info.update(status_info(final.status))
         return observation, next_state, reward.astype(jnp.float32), done, info
 
 

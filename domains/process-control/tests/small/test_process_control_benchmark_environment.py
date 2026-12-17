@@ -39,7 +39,6 @@ def test_environment_state_and_params_are_jax_pytrees() -> None:
         handle=jnp.array(1.0),
         scenario_state=jnp.array(2.0),
         time_index=jnp.array(4, dtype=jnp.int32),
-        episode_step=jnp.array(5, dtype=jnp.int32),
     )
     params = EnvParams(
         model_params={"rate": jnp.array(6.0)},

@@ -18,7 +18,7 @@ from process_control_benchmarks.dewatering.scenario import (
     initial_scenario_state,
 )
 from process_control_benchmarks.environment import EnvParams, EnvState
-from process_control_benchmarks.episode import status_info
+from process_control_benchmarks.status import status_info
 from process_control_benchmarks.observations import normalize_observation
 from process_control_benchmarks.rollout import (
     IntervalCarry,
@@ -107,7 +107,7 @@ class DewateringEnvironment:
             inflow=scenario_params.q_in_mean,
             polymer_demand=jnp.asarray(1.0),
         )
-        return observation, EnvState(handle, scenario, jnp.asarray(0, jnp.int32), jnp.asarray(0, jnp.int32))
+        return observation, EnvState(handle, scenario, jnp.asarray(0, jnp.int32))
 
     def step(
         self,
@@ -172,9 +172,8 @@ class DewateringEnvironment:
             handle=final.handle,
             scenario_state=final.scenario_state,
             time_index=state.time_index + 1,
-            episode_step=state.episode_step + 1,
         )
-        info = _step_info(final.status, final.metrics, final.observation, final.scenario_state, done, self.config.dt_h)
+        info = _step_info(final.status, final.metrics, final.scenario_state)
         return final.observation, next_state, final.reward_sum, done, info
 
 
@@ -247,16 +246,10 @@ def _reward(metrics: DewateringMetrics, constants: Mapping[str, jax.Array]) -> j
 def _step_info(
     status: StepStatus,
     metrics: DewateringMetrics,
-    observation: jax.Array,
     scenario: DewateringEnvironmentScenario,
-    done: jax.Array,
-    dt_h: float,
 ) -> dict[str, jax.Array]:
-    time_limit = jnp.asarray(False)
     return {
-        "terminal_observation": observation,
-        **status_info(status, time_limit),
-        "done": done,
+        **status_info(status),
         "dryness": metrics.dryness,
         "filtrate_tss": metrics.filtrate_tss,
         "filtrate_ideal": metrics.filtrate_ideal,

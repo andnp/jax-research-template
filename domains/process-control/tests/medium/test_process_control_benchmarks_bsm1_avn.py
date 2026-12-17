@@ -89,7 +89,7 @@ def test_jitted_hourly_decision_runs_with_asmg1_state(bound_run: BoundRun) -> No
 
     assert not bool(done)
     assert next_observation.shape == observation.shape == (15,)
-    assert next_state.episode_step == 1
+    assert next_state.scenario_state.step_count == 1
     assert jnp.isfinite(reward)
     assert jnp.all(jnp.isfinite(next_observation))
     assert jnp.isfinite(info["energy_eur"])

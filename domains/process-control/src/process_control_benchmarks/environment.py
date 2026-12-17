@@ -12,7 +12,6 @@ class EnvState[HandleT, ScenarioStateT]:
     handle: HandleT
     scenario_state: ScenarioStateT
     time_index: jax.Array
-    episode_step: jax.Array
 
 
 @jax_dataclass

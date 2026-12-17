@@ -19,7 +19,7 @@ from process_control_benchmarks.anaerobic_digester.scenario import (
     initial_scenario_state,
 )
 from process_control_benchmarks.environment import EnvParams, EnvState
-from process_control_benchmarks.episode import status_info
+from process_control_benchmarks.status import status_info
 from process_control_benchmarks.observations import normalize_observation
 from process_control_benchmarks.rollout import IntervalCarry, IntervalProposal, interval_key, scan_intervals, split_step_keys
 from process_control_benchmarks.spaces import BoundedArraySpace
@@ -92,7 +92,7 @@ class AnaerobicDigesterEnvironment:
             last_metrics=_metrics(sensors, dtype),
         )
         del scenario_key
-        return observation, EnvState(handle, scenario, jnp.asarray(0, jnp.int32), jnp.asarray(0, jnp.int32))
+        return observation, EnvState(handle, scenario, jnp.asarray(0, jnp.int32))
 
     def step(
         self,
@@ -152,9 +152,8 @@ class AnaerobicDigesterEnvironment:
             handle=final.handle,
             scenario_state=final.scenario_state,
             time_index=state.time_index + 1,
-            episode_step=state.episode_step + 1,
         )
-        info = _step_info(final.status, final.metrics, final.observation, done)
+        info = _step_info(final.status, final.metrics)
         return final.observation, next_state, final.reward_sum, done, info
 
 
@@ -218,13 +217,9 @@ def _reward(
     )
 
 
-def _step_info(
-    status: StepStatus, metrics: AnaerobicDigesterMetrics, observation: jax.Array, done: jax.Array
-) -> dict[str, jax.Array]:
+def _step_info(status: StepStatus, metrics: AnaerobicDigesterMetrics) -> dict[str, jax.Array]:
     return {
-        "terminal_observation": observation,
-        **status_info(status, jnp.asarray(False)),
-        "done": done,
+        **status_info(status),
         "biogas_flow": metrics.biogas_flow,
         "methane_fraction": metrics.methane_fraction,
         "vfa": metrics.vfa,

@@ -8,7 +8,7 @@ import jax.numpy as jnp
 from process_control._jax_dataclass import jax_dataclass
 from process_control.model import BoundModel, Handle, Params, StepStatus
 from process_control_benchmarks.environment import EnvParams, EnvState
-from process_control_benchmarks.episode import status_info
+from process_control_benchmarks.status import status_info
 from process_control_benchmarks.membrane_fouling.config import MembraneFoulingConfig
 from process_control_benchmarks.membrane_fouling.model import build_membrane_model
 from process_control_benchmarks.membrane_fouling.scenario import (
@@ -120,7 +120,7 @@ class MembraneFoulingEnvironment:
         )
         observation = _observation(metrics, self.config, self.observation_space.dtype)
         scenario = MembraneEnvironmentScenario(initial_scenario_state(), status, observation, metrics)
-        return observation, EnvState(handle, scenario, jnp.asarray(0, jnp.int32), jnp.asarray(0, jnp.int32))
+        return observation, EnvState(handle, scenario, jnp.asarray(0, jnp.int32))
 
     def step(
         self,
@@ -185,12 +185,10 @@ class MembraneFoulingEnvironment:
             final.handle,
             final.scenario_state,
             state.time_index + 1,
-            state.episode_step + 1,
         )
         info = (
-            status_info(final.status, jnp.asarray(False))
-            | _step_info(final.metrics, done)
-            | {"terminal_observation": final.observation}
+            status_info(final.status)
+            | _step_info(final.metrics)
         )
         return final.observation, next_state, final.reward_sum, done, info
 
@@ -280,7 +278,7 @@ def _reward(metrics: MembraneMetrics, constants: Mapping[str, jax.Array], config
     return -(shortfall + operating_cost + water_cost + cip_cost + tmp_penalty) / reference_value
 
 
-def _step_info(metrics: MembraneMetrics, done: jax.Array) -> dict[str, jax.Array]:
+def _step_info(metrics: MembraneMetrics) -> dict[str, jax.Array]:
     return {
         "tmp": metrics.tmp,
         "tmp_sensed": metrics.sensed_tmp,
@@ -294,5 +292,4 @@ def _step_info(metrics: MembraneMetrics, done: jax.Array) -> dict[str, jax.Array
         "cip_remaining": metrics.cip_remaining,
         "flux": metrics.flux,
         "air_scour": metrics.air_scour,
-        "done": done,
     }

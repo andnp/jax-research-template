@@ -38,7 +38,7 @@ from process_control_benchmarks.bsm1_avn.config import AVN_OBSERVATION_SCALES, A
 from process_control_benchmarks.bsm1_avn.initial_state import BSM1AvNInitialState, avn_layout_with_carbon, seeded_reactors
 from process_control_benchmarks.bsm1_avn.model import KLAParams, build_bsm1_avn_model
 from process_control_benchmarks.environment import EnvParams, EnvState
-from process_control_benchmarks.episode import status_info
+from process_control_benchmarks.status import status_info
 from process_control_benchmarks.rollout import IntervalCarry, IntervalProposal, interval_key, scan_intervals, split_step_keys
 from process_control_benchmarks.spaces import BoundedArraySpace
 
@@ -82,7 +82,7 @@ class BSM1AvNEnvironment:
         compliance = reset_compliance()
         observation = _observation(sensors, compliance, jnp.asarray(0.0), actions, self.config, self.action_space)
         scenario = AvNScenarioState(influent, phase, jnp.asarray(0.0), jnp.asarray(0, jnp.int32), status, sensors, compliance)
-        return observation, EnvState(handle, scenario, jnp.asarray(0, jnp.int32), jnp.asarray(0, jnp.int32))
+        return observation, EnvState(handle, scenario, jnp.asarray(0, jnp.int32))
 
     def step(
         self,
@@ -203,7 +203,7 @@ class BSM1AvNEnvironment:
             scenario.last_sensors,
             scenario.compliance,
         )
-        next_state = EnvState(handle, scenario, state.time_index + _INTERVALS_PER_DECISION, state.episode_step + 1)
+        next_state = EnvState(handle, scenario, state.time_index + _INTERVALS_PER_DECISION)
         info = _score_decision(
             state.scenario_state.last_sensors,
             scenario.last_sensors,
@@ -213,8 +213,7 @@ class BSM1AvNEnvironment:
             self.config,
             action_values,
         )
-        info.update(status_info(status, jnp.asarray(False)))
-        info["terminal_observation"] = observation
+        info.update(status_info(status))
         return observation, next_state, info["reward"].astype(jnp.float32), done, info
 
 

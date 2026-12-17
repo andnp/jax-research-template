@@ -8,7 +8,7 @@ from process_control.model import BoundModel, Handle, Params, StepStatus
 from process_control.scenarios import pulse_train
 
 from process_control_benchmarks.environment import EnvParams, EnvState
-from process_control_benchmarks.episode import initial_status, status_info
+from process_control_benchmarks.status import initial_status, status_info
 from process_control_benchmarks.observations import normalize_observation
 from process_control_benchmarks.ph_neutralization.config import (
     HOURS_PER_MINUTE,
@@ -116,7 +116,6 @@ class PhNeutralizationEnvironment:
             handle=handle,
             scenario_state=scenario_state,
             time_index=jnp.asarray(0, dtype=jnp.int32),
-            episode_step=jnp.asarray(0, dtype=jnp.int32),
         )
 
     def step(
@@ -182,9 +181,8 @@ class PhNeutralizationEnvironment:
             handle=final.handle,
             scenario_state=final.scenario_state,
             time_index=state.time_index + 1,
-            episode_step=state.episode_step + 1,
         )
-        info = _step_info(final.status, final.metrics, final.observation, jnp.asarray(False))
+        info = _step_info(final.status, final.metrics)
         return final.observation, next_state, final.reward_sum, done, info
 
 
@@ -288,11 +286,9 @@ def _make_metrics(
     return jax.tree.map(cast_metric, metrics)
 
 
-def _step_info(status: StepStatus, metrics: PhMetrics, terminal_observation: jax.Array, truncated: jax.Array):
+def _step_info(status: StepStatus, metrics: PhMetrics) -> dict[str, jax.Array]:
     return {
-        "terminal_observation": terminal_observation,
-        **status_info(status, jnp.asarray(False)),
-        "truncated": truncated,
+        **status_info(status),
         "reference_ph_1": metrics.reference_ph_1,
         "reference_ph_2": metrics.reference_ph_2,
         "measured_ph_1": metrics.measured_ph_1,

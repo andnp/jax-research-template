@@ -53,7 +53,7 @@ class TestBoundEnvironment:
         next_observation, next_state, reward, done, info = result
         assert observation.shape == next_observation.shape == (5,)
         assert reward.shape == done.shape == ()
-        assert int(next_state.episode_step) == 1
+        assert int(next_state.scenario_state.step_count) == 1
         assert jnp.all(jnp.isfinite(observation)) and jnp.all(jnp.isfinite(next_observation))
         assert info["realized_dose"].shape == (2,)
         assert not bool(info["held_last_good"])
@@ -425,9 +425,9 @@ def test_failed_sensor_step_holds_last_good_metrics_and_continues(STEADY: PhNeut
     assert not bool(done)
     assert bool(info["held_last_good"])
     assert reward == 0.0
-    assert jnp.array_equal(info["terminal_observation"], observation)
     assert jnp.array_equal(info["measured_ph_2"], state.scenario_state.last_metrics.measured_ph_2)
-    assert next_state.episode_step == 1
+    assert jnp.array_equal(next_observation, observation)
+    assert next_state.scenario_state.step_count == state.scenario_state.step_count
     assert all(
         bool(jnp.array_equal(next_leaf, state_leaf))
         for next_leaf, state_leaf in zip(
