@@ -12,6 +12,7 @@ from process_control_benchmarks.bsm1_avn.initial_state import (
     avn_layout_with_carbon,
     seeded_reactors,
 )
+from process_control_benchmarks.environment import EnvState
 from process_control_benchmarks.h2s_scrubber.config import H2SScrubberConfig
 from process_control_benchmarks.registry import BenchmarkEntry, ProvenanceKind
 from rl_components.action_normalization import make_action_normalization_wrapper
@@ -225,10 +226,11 @@ def test_bridge_metadata_lookup_uses_migrated_registry() -> None:
     assert entry.provenance.kind is ProvenanceKind.SYNTHETIC
 
 
-def test_migrated_benchmark_continues_past_its_old_limit() -> None:
-    """Removing the former episode limit leaves normal benchmark steps open."""
+def test_migrated_benchmark_step_stays_open() -> None:
+    """The continuing benchmark bridge reports neither termination nor truncation."""
     environment = make_process_control_env(
         "equalization_tank",
+        decision_intervals=1,
         level_noise_std=0.0,
         diurnal_amplitude=0.0,
         demand_noise_std=0.0,
@@ -243,9 +245,10 @@ def test_migrated_benchmark_continues_past_its_old_limit() -> None:
 
 
 def test_migrated_benchmark_continues_across_steps() -> None:
-    """Repeated decisions remain open after the former episode limit."""
+    """The bridge keeps the same equalization task advancing across decisions."""
     environment = make_process_control_env(
         "equalization_tank",
+        decision_intervals=2,
         level_noise_std=0.0,
         diurnal_amplitude=0.0,
         demand_noise_std=0.0,
@@ -257,7 +260,9 @@ def test_migrated_benchmark_continues_across_steps() -> None:
 
     assert not bool(first.terminated | first.truncated)
     assert not bool(second.terminated | second.truncated)
-    assert second.state.time_index == first.state.time_index + 1
+    assert isinstance(first.state, EnvState)
+    assert isinstance(second.state, EnvState)
+    assert second.state.time_index == first.state.time_index + 2
 
 
 def test_spec_reports_registry_shapes_and_native_action_bounds() -> None:
@@ -303,7 +308,7 @@ def test_reset_and_step_return_identically_structured_pytrees(benchmark_name: st
     assert [leaf.dtype for leaf in reset_leaves] == [leaf.dtype for leaf in step_leaves]
 
 
-def test_step_maps_the_fused_done_onto_termination() -> None:
+def test_step_returns_continuing_flags() -> None:
     env = make_process_control_env("chlorine")
     reset = env.reset(jax.random.PRNGKey(0))
     step = env.step(jax.random.PRNGKey(1), reset.state, jnp.array([0.5], dtype=jnp.float32))
@@ -313,4 +318,5 @@ def test_step_maps_the_fused_done_onto_termination() -> None:
     assert step.terminated.dtype == jnp.bool_
     assert step.truncated.dtype == jnp.bool_
     assert step.truncated.shape == step.terminated.shape
-    assert not bool(jnp.any(step.truncated))
+    assert not bool(step.terminated)
+    assert not bool(step.truncated)

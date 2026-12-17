@@ -116,14 +116,12 @@ class ProcessControlEnv[StateT]:
     ) -> EnvStep[jax.Array, StateT]:
         del params
         next_state, observation, reward, done, info = self._step_fn(state, action, key)
-        truncated = jnp.asarray(info.get("truncated", False), dtype=bool)
-        terminated = jnp.asarray(done, dtype=bool) & ~truncated
         return EnvStep(
             observation=observation,
             state=next_state,
             reward=jnp.asarray(reward),
-            terminated=terminated,
-            truncated=truncated,
+            terminated=jnp.asarray(False),
+            truncated=jnp.asarray(False),
             info=info,
         )
 
@@ -153,7 +151,8 @@ def _build_migrated_benchmark(
 
     def step(state: object, action: jax.Array, key: chex.PRNGKey):
         observation, next_state, reward, done, info = environment.step(key, state, action, params)
-        return next_state, info["terminal_observation"], reward, done, dict(info)
+        del done
+        return next_state, observation, reward, jnp.asarray(False), dict(info)
 
     observation_space = environment.observation_space
     action_space = environment.action_space

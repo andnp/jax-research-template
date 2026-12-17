@@ -38,7 +38,7 @@ import jax.numpy as jnp
 import pytest
 import rl_envs.brax as brax_module
 from rl_components.agent_protocol import AgentStep
-from rl_components.env_protocol import EnvSpec
+from rl_components.env_protocol import EnvReset, EnvSpec, EnvStep
 from rl_components.loop import run
 from rl_components.timestep import Timestep
 from rl_envs.atari_ale import AleAtariConfig, make_atari_adapter
@@ -46,7 +46,7 @@ from rl_envs.brax import BraxAdapter, BraxConfig
 from rl_envs.frame_stack import FrameStackWrapper
 from rl_envs.gymnax_bridge import make_gymnax_env
 from rl_envs.mujoco_playground_bridge import MujocoPlaygroundAdapter
-from rl_envs.process_control_bridge import ProcessControlEnv, make_process_control_env
+from rl_envs.process_control_bridge import make_process_control_env
 
 RESET_OBSERVATION = -99.0
 """A value no double's ``step`` ever produces, so a fused reset is unmistakable."""
@@ -143,6 +143,39 @@ class _EndingPlaygroundEnv:
         return _double_step_state(state)
 
 
+class _EndingEnvProtocol:
+    """An EnvProtocol double that reaches a boundary on its first step."""
+
+    def spec(self, params: object | None = None) -> EnvSpec:
+        del params
+        return EnvSpec(id="ending", observation_shape=(2,), action_shape=(1,))
+
+    def reset(
+        self, key: chex.PRNGKey, params: object | None = None
+    ) -> EnvReset[jax.Array, _DoubleState]:
+        del key, params
+        state = _double_reset_state()
+        return EnvReset(observation=state.obs, state=state)
+
+    def step(
+        self,
+        key: chex.PRNGKey,
+        state: _DoubleState,
+        action: jax.Array,
+        params: object | None = None,
+    ) -> EnvStep[jax.Array, _DoubleState]:
+        del key, action, params
+        next_state = _double_step_state(state)
+        return EnvStep(
+            observation=next_state.obs,
+            state=next_state,
+            reward=next_state.reward,
+            terminated=jnp.asarray(True),
+            truncated=jnp.asarray(False),
+            info=next_state.info,
+        )
+
+
 def _playground_boundary() -> Boundary:
     env = MujocoPlaygroundAdapter(_EndingPlaygroundEnv())
     key = jax.random.key(0)
@@ -155,6 +188,22 @@ def _playground_boundary() -> Boundary:
         reset_observation=env.reset(key).observation,
         ended=bool(step.terminated | step.truncated),
         steps_taken=int(step.state.steps_taken),
+    )
+
+
+def _frame_stack_boundary() -> Boundary:
+    """Roll a terminal frame into the stack without refilling it."""
+    env = FrameStackWrapper(_EndingEnvProtocol(), n_frames=2)
+    key = jax.random.key(0)
+
+    reset = env.reset(key)
+    step = env.step(key, reset.state, jnp.zeros((1,), dtype=jnp.float32))
+
+    return Boundary(
+        observation=step.observation,
+        reset_observation=env.reset(key).observation,
+        ended=bool(step.terminated | step.truncated),
+        steps_taken=int(step.state.inner_state.steps_taken),
     )
 
 
@@ -193,44 +242,6 @@ def _brax_boundary(monkeypatch: pytest.MonkeyPatch) -> Boundary:
     )
 
 
-def _process_control_env() -> ProcessControlEnv[jax.Array]:
-    """A benchmark whose fused ``done`` fires on the first step."""
-
-    def reset_fn(key: chex.PRNGKey) -> tuple[jax.Array, jax.Array]:
-        del key
-        return jnp.array(0, dtype=jnp.int32), jnp.full((2,), RESET_OBSERVATION, dtype=jnp.float32)
-
-    def step_fn(
-        state: jax.Array, action: jax.Array, key: chex.PRNGKey
-    ) -> tuple[jax.Array, jax.Array, jax.Array, jax.Array, dict[str, jax.Array]]:
-        del action, key
-        steps_taken = state + 1
-        return (
-            steps_taken,
-            jnp.full((2,), 1.0, dtype=jnp.float32) * steps_taken.astype(jnp.float32),
-            jnp.array(1.0, dtype=jnp.float32),
-            jnp.array(True),
-            {},
-        )
-
-    return ProcessControlEnv(reset_fn, step_fn, obs_dim=2, action_dim=1)
-
-
-def _process_control_boundary() -> Boundary:
-    env = _process_control_env()
-    key = jax.random.key(0)
-
-    reset = env.reset(key)
-    step = env.step(key, reset.state, jnp.zeros((1,), dtype=jnp.float32))
-
-    return Boundary(
-        observation=step.observation,
-        reset_observation=env.reset(key).observation,
-        ended=bool(step.terminated | step.truncated),
-        steps_taken=int(step.state),
-    )
-
-
 @dataclass(frozen=True)
 class _BootstrapObservationAgent:
     fixed_action: jax.Array | None = None
@@ -254,6 +265,7 @@ def test_migrated_benchmark_keeps_advancing_without_truncation() -> None:
     """The migrated equalization benchmark remains open across loop steps."""
     env = make_process_control_env(
         "equalization_tank",
+        decision_intervals=1,
         level_noise_std=0.0,
         diurnal_amplitude=0.0,
         demand_noise_std=0.0,
@@ -275,32 +287,12 @@ def test_migrated_benchmark_keeps_advancing_without_truncation() -> None:
     assert not jnp.any(metrics["loop/truncated"])
 
 
-def _frame_stack_boundary() -> Boundary:
-    """Stacking must roll the terminal frame in, not refill from a fresh episode."""
-    env = FrameStackWrapper(_process_control_env(), n_frames=2)
-    key = jax.random.key(0)
-
-    reset = env.reset(key)
-    step = env.step(key, reset.state, jnp.zeros((1,), dtype=jnp.float32))
-
-    return Boundary(
-        observation=step.observation,
-        reset_observation=env.reset(key).observation,
-        ended=bool(step.terminated | step.truncated),
-        steps_taken=int(step.state.inner_state),
-    )
-
-
 def _ignore_monkeypatch_gymnax(_monkeypatch: pytest.MonkeyPatch):
     return _gymnax_boundary()
 
 
 def _ignore_monkeypatch_playground(_monkeypatch: pytest.MonkeyPatch):
     return _playground_boundary()
-
-
-def _ignore_monkeypatch_process_control(_monkeypatch: pytest.MonkeyPatch):
-    return _process_control_boundary()
 
 
 def _ignore_monkeypatch_frame_stack(_monkeypatch: pytest.MonkeyPatch):
@@ -313,7 +305,6 @@ def _ignore_monkeypatch_frame_stack(_monkeypatch: pytest.MonkeyPatch):
         pytest.param(_ignore_monkeypatch_gymnax, id="GymnaxEnv"),
         pytest.param(_brax_boundary, id="BraxAdapter"),
         pytest.param(_ignore_monkeypatch_playground, id="MujocoPlaygroundAdapter"),
-        pytest.param(_ignore_monkeypatch_process_control, id="ProcessControlEnv"),
         pytest.param(_ignore_monkeypatch_frame_stack, id="FrameStackWrapper"),
     ],
 )
