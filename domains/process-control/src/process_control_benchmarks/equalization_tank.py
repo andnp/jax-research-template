@@ -61,7 +61,6 @@ from process_control_benchmarks.spaces import BoundedArraySpace
 class EqualizationTankConfig:
     dt: float = 0.25
     decision_intervals: int = 1
-    episode_intervals: int = 96
     tank_max_level: float = 5.0
     tank_min_level: float = 0.0
     tank_area: float = 60.0
@@ -103,8 +102,8 @@ class EqualizationTankConfig:
         return max(self.tank_area * self.tank_min_level, self.pump_max_flow * self.dt)
 
     def __post_init__(self) -> None:
-        if self.dt <= 0.0 or self.decision_intervals <= 0 or self.episode_intervals <= 0:
-            raise ValueError("dt and episode/decision intervals must be positive")
+        if self.dt <= 0.0 or self.decision_intervals <= 0:
+            raise ValueError("dt and decision intervals must be positive")
         if self.tank_area <= 0.0 or self.tank_max_level <= self.tank_min_level:
             raise ValueError("tank dimensions must define a positive volume range")
         if not self.tank_min_level >= 0.0 or not self.tank_max_level > 0.0:
@@ -409,8 +408,8 @@ class EqualizationTankEnvironment:
         next_time = state.time_index + self.config.decision_intervals
         next_episode_step = state.episode_step + self.config.decision_intervals
         held_failure = model_status.held_last_good | (model_status.integration_status != AdvanceStatus.SUCCESS)
-        time_limit = next_episode_step >= self.config.episode_intervals
-        truncated = held_failure | time_limit
+        time_limit = jnp.asarray(False)
+        truncated = held_failure
         done = truncated
         next_state = EnvState(
             handle=handle,

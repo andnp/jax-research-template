@@ -122,28 +122,21 @@ def test_equalization_reward_matches_named_costs() -> None:
     assert jnp.allclose(reward, expected)
 
 
-def test_equalization_time_limit_truncates_and_auto_resets() -> None:
-    """Episode time limits preserve terminal telemetry and return the derived reset.
-
-    The reset key is derived from the step key and the terminal observation remains in info.
-    """
-    env = make_equalization_environment(EqualizationTankConfig(episode_intervals=1, level_noise_std=0.0))
+def test_equalization_continues_past_old_episode_boundary() -> None:
+    """The former episode boundary no longer truncates the continuing task."""
+    env = make_equalization_environment(EqualizationTankConfig(level_noise_std=0.0))
     params = env.default_params()
     key = jax.random.key(90)
     _, state = env.reset(jax.random.key(89), params)
 
     observation, next_state, reward, done, info = env.step(key, state, jnp.asarray((75.0,)), params)
-    expected_observation, expected_state = env.reset(jax.random.split(key)[1], params)
 
-    assert bool(done)
-    assert bool(info["truncated"])
-    assert int(info["terminal_cause"]) == 1
+    assert not bool(done)
+    assert not bool(info["truncated"])
+    assert int(info["terminal_cause"]) == 0
     assert bool(jnp.isfinite(info["terminal_observation"]).all())
-    assert jnp.array_equal(observation, expected_observation)
-    assert int(next_state.time_index) == int(expected_state.time_index)
-    assert jnp.array_equal(
-        next_state.scenario_state.parameter_draw, expected_state.scenario_state.parameter_draw
-    )
+    assert int(next_state.time_index) == int(state.time_index) + 1
+    assert not jnp.array_equal(observation, state.scenario_state.last_observation)
     assert bool(jnp.isfinite(reward))
 
 
@@ -193,7 +186,6 @@ def test_equalization_minimum_interlock_keeps_episode_running() -> None:
             tank_min_level=2.49,
             tank_max_level=2.5,
             pump_max_ramp_rate=1.0,
-            episode_intervals=100,
         )
     )
     params = env.default_params()
@@ -264,7 +256,6 @@ def test_equalization_proportional_outlet_holds_target_level() -> None:
             diurnal_amplitude=0.0,
             demand_noise_std=0.0,
             drift_scale=0.0,
-            episode_intervals=5000,
         )
     )
     params = env.default_params()
@@ -327,7 +318,7 @@ def test_equalization_x64_keeps_observations_in_the_declared_dtype() -> None:
 
 def test_equalization_held_first_interval_has_zero_reward_and_reset_telemetry() -> None:
     """An invalid first interval reports reset telemetry without charging a reward."""
-    env = make_equalization_environment(EqualizationTankConfig(level_noise_std=0.0, episode_intervals=1))
+    env = make_equalization_environment(EqualizationTankConfig(level_noise_std=0.0))
     params = env.default_params()
     reset_observation, state = env.reset(jax.random.key(103), params)
 
@@ -351,7 +342,6 @@ def test_equalization_held_later_interval_keeps_only_valid_reward_and_metrics() 
         diurnal_amplitude=0.0,
         demand_noise_std=0.0,
         drift_scale=0.0,
-        episode_intervals=10,
     )
     reference = make_equalization_environment(EqualizationTankConfig(**shared))
     failed = make_equalization_environment(
@@ -412,7 +402,6 @@ def test_equalization_reports_inlet_and_overflow_above_pump_range() -> None:
             diurnal_amplitude=0.0,
             demand_noise_std=0.0,
             drift_scale=0.0,
-            episode_intervals=10,
         )
     )
     params = env.default_params()
@@ -426,12 +415,11 @@ def test_equalization_reports_inlet_and_overflow_above_pump_range() -> None:
     assert bool(env.observation_space.contains(observation))
 
 
-def test_equalization_reset_key_does_not_reuse_interval_29_key() -> None:
-    """Auto-reset uses its split key even when a decision includes interval 29."""
+def test_equalization_continues_after_multi_interval_decision() -> None:
+    """A long decision advances the tank without applying an episode reset."""
     env = make_equalization_environment(
         EqualizationTankConfig(
             decision_intervals=30,
-            episode_intervals=30,
             parameter_draw_scale=0.5,
             level_noise_std=0.0,
         )
@@ -441,12 +429,10 @@ def test_equalization_reset_key_does_not_reuse_interval_29_key() -> None:
     _, state = env.reset(jax.random.key(111), params)
 
     step = jax.jit(env.step)(key, state, jnp.asarray((75.0,)), params)
-    _, expected_reset = env.reset(jax.random.split(key)[1], params)
-    _, colliding_reset = env.reset(jax.random.fold_in(key, 29), params)
 
-    assert bool(step[3])
-    assert jnp.array_equal(step[1].scenario_state.parameter_draw, expected_reset.scenario_state.parameter_draw)
-    assert not jnp.array_equal(step[1].scenario_state.parameter_draw, colliding_reset.scenario_state.parameter_draw)
+    assert not bool(step[3])
+    assert not bool(step[4]["truncated"])
+    assert int(step[1].time_index) == 30
 
 
 def test_equalization_rejects_invalid_tank_and_sensor_configuration() -> None:
@@ -477,7 +463,6 @@ def test_equalization_sensor_noise_matches_configured_standard_deviation() -> No
             mean_flow=75.0,
             demand_noise_std=0.0,
             drift_scale=0.0,
-            episode_intervals=600,
         )
     )
     params = env.default_params()

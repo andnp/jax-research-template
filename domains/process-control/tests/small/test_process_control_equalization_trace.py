@@ -27,7 +27,6 @@ def test_equalization_noise_free_trace_matches_legacy_reference() -> None:
             level_noise_std=0.0,
             demand_noise_std=0.0,
             drift_scale=0.0,
-            episode_intervals=200,
         )
     )
     params = env.default_params()

@@ -225,11 +225,10 @@ def test_bridge_metadata_lookup_uses_migrated_registry() -> None:
     assert entry.provenance.kind is ProvenanceKind.SYNTHETIC
 
 
-def test_migrated_time_limit_maps_to_truncation() -> None:
-    """The bridge preserves a migrated environment's time-limit truncation signal."""
+def test_migrated_benchmark_continues_past_its_old_limit() -> None:
+    """Removing the former episode limit leaves normal benchmark steps open."""
     environment = make_process_control_env(
         "equalization_tank",
-        episode_intervals=1,
         level_noise_std=0.0,
         diurnal_amplitude=0.0,
         demand_noise_std=0.0,
@@ -239,16 +238,14 @@ def test_migrated_time_limit_maps_to_truncation() -> None:
     step = environment.step(jax.random.key(41), reset.state, jnp.asarray((75.0,)))
 
     assert not bool(step.terminated)
-    assert bool(step.truncated)
-    assert bool(step.info["truncated"])
-    assert bool(jnp.isfinite(step.info["terminal_observation"]).all())
+    assert not bool(step.truncated)
+    assert bool(jnp.isfinite(step.observation).all())
 
 
-def test_migrated_truncation_returns_terminal_observation_to_the_loop() -> None:
-    """The bridge returns the observation reached before the benchmark auto-reset."""
+def test_migrated_benchmark_continues_across_steps() -> None:
+    """Repeated decisions remain open after the former episode limit."""
     environment = make_process_control_env(
         "equalization_tank",
-        episode_intervals=2,
         level_noise_std=0.0,
         diurnal_amplitude=0.0,
         demand_noise_std=0.0,
@@ -256,10 +253,11 @@ def test_migrated_truncation_returns_terminal_observation_to_the_loop() -> None:
     )
     reset = environment.reset(jax.random.key(112))
     first = environment.step(jax.random.key(113), reset.state, jnp.asarray((75.0,)))
-    terminal = environment.step(jax.random.key(114), first.state, jnp.asarray((75.0,)))
+    second = environment.step(jax.random.key(114), first.state, jnp.asarray((75.0,)))
 
-    assert bool(terminal.truncated)
-    assert jnp.array_equal(terminal.observation, terminal.info["terminal_observation"])
+    assert not bool(first.terminated | first.truncated)
+    assert not bool(second.terminated | second.truncated)
+    assert second.state.time_index == first.state.time_index + 1
 
 
 def test_spec_reports_registry_shapes_and_native_action_bounds() -> None:

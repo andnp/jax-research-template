@@ -11,7 +11,6 @@ def test_equalization_capacity_and_minimum_interlock_remain_physical() -> None:
     """
     capacity_env = make_equalization_environment(
         EqualizationTankConfig(
-            episode_intervals=32,
             level_noise_std=0.0,
             diurnal_amplitude=0.0,
             min_flow=75.0,
@@ -40,7 +39,6 @@ def test_equalization_capacity_and_minimum_interlock_remain_physical() -> None:
 
     minimum_env = make_equalization_environment(
         EqualizationTankConfig(
-            episode_intervals=16,
             mean_flow=0.001,
             level_noise_std=0.0,
             diurnal_amplitude=0.0,

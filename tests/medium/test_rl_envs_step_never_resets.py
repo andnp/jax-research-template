@@ -250,11 +250,10 @@ class _BootstrapObservationAgent:
         )
 
 
-def test_loop_bootstraps_migrated_truncation_from_terminal_observation() -> None:
-    """A migrated equalization time limit bootstraps from its terminal state, not its reset."""
+def test_migrated_benchmark_keeps_advancing_without_truncation() -> None:
+    """The migrated equalization benchmark remains open across loop steps."""
     env = make_process_control_env(
         "equalization_tank",
-        episode_intervals=1,
         level_noise_std=0.0,
         diurnal_amplitude=0.0,
         demand_noise_std=0.0,
@@ -273,10 +272,7 @@ def test_loop_bootstraps_migrated_truncation_from_terminal_observation() -> None
 
     _, metrics = jax.jit(rollout)(jax.random.key(115))
 
-    assert bool(metrics["loop/truncated"][0])
-    assert jnp.array_equal(
-        metrics["seen/bootstrap_observation"][1], metrics["env/terminal_observation"][0]
-    )
+    assert not jnp.any(metrics["loop/truncated"])
 
 
 def _frame_stack_boundary() -> Boundary:
