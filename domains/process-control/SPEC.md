@@ -83,7 +83,8 @@ Each benchmark does only three things:
 3. Configures noise, drift, exogenous data streams and periodic disturbances.
 
 Together these produce a gymnax-compatible environment: pure `reset` and `step` functions with explicit
-parameters and PRNG keys, the benchmark's reward and its episode structure. A benchmark contains no new physics;
+parameters and PRNG keys, and the benchmark's reward. Benchmarks are continuing tasks: `reset` initialises the
+plant, `step` never resets it, and `done` is always false. A benchmark contains no new physics;
 anything a benchmark needs that a second plant could reuse goes into the SDK.
 
 ## Distribution
@@ -103,7 +104,7 @@ another company monorepo and later open-sourced as an RL benchmark suite.
 ## Out of scope
 
 - RL and machine learning in the SDK, except white-box system identification. The benchmarks package defines its
-  environments' rewards and episodes but contains no learning.
+  environments' rewards but contains no learning.
 - Grey-box correction (residual networks and the like): the consumer's problem.
 - Integration with particular RL frameworks and agents. Adapters live in `domains/rl/envs`, which consumes the
   benchmarks package; neither the SDK nor the benchmarks package imports it.
