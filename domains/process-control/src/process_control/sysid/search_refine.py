@@ -1,6 +1,7 @@
 """Cross-entropy refinement and near-optimal parameter summaries."""
 
 from collections.abc import Callable
+from dataclasses import dataclass
 import jax
 import jax.numpy as jnp
 import numpy as np

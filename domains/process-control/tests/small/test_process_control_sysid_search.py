@@ -90,7 +90,7 @@ def test_cross_entropy_returns_near_optimal_ranges_from_scored_sets() -> None:
     assert selected.ranges[0].sample_count == selected.vectors.shape[0]
     assert selected.ranges[0].lower <= selected.ranges[0].upper
     assert len(generations) == 3
-    assert [generation for generation, _, _ in generations] == [1, 2, 3]
+    assert [generation for generation, _, _, _ in generations] == [1, 2, 3]
     assert all(candidates.shape == (16, 1) for _, candidates, _, _ in generations)
     assert all(scores.shape == (16,) for _, _, scores, _ in generations)
 
