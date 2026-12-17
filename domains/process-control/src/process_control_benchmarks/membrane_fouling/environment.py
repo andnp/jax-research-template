@@ -182,15 +182,18 @@ class MembraneFoulingEnvironment:
             return IntervalProposal(next_handle, next_scenario, observation, reward, status, metrics)
 
         final = scan_intervals(initial, jnp.arange(1, dtype=jnp.int32), transition)
-        horizon = state.episode_step + 1 >= self.config.horizon_steps
-        done = ~final.active | horizon
+        done = ~final.active
         next_state = EnvState(
             final.handle,
             final.scenario_state,
             state.time_index + 1,
             state.episode_step + 1,
         )
-        info = status_info(final.status, horizon) | _step_info(final.metrics, done) | {"terminal_observation": final.observation}
+        info = (
+            status_info(final.status, jnp.asarray(False))
+            | _step_info(final.metrics, done)
+            | {"terminal_observation": final.observation}
+        )
         reset_observation, reset_state = self.reset(reset_key, params)
         observation, next_state = auto_reset(done, final.observation, next_state, reset_observation, reset_state)
         return observation, next_state, final.reward_sum, done, info

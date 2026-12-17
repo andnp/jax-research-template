@@ -68,7 +68,7 @@ def test_normalized_flux_action_meets_demand_and_reports_permeate_quality() -> N
 
     Maximum normalized flux produces the membrane's configured capacity.
     """
-    config = MembraneFoulingConfig(tmp_noise_std=0.0, feed_tss_drift_scale=0.0, horizon_steps=3)
+    config = MembraneFoulingConfig(tmp_noise_std=0.0, feed_tss_drift_scale=0.0)
     environment = make_membrane_fouling_environment(config)
     params = environment.default_params()
     observation, state = environment.reset(jax.random.key(0), params)
@@ -98,7 +98,7 @@ def test_production_shortfall_reduces_reward() -> None:
 
     The low flux action leaves a larger demand shortfall than the high action.
     """
-    config = MembraneFoulingConfig(tmp_noise_std=0.0, feed_tss_drift_scale=0.0, horizon_steps=3)
+    config = MembraneFoulingConfig(tmp_noise_std=0.0, feed_tss_drift_scale=0.0)
     environment = make_membrane_fouling_environment(config)
     params = environment.default_params()
     _, state = environment.reset(jax.random.key(2), params)
@@ -109,6 +109,22 @@ def test_production_shortfall_reduces_reward() -> None:
 
     assert float(high_reward) > float(low_reward)
     assert float(high_reward) > float(scour_reward)
+
+
+def test_membrane_task_continues_across_diurnal_period() -> None:
+    """Check a day boundary changes scenario phase without ending the task."""
+    config = MembraneFoulingConfig(steps_per_day=1, tmp_noise_std=0.0, feed_tss_drift_scale=0.0)
+    environment = make_membrane_fouling_environment(config)
+    params = environment.default_params()
+    _, state = environment.reset(jax.random.key(4), params)
+
+    for index in range(2):
+        _, state, _, done, _ = environment.step(
+            jax.random.fold_in(jax.random.key(5), index), state, jnp.asarray([0.5, 0.0, 0.0]), params
+        )
+        assert not bool(done)
+
+    assert int(state.time_index) == 2
 
 
 def test_backwash_reduces_operating_tmp_after_offline_production() -> None:
@@ -122,7 +138,6 @@ def test_backwash_reduces_operating_tmp_after_offline_production() -> None:
         tmp_noise_std=0.0,
         tmp_target=7_000.0,
         feed_tss_drift_scale=0.0,
-        horizon_steps=32,
     )
     environment = make_membrane_fouling_environment(config)
     params = environment.default_params()
@@ -167,7 +182,6 @@ def test_forced_cip_takes_unit_offline_then_production_resumes_at_lower_flux() -
         tmp_noise_std=0.0,
         tmp_target=7_000.0,
         feed_tss_drift_scale=0.0,
-        horizon_steps=5,
     )
     environment = make_membrane_fouling_environment(config)
     params = environment.default_params()

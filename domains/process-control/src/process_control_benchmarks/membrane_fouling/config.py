@@ -12,7 +12,6 @@ class MembraneFoulingConfig:
 
     dt_h: float = 0.01
     steps_per_day: int = 2400
-    horizon_steps: int = 2400
     membrane: MembraneParams = field(
         default_factory=lambda: MembraneParams(
             alpha_cake=5e14,
@@ -47,8 +46,8 @@ class MembraneFoulingConfig:
     reward_w_tmp: float = 1.0
 
     def __post_init__(self) -> None:
-        if self.dt_h <= 0.0 or self.steps_per_day <= 0 or self.horizon_steps <= 0:
-            raise ValueError("time step and episode lengths must be positive")
+        if self.dt_h <= 0.0 or self.steps_per_day <= 0:
+            raise ValueError("time step and diurnal period must be positive")
         if not 0.0 < self.flux_min <= self.flux_max or self.feed_flow <= 0.0:
             raise ValueError("flux bounds and feed flow must be positive and ordered")
         if not 0.0 < self.feed_tss_min <= self.feed_tss_mean <= self.feed_tss_max:
