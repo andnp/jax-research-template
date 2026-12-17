@@ -44,6 +44,32 @@ class TraceObjectiveArrays:
     defined: jax.Array
 
 
+def replay_rmse_sum(
+    errors: jax.Array,
+    valid: jax.Array,
+    *,
+    failure_count: jax.Array,
+) -> jax.Array:
+    """Sum per-signal RMSEs for normalized replay errors, rejecting invalid fits.
+
+    Search excludes the NaN result even when failed steps preserved finite held readings.
+    """
+    if errors.ndim != 2 or errors.shape[1] == 0 or valid.shape != errors.shape:
+        raise ValueError("errors and valid must have matching (time, signal) shapes")
+    if not jnp.issubdtype(errors.dtype, jnp.floating):
+        raise TypeError("errors must have a floating-point dtype")
+    if valid.dtype != jnp.bool_:
+        raise TypeError("valid must have boolean dtype")
+    if failure_count.ndim != 0 or not jnp.issubdtype(failure_count.dtype, jnp.integer):
+        raise TypeError("failure_count must be a scalar integer array")
+    counts = jnp.sum(valid, axis=0)
+    squared = jnp.where(valid, errors**2, 0.0)
+    rmse = jnp.sqrt(jnp.sum(squared, axis=0) / jnp.maximum(counts, 1))
+    score = jnp.sum(rmse)
+    defined = (failure_count == 0) & jnp.all(counts > 0) & jnp.isfinite(score)
+    return jnp.where(defined, score, jnp.asarray(jnp.nan, dtype=errors.dtype))
+
+
 # least_squares optimizes this raw, fixed-shape residual vector directly
 # (never summarize_trace_residuals' masked objective below), so an invalid
 # cell must read as a bad fit, not a neutral zero — otherwise a candidate
