@@ -7,7 +7,7 @@ import jax.numpy as jnp
 import pytest
 from process_control.controllers.loop_mode import LoopModeCodes
 from process_control.integration_records import AdvanceStatus
-from process_control.model import Handle, Params, StepStatus
+from process_control.model import BoundModel, Handle, Params, StepStatus
 from process_control_benchmarks.environment import EnvParams
 from process_control_benchmarks.h2s_scrubber.config import (
     ARC0879C_OBJECTIVE,
@@ -31,6 +31,15 @@ class CompiledScrubber(NamedTuple):
         [Handle, Mapping[str, jax.Array], Mapping[str, object], jax.Array, Params],
         tuple[Handle, dict[str, jax.Array], StepStatus],
     ]
+
+
+class BelowCrestStep(NamedTuple):
+    config: H2SScrubberConfig
+    initial_handle: Handle
+    final_handle: Handle
+    initial_sensors: dict[str, jax.Array]
+    final_sensors: dict[str, jax.Array]
+    model: BoundModel
 
 
 @pytest.fixture(scope="module")
@@ -115,36 +124,45 @@ def test_bound_scrubber_integrates_cost_accumulators_under_jit(compiled_scrubber
     assert inactive_sensors["bleach_flow"] == 0.0
 
 
-def test_h2s_sump_volume_matches_liquid_fluxes() -> None:
-    """A closed sump's volume change matches dosing, makeup, and evaporation.
-
-    The level sensors provide a public volume measurement while the overflow
-    crest keeps this interval free of an unmeasured discharge.
-    """
+@pytest.fixture(scope="module")
+def below_crest_step() -> BelowCrestStep:
+    """Advance a low-level scrubber interval without overflow."""
     base = H2SScrubberConfig()
     config = replace(
         base,
         sump=replace(base.sump, nominal_level_m=0.4),
         liquid=replace(base.liquid, gas_humidity_gain_g_per_m3=2.0),
     )
-    environment = make_h2s_scrubber_environment(config)
-    params = environment.default_params().model_params
+    model = make_h2s_scrubber_environment(config).model
+    params = model.default_params()
     exogenous = initial_exogenous(config)
     key = jax.random.key(141)
-    handle, initial_sensors, initial_status = environment.model.init(key, params, exogenous)
+    initial_handle, initial_sensors, initial_status = model.init(key, params, exogenous)
     action = {
         "ph_setpoint": jnp.asarray(config.caustic.setpoint.default),
         "orp_setpoint": jnp.asarray(config.bleach.setpoint.default),
         "makeup_setpoint": jnp.asarray(config.makeup.setpoint.default),
     }
-    _, sensors, status = environment.model.step(
-        handle, action, exogenous, jax.random.fold_in(key, 1), params
+    final_handle, final_sensors, status = model.step(
+        initial_handle, action, exogenous, jax.random.fold_in(key, 1), params
     )
     assert initial_status.integration_status == AdvanceStatus.SUCCESS
     assert status.integration_status == AdvanceStatus.SUCCESS
     assert not status.held_last_good
     assert initial_sensors["level"] < config.sump.overflow_crest_m
-    assert sensors["level"] < config.sump.overflow_crest_m
+    assert final_sensors["level"] < config.sump.overflow_crest_m
+    return BelowCrestStep(config, initial_handle, final_handle, initial_sensors, final_sensors, model)
+
+
+def test_h2s_sump_volume_matches_liquid_fluxes(below_crest_step: BelowCrestStep) -> None:
+    """A closed sump's volume change matches dosing, makeup, and evaporation.
+
+    The level sensors provide a public volume measurement while the overflow
+    crest keeps this interval free of an unmeasured discharge.
+    """
+    config = below_crest_step.config
+    initial_sensors = below_crest_step.initial_sensors
+    sensors = below_crest_step.final_sensors
     initial_volume_m3 = config.sump.geometry.volume_m3(initial_sensors["level"])
     final_volume_m3 = config.sump.geometry.volume_m3(sensors["level"])
 
