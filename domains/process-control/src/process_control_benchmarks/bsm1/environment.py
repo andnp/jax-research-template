@@ -16,6 +16,7 @@ from process_control_benchmarks.bsm1.config import BSM1Config, Fixed, InfluentTe
 from process_control_benchmarks.bsm1.model import HANDLES, OPEN_LOOP_HANDLES, build_bsm1_model
 from process_control_benchmarks.environment import EnvParams, EnvState
 from process_control_benchmarks.episode import status_info
+from process_control_benchmarks.rollout import IntervalCarry, IntervalProposal, interval_key, scan_intervals, split_step_keys
 from process_control_benchmarks.spaces import BoundedArraySpace
 
 OBSERVATIONS = (
@@ -123,13 +124,23 @@ class BSM1Environment:
             for index, spec in enumerate(self.model.specs.actions)
         }
         action_handles = _handle_values(self.config, action_mapping)
-        root_key, reset_key = jax.random.split(key)
+        root_key, reset_key = split_step_keys(key)
 
-        def advance(
-            carry: tuple[Handle, BSM1ScenarioState], index: jax.Array
-        ) -> tuple[tuple[Handle, BSM1ScenarioState], tuple[dict[str, jax.Array], StepStatus]]:
-            current_state, scenario_state = carry
-            interval_key = jax.random.fold_in(root_key, index)
+        initial = IntervalCarry(
+            state.handle,
+            state.scenario_state,
+            jnp.asarray(0.0),
+            jnp.asarray(True),
+            state.scenario_state.initial_status,
+            state.scenario_state.last_observation,
+            jnp.asarray(0.0),
+        )
+
+        def transition(
+            carry: IntervalCarry[Handle, BSM1ScenarioState, jax.Array], index: jax.Array
+        ) -> IntervalProposal[Handle, BSM1ScenarioState, jax.Array]:
+            scenario_state = carry.scenario_state
+            key = interval_key(root_key, index)
             exogenous = _exogenous(
                 self.config,
                 self.influent_params,
@@ -138,38 +149,41 @@ class BSM1Environment:
                 scenario_state.time_h,
                 action_handles,
             )
-            next_handle, sensors, status = self.model.step(
-                current_state,
+            handle, sensors, status = self.model.step(
+                carry.handle,
                 action_mapping,
                 exogenous,
-                jax.random.fold_in(interval_key, 1),
+                jax.random.fold_in(key, 1),
                 params.model_params,
             )
-            next_influent = tabular_influent.advance(
+            influent = tabular_influent.advance(
                 scenario_state.influent,
                 self.influent_params,
                 jnp.asarray(self.config.control_interval_h),
-                jax.random.fold_in(interval_key, 2),
+                jax.random.fold_in(key, 2),
             )
-            next_scenario = replace(
+            scenario = replace(
                 scenario_state,
-                influent=next_influent,
+                influent=influent,
                 time_h=scenario_state.time_h + self.config.control_interval_h,
                 step_count=scenario_state.step_count + 1,
                 initial_status=status,
                 last_observation=_observation(scenario_state.last_sensors),
                 last_sensors=sensors,
             )
-            return (next_handle, next_scenario), (sensors, status)
+            return IntervalProposal(
+                handle,
+                scenario,
+                _observation(scenario_state.last_sensors),
+                jnp.asarray(0.0),
+                status,
+                jnp.asarray(0.0),
+            )
 
-        (handle, scenario), (sensor_records, statuses) = jax.lax.scan(
-            advance,
-            (state.handle, state.scenario_state),
-            jnp.arange(self.config.decision_intervals, dtype=jnp.int32),
-        )
-        del sensor_records
+        final = scan_intervals(initial, jnp.arange(self.config.decision_intervals, dtype=jnp.int32), transition)
+        handle, scenario = final.handle, final.scenario_state
         info = _decision_metrics(state.scenario_state.last_sensors, scenario.last_sensors, self.config)
-        failure = jnp.any(statuses.integration_status != 0)
+        failure = final.status.integration_status != 0
         reward = _reward(info, self.config)
         done = failure
         reset_observation, reset_state = self.reset(reset_key, params)
@@ -184,11 +198,7 @@ class BSM1Environment:
             state.episode_step + 1,
         ), reset_state)
 
-        def last_row(rows: jax.Array) -> jax.Array:
-            return rows[-1]
-
-        final_status = jax.tree.map(last_row, statuses)
-        info.update(status_info(final_status, jnp.asarray(False)))
+        info.update(status_info(final.status, jnp.asarray(False)))
         info["terminal_observation"] = observation
         return observation, next_state, reward.astype(jnp.float32), done, info
 
