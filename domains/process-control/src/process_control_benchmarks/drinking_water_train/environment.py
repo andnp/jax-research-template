@@ -19,7 +19,6 @@ from process_control_benchmarks.drinking_water_train.scenario import (
     initial_scenario_state,
 )
 from process_control_benchmarks.environment import EnvParams, EnvState
-from process_control_benchmarks.status import status_info
 from process_control_benchmarks.observations import normalize_observation
 from process_control_benchmarks.rollout import (
     IntervalCarry,
@@ -29,6 +28,7 @@ from process_control_benchmarks.rollout import (
     split_step_keys,
 )
 from process_control_benchmarks.spaces import BoundedArraySpace
+from process_control_benchmarks.status import status_info
 
 
 @jax_dataclass

@@ -8,7 +8,6 @@ from process_control.model import BoundModel, Handle, Params, StepStatus
 from process_control.scenarios import pulse_train
 
 from process_control_benchmarks.environment import EnvParams, EnvState
-from process_control_benchmarks.status import initial_status, status_info
 from process_control_benchmarks.observations import normalize_observation
 from process_control_benchmarks.ph_neutralization.config import (
     HOURS_PER_MINUTE,
@@ -31,6 +30,7 @@ from process_control_benchmarks.rollout import (
     split_step_keys,
 )
 from process_control_benchmarks.spaces import BoundedArraySpace
+from process_control_benchmarks.status import initial_status, status_info
 
 
 @dataclass(frozen=True, eq=False)

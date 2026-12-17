@@ -38,9 +38,9 @@ from process_control_benchmarks.bsm1_avn.config import AVN_OBSERVATION_SCALES, A
 from process_control_benchmarks.bsm1_avn.initial_state import BSM1AvNInitialState, avn_layout_with_carbon, seeded_reactors
 from process_control_benchmarks.bsm1_avn.model import KLAParams, build_bsm1_avn_model
 from process_control_benchmarks.environment import EnvParams, EnvState
-from process_control_benchmarks.status import status_info
 from process_control_benchmarks.rollout import IntervalCarry, IntervalProposal, interval_key, scan_intervals, split_step_keys
 from process_control_benchmarks.spaces import BoundedArraySpace
+from process_control_benchmarks.status import status_info
 
 REWARD_SCALE = 0.03
 _CARBON_COD_KG_M3 = EXTERNAL_CARBON_COD_G_M3 / 1000.0

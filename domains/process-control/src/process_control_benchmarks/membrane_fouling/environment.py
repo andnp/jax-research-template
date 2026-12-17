@@ -8,7 +8,6 @@ import jax.numpy as jnp
 from process_control._jax_dataclass import jax_dataclass
 from process_control.model import BoundModel, Handle, Params, StepStatus
 from process_control_benchmarks.environment import EnvParams, EnvState
-from process_control_benchmarks.status import status_info
 from process_control_benchmarks.membrane_fouling.config import MembraneFoulingConfig
 from process_control_benchmarks.membrane_fouling.model import build_membrane_model
 from process_control_benchmarks.membrane_fouling.scenario import (
@@ -28,6 +27,7 @@ from process_control_benchmarks.rollout import (
     split_step_keys,
 )
 from process_control_benchmarks.spaces import BoundedArraySpace
+from process_control_benchmarks.status import status_info
 
 
 @jax_dataclass

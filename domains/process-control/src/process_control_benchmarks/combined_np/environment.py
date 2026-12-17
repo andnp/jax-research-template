@@ -18,10 +18,10 @@ from process_control_benchmarks.combined_np.scenario import (
     initial_exogenous,
 )
 from process_control_benchmarks.environment import EnvParams, EnvState
-from process_control_benchmarks.status import status_info
 from process_control_benchmarks.observations import normalize_observation
 from process_control_benchmarks.rollout import IntervalCarry, IntervalProposal, interval_key, scan_intervals, split_step_keys
 from process_control_benchmarks.spaces import BoundedArraySpace
+from process_control_benchmarks.status import status_info
 
 
 @jax_dataclass

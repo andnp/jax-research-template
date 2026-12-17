@@ -15,9 +15,9 @@ from process_control.streams import Stream
 from process_control_benchmarks.bsm1.config import BSM1Config, Fixed, InfluentTemperature, Loop, Open, RecordedTemperature, SeasonalTemperature
 from process_control_benchmarks.bsm1.model import HANDLES, OPEN_LOOP_HANDLES, build_bsm1_model
 from process_control_benchmarks.environment import EnvParams, EnvState
-from process_control_benchmarks.status import status_info
 from process_control_benchmarks.rollout import IntervalCarry, IntervalProposal, interval_key, scan_intervals, split_step_keys
 from process_control_benchmarks.spaces import BoundedArraySpace
+from process_control_benchmarks.status import status_info
 
 OBSERVATIONS = (
     "oxygen_3",

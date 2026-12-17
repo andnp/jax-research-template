@@ -8,7 +8,6 @@ import jax.numpy as jnp
 from process_control._jax_dataclass import jax_dataclass
 from process_control.model import BoundModel, Handle, Params, StepStatus
 from process_control_benchmarks.environment import EnvParams, EnvState
-from process_control_benchmarks.status import status_info
 from process_control_benchmarks.h2s_scrubber.config import H2SScrubberConfig
 from process_control_benchmarks.h2s_scrubber.model import build_h2s_scrubber_model
 from process_control_benchmarks.h2s_scrubber.scenario import (
@@ -20,6 +19,7 @@ from process_control_benchmarks.h2s_scrubber.scenario import (
 from process_control_benchmarks.observations import normalize_observation
 from process_control_benchmarks.rollout import IntervalCarry, IntervalProposal, interval_key, scan_intervals, split_step_keys
 from process_control_benchmarks.spaces import BoundedArraySpace
+from process_control_benchmarks.status import status_info
 
 
 @jax_dataclass
