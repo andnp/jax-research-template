@@ -3,6 +3,7 @@
 import jax
 import jax.numpy as jnp
 from process_control.model import Params
+from process_control.sysid.calibration_residuals import replay_rmse_sum
 from process_control.sysid.parameter_space import ParameterCoordinate, ParameterSpace
 from process_control.sysid.search import (
     SearchResult,
@@ -93,6 +94,36 @@ def test_cross_entropy_returns_near_optimal_ranges_from_scored_sets() -> None:
     assert [generation for generation, _, _, _ in generations] == [1, 2, 3]
     assert all(candidates.shape == (16, 1) for _, candidates, _, _ in generations)
     assert all(scores.shape == (16,) for _, _, scores, _ in generations)
+
+
+def test_cross_entropy_excludes_failed_replays_from_state_updates() -> None:
+    """Keep failed finite-looking replays in raw history without letting them become elites.
+
+    A failed candidate must not change the best score or the next sampling distribution.
+    """
+    space, params = _space_and_params()
+
+    def objective(candidate: Params) -> jax.Array:
+        gain = space.encode(candidate)[0]
+        failure_count = (gain < 2.0).astype(jnp.int32)
+        return replay_rmse_sum(
+            gain[None, None], jnp.ones((1, 1), dtype=bool), failure_count=failure_count
+        )
+
+    result = cross_entropy_search(
+        space, params, objective, jax.random.key(17), 32, 1.0, 1, smoothing=0.0
+    )
+    assert result.state is not None
+    valid = result.candidates[:, 0] >= 2.0
+    eligible = result.candidates[valid, 0]
+    assert jnp.any(~valid)
+    assert jnp.all(jnp.isnan(result.scores[~valid]))
+    assert jnp.allclose(result.state.mean, eligible.mean())
+    assert jnp.allclose(
+        result.state.scale, eligible.std()
+    )
+    assert jnp.allclose(result.best_vector[0], eligible.min())
+    assert jnp.allclose(result.best_score, eligible.min())
 
 
 def test_cross_entropy_resume_matches_uninterrupted_search() -> None:
