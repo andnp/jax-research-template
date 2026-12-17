@@ -9,17 +9,16 @@ Coordinate with the ongoing M5c migration before evaluating policies. M10 gates 
 Paths under `src/process_control/` are relative to this package. Project paths refer to
 `projects/process-control-baselines/` in the research monorepo. Keep private inputs and site results there.
 
-## M5c — Continuing control
+## M5c — Continuing control follow-up
 
-Finish the benchmark migration against the [continuing-control contract](../SPEC.md). Check the current branch tip before editing shared environments.
+Verify the [continuing-control contract](../SPEC.md) on the core revision used by project callers.
 
-1. Remove any remaining equalization horizon. Remove reset paths inside `step` across all benchmarks. Delete `auto_reset` once its callers are migrated.
-   Keep gymnax `done` false. Move time limits to training-loop `episode_cutoff` and report truncation.
-2. On numerical failure hold the last good state, expose the failure in `info` and retry. Treat a dry tank as a saturated physical state with a cost. Remove `DEPLETED` from solver failures.
-3. Replace fixed disturbance lists with recurring random events. Match each benchmark's schedule in the default rates, magnitudes and durations.
-4. Migrate project callers with the corresponding core pointer. Verify continuity across the former horizons and check that a forced failure is observable without a reset.
+1. Finish dry-tank handling. At minimum volume, limit withdrawals to available supply, charge the physical cost and verify recovery on refill without a solver failure. Force a separate numerical failure and check that the lane holds its last good state, reports it in `info` and retries next step.
+2. Replace fixed disturbance lists with recurring random events. Match each benchmark's schedule in the default rates, magnitudes and durations. Use [chlorine](../src/process_control_benchmarks/chlorine/scenario.py) and [pH neutralization](../src/process_control_benchmarks/ph_neutralization/scenario.py) as fixed-event references. Test reproducibility with a fixed key and recurrence beyond the original schedule.
+3. Migrate project callers with the corresponding core pointer. Check that `done` stays false across former horizons and that only the training loop reports truncation via `episode_cutoff`.
+4. Run the validation suites and compare historian replay at unchanged tolerances. Report numerical changes separately from throughput regressions.
 
-**Exit check** — canonical rollouts record zero held failures. Run the validation suites and compare historian replay with unchanged tolerances and the recorded site limitations below. Use the [throughput harness](../scripts/benchmark_env_throughput.py) at 4 and 256 lanes against the pre-migration revision. The 3× target in [ADR 006](adrs/006-step-performance.md) is advisory. Report regressions and numerical changes separately.
+**Exit check** — canonical rollouts record zero held failures and the project pointer is tested against that core revision. Use the [throughput harness](../scripts/benchmark_env_throughput.py) at 4 and 256 lanes against the pre-migration revision. The 3× target in [ADR 006](adrs/006-step-performance.md) is advisory.
 
 ## 1. Make the catalog useful before construction
 
@@ -91,7 +90,7 @@ Evaluate in this order.
 Apply the [screening guide](policy-screening.md) to the two-vessel fixture. Read the [screening contract](../../../docs/specs/process-control-policy-screening.md) and [screening implementation](../src/process_control_benchmarks/screening.py).
 
 1. Start with a fixed command and a credible feedback baseline. Add a frozen RL policy only once observation timing, action scaling, constraints, horizon, reward and reset semantics match. Check that changing the action actually changes the actuator and measured trajectory. Logged-dose replay deliberately bypasses this question.
-2. Predeclare regimes, paired seeds, metrics, hard constraint limits, minimum usable coverage and what constitutes a meaningful improvement. Include disturbance and saturation cases. Keep reward weights fixed across regimes. Verify current M5c implementation before interpreting episode boundaries. The agreed target is continuous operation, training-loop truncation and explicit numerical failures. Dry inventory is a physical outcome. Reject canonical runs with held steps.
+2. Predeclare regimes, paired seeds, metrics, hard constraint limits, minimum usable coverage and what constitutes a meaningful improvement. Include disturbance and saturation cases. Keep reward weights fixed across regimes. Use continuous operation, training-loop truncation and explicit numerical failures. Dry inventory is a physical outcome. Reject canonical runs with held steps.
 3. Populate `ScreeningDesign(vectors, regimes, seeds)` with complete joint vectors. Preserve row identities and order across regimes. Keep correlated fits together. Use `screen_policies` with callbacks returning `RolloutScore(score, failure_code, metrics)`. Pair policies on identical initial conditions and disturbance keys. Ensure positive score differences mean improvement.
 4. Report attempted and successful pairs, failures by policy, per-regime deltas, ties, worst constraint excursions and reversing model IDs. `summarize_regime` uses seed-complete rows and ties remain in the denominator. Check common support across regimes before interpreting `has_rank_reversal` or `reversing_models`. Enforce hard limits explicitly even when all metrics are finite.
 
