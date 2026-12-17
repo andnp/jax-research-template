@@ -110,18 +110,24 @@ def _fused_bwd(boxes: FuzzyBoxes, groups: int, residuals: tuple[jax.Array, jax.A
 _fused.defvjp(_fused_fwd, _fused_bwd)
 
 
-def sgd_boxes(boxes: FuzzyBoxes, head: jax.Array, z: jax.Array, g: jax.Array, step: jax.Array):
+def sgd_boxes(boxes: FuzzyBoxes, head: jax.Array, z: jax.Array, g: jax.Array, step: jax.Array, groups: int = 1):
+    """The head after one step of size step down the gradient g (..., groups · actions) of read_boxes."""
+    _check_groups(boxes, z, groups)
     flat_z = z.reshape(-1, z.shape[-1])
     flat_g = step * g.reshape(-1, g.shape[-1])
     if not _fits(boxes, head):
-        return _einsum_sgd(boxes, head, flat_z, flat_g)
+        return _einsum_sgd(boxes, head, flat_z, flat_g, groups)
     return jax.lax.platform_dependent(
-        head, flat_z, flat_g, cpu=partial(_rust_sgd, boxes, 1), default=partial(_einsum_sgd, boxes)
+        head,
+        flat_z,
+        flat_g,
+        cpu=partial(_rust_sgd, boxes, groups),
+        default=partial(_einsum_sgd, boxes, groups=groups),
     )
 
 
-def _einsum_sgd(boxes: FuzzyBoxes, head: jax.Array, z: jax.Array, g: jax.Array):
-    return head - _einsum_grad(boxes, head, z, g, 1)[0]
+def _einsum_sgd(boxes: FuzzyBoxes, head: jax.Array, z: jax.Array, g: jax.Array, groups: int):
+    return head - _einsum_grad(boxes, head, z, g, groups)[0]
 
 
 def _rust_sgd(boxes: FuzzyBoxes, groups: int, head: jax.Array, z: jax.Array, g: jax.Array):
