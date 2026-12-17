@@ -22,6 +22,23 @@ def test_environment_reset_matches_the_seven_feature_contract() -> None:
     assert state.time_index == 0
 
 
+def test_environment_decisions_continue_without_reset() -> None:
+    """Keep the digester scenario clock advancing across consecutive decisions."""
+    environment = make_anaerobic_digester_environment()
+    params = environment.default_params()
+    _, state = environment.reset(jax.random.PRNGKey(0), params)
+
+    _, first_state, _, first_done, _ = environment.step(
+        jax.random.PRNGKey(1), state, jnp.asarray((0.5, 0.5)), params
+    )
+    _, second_state, _, second_done, _ = environment.step(
+        jax.random.PRNGKey(2), first_state, jnp.asarray((0.5, 0.5)), params
+    )
+
+    assert not bool(first_done) and not bool(second_done)
+    assert second_state.scenario_state.scenario.step_count == 2
+
+
 def test_reward_uses_ideal_process_values_and_realized_feed_flow() -> None:
     """Sensor noise cannot change reward, while realized feed flow changes heating cost."""
     config = AnaerobicDigesterConfig()

@@ -6,7 +6,6 @@ from dataclasses import dataclass, replace
 import jax
 import jax.numpy as jnp
 from process_control._jax_dataclass import jax_dataclass
-from process_control.integration_records import AdvanceStatus
 from process_control.model import BoundModel, Handle, Params, StepStatus
 
 from process_control_benchmarks.anaerobic_digester.config import AnaerobicDigesterConfig
@@ -20,7 +19,7 @@ from process_control_benchmarks.anaerobic_digester.scenario import (
     initial_scenario_state,
 )
 from process_control_benchmarks.environment import EnvParams, EnvState
-from process_control_benchmarks.episode import auto_reset, status_info
+from process_control_benchmarks.episode import status_info
 from process_control_benchmarks.observations import normalize_observation
 from process_control_benchmarks.rollout import IntervalCarry, IntervalProposal, interval_key, scan_intervals, split_step_keys
 from process_control_benchmarks.spaces import BoundedArraySpace
@@ -105,14 +104,13 @@ class AnaerobicDigesterEnvironment:
         if action.shape != (2,):
             raise ValueError(f"anaerobic-digester action must have shape (2,), got {action.shape}")
         action = jnp.clip(action, self.action_space.low, self.action_space.high).astype(self.observation_space.dtype)
-        interval_root_key, reset_key = split_step_keys(key)
+        interval_root_key, _ = split_step_keys(key)
         scenario = state.scenario_state
         initial = IntervalCarry(
             handle=state.handle,
             scenario_state=scenario,
             reward_sum=jnp.zeros((), dtype=self.observation_space.dtype),
-            active=(scenario.initial_status.integration_status == AdvanceStatus.SUCCESS)
-            & ~scenario.initial_status.held_last_good,
+            active=jnp.asarray(True),
             status=scenario.initial_status,
             observation=scenario.last_observation,
             metrics=scenario.last_metrics,
@@ -149,7 +147,7 @@ class AnaerobicDigesterEnvironment:
             return IntervalProposal(next_handle, next_scenario, observation, _reward(metrics, params.constants), status, metrics)
 
         final = scan_intervals(initial, jnp.arange(1, dtype=jnp.int32), transition)
-        done = ~final.active
+        done = jnp.asarray(False)
         next_state = EnvState(
             handle=final.handle,
             scenario_state=final.scenario_state,
@@ -157,9 +155,7 @@ class AnaerobicDigesterEnvironment:
             episode_step=state.episode_step + 1,
         )
         info = _step_info(final.status, final.metrics, final.observation, done)
-        reset_observation, reset_state = self.reset(reset_key, params)
-        observation, next_state = auto_reset(done, final.observation, next_state, reset_observation, reset_state)
-        return observation, next_state, final.reward_sum, done, info
+        return final.observation, next_state, final.reward_sum, done, info
 
 
 def make_anaerobic_digester_environment(config: AnaerobicDigesterConfig | None = None) -> AnaerobicDigesterEnvironment:
