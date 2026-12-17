@@ -31,3 +31,17 @@ print(info["true_level"])
 ```
 
 See the [product specification](SPEC.md) for the SDK vision and the [roadmap](docs/roadmap.md) for accepted decisions and milestones.
+
+## H₂S policy-screening caveat
+
+The packed-contact model switches its stripping branch when free chlorine is
+strictly positive. In a verified fixture at 10,000 m³/h gas, 14.12 ppmv inlet
+H₂S, 36 m³/h recirculation, 20 °C gas and liquid, pH 8, carbonate 100/44.01
+mol/m³, and no dissolved sulfide, default contactor parameters give 9.7%
+removal at zero free chlorine and 48.2% at 1e-12 mol/m³. Treat policy gains
+near this boundary as a model-sensitivity result until the transition is
+validated against plant evidence.
+
+Logged actuator replay validates response to historical inputs. It does not
+validate closed-loop controller behaviour or establish counterfactual policy
+credibility. Report those evidence types separately when screening policies.
