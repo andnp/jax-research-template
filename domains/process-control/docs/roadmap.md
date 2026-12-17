@@ -4,8 +4,8 @@ Keep only open work here. The [specification](../SPEC.md) and [decision records]
 The goal is to turn a P&ID, equipment sheets and historian data into a JAX testbed for screening RL controllers.
 Model the interactions that could reverse a policy decision. State the operating envelope and uncertainty of each conclusion.
 
-**Start with Step 1 for agent authoring.** Steps 1–5 are proposed follow-ups. Use synthetic inputs while site evidence is pending.
-Coordinate with the ongoing M5c migration before evaluating policies. M10 gates external distribution independently.
+**Start with the single-tank trial in Step 1.** Use its findings to prioritize Steps 1–2, then test transfer on the recycle plant in Steps 3–4. Run M5c in parallel and verify it before interpreting Step 5. Site evidence can proceed independently.
+M10 gates external distribution independently.
 Paths under `src/process_control/` are relative to this package. Project paths refer to
 `projects/process-control-baselines/` in the research monorepo. Keep private inputs and site results there.
 
@@ -22,7 +22,9 @@ Verify the [continuing-control contract](../SPEC.md) on the core revision used b
 
 ## 1. Make the catalog useful before construction
 
-**First task for the incoming agent** — inspect [catalog.py](../src/process_control/catalog.py) and [its tests](../tests/small/test_process_control_catalog.py). Capture the current type and configured JSON for a mixer, splitter and the project's scrubber. Write a short proposed contract with one example of each and an explicit unknown. Review that contract before broad changes.
+**First task — measure an unaided build.** Give a fresh agent a synthetic tank diagram, equipment sheet, historian CSV, [guide](getting-started.md) and installed public API. Change tag names, flow units and sampling interval from the guide. Withhold one noncritical equipment limit and the evaluator’s answers.
+Before the trial, independently calculate the inventory change over a constant-flow interval and the first sensor timestamp affected by a pump step. Require a runnable replay, tag map, assumptions and failure list. Record elapsed time, interventions and unsupported guesses.
+If the author cannot discover a documented connection, reproduce it with [catalog.py](../src/process_control/catalog.py) and [its tests](../tests/small/test_process_control_catalog.py). If the packet lacks a plant fact, require a clarification or bounded scenario. Repeat on changed inputs after the smallest relevant fix.
 
 An author needs to choose equipment before a flowsheet exists. A pointer to instance ports or an undeclared parameter range leaves that choice underdetermined.
 
@@ -49,6 +51,8 @@ Use [provenance.py](../src/process_control/provenance.py), [parameter_space.py](
 ## 3. Commission a multi-unit plant with independent invariants
 
 Build a deterministic public fixture before asking a fresh agent to use it. A proposed case is two well-mixed vessels in series with a pumped recycle from B to A, a fresh inlet, a product outlet, conservative tracer, a delayed level reading and a bounded pump. Include one controlled overflow case. Make the recycle depend on stored state. Use `build_flowsheet` and the field dependency checks to reject a genuine algebraic loop.
+
+Reuse existing SDK units, instruments and controllers. Promote reusable missing behavior into the SDK before wiring the fixture.
 
 Prepare two separate sets of materials.
 
@@ -119,6 +123,6 @@ Require a reason for each unavailable check and a pass for every evaluable check
 
 ## Verification for the next handoff
 
-- From `core/`, start Step 1 with `uv run pytest -q domains/process-control/tests/small/test_process_control_catalog.py`. Expand to the relevant medium conservation and getting-started tests, small screening tests and large screening-guide test. Run project tests from the project when changing site bindings.
+- From `core/`, verify the starting example with `uv run --frozen pytest -q domains/process-control/tests/medium/test_process_control_getting_started.py domains/process-control/tests/small/test_process_control_catalog.py`. Expand to medium conservation, small screening and large screening-guide tests. Run project tests from the project when changing site bindings.
 - For a study, follow the monorepo run-experiments skill and [workflow D](../../../docs/workflow.md). Check [experiment identity](../../../docs/experiment-efficiency.md) and [reporting](../../../docs/reading-results.md). Reserve an unused ID, commit the plan under `docs/experiments/NNN-slug/`, define `experiments/NNN_slug.py` and verify durable outputs under project `results/<slug>/`.
 - Record revisions, assumptions, failures and supporting evidence in the appropriate decision record or experiment diary. Remove completed items here and identify the next unmet exit check.
