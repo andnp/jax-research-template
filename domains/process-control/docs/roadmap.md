@@ -249,6 +249,31 @@ Status (2026-12-17): closed on attribution, by Andy's decision; the 3× gate is 
 - **What would still pay off:** making event location and guards opt-in for plants that declare no events, and
   a lighter environment layer. Both touch SDK contracts.
 
+### M5c — Continuing control
+
+A plant has no episodes: each lane runs one unbroken trajectory, and `reset` only initialises it. Today every
+benchmark resets inside `step` on a time limit or a held failure, which hides numerical failures as restarts.
+Andy's decisions (2026-12-17):
+
+- A numerical failure is an error, not an episode end: the lane holds its last good state and retries, `info`
+  reports the failure, and canonical rollouts and tests must record none.
+- A tank running dry is a plant state with a cost, not a solver failure.
+- Disturbances recur at random, with per-type rates, magnitudes and durations.
+- Time limits belong to the training loop's `episode_cutoff`, reported as truncation.
+- `step` keeps gymnax's `done`, always `False`.
+
+1. Remove the time limits from membrane, drinking water, H₂S and equalization.
+2. Stop resetting in `step`: return the stepped state, report failures in `info`, and delete `auto_reset`.
+3. Make holdup depletion non-terminal: a dry tank saturates, the benchmark charges a cost, and `DEPLETED` leaves
+   the solver failure codes.
+4. Replace fixed disturbance event lists with recurring random events, whose defaults match each benchmark's
+   current schedule.
+5. Migrate `process-control-baselines` and bump the core pointer.
+
+Acceptance: no benchmark resets in `step` or reports `done`; canonical rollouts and tests record no held
+failures; every validation suite and historian replay passes with tolerances unchanged; throughput is
+re-measured at 4 and 256 lanes against the M5b baseline.
+
 ### M6 — System identification
 
 1. Lift the 015 machinery into `process_control.sysid`:
