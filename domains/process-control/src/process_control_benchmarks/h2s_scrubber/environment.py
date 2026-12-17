@@ -85,13 +85,13 @@ class H2SScrubberEnvironment:
         ) -> IntervalProposal[Handle, H2SEnvironmentScenario, H2SEconomicTotals]:
             rng = interval_key(interval_root, index)
             scenario, exogenous = advance_scenario(self.config, current.scenario_state.scenario, interval_key(rng, 1))
-            observation = _observation(current.handle._state.sensors, self.observation_space.dtype)
             setpoints = {
                 "ph_setpoint": self.config.caustic.setpoint.low + action[0] * (self.config.caustic.setpoint.high - self.config.caustic.setpoint.low),
                 "orp_setpoint": self.config.bleach.setpoint.low + action[1] * (self.config.bleach.setpoint.high - self.config.bleach.setpoint.low),
                 "makeup_setpoint": self.config.makeup.setpoint.low + action[2] * (self.config.makeup.setpoint.high - self.config.makeup.setpoint.low),
             }
             handle, sensors, status = self.model.step(current.handle, setpoints, exogenous, interval_key(rng, 2), params.model_params)
+            observation = _observation(sensors, self.observation_space.dtype)
             totals = _totals(sensors)
             reward = _reward(sensors, self.config)
             next_state = H2SEnvironmentScenario(scenario, status, observation, totals)

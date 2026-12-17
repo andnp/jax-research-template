@@ -60,6 +60,8 @@ def test_bound_environment_resets_and_advances_with_finite_public_outputs() -> N
     assert jnp.isclose(observation[2], config.sump.nominal_level_m / config.sump.level_max_m)
     assert observation[3] > 0.0 and observation[5] > 0.0
     assert 0.0 <= observation[6] <= 1.0
+    expected_time_fraction = next_state.time_index / config.steps_per_day
+    assert jnp.isclose(next_observation[11], expected_time_fraction)
     assert int(state.episode_step) == 0
     assert int(next_state.episode_step) == 1
     assert reward.shape == () and jnp.isfinite(reward)
