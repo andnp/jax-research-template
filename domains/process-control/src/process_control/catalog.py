@@ -7,6 +7,9 @@ import pkgutil
 from dataclasses import asdict, dataclass, fields, is_dataclass
 from types import ModuleType
 
+import jax
+import numpy as np
+
 from process_control import flowsheet as flowsheet_module
 from process_control import plants, units
 from process_control.flowsheet import Flowsheet
@@ -194,9 +197,17 @@ def _parameters(params: object) -> tuple[CatalogParameter, ...]:
         return (CatalogParameter("value", str(params), "undeclared"),)
     values: dict[str, object] = vars(params)
     return tuple(
-        CatalogParameter(field.name, values[field.name], "undeclared")
+        CatalogParameter(field.name, _catalog_value(values[field.name]), "undeclared")
         for field in fields(params)
     )
+
+
+def _catalog_value(value: object) -> object:
+    if isinstance(value, jax.Array | np.ndarray):
+        return np.asarray(value).tolist()
+    if isinstance(value, np.generic):
+        return value.item()
+    return value
 
 
 def _is_unit_type(candidate: type[object]) -> bool:
