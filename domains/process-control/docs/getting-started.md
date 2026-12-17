@@ -44,11 +44,13 @@ from process_control.instrumentation import (
 from process_control.inventory import HoldupState
 from process_control.model import ExogenousSpec, FieldSpec, Interface, SensorSpec, bind
 from process_control.provenance import Decision, make_provenance
+from process_control.sysid.calibration_residuals import replay_rmse_sum
 from process_control.sysid.fidelity import (
     BlockCheckSpec,
     FidelityMetric,
     FidelityReport,
     Rule1Tolerance,
+    align_predictions,
     check_rule1_block,
     render_fidelity_report,
 )
@@ -249,6 +251,19 @@ print("Held rows:", jnp.where(replay.arrays.status.held_last_good)[0].tolist())
 print("Invalid sensor rows:", jnp.where(~replay.arrays.status.sensors_valid)[0].tolist())
 print("Invalid exogenous rows:", jnp.where(~replay.arrays.status.exogenous_valid)[0].tolist())
 
+aligned_level, aligned = align_predictions(
+    replay.arrays.predicted_sensors["level"],
+    trace.schema.measurements[0].sampling_kind,
+    replay.arrays.initial_sensors["level"],
+    replay.arrays.status.substep_sensors.get("level"),
+)
+level_errors = (aligned_level - trace.channels["recorded_level"]) / datasheet["rule1_tolerance_m"]
+level_valid = trace.arrays.masks["observed:recorded_level"] & aligned
+replay_score = replay_rmse_sum(
+    level_errors[:, None], level_valid[:, None], failure_count=replay.arrays.failure_count
+)
+print("Normalized replay RMSE:", replay_score)
+
 window = TraceWindow(1, trace.n_steps, trace.n_steps - 1, trace.n_steps - 1)
 rule1 = check_rule1_block(
     trace,
@@ -308,6 +323,12 @@ artifact = (
 print(artifact)
 assert f"Replay failures: {failure_count}" in artifact
 ```
+
+Use the normalized RMSE to rank calibration candidates. For multiple sensors, stack the
+normalized errors and matching masks as columns. The score sums the per-sensor RMSEs.
+Any failed replay step, missing sensor coverage across the entire window, or nonfinite
+scored error yields NaN. Cross-entropy search excludes those candidates from elite updates.
+A finite score still requires a separate acceptance check.
 
 `Rule 1: PASS` means every compared sensor block has valid measured rows within its predeclared limits;
 `FAIL` means at least one block has no valid rows or exceeds a limit. This synthetic point-sampled
