@@ -6,6 +6,7 @@ import jax.numpy as jnp
 import polars as pl
 from process_control.historian import HistorianMap, MaskPredicate, TagBinding, load_historian
 from process_control.model import Handle, StepStatus
+from process_control.sysid.calibration_residuals import replay_rmse_sum
 from process_control.sysid.resampling import ResamplingMethod
 from process_control.sysid.runner import replay_bound_model
 from process_control.sysid.trace import SamplingKind
@@ -100,6 +101,17 @@ def test_historian_round_trip_matches_bound_model_scan() -> None:
         )
 
     result = replay_bound_model(model, params, trace, key)
+    level = result.arrays.predicted_sensors["level"]
+    assert result.arrays.failure_count > 0
+    assert jnp.any(result.arrays.status.held_last_good)
+    assert jnp.all(jnp.isfinite(level))
+    assert jnp.isnan(
+        replay_rmse_sum(
+            level[:, None],
+            jnp.ones((level.shape[0], 1), dtype=bool),
+            failure_count=result.arrays.failure_count,
+        )
+    )
     assert result.arrays.status.substep_sensors == {}
     _, (expected_sensors, expected_status) = direct_scan()
     for actual, expected in zip(
