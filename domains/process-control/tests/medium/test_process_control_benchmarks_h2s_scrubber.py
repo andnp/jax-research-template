@@ -5,10 +5,14 @@ from typing import NamedTuple
 import jax
 import jax.numpy as jnp
 import pytest
+from process_control.chemistry.stocks import CL2_MOLAR_MASS_G_PER_MOL
 from process_control.conservation.continuity import inventory_residual
 from process_control.controllers.loop_mode import LoopModeCodes
 from process_control.integration_records import AdvanceStatus
 from process_control.model import BoundModel, Handle, Params, StepStatus
+from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA
+from process_control.units.h2s_scrubber.plant import ScrubberPlantState
+from process_control.units.h2s_scrubber.sump import sump_concentrations
 from process_control_benchmarks.environment import EnvParams
 from process_control_benchmarks.h2s_scrubber.config import (
     ARC0879C_OBJECTIVE,
@@ -41,6 +45,14 @@ class BelowCrestStep(NamedTuple):
     initial_sensors: dict[str, jax.Array]
     final_sensors: dict[str, jax.Array]
     model: BoundModel
+
+
+def _sump_amounts(step: BelowCrestStep, handle: Handle) -> dict[str, jax.Array]:
+    """Return each scrubber sump component inventory in mol."""
+    inspected = step.model.inspect(handle)["plant.scrubber"].value
+    assert isinstance(inspected, ScrubberPlantState)
+    amounts = sump_concentrations(inspected.sump, step.config.sulfate_fraction) * inspected.sump.volume_m3
+    return dict(zip(LIQUID_SCHEMA.names, amounts, strict=True))
 
 
 @pytest.fixture(scope="module")
@@ -188,6 +200,23 @@ def test_h2s_sump_volume_matches_liquid_fluxes(below_crest_step: BelowCrestStep)
         0.0,
         atol=2e-5,
     )
+
+
+def test_h2s_chlorine_inventory_matches_bleach_dose(below_crest_step: BelowCrestStep) -> None:
+    """
+    Total liquid chlorine tracks the available chlorine in the bleach dose.
+
+    The factor of two accounts for equimolar chloride accompanying hypochlorite.
+    """
+    initial = _sump_amounts(below_crest_step, below_crest_step.initial_handle)
+    final = _sump_amounts(below_crest_step, below_crest_step.final_handle)
+    initial_total = sum(initial[name] for name in ("free_chlorine", "chloride", "chlorate"))
+    final_total = sum(final[name] for name in ("free_chlorine", "chloride", "chlorate"))
+    bleach_l = below_crest_step.final_sensors["bleach_volume_total"] - below_crest_step.initial_sensors["bleach_volume_total"]
+    bleach_mol = bleach_l * 2.0 * below_crest_step.config.liquid.hypochlorite_available_cl2_g_per_l / CL2_MOLAR_MASS_G_PER_MOL
+
+    assert bleach_l > 0.0
+    assert jnp.allclose(inventory_residual(initial_total, final_total, bleach=bleach_mol), 0.0, atol=5e-5)
 
 
 def test_reward_charges_each_held_flow_for_one_advance() -> None:
