@@ -10,7 +10,6 @@ from process_control.scenarios.diurnal_source import DiurnalSourceState
 from process_control.scenarios.diurnal_source import reset as reset_source
 
 from process_control_benchmarks.environment import EnvParams, EnvState
-from process_control_benchmarks.status import status_info
 from process_control_benchmarks.reject_water.config import RejectWaterConfig
 from process_control_benchmarks.reject_water.model import build_reject_water_model
 from process_control_benchmarks.reject_water.scenario import (
@@ -21,6 +20,7 @@ from process_control_benchmarks.reject_water.scenario import (
 )
 from process_control_benchmarks.rollout import IntervalCarry, IntervalProposal, interval_key, scan_intervals, split_step_keys
 from process_control_benchmarks.spaces import BoundedArraySpace
+from process_control_benchmarks.status import status_info
 
 
 @jax_dataclass
@@ -29,6 +29,7 @@ class RejectWaterMetrics:
     tank_volume: jax.Array
     main_flow: jax.Array
     reject_flow: jax.Array
+    reject_shortfall_volume: jax.Array
     overflow_flow: jax.Array
     nh4_cost: jax.Array
     overflow_cost: jax.Array
@@ -36,7 +37,7 @@ class RejectWaterMetrics:
     @classmethod
     def zeros(cls, dtype: jnp.dtype):
         zero = jnp.zeros((), dtype=dtype)
-        return cls(zero, zero, zero, zero, zero, zero, zero)
+        return cls(zero, zero, zero, zero, zero, zero, zero, zero)
 
 
 @jax_dataclass
@@ -194,6 +195,7 @@ def _metrics(
         tank_volume=sensors["tank_volume"].astype(dtype),
         main_flow=sensors["main_flow"].astype(dtype),
         reject_flow=sensors["reject_flow"].astype(dtype),
+        reject_shortfall_volume=sensors["reject_shortfall_volume"].astype(dtype),
         overflow_flow=sensors["overflow_flow"].astype(dtype),
         nh4_cost=(constants["reward_w_nh4"] * jnp.square(violation / limit)).astype(dtype),
         overflow_cost=(constants["reward_w_overflow"] * sensors["overflow_flow"] / reject_production).astype(dtype),
@@ -207,5 +209,6 @@ def _step_info(status: StepStatus, metrics: RejectWaterMetrics) -> dict[str, jax
         "tank_volume": metrics.tank_volume,
         "main_flow": metrics.main_flow,
         "reject_flow": metrics.reject_flow,
+        "reject_shortfall_volume": metrics.reject_shortfall_volume,
         "overflow_flow": metrics.overflow_flow,
     }

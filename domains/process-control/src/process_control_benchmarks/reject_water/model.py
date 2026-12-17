@@ -9,16 +9,19 @@ from process_control.instrumentation import (
     ActuatorBinding,
     InputSignalSpec,
     Instrumentation,
+    IntervalIntegral,
     PassthroughInstrument,
     RampLimitedPump,
     RampPumpParams,
     ResponseAnalyzerInstrument,
     ResponseAnalyzerParams,
     SensorBinding,
+    draw_shortfall_read,
     inlet_flow_read,
 )
 from process_control.inventory import HoldupState, IdentityChart
 from process_control.kinetics import ZERO_CELSIUS
+from process_control.ledger import LedgerSpec
 from process_control.model import ActionSpec, BoundModel, ExogenousSpec, FieldSpec, Interface, Params, SensorSpec, bind
 from process_control.scenarios.diurnal_source import DIURNAL_TEMPERATURE_C
 from process_control.streams import Stream
@@ -91,6 +94,7 @@ def build_reject_water_model(config: RejectWaterConfig) -> BoundModel:
         ],
         {"main": Port("mixer", "main"), "production": Port("reject_tank", "production")},
         {"effluent": Port("plant", "out"), "overflow": Port("reject_tank", "overflow")},
+        ledgers=(LedgerSpec("draw_shortfall", {"shortfall": "m3/h"}, draw_shortfall_read("reject_tank", RETURN_DRAW)),),
     )
     nh4_high = config.nh4_range_high
     main_flow_high = config.max_flow
@@ -108,6 +112,9 @@ def build_reject_water_model(config: RejectWaterConfig) -> BoundModel:
             "tank_volume": SensorBinding(PassthroughInstrument(), "reject_tank.volume", "tank_volume", (), "m3", _tank_volume),
             "main_flow": SensorBinding(PassthroughInstrument(), "main.flow", "main_flow", (), "m3/h", inlet_flow_read("main")),
             "reject_flow": SensorBinding(PassthroughInstrument(), "reject_tank.return.flow", "reject_flow", (), "m3/h", _return_flow),
+            "reject_shortfall_volume": SensorBinding(
+                PassthroughInstrument(), "ledger.draw_shortfall.shortfall", "reject_shortfall_volume", (), "m3", IntervalIntegral("draw_shortfall", "shortfall")
+            ),
             "overflow_flow": SensorBinding(PassthroughInstrument(), "overflow.flow", "overflow_flow", (), "m3/h", _overflow_flow),
         },
         actuators={
@@ -130,6 +137,7 @@ def build_reject_water_model(config: RejectWaterConfig) -> BoundModel:
             "tank_volume": None,
             "main_flow": None,
             "reject_flow": None,
+            "reject_shortfall_volume": None,
             "overflow_flow": None,
             "reject_pump": RampPumpParams(
                 jnp.asarray(0.0),
@@ -164,6 +172,7 @@ def build_reject_water_model(config: RejectWaterConfig) -> BoundModel:
             SensorSpec("tank_volume", (), "m3", 0.0, config.reject_tank_max, "tank_volume"),
             SensorSpec("main_flow", (), "m3/h", config.min_flow, main_flow_high, "main_flow"),
             SensorSpec("reject_flow", (), "m3/h", 0.0, config.q_reject_max, "reject_flow"),
+            SensorSpec("reject_shortfall_volume", (), "m3", 0.0, config.q_reject_max * config.dt_h, "reject_shortfall_volume"),
             SensorSpec("overflow_flow", (), "m3/h", 0.0, config.reject_production, "overflow_flow"),
         ),
     )

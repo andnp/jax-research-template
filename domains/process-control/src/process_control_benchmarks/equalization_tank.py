@@ -18,13 +18,17 @@ from process_control.instrumentation import (
     ActuatorBinding,
     InputSignalSpec,
     Instrumentation,
+    IntervalIntegral,
     LevelSensor,
     LevelSensorParams,
+    PassthroughInstrument,
     RampLimitedPump,
     RampPumpParams,
     SensorBinding,
+    draw_shortfall_read,
 )
 from process_control.inventory import HoldupState, IdentityChart
+from process_control.ledger import LedgerSpec
 from process_control.model import (
     ActionSpec,
     BoundModel,
@@ -44,7 +48,6 @@ from process_control.streams import Stream
 from process_control.units.holdup import DRAW_INTERLOCK, HoldupParams, OverflowLaw, VariableHoldup, holdup_policy
 
 from process_control_benchmarks.environment import EnvParams, EnvState
-from process_control_benchmarks.status import initial_status, status_info
 from process_control_benchmarks.observations import normalize_observation
 from process_control_benchmarks.rollout import (
     IntervalCarry,
@@ -54,6 +57,7 @@ from process_control_benchmarks.rollout import (
     split_step_keys,
 )
 from process_control_benchmarks.spaces import BoundedArraySpace
+from process_control_benchmarks.status import initial_status, status_info
 
 
 @dataclass(frozen=True)
@@ -161,6 +165,7 @@ class EqualizationMetrics:
     requested_outlet: jax.Array
     overflow_flow: jax.Array
     unmet_outlet_flow: jax.Array
+    unmet_outlet_volume: jax.Array
     flow_rate_penalty: jax.Array
     flow_deviation_penalty: jax.Array
     level_band_penalty: jax.Array
@@ -178,6 +183,7 @@ class EqualizationMetrics:
             requested_outlet=zero,
             overflow_flow=zero,
             unmet_outlet_flow=zero,
+            unmet_outlet_volume=zero,
             flow_rate_penalty=zero,
             flow_deviation_penalty=zero,
             level_band_penalty=zero,
@@ -462,6 +468,7 @@ def _build_model(config: EqualizationTankConfig) -> BoundModel:
         [],
         {"inlet": Port("tank", "inlet")},
         {"outlet": Port("tank", "outlet"), "overflow": Port("tank", "overflow")},
+        ledgers=(LedgerSpec("draw_shortfall", {"shortfall": "m3/h"}, draw_shortfall_read("tank", "outlet")),),
     )
 
     def level(
@@ -545,6 +552,9 @@ def _build_model(config: EqualizationTankConfig) -> BoundModel:
             "outlet_flow": SensorBinding(LevelSensor(config.dt), "q_outlet", "outlet_sensor", (), "m3/h", outlet_flow),
             "outlet_command": SensorBinding(LevelSensor(config.dt), "q_outlet", "outlet_command_sensor", (), "m3/h", outlet_command),
             "overflow_flow": SensorBinding(LevelSensor(config.dt), "overflow.flow", "overflow_sensor", (), "m3/h", overflow_flow),
+            "unmet_outlet_volume": SensorBinding(
+                PassthroughInstrument(), "ledger.draw_shortfall.shortfall", "unmet_outlet_volume", (), "m3", IntervalIntegral("draw_shortfall", "shortfall")
+            ),
         },
         actuators={
             "outlet": ActuatorBinding(
@@ -562,6 +572,7 @@ def _build_model(config: EqualizationTankConfig) -> BoundModel:
             "outlet_sensor": flow_defaults,
             "outlet_command_sensor": flow_defaults,
             "overflow_sensor": inlet_flow_defaults,
+            "unmet_outlet_volume": None,
             "pump": RampPumpParams(
                 jnp.asarray(config.pump_min_flow),
                 jnp.asarray(config.pump_max_flow),
@@ -587,6 +598,7 @@ def _build_model(config: EqualizationTankConfig) -> BoundModel:
             SensorSpec("outlet_flow", (), "m3/h", config.pump_min_flow, config.pump_max_flow, "outlet_flow"),
             SensorSpec("outlet_command", (), "m3/h", config.pump_min_flow, config.pump_max_flow, "outlet_command"),
             SensorSpec("overflow_flow", (), "m3/h", 0.0, inlet_flow_high, "overflow_flow"),
+            SensorSpec("unmet_outlet_volume", (), "m3", 0.0, config.pump_max_flow * config.dt, "unmet_outlet_volume"),
         ),
     )
 
@@ -723,6 +735,7 @@ def _make_metrics(
         requested_outlet=sensors["outlet_command"].astype(dtype),
         overflow_flow=sensors["overflow_flow"].astype(dtype),
         unmet_outlet_flow=unmet_outlet_flow.astype(dtype),
+        unmet_outlet_volume=sensors["unmet_outlet_volume"].astype(dtype),
         flow_rate_penalty=flow_rate_penalty.astype(dtype),
         flow_deviation_penalty=flow_deviation_penalty.astype(dtype),
         level_band_penalty=level_band_penalty.astype(dtype),
@@ -744,6 +757,7 @@ def _step_info(
         "realized_outlet": metrics.realized_outlet,
         "overflow_flow": metrics.overflow_flow,
         "unmet_outlet_flow": metrics.unmet_outlet_flow,
+        "unmet_outlet_volume": metrics.unmet_outlet_volume,
         "flow_rate_penalty": metrics.flow_rate_penalty,
         "flow_deviation_penalty": metrics.flow_deviation_penalty,
         "level_band_penalty": metrics.level_band_penalty,

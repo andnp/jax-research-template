@@ -18,6 +18,7 @@ from process_control.instrumentation import (
     ResponseAnalyzerInstrument,
     ResponseAnalyzerParams,
     SensorBinding,
+    draw_shortfall_read,
 )
 from process_control.integration_records import IntegrationContext
 from process_control.inventory import HoldupState, IdentityChart, reconstruct
@@ -39,6 +40,7 @@ from process_control_benchmarks.dewatering.config import DewateringConfig
 ATMOSPHERIC_PRESSURE_PA = 101_325.0
 TEMPERATURE_K = 20.0 + ZERO_CELSIUS
 PRESS_DRAW = "press_feed"
+_PRESS_DRAW_SHORTFALL = draw_shortfall_read("tank", PRESS_DRAW, "belt_flow")
 
 
 @jax_dataclass
@@ -140,6 +142,7 @@ def build_dewatering_model(config: DewateringConfig) -> BoundModel:
                     "cake_volume": "m3/h",
                     "overflow_volume": "m3/h",
                     "filtrate_solids_kg": "kg/h",
+                    "press_shortfall": "m3/h",
                 },
                 _dewatering_rates,
             ),
@@ -185,6 +188,9 @@ def build_dewatering_model(config: DewateringConfig) -> BoundModel:
             ),
             "throughput": SensorBinding(
                 PassthroughInstrument(), "press.throughput", "throughput", (), "m3/h", _throughput
+            ),
+            "press_shortfall_volume": SensorBinding(
+                PassthroughInstrument(), "ledger.dewatering.press_shortfall", "press_shortfall_volume", (), "m3", IntervalIntegral("dewatering", "press_shortfall")
             ),
             "cake_flow": SensorBinding(
                 PassthroughInstrument(), "press.cake.flow", "cake_flow", (), "m3/h", _cake_flow
@@ -246,6 +252,7 @@ def build_dewatering_model(config: DewateringConfig) -> BoundModel:
             ),
             "filtrate_ideal": None,
             "throughput": None,
+            "press_shortfall_volume": None,
             "cake_flow": None,
             "filtrate_flow": None,
             "polymer_dose_sensor": None,
@@ -294,6 +301,7 @@ def build_dewatering_model(config: DewateringConfig) -> BoundModel:
             SensorSpec("filtrate_tss", (), "g/m3", 0.0, config.filtrate_range_high, "filtrate_tss"),
             SensorSpec("filtrate_ideal", (), "g/m3", 0.0, config.filtrate_range_high, "filtrate_ideal"),
             SensorSpec("throughput", (), "m3/h", 0.0, config.press.max_throughput, "throughput"),
+            SensorSpec("press_shortfall_volume", (), "m3", 0.0, config.press.max_throughput * config.dt_h, "press_shortfall_volume"),
             SensorSpec("cake_flow", (), "m3/h", 0.0, config.press.max_throughput, "cake_flow"),
             SensorSpec("filtrate_flow", (), "m3/h", 0.0, config.press.max_throughput, "filtrate_flow"),
             SensorSpec("polymer_dose", (), "mg/L", 0.0, config.dose_max, "polymer_dose"),
@@ -421,7 +429,6 @@ def _dewatering_rates(
     inputs: Mapping[str, jax.Array],
     context: IntegrationContext,
 ) -> Mapping[str, jax.Array]:
-    del state, context
     streams = evaluation.streams
     cake = streams[Port("press", "cake")]
     filtrate = streams[Port("press", "filtrate")]
@@ -432,4 +439,5 @@ def _dewatering_rates(
         "cake_volume": cake.flow,
         "overflow_volume": overflow.flow,
         "filtrate_solids_kg": filtrate.components[0] * filtrate.flow / 1000.0,
+        "press_shortfall": _PRESS_DRAW_SHORTFALL(state, evaluation, inputs, context)["shortfall"],
     }

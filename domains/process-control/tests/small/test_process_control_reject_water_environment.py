@@ -29,6 +29,7 @@ def test_action_sets_the_return_rate_between_its_endpoints(fraction: float, expe
     _, observation, _, done, info = _first_step(RejectWaterConfig(), fraction)
 
     assert float(info["reject_flow"]) == pytest.approx(expected_flow)
+    assert float(info["reject_shortfall_volume"]) == 0.0
     assert observation.shape == (6,)
     assert not bool(done)
 

@@ -12,7 +12,8 @@ from process_control.controllers.loop_mode import LoopModeCodes
 from process_control.controllers.pi_controller import PIControllerParams, PIControllerState, track_output
 from process_control.controllers.pi_controller import reset as pi_reset
 from process_control.controllers.pi_controller import step as pi_step
-from process_control.flowsheet import FlowsheetReport
+from process_control.flowsheet import FlowsheetReport, Port, RhsEvaluation
+from process_control.integration_records import IntegrationContext
 from process_control.sensors import flow_sensor
 from process_control.sensors.response_time import SensorClass, SensorParams, SensorState
 from process_control.sensors.response_time import reset as sensor_reset
@@ -151,6 +152,25 @@ def inlet_flow_read(
         return stream.flow
 
     return read
+
+
+def draw_shortfall_read(
+    node: str, draw: str, signal: str | None = None
+) -> Callable[[Mapping[str, object], RhsEvaluation, Mapping[str, jax.Array], IntegrationContext], Mapping[str, jax.Array]]:
+    """Read the unmet commanded flow for one draw as a ledger rate named `shortfall`."""
+    command_signal = f"q_{draw}" if signal is None else signal
+
+    def rates(
+        state: Mapping[str, object],
+        evaluation: RhsEvaluation,
+        inputs: Mapping[str, jax.Array],
+        context: IntegrationContext,
+    ) -> Mapping[str, jax.Array]:
+        del state, context
+        delivered = evaluation.streams[Port(node, draw)].flow
+        return {"shortfall": jnp.maximum(inputs[command_signal] - delivered, 0.0)}
+
+    return rates
 
 
 def input_signal_read(

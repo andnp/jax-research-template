@@ -12,10 +12,11 @@ def test_dewatering_decisions_continue_without_reset() -> None:
     action = jnp.asarray((0.5, 0.5))
 
     _, first_state, _, first_done, _ = environment.step(jax.random.key(1), state, action, params)
-    _, second_state, _, second_done, _ = environment.step(jax.random.key(2), first_state, action, params)
+    _, second_state, _, second_done, second_info = environment.step(jax.random.key(2), first_state, action, params)
 
     assert not bool(first_done) and not bool(second_done)
     assert second_state.scenario_state.scenario.step_count == 2
+    assert float(second_info["press_shortfall_volume"]) == 0.0
 
 
 def test_dewatering_environment_declares_six_observations_and_two_actions() -> None:
@@ -40,6 +41,7 @@ def test_dewatering_cost_uses_interval_amounts() -> None:
         "tank_tss": jnp.asarray(100.0),
         "tank_volume": jnp.asarray(1.0),
         "throughput": jnp.asarray(2.0),
+        "press_shortfall_volume": jnp.asarray(0.0),
         "cake_flow": jnp.asarray(0.4),
         "filtrate_flow": jnp.asarray(1.6),
         "overflow": jnp.asarray(0.2),

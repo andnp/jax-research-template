@@ -18,7 +18,6 @@ from process_control_benchmarks.dewatering.scenario import (
     initial_scenario_state,
 )
 from process_control_benchmarks.environment import EnvParams, EnvState
-from process_control_benchmarks.status import status_info
 from process_control_benchmarks.observations import normalize_observation
 from process_control_benchmarks.rollout import (
     IntervalCarry,
@@ -28,6 +27,7 @@ from process_control_benchmarks.rollout import (
     split_step_keys,
 )
 from process_control_benchmarks.spaces import BoundedArraySpace
+from process_control_benchmarks.status import status_info
 
 
 @jax_dataclass
@@ -39,6 +39,7 @@ class DewateringMetrics:
     tank_tss: jax.Array
     tank_level: jax.Array
     throughput: jax.Array
+    press_shortfall_volume: jax.Array
     cake_flow: jax.Array
     filtrate_flow: jax.Array
     overflow: jax.Array
@@ -50,7 +51,7 @@ class DewateringMetrics:
     @classmethod
     def zeros(cls, dtype: jnp.dtype) -> DewateringMetrics:
         zero = jnp.zeros((), dtype=dtype)
-        return cls(zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero)
+        return cls(zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero)
 
 
 @jax_dataclass
@@ -225,6 +226,7 @@ def _metrics(sensors: Mapping[str, jax.Array], constants: Mapping[str, jax.Array
         tank_tss=sensors["tank_tss"].astype(dtype),
         tank_level=(sensors["tank_volume"] / constants["tank_volume_max"]).astype(dtype),
         throughput=sensors["throughput"].astype(dtype),
+        press_shortfall_volume=sensors["press_shortfall_volume"].astype(dtype),
         cake_flow=sensors["cake_flow"].astype(dtype),
         filtrate_flow=sensors["filtrate_flow"].astype(dtype),
         overflow=sensors["overflow"].astype(dtype),
@@ -257,6 +259,7 @@ def _step_info(
         "tank_tss": metrics.tank_tss,
         "tank_level": metrics.tank_level,
         "throughput": metrics.throughput,
+        "press_shortfall_volume": metrics.press_shortfall_volume,
         "q_filtrate": metrics.filtrate_flow,
         "polymer_demand": scenario.polymer_demand,
         "inflow": scenario.inflow,
