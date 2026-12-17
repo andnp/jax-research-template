@@ -5,7 +5,6 @@ import jax
 import jax.numpy as jnp
 from process_control._jax_dataclass import jax_dataclass
 from process_control.disturbances.events import DisturbanceSchedule
-from process_control.integration_records import AdvanceStatus
 from process_control.model import BoundModel, Handle, Params, StepStatus
 from process_control.scenarios.diurnal_source import DiurnalSourceState
 from process_control.scenarios.diurnal_source import reset as reset_source
@@ -19,7 +18,7 @@ from process_control_benchmarks.chlorine.scenario import (
     initial_exogenous,
 )
 from process_control_benchmarks.environment import EnvParams, EnvState
-from process_control_benchmarks.episode import auto_reset, initial_status, status_info
+from process_control_benchmarks.episode import initial_status, status_info
 from process_control_benchmarks.observations import normalize_observation
 from process_control_benchmarks.rollout import (
     IntervalCarry,
@@ -125,13 +124,12 @@ class ChlorineEnvironment:
         action_low, action_high = self.action_space.low, self.action_space.high
         action = jnp.clip(action, jnp.asarray(action_low), jnp.asarray(action_high))
         action_name = "dose" if self.config.controller_mode == "direct" else "residual_setpoint"
-        interval_root_key, reset_key = split_step_keys(key)
+        interval_root_key, _ = split_step_keys(key)
         initial = IntervalCarry(
             handle=state.handle,
             scenario_state=state.scenario_state,
             reward_sum=jnp.zeros((), dtype=self.observation_space.dtype),
-            active=(state.scenario_state.initial_status.integration_status == AdvanceStatus.SUCCESS)
-            & ~state.scenario_state.initial_status.held_last_good,
+            active=jnp.asarray(True),
             status=state.scenario_state.initial_status,
             observation=state.scenario_state.last_observation,
             metrics=state.scenario_state.last_metrics,
@@ -184,18 +182,15 @@ class ChlorineEnvironment:
             return IntervalProposal(next_handle, next_scenario_state, observation, reward, status, metrics)
 
         final = scan_intervals(initial, jnp.arange(self.config.decision_intervals, dtype=jnp.int32), transition)
-        time_limit = jnp.asarray(False)
-        done = ~final.active | time_limit
+        done = jnp.asarray(False)
         next_state = EnvState(
             handle=final.handle,
             scenario_state=final.scenario_state,
             time_index=state.time_index + self.config.decision_intervals,
             episode_step=state.episode_step + 1,
         )
-        info = _step_info(final.status, final.metrics, final.observation, time_limit, done)
-        reset_observation, reset_state = self.reset(reset_key, params)
-        observation, next_state = auto_reset(done, final.observation, next_state, reset_observation, reset_state)
-        return observation, next_state, final.reward_sum, done, info
+        info = _step_info(final.status, final.metrics, final.observation, jnp.asarray(False), done)
+        return final.observation, next_state, final.reward_sum, done, info
 
 
 def make_chlorine_environment(config: ChlorineBenchmarkConfig | None = None) -> ChlorineEnvironment:
