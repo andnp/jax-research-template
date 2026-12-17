@@ -11,6 +11,7 @@ from process_control.catalog import (
     render_unit_type_catalog_markdown,
 )
 from process_control_benchmarks.equalization_tank import make_equalization_environment
+from process_control_benchmarks.h2s_scrubber.environment import make_h2s_scrubber_environment
 
 
 def test_catalog_tracks_configured_equalization_units_and_declarations() -> None:
@@ -48,3 +49,20 @@ def test_catalog_discovers_unit_and_plant_model_types_from_the_package() -> None
     assert totalizer.parameters_from == "configured node.params"
     assert "BSM1Totalizer" in render_unit_type_catalog_markdown(declarations)
     assert json.loads(render_unit_type_catalog_json(declarations))[0]["implementation"] == declarations[0].implementation
+
+
+def test_h2s_catalog_roundtrips_nested_parameters_as_json_values() -> None:
+    """H₂S configuration leaves remain numeric and JSON-native after catalog rendering.
+
+    Nested dataclass and named-tuple fields must remain addressable by dotted paths.
+    """
+    environment = make_h2s_scrubber_environment()
+    config = environment.config
+    flowsheet = environment.model.flowsheet
+    catalog = json.loads(render_catalog_json(catalog_units(flowsheet)))
+    scrubber = next(item for item in catalog if item["name"] == "scrubber")
+    parameters = {item["name"]: item["value"] for item in scrubber["parameters"]}
+
+    assert parameters["sump.weir.crest_m"] == config.sump.overflow_crest_m
+    assert parameters["makeup_position_knots"] == list(config.makeup.position_knots_pct)
+    assert parameters["liquid.caustic_mass_fraction"] == config.liquid.caustic_mass_fraction
