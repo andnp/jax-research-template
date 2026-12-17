@@ -144,7 +144,7 @@ def below_crest_step() -> BelowCrestStep:
     config = replace(
         base,
         sump=replace(base.sump, nominal_level_m=0.4),
-        liquid=replace(base.liquid, gas_humidity_gain_g_per_m3=2.0),
+        liquid=replace(base.liquid, gas_humidity_gain_g_per_m3=2.0, sulfide_retained_fraction=0.25),
     )
     model = make_h2s_scrubber_environment(config).model
     params = model.default_params()
@@ -217,6 +217,27 @@ def test_h2s_chlorine_inventory_matches_bleach_dose(below_crest_step: BelowCrest
 
     assert bleach_l > 0.0
     assert jnp.allclose(inventory_residual(initial_total, final_total, bleach=bleach_mol), 0.0, atol=5e-5)
+
+
+def test_h2s_sulfur_inventory_matches_absorbed_gas(below_crest_step: BelowCrestStep) -> None:
+    """
+    Sulfur inventory increases by the H₂S absorbed from the inlet gas.
+    """
+    initial = _sump_amounts(below_crest_step, below_crest_step.initial_handle)
+    final = _sump_amounts(below_crest_step, below_crest_step.final_handle)
+    sulfur_names = ("total_sulfide", "total_sulfate", "elemental_sulfur")
+    initial_total = sum(initial[name] for name in sulfur_names) + 2.0 * initial["thiosulfate"]
+    final_total = sum(final[name] for name in sulfur_names) + 2.0 * final["thiosulfate"]
+    sensors = below_crest_step.final_sensors
+    molar_volume_l = 22.414 * (below_crest_step.config.synthetic_gas_temperature_c + 273.15) / 273.15
+    gas_litres = sensors["gas_flow"] * below_crest_step.config.dt * 1000.0
+    inlet_mol = gas_litres * below_crest_step.config.gas_source.mean_h2s_ppm * 1e-6 / molar_volume_l
+    absorbed_mol = inlet_mol * sensors["removal"]
+
+    assert sensors["removal"] > 0.0
+    assert absorbed_mol > 0.0
+    assert final["thiosulfate"] > initial["thiosulfate"]
+    assert jnp.allclose(inventory_residual(initial_total, final_total, absorbed=absorbed_mol), 0.0, atol=5e-5)
 
 
 def test_reward_charges_each_held_flow_for_one_advance() -> None:
