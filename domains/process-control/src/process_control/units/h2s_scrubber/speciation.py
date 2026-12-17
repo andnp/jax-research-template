@@ -3,6 +3,7 @@
 import jax
 import jax.numpy as jnp
 from jax.typing import ArrayLike
+
 from process_control.chemistry.speciation import DEFAULT_CONTROLS, SolveControls, evaluate_constants, solve_ideal_charge_balance
 from process_control.units.h2s_scrubber.liquor import LIQUID_BASIS
 

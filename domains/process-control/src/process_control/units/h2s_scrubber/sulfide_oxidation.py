@@ -4,6 +4,7 @@ from fractions import Fraction
 from functools import cache
 
 import numpy as np
+
 from process_control.chemistry.aqueous import DEFAULT_REGISTRY
 from process_control.chemistry.fast_closure import make_fixed_yield_closure
 from process_control.chemistry.reactions import Reaction, compile_reactions

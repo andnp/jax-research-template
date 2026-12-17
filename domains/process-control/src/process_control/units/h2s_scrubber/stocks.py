@@ -1,6 +1,7 @@
 """Caustic and hypochlorite dosing stocks for the scrubber liquor."""
 
 from jax.typing import ArrayLike
+
 from process_control.chemistry.stocks import StockChannels, caustic_from_mass_fraction, hypochlorite_from_assay
 from process_control.chemistry.thermo import STANDARD_PRESSURE_PA
 

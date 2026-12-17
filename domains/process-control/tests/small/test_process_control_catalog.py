@@ -35,6 +35,7 @@ def test_catalog_discovers_unit_and_plant_model_types_from_the_package() -> None
     implementations = {item.implementation for item in declarations}
     assert {
         "process_control.units.holdup.VariableHoldup",
+        "process_control.units.h2s_scrubber.plant.ScrubberPlantUnit",
         "process_control.plants.bsm1_totalizer.BSM1Totalizer",
     } <= implementations
     totalizer = next(item for item in declarations if item.implementation.endswith("BSM1Totalizer"))

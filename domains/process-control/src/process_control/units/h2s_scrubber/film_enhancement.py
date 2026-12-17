@@ -9,6 +9,7 @@ https://doi.org/10.1021/i100008a011 (eq 12).
 from typing import NamedTuple
 
 import jax
+
 from process_control.chemistry.acid_base_enhancement import (
     H2SAcidBaseConstants,
     H2SLiquor,

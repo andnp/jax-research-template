@@ -6,6 +6,7 @@ from typing import NamedTuple
 
 import jax
 import jax.numpy as jnp
+
 from process_control._jax_dataclass import jax_dataclass
 from process_control.chemistry.redox import ElectrodeCalibration
 from process_control.chemistry.thermo import STANDARD_PRESSURE_PA
