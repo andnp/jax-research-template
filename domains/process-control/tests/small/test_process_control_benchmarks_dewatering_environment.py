@@ -1,6 +1,21 @@
+import jax
 import jax.numpy as jnp
 import pytest
 from process_control_benchmarks.dewatering.environment import _metrics, make_dewatering_environment
+
+
+def test_dewatering_decisions_continue_without_reset() -> None:
+    """Advance the same dewatering scenario across multiple environment decisions."""
+    environment = make_dewatering_environment()
+    params = environment.default_params()
+    _, state = environment.reset(jax.random.key(0), params)
+    action = jnp.asarray((0.5, 0.5))
+
+    _, first_state, _, first_done, _ = environment.step(jax.random.key(1), state, action, params)
+    _, second_state, _, second_done, _ = environment.step(jax.random.key(2), first_state, action, params)
+
+    assert not bool(first_done) and not bool(second_done)
+    assert second_state.scenario_state.scenario.step_count == 2
 
 
 def test_dewatering_environment_declares_six_observations_and_two_actions() -> None:
