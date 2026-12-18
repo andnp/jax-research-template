@@ -152,6 +152,7 @@ class StepStatus:
     action_clipped: Mapping[str, jax.Array] = field(default_factory=dict)
     # Plant-shaped: projected minus pre-projection state, summed over accepted substeps.
     projection_delta: Mapping[str, object] = field(default_factory=dict)
+    ledger_quadratures: Mapping[str, Mapping[str, jax.Array]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -527,6 +528,14 @@ class BoundModel:
             substep_sensors=substep_sensors,
             action_clipped=action_clipped,
             projection_delta=advanced.quadratures[PROJECTION],
+            ledger_quadratures={
+                ledger: {
+                    rate: jnp.where(success, value, jnp.zeros_like(value))
+                    for rate, value in rates.items()
+                }
+                for ledger, rates in advanced.quadratures.items()
+                if ledger != PROJECTION
+            },
         )
         return new_handle, self._observations(selected.sensors), status
 

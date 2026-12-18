@@ -852,6 +852,28 @@ def test_continuous_ramp_delivers_the_ramped_interval_volume() -> None:
     assert result.checks.location_iterations == 0
 
 
+def test_bound_model_status_exposes_accepted_ledger_quadratures() -> None:
+    """Expose accepted interval transfers through the step status.
+
+    The outlet integral must equal the volume lost by the zero-inflow holdup.
+    """
+    base = _continuous_flow_model()
+    model = replace(base, flowsheet=replace(base.flowsheet, ledgers=(_flow_ledger(),)))
+    params = model.default_params()
+    inlet = _inlet(0.0)
+    handle, _, _ = model.init(jax.random.key(61), params, inlet)
+    initial_volume = _tank_volume(handle._state.plant)
+
+    next_handle, _, status = jax.jit(model.step)(
+        handle, {"outlet": jnp.asarray(75.0)}, inlet, jax.random.key(62), params
+    )
+
+    volume_change = initial_volume - _tank_volume(next_handle._state.plant)
+    delivered = status.ledger_quadratures["delivered"]["volume"]
+    assert status.integration_status == AdvanceStatus.SUCCESS
+    assert delivered == pytest.approx(float(volume_change), abs=1e-8)
+
+
 def test_continuous_ramp_treats_infinite_rate_as_a_boundary_jump() -> None:
     """An infinite ramp rate jumps to command at the boundary while finite rates remain continuous."""
     pump = RampLimitedPump()
