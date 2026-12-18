@@ -63,6 +63,40 @@ Four independent read-only reviews of core `c3cf79ca`: forensics of the trial bu
 
 **Sound on inspection and by test:** capacity spill (exact on the SPEC case), wet-floor events without recycle, event location and arming, the lag chain, the weir law, PI anti-windup, driver accounting (rejected trials never commit quadratures; failed steps hold the whole handle) and exogenous NaN holds. Chemistry closures, sysid, the historian loader, estimation and per-unit kinetics were not reviewed in depth.
 
+## M5d — Make silent failures loud and fix correctness bugs
+
+Each item gives the defect, a reproduction and the expected behaviour. Write the reproduction as a failing test, then fix it in the smallest commit. Any fix that changes a benchmark trajectory is a NUMERIC CHANGE in its own commit with before/after numbers, and validation tolerances are never loosened. Line numbers are as of `c3cf79ca`; search by name if they have moved.
+
+Regressions from M5c step 3 (fix first):
+
+1. **Wet-floor interlock counts recycle returns as supply.** `VariableHoldup._draw_flows` takes `supply = max(sum(inlet_flows), 0)`, which includes recycle returned on an inlet, while recycle draws are excluded from the scaled demand. Reproduce: makeup inlet 1, recirculation draw 6 listed in `recycle_draws` and returned on an inlet, blowdown draw 3, `V=0.6`, `V_min=0.5`. Today the interlock fires, blowdown stays 3, `dV/dt = -2` at the floor and the step returns `RETRY_EXHAUSTED`. Expected: supply excludes recycle returns, blowdown is scaled to 1 and the volume holds. Also handle negative inlets (evaporation): `holdup_policy` documents a cap on negative inlet flows that no code applies; make the code or the docstring true.
+2. **The cycle error does not name the fix.** Since every draw is interlocked unless listed in `recycle_draws`, the R-2 recycle wiring from the Elm build (project `results/recycle-blind-32692e50/elm-integrated/current-core.txt`) now fails `build_flowsheet` with "field dependencies form a cycle" (`field_graph.py`, `_cycle_message`). When a cycle passes through a holdup's draw interlock, say which draw to list in `recycle_draws`. Test with the R-2 wiring.
+
+Silent wrong wiring:
+
+3. **Implicit global signal routing.** `flowsheet._route` falls back to `node.inputs.get(port, port)`, so an unrouted input port reads a plant-wide signal named after the port. Two holdups each with draw `outlet` both read `q_outlet`. Expected: unrouted ports are rejected at build, or default to an instance-scoped name; a signal read by two nodes must be declared shared.
+4. **Fit paths that match nothing are skipped.** `ParameterSpace.decode` (`sysid/parameter_space.py`) leaves unmatched leaves unchanged, so a mistyped path yields identical scores for every candidate and a plausible fitted value. Expected: construction validates every path against the parameter tree and names the nearest valid path.
+5. **Clipped actions are not reported.** `BoundModel.step` clips actions to `ActionSpec` bounds (`model.py`, around line 293) with no flag in `StepStatus`; a 50 V command realizes 10 V with `held=False`. Expected: a per-action clipped flag in status or info.
+6. **Units are unchecked strings.** Sensor, actuator and input units are only compared for equality, so `"furlongs"` is accepted, and `SensorBinding.source` is never read (`instrumentation.py`, around line 204). Expected: reject unknown units against one declared unit registry; validate `source` against the model's state, or delete the field.
+7. **Replay does not compare clocks.** `replay_bound_model` (`sysid/runner.py`) never compares `HistorianMap.sample_period` (seconds) with the bound `control_period` (hours by convention); a 2-minute model period replayed against 2 s data reports zero failures. Expected: a mismatch fails with both values and units.
+
+Actuator behaviour:
+
+8. **A pump with a positive minimum cannot be switched off.** The ramp-limited actuator clips commands to `[min_output, max_output]` (`actuators/ramp_limited.py`, lines 58 and 62), so with a 2 V minimum a 0 V command realizes 2 V and a controller cannot stop the pump. Expected: an explicit off state below a minimum running output.
+9. **A stopped ramp-limited pump never restarts** when `ramp_rate·dt < stop_output` (`instrumentation.py`, around lines 303–313). Reproduce: min 0, max 100, ramp 10/h, stop 5, `dt` 0.25 h, command 50: output stays 0 every step. The H₂S scrubber passes `stop_rpm` to this pump; check whether its configuration triggers this.
+
+Numerical correctness:
+
+10. **ETDRK4 ledgers disagree with the state.** `etdrk4_trial` (`integration.py`, around line 173) integrates ledger rates with RK4 weights while the state takes the exponential step. Reproduce: `dx/dt = -10x`, ledger rate `10x`, `dt = 1`: one substep gives ledger 1.712 against a state change of 0.99995 (four substeps: 1.011; RK4 with 100 substeps matches). BSM1 AvN defaults to ETDRK4 (`bsm1_avn/config.py`) and its compliance values read these quadratures.
+11. **Gradients ignore event resets.** The custom JVP replays accepted segments (`integration.py`, `_replay_accepted_path`, around lines 523–578) without applying `registry.reset`. Reproduce: `dx/dt = 1`, `dy/dt = x`, an event resetting `x` to 0 when it crosses 1, `x0 = 0.3`, 2 h: the primal gives `y = 1.3` but `d y / d x0` is 2.0 against 1.0 analytically and by finite difference. The membrane unit uses resets for backwash and CIP (`units/membrane.py`), so any gradient-based fit through a backwash is wrong.
+12. **Float32 clocks drift.** Accumulating `time_h += 1/60` in float32 (`scenarios/tabular_influent.py`, around line 178, and benchmark clocks) reaches 8,737 h instead of 8,760 h after a year. Expected: derive time from an integer step count.
+13. **Projections create unrecorded mass.** `BoundModel.step` advances without `observe_projection`, so projection floors such as the digester's `min_x_bio` (`units/anaerobic_digester.py`, around lines 439–448) and the layered settler (`units/layered_settler.py`, around line 170) inject mass that no ledger sees; digester biomass can never wash out. Expected: projection terms appear in the ledger and in info; revisit the floor.
+14. **End-of-interval values are held across the interval.** The actuator output at the end of an interval is applied over the whole interval, and sensors see the end-of-interval truth (`model.py`, around lines 338–342 and 436–438). An equalization ramp from 50 to 75 m³/h delivers 18.75 m³ instead of 15.63 m³; a first-order sensor with `dt = τ` on a linear ramp reads 0.63 instead of 0.37. `capture_substeps` helps sensors but not actuators. This is the ADR 001 design: decide whether to integrate actuator dynamics inside the interval, record the decision in an ADR, and test it.
+15. **Latent:** `Flowsheet.advance` builds step-sampler inputs without `context.modes` (`flowsheet.py`, around lines 381–382); a sampled node that reads a mode port would raise `KeyError`.
+16. **Documentation drift:** ADR 001 still mentions `DEPLETED` (removed in M5c) and shows `ActionSpec` without its required `target` and `bind` without `substeps`, `initial_state` and `initial_modes`.
+
+**Exit check** — every item has a regression test that failed before its fix; process-control small and medium tiers, the RL bridge tests and the validation suites pass at unchanged tolerances; NUMERIC CHANGE commits list the affected benchmarks with before/after values.
+
 ## M5c — Continuing control follow-up
 
 Verify the [continuing-control contract](../SPEC.md) on the core revision used by project callers.
