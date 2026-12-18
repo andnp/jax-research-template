@@ -115,6 +115,24 @@ T-101 drainage follows true head at each stage. R-2 samples B volume and pump co
 minute, clips recycle to its physical limit and holds that rate. Only declared feedback can route a
 sensor into actuation. Changing sensor delay in open loop must leave transfers and inventories unchanged.
 
+### Account for accepted transfers
+
+```python
+trace = replay_testbed(model, initial, actions, disturbances, keys, params)
+balances = check_conservation(trace, quantities=("water_volume", "tracer_mass"),
+                              scopes=("unit", "plant"), tolerances=limits)
+```
+
+Keep `step` returning handle, sensors and status. Collect diagnostics explicitly during replay.
+Reuse `LedgerSpec` and the accepted quadratures behind `IntervalIntegral`. Exclude rejected attempts.
+For each interval report inventory change minus signed integrated transfers and declared sources,
+including spill. Internal transfers cancel at plant scope. Give projections their own accounting.
+Flag a held interval as failed even if its residual vanishes. Missing terms make a check unavailable.
+
+Report quantity, basis, units, interval, owner, signed contributions, residual, tolerance and worst
+excursion. At 11.8 m³ with a 12 m³ crest and net inflow 0.5 m³/min, one minute yields 0.3 m³ spill.
+Tests must catch an omitted spill, a reversed sign and using the final rate for the whole minute.
+
 ## Benchmarks
 
 Identified plants published as RL research benchmarks live in this library, in a separate package (for example
