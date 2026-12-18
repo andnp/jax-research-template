@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted |
+| Status | Accepted baseline with proposed extensions below |
 | Owner | Andy |
 | Created | 2026-12-11 |
 | Related | [2026-05-16 modelling toolkit design](../../docs/design/2026-05-16-process-control-modeling-toolkit.md) (this spec supersedes it where they conflict) |
@@ -22,7 +22,7 @@ every other plant model lives in project code.
 | User | Job to be done |
 |---|---|
 | Benchmark author (researcher) | Build a credible, challenging simulator for an RL benchmark and state what it supports. |
-| Modelling agent (Claude, unreviewed) | Turn a new plant's flowsheet, tag list and historian into a calibrated model with a fidelity report, using only SDK tools. Plants span industries: water and wastewater, oil and gas, pulp and paper, mining. |
+| Modelling agent (unreviewed) | Turn a new plant's flowsheet, tag list and historian into a calibrated model with a fidelity report, using only SDK tools. Plants span industries: water and wastewater, oil and gas, pulp and paper, mining. |
 | Consumer (RL controller, benchmark suite) | Use the model however it chooses: decision-time planning (MPC-style), data augmentation (Dyna-style), learned world models trained end to end (Dreamer-style), or anything else. |
 
 ## Expectations
@@ -69,6 +69,16 @@ build them and no one will review its output, consumers must assume every model 
    - No rewards, policies or learning.
 9. **An SDK the modelling agent can drive.** Self-describing modules, errors that say what to fix, recorded
    provenance, and fidelity reports readable without the code.
+
+## Proposed authoring and validation contract
+
+The first product test is whether an agent can turn a P&ID, equipment records and a historian
+into a reproducible testbed for screening controllers. Prioritize dynamics that could reverse a
+decision. State which operating regimes the evidence supports. Site deployment requires separate evidence.
+
+The following examples specify **target APIs**. New names are illustrative and unavailable today.
+Keep the [bound model contract](docs/adrs/001-bound-model.md) and one execution path through
+`build_flowsheet` and `bind`. The [roadmap](docs/roadmap.md) records the motivating trials.
 
 ## Benchmarks
 
@@ -126,10 +136,7 @@ another company monorepo and later open-sourced as an RL benchmark suite.
 - A new benchmark needs little or no new library code.
 - A model runs inside a compiled training loop with no host round trips.
 
-## Known gaps against this spec (2026-12-12)
+## Known limitation
 
-- Benchmarks live inside the SDK package (`process_control.benchmarks`, with `control_slots`) and mix plant
-  building with environment logic. They move to the benchmarks package, reduced to the three steps above.
-- No generic state estimator exists.
 - Reverse-over-reverse `jax.grad(jax.grad(loss))` is unsupported through the guarded integrator's dynamic
   `while_loop`; forward-over-reverse `jax.hessian(loss)` is supported. See ADR 002.
