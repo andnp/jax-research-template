@@ -33,7 +33,7 @@ is structural: define the small `Environment` protocol locally and do not add a 
 
 Each environment exposes `default_params`, `reset(key, params)`, `step(key, state, action,
 params)`, `observation_space`, and `action_space`. `reset` returns `(observation, state)` and
-`step` returns `(observation, state, reward, done, info)`, matching the Gymnax calling convention.
+`step` returns `(observation, state, reward, done, info)`, matching the Gymnax calling convention. (2026-12-17: superseded — benchmarks are continuing tasks: `reset` initialises the plant, `step` never resets it, and `done` is always false (SPEC.md). Every `step` in `src/process_control_benchmarks/` returns `done = jnp.asarray(False)`.)
 The spaces expose the flattened float32 observation shape and the float32 action shape and bounds;
 the environment's named SDK interface remains the source for physical units and bounds before
 benchmark-side flattening and normalization.
@@ -55,13 +55,13 @@ by ADR 001.
 The benchmark uses end-of-interval model observations. A new `Handle`, the next sensor mapping,
 status, scenario state, and counters are carried through each interval. Rewards use only declared
 sensors and declared economic quantities; benchmark code cannot read internal plant state through
-the normal API. If `StepStatus` reports `DEPLETED`, the benchmark declares whether that physical
+the normal API. (2026-12-17: superseded — `AdvanceStatus` no longer has `DEPLETED`, so `StepStatus` cannot report it; the continuing-control contract in SPEC.md applies.) Formerly, if `StepStatus` reported `DEPLETED`, the benchmark declared whether that physical
 event is task termination or a simulation cutoff. For equalization, reaching the minimum wet-level
 interlock is a modeled mode transition: outlet flow stops, the episode continues with `SUCCESS`, and
 continued outlet demand is penalized as unmet flow. Other non-success held statuses (retry/event budget
 exhausted, invalid stage, invalid exogenous input, or invalid sensors) are simulator failures and
 also truncate the episode; reporting them as terminations would train agents toward zero
-continuation value after a numerical failure. The episode transition reports `done=True` and a
+continuation value after a numerical failure. (2026-12-17: superseded — no benchmark terminates, truncates or auto-resets; `done` is always false and no terminal-cause or terminal-observation metadata is returned, per SPEC.md. The former rules follow.) The episode transition reports `done=True` and a
 terminal-cause code in `info`. The benchmark auto-resets on a terminal transition using a reset key
 derived from the supplied step key, returning the reset observation and state for scan-friendly
 collection. `info` retains the terminal observation, terminal model status, terminal cause, and
@@ -75,7 +75,7 @@ contains terminal-cause information, the model `StepStatus` fields needed for
 diagnosis, and benchmark metrics such as constraint penalties. It does not contain Python objects,
 variable-length collections, or hidden plant state, except explicitly named inspect-derived
 evaluation diagnostics such as `true_level`; those diagnostics never enter observations or rewards.
-Auto-reset metadata is retained in `info` so the returned observation can safely be the next
+(2026-12-17: superseded — there is no auto-reset, so no reset metadata is returned in `info`.) Auto-reset metadata is retained in `info` so the returned observation can safely be the next
 episode's reset observation.
 
 ### Benchmark composition and provenance
@@ -87,7 +87,7 @@ An entry is organized into four explicit parts:
 * `scenario` generates explicit exogenous values and parameter variation, including noise, drift,
   and periodic disturbances, from the supplied PRNG keys;
 * `reward` and `episode` consume observations, statuses, and declared economic quantities and
-  define reward, termination, truncation, and auto-reset.
+  define reward, termination, truncation, and auto-reset. (2026-12-17: superseded — termination, truncation and auto-reset are removed; `done` is always false, per SPEC.md.)
 
 These parts configure the SDK and add no process physics. Reusable physical behavior belongs in
 `process_control` units or instrumentation, not a benchmark adapter. Benchmark rewards may not
