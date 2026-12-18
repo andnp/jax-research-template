@@ -147,6 +147,7 @@ class StepStatus:
     exogenous_valid: jax.Array
     held_last_good: jax.Array
     substep_sensors: Mapping[str, jax.Array] = field(default_factory=dict)
+    action_clipped: Mapping[str, jax.Array] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -264,6 +265,7 @@ class BoundModel:
             sensors_valid=sensors_valid,
             exogenous_valid=exogenous_valid,
             reason=initial_checks.reason,
+            action_clipped={spec.name: jnp.asarray(False) for spec in self.specs.actions},
         )
 
     def step(
@@ -289,6 +291,13 @@ class BoundModel:
             action_value = jnp.asarray(action[spec.name])
             if action_value.shape != spec.shape:
                 raise ValueError(f"action {spec.name!r} must have shape {spec.shape}, got {action_value.shape}")
+        action_clipped = {
+            spec.name: jnp.any(
+                (jnp.asarray(action[spec.name]) < jnp.asarray(spec.low))
+                | (jnp.asarray(action[spec.name]) > jnp.asarray(spec.high))
+            )
+            for spec in self.specs.actions
+        }
         action = {
             spec.name: jnp.clip(jnp.asarray(action[spec.name]), jnp.asarray(spec.low), jnp.asarray(spec.high))
             for spec in self.specs.actions
@@ -473,6 +482,7 @@ class BoundModel:
             exogenous_valid=exogenous_valid,
             held_last_good=~success,
             substep_sensors=substep_sensors,
+            action_clipped=action_clipped,
         )
         return new_handle, self._observations(selected.sensors), status
 
@@ -791,6 +801,7 @@ def _status(
     sensors_valid: jax.Array,
     exogenous_valid: jax.Array,
     reason: jax.Array,
+    action_clipped: Mapping[str, jax.Array],
 ) -> StepStatus:
     return StepStatus(
         integration_status=jnp.asarray(status, dtype=jnp.int32),
@@ -805,6 +816,7 @@ def _status(
         sensors_valid=jnp.asarray(sensors_valid),
         exogenous_valid=jnp.asarray(exogenous_valid),
         held_last_good=jnp.asarray(held),
+        action_clipped=action_clipped,
     )
 
 

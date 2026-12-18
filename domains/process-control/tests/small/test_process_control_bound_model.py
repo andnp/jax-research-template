@@ -954,6 +954,27 @@ def test_action_shape_is_checked_before_clipping():
         raise AssertionError("wrong action shape was accepted")
 
 
+def test_clipped_action_is_reported_without_holding_the_step() -> None:
+    """Report an out-of-range command that clips while the model step succeeds.
+
+    The actuator should receive the clipped value and status should identify the action.
+    """
+    original = _equalization_model()
+    action_spec = replace(original.specs.actions[0], high=10.0)
+    model = replace(original, specs=replace(original.specs, actions=(action_spec,)))
+    params = model.default_params()
+    key = jax.random.key(141)
+    handle, _, _ = model.init(key, params, _inlet())
+
+    next_handle, _, status = model.step(handle, {"outlet": jnp.asarray(50.0)}, _inlet(), key, params)
+
+    actuator = model.inspect(next_handle)["actuator.outlet.state"].value
+    assert isinstance(actuator, RampLimitedActuatorState)
+    assert actuator.current_output == 10.0
+    assert not bool(status.held_last_good)
+    assert bool(status.action_clipped["outlet"])
+
+
 def test_bind_rejects_ambiguous_or_unresolved_routes():
     """Binding rejects undeclared routes, duplicate writers, unresolved loops, and bypass actions."""
     model = _equalization_model()
