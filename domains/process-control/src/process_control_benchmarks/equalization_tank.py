@@ -169,6 +169,9 @@ class EqualizationMetrics:
     realized_outlet: jax.Array
     true_level: jax.Array
     requested_outlet: jax.Array
+    inlet_volume: jax.Array
+    outlet_volume: jax.Array
+    overflow_volume: jax.Array
     overflow_flow: jax.Array
     unmet_outlet_flow: jax.Array
     unmet_outlet_volume: jax.Array
@@ -187,6 +190,9 @@ class EqualizationMetrics:
             realized_outlet=zero,
             true_level=zero,
             requested_outlet=zero,
+            inlet_volume=zero,
+            outlet_volume=zero,
+            overflow_volume=zero,
             overflow_flow=zero,
             unmet_outlet_flow=zero,
             unmet_outlet_volume=zero,
@@ -276,6 +282,8 @@ class EqualizationTankEnvironment:
         initial_metrics = _make_metrics(
             sensors,
             initial_true_level,
+            EqualizationMetrics.zeros(self.observation_space.dtype),
+            0.0,
             initial_unmet_outlet,
             zero_penalty,
             zero_penalty,
@@ -322,7 +330,13 @@ class EqualizationTankEnvironment:
             active=jnp.asarray(True),
             status=state.scenario_state.initial_status,
             observation=state.scenario_state.last_observation,
-            metrics=state.scenario_state.last_metrics,
+            # Volumes sum accepted intervals within this decision, including partial progress.
+            metrics=replace(
+                state.scenario_state.last_metrics,
+                inlet_volume=jnp.zeros_like(state.scenario_state.last_metrics.inlet_volume),
+                outlet_volume=jnp.zeros_like(state.scenario_state.last_metrics.outlet_volume),
+                overflow_volume=jnp.zeros_like(state.scenario_state.last_metrics.overflow_volume),
+            ),
         )
 
         def transition(
@@ -395,6 +409,8 @@ class EqualizationTankEnvironment:
             metrics = _make_metrics(
                 sensors,
                 true_level,
+                carry.metrics,
+                self.config.dt,
                 unmet_outlet_flow,
                 flow_rate_penalty,
                 flow_deviation_penalty,
@@ -739,6 +755,8 @@ def _inlet_flow_high(config: EqualizationTankConfig) -> float:
 def _make_metrics(
     sensors: Mapping[str, jax.Array],
     true_level: jax.Array,
+    previous: EqualizationMetrics,
+    dt: float,
     unmet_outlet_flow: jax.Array,
     flow_rate_penalty: jax.Array,
     flow_deviation_penalty: jax.Array,
@@ -753,6 +771,9 @@ def _make_metrics(
         realized_outlet=sensors["outlet_flow"].astype(dtype),
         true_level=true_level.astype(dtype),
         requested_outlet=sensors["outlet_command"].astype(dtype),
+        inlet_volume=previous.inlet_volume + (sensors["inlet_flow"] * dt).astype(dtype),
+        outlet_volume=previous.outlet_volume + sensors["outlet_volume"].astype(dtype),
+        overflow_volume=previous.overflow_volume + sensors["overflow_volume"].astype(dtype),
         overflow_flow=sensors["overflow_flow"].astype(dtype),
         unmet_outlet_flow=unmet_outlet_flow.astype(dtype),
         unmet_outlet_volume=sensors["unmet_outlet_volume"].astype(dtype),
@@ -775,6 +796,9 @@ def _step_info(
         "true_level": metrics.true_level,
         "requested_outlet": metrics.requested_outlet,
         "realized_outlet": metrics.realized_outlet,
+        "inlet_volume": metrics.inlet_volume,
+        "outlet_volume": metrics.outlet_volume,
+        "overflow_volume": metrics.overflow_volume,
         "overflow_flow": metrics.overflow_flow,
         "unmet_outlet_flow": metrics.unmet_outlet_flow,
         "unmet_outlet_volume": metrics.unmet_outlet_volume,
