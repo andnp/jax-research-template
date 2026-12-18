@@ -19,7 +19,7 @@ from process_control.instrumentation import (
     SensorBinding,
     actuator_output_signal,
 )
-from process_control.integration import DEFAULT_BUDGET, AdvanceBudget, Integrator
+from process_control.integration import DEFAULT_BUDGET, PROJECTION, AdvanceBudget, Integrator
 from process_control.integration_records import AdvanceStatus, IntegrationContext
 from process_control.streams import Stream
 from process_control.unit_registry import validate_unit
@@ -150,6 +150,8 @@ class StepStatus:
     held_last_good: jax.Array
     substep_sensors: Mapping[str, jax.Array] = field(default_factory=dict)
     action_clipped: Mapping[str, jax.Array] = field(default_factory=dict)
+    # Plant-shaped: projected minus pre-projection state, summed over accepted substeps.
+    projection_delta: Mapping[str, object] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -268,6 +270,7 @@ class BoundModel:
             exogenous_valid=exogenous_valid,
             reason=initial_checks.reason,
             action_clipped={spec.name: jnp.asarray(False) for spec in self.specs.actions},
+            projection_delta=jax.tree.map(jnp.zeros_like, plant),
         )
 
     def step(
@@ -363,6 +366,7 @@ class BoundModel:
             handle._state.context,
             self.budget,
             self.integrator,
+            observe_projection=_observe_projection,
             capture_substeps=capture_substeps,
         )
         def select_report_value(new: jax.Array, old: jax.Array) -> jax.Array:
@@ -485,6 +489,7 @@ class BoundModel:
             held_last_good=~success,
             substep_sensors=substep_sensors,
             action_clipped=action_clipped,
+            projection_delta=advanced.quadratures[PROJECTION],
         )
         return new_handle, self._observations(selected.sensors), status
 
@@ -804,6 +809,7 @@ def _status(
     exogenous_valid: jax.Array,
     reason: jax.Array,
     action_clipped: Mapping[str, jax.Array],
+    projection_delta: Mapping[str, object],
 ) -> StepStatus:
     return StepStatus(
         integration_status=jnp.asarray(status, dtype=jnp.int32),
@@ -819,7 +825,12 @@ def _status(
         exogenous_valid=jnp.asarray(exogenous_valid),
         held_last_good=jnp.asarray(held),
         action_clipped=action_clipped,
+        projection_delta=projection_delta,
     )
+
+
+def _observe_projection(raw: Mapping[str, object], projected: Mapping[str, object]) -> Mapping[str, jax.Array]:
+    return jax.tree.map(jnp.subtract, projected, raw)
 
 
 def _bounded_exogenous_value(value: jax.Array, spec: FieldSpec) -> tuple[jax.Array, jax.Array]:
