@@ -5,6 +5,7 @@ import jax
 import jax.numpy as jnp
 from process_control._jax_dataclass import jax_dataclass
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
+from process_control.conservation.transfers import liquid_transfer_ledger
 from process_control.disturbances.generator import (
     DisturbanceSpec,
     DisturbanceState,
@@ -471,7 +472,11 @@ def _build_model(config: EqualizationTankConfig) -> BoundModel:
         [],
         {"inlet": Port("tank", "inlet")},
         {"outlet": Port("tank", "outlet"), "overflow": Port("tank", "overflow")},
-        ledgers=(LedgerSpec("draw_shortfall", {"shortfall": "m3/h"}, draw_shortfall_read("tank", "outlet")),),
+        ledgers=(
+            LedgerSpec("draw_shortfall", {"shortfall": "m3/h"}, draw_shortfall_read("tank", "outlet")),
+            liquid_transfer_ledger("outlet", Port("tank", "outlet"), schema),
+            liquid_transfer_ledger("overflow", Port("tank", "overflow"), schema),
+        ),
     )
 
     def level(
@@ -555,6 +560,12 @@ def _build_model(config: EqualizationTankConfig) -> BoundModel:
             "outlet_flow": SensorBinding(LevelSensor(config.dt), "q_outlet", "outlet_sensor", (), "m3/h", outlet_flow),
             "outlet_command": SensorBinding(LevelSensor(config.dt), "q_outlet", "outlet_command_sensor", (), "m3/h", outlet_command),
             "overflow_flow": SensorBinding(LevelSensor(config.dt), "overflow.flow", "overflow_sensor", (), "m3/h", overflow_flow),
+            "outlet_volume": SensorBinding(
+                PassthroughInstrument(), "ledger.outlet.volume", "outlet_volume", (), "m3", IntervalIntegral("outlet", "volume")
+            ),
+            "overflow_volume": SensorBinding(
+                PassthroughInstrument(), "ledger.overflow.volume", "overflow_volume", (), "m3", IntervalIntegral("overflow", "volume")
+            ),
             "unmet_outlet_volume": SensorBinding(
                 PassthroughInstrument(), "ledger.draw_shortfall.shortfall", "unmet_outlet_volume", (), "m3", IntervalIntegral("draw_shortfall", "shortfall")
             ),
@@ -575,6 +586,8 @@ def _build_model(config: EqualizationTankConfig) -> BoundModel:
             "outlet_sensor": flow_defaults,
             "outlet_command_sensor": flow_defaults,
             "overflow_sensor": inlet_flow_defaults,
+            "outlet_volume": None,
+            "overflow_volume": None,
             "unmet_outlet_volume": None,
             "pump": RampPumpParams(
                 jnp.asarray(config.pump_min_flow),
@@ -601,6 +614,8 @@ def _build_model(config: EqualizationTankConfig) -> BoundModel:
             SensorSpec("outlet_flow", (), "m3/h", config.pump_min_flow, config.pump_max_flow, "outlet_flow"),
             SensorSpec("outlet_command", (), "m3/h", config.pump_min_flow, config.pump_max_flow, "outlet_command"),
             SensorSpec("overflow_flow", (), "m3/h", 0.0, inlet_flow_high, "overflow_flow"),
+            SensorSpec("outlet_volume", (), "m3", 0.0, config.pump_max_flow * config.dt, "outlet_volume"),
+            SensorSpec("overflow_volume", (), "m3", 0.0, inlet_flow_high * config.dt, "overflow_volume"),
             SensorSpec("unmet_outlet_volume", (), "m3", 0.0, config.pump_max_flow * config.dt, "unmet_outlet_volume"),
         ),
     )
