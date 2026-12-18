@@ -39,12 +39,13 @@ class OverflowLaw(Enum):
 
 @jax_dataclass
 class HoldupParams:
-    """The wet-domain minimum volume (m³) and the overflow's weir with its level geometry, or its fixed capacity (m³)."""
+    """Wet-domain minimum volume, overflow geometry/capacity and relative wet-interlock release margin."""
 
     v_min_m3: jax.Array | float
     geometry: LevelGeometry | None = None
     weir: RectangularWeir | None = None
     capacity_m3: jax.Array | float | None = None
+    release_fraction: jax.Array | float = 1e-3
 
 
 class Hydraulics(NamedTuple):
@@ -71,8 +72,8 @@ class VariableHoldup:
     Draw flows come from their `q_<draw>` signals without capping against the contents, so a draw above the
     feed drains storage. Every draw is interlocked unless listed in `recycle_draws`, which names flows
     returned to this holdup and therefore removing no net volume. At the wet level the `draw_interlock` mode
-    scales service draws proportionally to positive inlet supply; reaching the level and the commanded net
-    flow becoming positive again are events of `holdup_policy`. Under the weir law the overflow follows from the stored volume over the weir in
+    scales service draws proportionally to positive inlet supply; releasing that interlock requires commanded
+    net inflow to exceed `release_fraction` of positive inlet supply. Under the weir law the overflow follows from the stored volume over the weir in
     `HoldupParams`, a head over the crest rather than a hard capacity. Under the capacity law it is zero
     until the `capacity_active` mode holds, then spills the positive net inflow so the volume stays at the
     boundary; reaching and leaving the boundary are events of `holdup_policy`. Each of the `loads` is a
@@ -371,7 +372,11 @@ def holdup_policy(
         def commanded_net_inflow(
             state: HoldupState, params: HoldupParams, current: Modes, inputs: Modes, fields: Mapping[LocalField, jax.Array]
         ) -> jax.Array:
-            return unit.commanded_net_inflow(jnp.stack([fields[read] for read in inflows]), inputs)
+            inlet_flows = jnp.stack([fields[read] for read in inflows])
+            net_inflow = unit.commanded_net_inflow(inlet_flows, inputs)
+            supply = jnp.maximum(jnp.sum(inlet_flows), 0.0)
+            # The 0.1% release margin is below flow-instrument resolution.
+            return net_inflow - params.release_fraction * supply
 
         events += [
             EventSpec("wet_interlock", wet_margin, "m3", CrossingDirection.DOWN, _mode_is(DRAW_INTERLOCK, 0), volume, _set(DRAW_INTERLOCK, 1), (DRAW_INTERLOCK,)),

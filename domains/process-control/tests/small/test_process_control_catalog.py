@@ -23,7 +23,7 @@ def test_catalog_tracks_configured_equalization_units_and_declarations() -> None
     assert {unit.name for unit in catalog} == set(flowsheet.nodes)
     tank = query_catalog(catalog, "tank")
     assert {port.name for port in tank.ports} == {"inlet", "outlet", "overflow"}
-    assert {parameter.name for parameter in tank.parameters} == {"v_min_m3", "geometry", "weir", "capacity_m3"}
+    assert {parameter.name for parameter in tank.parameters} == {"v_min_m3", "geometry", "weir", "capacity_m3", "release_fraction"}
     assert {parameter.valid_range for parameter in tank.parameters} == {"undeclared"}
     capacity = next(parameter for parameter in tank.parameters if parameter.name == "capacity_m3")
     assert capacity.value == 300.0

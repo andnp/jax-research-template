@@ -9,11 +9,13 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from process_control.actuators.ramp_limited import RampLimitedActuatorState
 from process_control.binding import NamedAccess, Requirement
 from process_control.chemistry.fast_closure import FastReactionClosure
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.fields import LocalField, Phase, PortSpec, PrescribedContext, StreamField
 from process_control.flowsheet import Mixer, Node, Port, advance_unit, build_flowsheet
+from process_control.instrumentation import RampLimitedPump, RampPumpParams
 from process_control.integration_records import AdvanceStatus
 from process_control.inventory import HoldupState
 from process_control.kinetics import KineticSource
@@ -79,6 +81,36 @@ def _holdup(
     recycle_draws: tuple[str, ...] = (),
 ) -> VariableHoldup:
     return VariableHoldup(SCHEMA, inlets, draws, overflow, sources, recycle_draws=recycle_draws, loads=loads, context=CONTEXT)
+
+
+def _advance_wet_interlock(feed_flow: float, initial_draw: float, command: float):
+    unit = _holdup()
+    v_min = jnp.asarray(149.4)
+    params = HoldupParams(v_min_m3=v_min)
+    plant = build_flowsheet(
+        {"sump": Node(unit, params, inputs={"temperature_k": "temperature"}, policy=holdup_policy(unit))},
+        [],
+        {"feed": Port("sump", "feed")},
+        {"pump": Port("sump", "pump")},
+    )
+    pump_params = RampPumpParams(jnp.asarray(0.0), jnp.asarray(150.0), jnp.asarray(1.0))
+    continuous = RampLimitedPump().continuous_input(
+        "actuator.pump",
+        "sump.q_pump",
+        RampLimitedActuatorState(jnp.asarray(initial_draw)),
+        jnp.asarray(command),
+        pump_params,
+    )
+    state = {"sump": HoldupState(v_min, jnp.asarray([v_min * 2.0, v_min]))}
+    return plant.advance(
+        state,
+        {"feed": _stream(feed_flow, 2.0, 1.0)},
+        {"temperature": TEMPERATURE, "sump.q_pump": jnp.asarray(initial_draw)},
+        0.25,
+        1,
+        plant.initial_context({"sump.draw_interlock": 1}),
+        continuous_inputs={continuous.state_name: continuous},
+    )
 
 
 class TestFieldGraph:
@@ -454,6 +486,24 @@ class TestCapacityLaw:
 
 
 class TestWetInterlock:
+    def test_small_positive_supply_margin_keeps_ramping_draw_interlocked(self):
+        """A ramp that gains only one float32 volume ULP before depletion must not chatter at the wet floor."""
+        result = _advance_wet_interlock(feed_flow=9.505659, initial_draw=9.5, command=150.0)
+
+        assert int(result.status) == AdvanceStatus.SUCCESS
+        assert int(result.checks.transitions) == 0
+        assert int(result.context.modes["sump.draw_interlock"]) == 1
+
+    def test_clear_positive_supply_margin_releases_wet_interlock(self):
+        """A 1% positive supply margin clears the 0.1% release deadband and raises volume above the floor."""
+        result = _advance_wet_interlock(feed_flow=10.0, initial_draw=9.0, command=9.0)
+
+        assert int(result.status) == AdvanceStatus.SUCCESS
+        assert int(result.context.modes["sump.draw_interlock"]) == 0
+        state = result.state["sump"]
+        assert isinstance(state, HoldupState)
+        assert float(state.volume_m3) > 149.4
+
     def test_recycle_return_does_not_supply_interlocked_service_draws(self):
         """Recycle flow cannot be counted twice as fresh supply at the wet floor.
 
@@ -546,7 +596,7 @@ class TestHoldupPolicy:
         assert dict(policy.modes) == {CAPACITY_ACTIVE: CAPACITY_ACTIVE, DRAW_INTERLOCK: DRAW_INTERLOCK}
 
     def test_event_surfaces_measure_their_physical_margins(self):
-        """Capacity events measure headroom and net inflow, the wet level V - V_min and its release the commanded net inflow."""
+        """Wet release includes the default 0.1% supply deadband after its commanded net inflow."""
         policy = holdup_policy(_capacity_holdup())
         events = {event.name: event for event in policy.events}
         state = HoldupState(jnp.asarray(9.0), jnp.ones(2))
@@ -560,7 +610,7 @@ class TestHoldupPolicy:
         assert surface("capacity_entry") == pytest.approx(1.0)
         assert surface("capacity_release") == pytest.approx(0.5)
         assert surface("wet_interlock") == pytest.approx(8.5)
-        assert surface("wet_release") == pytest.approx(0.5)
+        assert surface("wet_release") == pytest.approx(0.498)
         assert events["wet_release"].stage_reads == (LocalField("feed", StreamField.FLOW),)
         assert events["capacity_release"].stage_reads == (LocalField("feed", StreamField.FLOW),)
 
