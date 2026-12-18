@@ -50,7 +50,7 @@ Use [provenance.py](../src/process_control/provenance.py), [parameter_space.py](
 
 ## 3. Commission a multi-unit plant with independent invariants
 
-Build a deterministic public fixture before asking a fresh agent to use it. A proposed case is two well-mixed vessels in series with a pumped recycle from B to A, a fresh inlet, a product outlet, conservative tracer, a delayed level reading and a bounded pump. Include one controlled overflow case. Make the recycle depend on stored state. Use `build_flowsheet` and the field dependency checks to reject a genuine algebraic loop.
+Promote the deterministic two-vessel recycle fixture into a public regression and executable SDK example before expanding the equipment library. The case has two well-mixed vessels in series with a pumped recycle from B to A, a fresh inlet, a product outlet, conservative tracer, a delayed level reading and a bounded pump. Include one controlled overflow case. Make the recycle depend on stored state. Use `build_flowsheet` and the field dependency checks to reject a genuine algebraic loop.
 
 Reuse existing SDK units, instruments and controllers. Promote reusable missing behavior into the SDK before wiring the fixture.
 
@@ -58,6 +58,8 @@ Prepare two separate sets of materials.
 
 - **Author packet** — process diagram with flow arrows and tags, vessel geometry and initial conditions, pump curve or limits, sensor sampling notes, command units, historian CSV and a short control objective. Deliberately omit one noncritical value and flag one ambiguous tag basis. Supply enough independent measurements to detect a swapped tag. Document which clarifications the evaluator may provide.
 - **Evaluator packet** — independent balance calculations, expected responses, hidden disturbance and actuator steps, tolerances and scoring rules fixed before the build. Keep the reference wiring and hidden traces out of the author's context. Avoid generating every expected value with the implementation under test.
+
+Keep the fixture's reference wiring, hidden traces and scoring code separate from the public example. The public example must expose integrated transfers and a conservation report, while the evaluator must include a crossing partway through an interval and a negative control with spill omitted. Record the SDK revision and the reference integration settings with each packet.
 
 A simple hand-check for the evaluator uses m³ and minutes. Start A and B at 10 and 8 m³. Hold fresh, A→B, recycle and product flows at 0.6, 0.8, 0.3 and 0.4 m³/min for five minutes without overflow or saturation. A gains 0.5 m³, B gains 0.5 m³ and total inventory gains 1 m³. This check catches a missing recycle in a vessel balance even when the whole-plant balance passes. Convert flows once at the boundary.
 
@@ -68,13 +70,15 @@ Add tests in increasing order of cost.
 3. Cross the overflow crest and include spill in the external ledger. Use accepted integrated transfers from `ledger.py` for varying rates. Endpoint rate times elapsed time can hide an integration error. Independently check at least one constant-flow interval. Perturb a sign or omit spill in the test oracle and demonstrate a detectable residual.
 4. Repeat the canonical trajectory under JIT and batched keys. Check finite endpoints, reproducibility, no numerical holds and consistent trajectories within a declared tolerance. Set tolerances from scale, precision and a tighter integration reference. Include a failure case that proves the harness surfaces a hold.
 
+Use the same held recycle rate for water and tracer at every integration stage. Independently score the water and tracer ledgers. Reject a harness that accepts omitted spill.
+
 For the H₂S extension, inspect `tests/medium/test_process_control_benchmarks_h2s_scrubber.py` and `test_process_control_synthetic_conservation.py` first. Extend to actual overflow with evaporation and external gas/liquid transfers. Count two sulfur atoms per thiosulfate and account for chloride, chlorate and free chlorine. Reuse the matched-start numerical floor.
 
 **Exit check** — the physical checks fail for a demonstrably wrong wiring or missing transfer and pass on the correct trajectory. A good sensor fit alone cannot clear this gate.
 
 ## 4. Run the fresh-author exercise and validate replay
 
-Once the fixture is ready, give a fresh agent only the author packet, the [authoring guide](getting-started.md), public API reference and installed package. Keep this roadmap and the evaluator packet private during the exercise. Ask for a runnable model, tag map, assumption table, reproducible replay, fidelity report and a list of missing facts. Record elapsed time, lookups, human interventions, unsupported guesses and errors that required reading SDK internals.
+Once the fixture is ready, give fresh agents matched author packets in separate, uninterrupted runs. One arm receives the author packet, the [authoring guide](getting-started.md), public API reference and installed package. The comparison arm receives the same packet and JAX environment with no process-control SDK. Keep this roadmap, the evaluator packet and prior submissions private during both exercises. Freeze each first submission before any assisted retry, and keep first-pass and assisted results separate.
 
 Give the author this brief.
 
@@ -86,6 +90,9 @@ Evaluate in this order.
 - Use `BoundModel.init`, `step(handle, action, exogenous, key, params)` and public inspection. Capture returned sensors and status at every interval. In `sysid/fidelity.py`, point prediction i aligns with row i+1 (287 comparisons for 288 rows). Bucket means include the initial sample and use substep trapezoids (288 buckets). Test a ramp that distinguishes the conventions.
 - Use `sysid/runner.py` to count failed, invalid and held steps. For new calibration work use `replay_rmse_sum` in `sysid/calibration_residuals.py` with normalized time-by-signal errors, validity masks and failure count. Verify empty support, nonfinite scored data and failed replay cannot win the search. Preserve rejected candidates and their reasons.
 - Evaluate hidden steps for response direction, delay, saturation, recovery, inventory closure and held-out error per regime. Report evidence counts and reasons for unavailable checks. Separate a missing SDK capability from a missing plant fact. Fix the smallest general defect, add a regression and repeat with a different packet to test transfer.
+- Require a compiled action or command path, dynamic state and command inputs under `jax.jit` and `jax.vmap`. Run a blocked-outlet or equivalent physical check, verify that sensor delay changes only reported sensors, and independently recompute status counts, terminal rows, mass balance and error metrics. Record elapsed authoring time, lookups, human interventions, unsupported guesses and errors that required reading SDK internals. A numerical pass does not excuse a handwritten non-JAX transition or a missing terminal sample.
+
+Change the packet from the public example. Predeclare a common time budget and identical physical gates. Record interrupted attempts separately. Compare usable builds, time to first verified replay, interventions and missed faults.
 
 **Exit check** — the fresh author produces a runnable, auditable build without private implementation access. The evaluator can reproduce the report and identify any failed gate. If the author had to guess a critical unit or inspect private state, improve the relevant public surface before expanding the equipment library.
 
