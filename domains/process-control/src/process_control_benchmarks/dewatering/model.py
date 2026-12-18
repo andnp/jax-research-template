@@ -147,6 +147,8 @@ def build_dewatering_model(config: DewateringConfig) -> BoundModel:
             ),
         ),
     )
+    polymer_pump = RampLimitedPump()
+    belt_pump = RampLimitedPump()
     instrumentation = Instrumentation(
         sensors={
             "dryness": SensorBinding(
@@ -223,8 +225,22 @@ def build_dewatering_model(config: DewateringConfig) -> BoundModel:
             ),
         },
         actuators={
-            "polymer": ActuatorBinding(RampLimitedPump(), "polymer_dose", "polymer_pump", (), "mg/L"),
-            "belt": ActuatorBinding(RampLimitedPump(), "belt_flow", "belt_pump", (), "m3/h"),
+            "polymer": ActuatorBinding(
+                polymer_pump,
+                "polymer_dose",
+                "polymer_pump",
+                (),
+                "mg/L",
+                continuous=polymer_pump.continuous_input,
+            ),
+            "belt": ActuatorBinding(
+                belt_pump,
+                "belt_flow",
+                "belt_pump",
+                (),
+                "m3/h",
+                continuous=belt_pump.continuous_input,
+            ),
         },
         loops={},
         signals={

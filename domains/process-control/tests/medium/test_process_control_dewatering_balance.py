@@ -1,9 +1,12 @@
 """Check independent water and solids balances for the dewatering press."""
 
+from dataclasses import replace
+
 import jax
 import jax.numpy as jnp
 import pytest
 from process_control.conservation.balance import check_conservation
+from process_control.instrumentation import RampPumpParams
 from process_control.integration_records import AdvanceStatus
 from process_control.inventory import HoldupState
 from process_control.streams import Stream
@@ -21,6 +24,12 @@ def test_dewatering_step_closes_tank_water_and_solids() -> None:
     config = DewateringConfig(tank_init_fraction=0.995, q_in_mean=45.0)
     environment = make_dewatering_environment(config)
     params = environment.default_params().model_params
+    instruments = dict(params.instruments)
+    for pump_name in ("polymer_pump", "belt_pump"):
+        pump_params = instruments[pump_name]
+        assert isinstance(pump_params, RampPumpParams)
+        instruments[pump_name] = replace(pump_params, ramp_rate=jnp.asarray(1e9))
+    params = replace(params, instruments=instruments)
     feed = exogenous(jnp.asarray(config.feed_tss_mean), jnp.asarray(config.q_in_mean), jnp.asarray(1.0))
     handle, _, initial_status = environment.model.init(jax.random.key(4), params, feed)
     action = {"polymer_dose": jnp.asarray(75.0), "belt_flow": jnp.asarray(30.0)}
