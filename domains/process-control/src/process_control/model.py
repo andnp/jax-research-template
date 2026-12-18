@@ -272,6 +272,13 @@ class BoundModel:
             reason=initial_checks.reason,
             action_clipped={spec.name: jnp.asarray(False) for spec in self.specs.actions},
             projection_delta=jax.tree.map(jnp.zeros_like, plant),
+            ledger_quadratures={
+                ledger.name: {
+                    rate: jnp.zeros((), dtype=jnp.asarray(jax.tree.leaves(plant)[0]).dtype)
+                    for rate in ledger.units
+                }
+                for ledger in self.flowsheet.ledgers
+            },
         )
 
     def step(
@@ -856,6 +863,7 @@ def _status(
     reason: jax.Array,
     action_clipped: Mapping[str, jax.Array],
     projection_delta: Mapping[str, object],
+    ledger_quadratures: Mapping[str, Mapping[str, jax.Array]],
 ) -> StepStatus:
     return StepStatus(
         integration_status=jnp.asarray(status, dtype=jnp.int32),
@@ -872,6 +880,7 @@ def _status(
         held_last_good=jnp.asarray(held),
         action_clipped=action_clipped,
         projection_delta=projection_delta,
+        ledger_quadratures=ledger_quadratures,
     )
 
 

@@ -1029,7 +1029,7 @@ def test_bound_model_status_exposes_accepted_ledger_quadratures() -> None:
     model = replace(base, flowsheet=replace(base.flowsheet, ledgers=(_flow_ledger(),)))
     params = model.default_params()
     inlet = _inlet(0.0)
-    handle, _, _ = model.init(jax.random.key(61), params, inlet)
+    handle, _, initial_status = model.init(jax.random.key(61), params, inlet)
     initial_volume = _tank_volume(handle._state.plant)
 
     next_handle, _, status = jax.jit(model.step)(
@@ -1039,6 +1039,8 @@ def test_bound_model_status_exposes_accepted_ledger_quadratures() -> None:
     volume_change = initial_volume - _tank_volume(next_handle._state.plant)
     delivered = status.ledger_quadratures["delivered"]["volume"]
     assert status.integration_status == AdvanceStatus.SUCCESS
+    assert jax.tree.structure(initial_status.ledger_quadratures) == jax.tree.structure(status.ledger_quadratures)
+    assert initial_status.ledger_quadratures["delivered"]["volume"] == 0.0
     assert delivered == pytest.approx(float(volume_change), abs=1e-8)
 
 
