@@ -7,16 +7,24 @@ suite in this module (ADR 008, open question 1).
 """
 
 import math
-from collections.abc import Mapping
-from typing import NamedTuple
+from collections.abc import Mapping, Sequence
+from typing import NamedTuple, override
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from process_control.acceptance import Coordinate, ParameterVector, Step
+from process_control.acceptance import Coordinate, GateResult, ParameterVector, Step, Verdict
+from process_control.acceptance.batched import batched_transition
+from process_control.acceptance.boundary import boundary_alignment
+from process_control.acceptance.closure import inventory_closure
+from process_control.acceptance.delay import delay_isolation
+from process_control.acceptance.faults import FaultCase, fault_injection
+from process_control.acceptance.heldout import SensorThreshold, heldout_error
+from process_control.acceptance.spill import spill_across_crossing
 from scipy.integrate import solve_ivp
 
+# ---- Oracle (trial generator, ported) ----
 GAIN_M3_PER_MIN = 0.3
 CAPACITY_A = 12.0
 PRODUCT_FLOW = 0.4
@@ -84,6 +92,7 @@ def trace(schedule: np.ndarray, gain: float = GAIN_M3_PER_MIN) -> np.ndarray:
 def hidden_truth():
     """Oracle trajectories for HIDDEN_SCHEDULES, shape (3, 25, 8)."""
     return np.stack([trace(schedule) for schedule in HIDDEN_SCHEDULES])
+
 
 # ---- Pure-JAX reference build (shares no code with the oracle) ----
 AREA = 2.0
@@ -279,10 +288,28 @@ def _integrate_tracer(
     end, _ = jax.lax.scan(advance, initial, (starts, widths, in_full))
     return tuple(end[i] for i in range(6))
 
+
+# ---- Gates ----
 TRUTH = hidden_truth()
 SCHEDULES = HIDDEN_SCHEDULES
+CASES = (0, 1, 2)
 SCORED_CASE = 1
 CROSSING_INTERVAL = 6
+THRESHOLDS = {
+    "LT11": SensorThreshold("m", rmse=0.002, peak=0.002),
+    "LT12": SensorThreshold("m", rmse=0.002, peak=0.002),
+}
+CLOSURE_THRESHOLDS = {"water": 1e-4, "tracer": 0.01}
+CLOSURE_SCOPES = {
+    "A.water": ("A.water", "A.spill.water"),
+    "B.water": ("B.water",),
+    "plant.water": ("plant.water", "A.spill.water"),
+    "A.tracer": ("A.tracer", "A.spill.tracer"),
+    "B.tracer": ("B.tracer",),
+    "plant.tracer": ("plant.tracer", "A.spill.tracer"),
+}
+
+
 @pytest.fixture(autouse=True)
 def double_precision():
     with jax.enable_x64(True):
@@ -306,8 +333,180 @@ def _exogenous(case: int) -> dict[str, jax.Array]:
     return {"fresh": jnp.asarray(SCHEDULES[case, :, 0]), "feed": jnp.asarray(SCHEDULES[case, :, 1])}
 
 
+def _rows(case: int, *, delayed: bool) -> dict[str, jax.Array]:
+    """Recorded LT-11 and LT-12 rows; LT-11 is one sample late when delayed, otherwise the current depth."""
+    level_a = TRUTH[case, :, 4] if delayed else TRUTH[case, :, 0] / AREA
+    return {"LT11": jnp.asarray(level_a), "LT12": jnp.asarray(TRUTH[case, :, 5])}
+
+
 def _key() -> jax.Array:
     return jax.random.PRNGKey(0)
+
+
+def _battery(build: RecycleBuild, case: int, *, delayed: bool) -> list[GateResult]:
+    """G1-G4 and G6 for one schedule and arm; G5 at the crossing interval of the scored schedule."""
+    params = parameters(delayed=delayed)
+    results = [
+        boundary_alignment(
+            build,
+            params,
+            initial=_initial(),
+            actions=_actions(case),
+            exogenous=_exogenous(case),
+            rows=_rows(case, delayed=delayed),
+            key=_key(),
+        ),
+        heldout_error(
+            build,
+            params,
+            initial=_initial(),
+            actions=_actions(case),
+            exogenous=_exogenous(case),
+            rows=_rows(case, delayed=delayed),
+            thresholds=THRESHOLDS,
+            key=_key(),
+        ),
+        inventory_closure(
+            build,
+            params,
+            initial=_initial(),
+            actions=_actions(case),
+            exogenous=_exogenous(case),
+            key=_key(),
+            scopes=CLOSURE_SCOPES,
+            thresholds=CLOSURE_THRESHOLDS,
+        ),
+        delay_isolation(
+            build,
+            parameters(delayed=True),
+            delayed=parameters(delayed=False),
+            sensor_paths=[LAG_PATH],
+            measurement_sensors=["LT11", "LT12"],
+            initial=_initial(),
+            actions=_actions(case),
+            exogenous=_exogenous(case),
+            key=_key(),
+        ),
+    ]
+    return results
+
+
+def _crossing(build: RecycleBuild) -> GateResult:
+    """G5 for the scored schedule's interval that crosses capacity partway through the minute."""
+    before = TRUTH[SCORED_CASE, CROSSING_INTERVAL]
+    after = TRUTH[SCORED_CASE, CROSSING_INTERVAL + 1]
+    initial = {
+        "A.water": jnp.array(before[0]),
+        "B.water": jnp.array(before[1]),
+        "A.tracer": jnp.array(before[2]),
+        "B.tracer": jnp.array(before[3]),
+    }
+    return spill_across_crossing(
+        build,
+        parameters(delayed=True),
+        initial=initial,
+        action={"u": jnp.array(SCHEDULES[SCORED_CASE, CROSSING_INTERVAL, 2])},
+        exogenous={
+            "fresh": jnp.array(SCHEDULES[SCORED_CASE, CROSSING_INTERVAL, 0]),
+            "feed": jnp.array(SCHEDULES[SCORED_CASE, CROSSING_INTERVAL, 1]),
+        },
+        key=_key(),
+        inventory="A.water",
+        transfer_keys=("A.water", "A.spill.water"),
+        spill_key="A.spill.water",
+        expected_spill=float(after[6] - before[6]),
+        threshold=1e-4,
+    )
+
+
+def _suite(build: RecycleBuild) -> list[GateResult]:
+    """Every gate the R-2 build is scored on, for the scored schedule with the delayed LT-11 arm."""
+    results = _battery(build, SCORED_CASE, delayed=True)
+    results.append(_crossing(build))
+    results.append(
+        batched_transition(
+            build,
+            parameters(delayed=True),
+            initial=_initial(),
+            actions=_actions(SCORED_CASE),
+            exogenous=_exogenous(SCORED_CASE),
+            key=_key(),
+            lanes=2,
+            changed_lane=1,
+            change_index=2,
+            command="u",
+            delta=0.2,
+            first_affected=3,
+        )
+    )
+    return results
+
+
+class _SwappedLevels(RecycleBuild):
+    """Reports LT-11 and LT-12 with each other's depth."""
+
+    @override
+    def sensors(self, state: RecycleState) -> Mapping[str, jax.Array]:
+        readings = super().sensors(state)
+        return {"LT11": readings["LT12"], "LT12": readings["LT11"]}
+
+
+class _EndpointSpill(RecycleBuild):
+    """Books the full minute's overflow rate whenever A ends above capacity (the Elm error)."""
+
+    @override
+    def water_spill(self, volume_a: jax.Array, net_a: jax.Array) -> jax.Array:
+        return jnp.where(volume_a + net_a > CAPACITY_A, net_a, 0.0)
+
+
+class _ReversedRecycle(RecycleBuild):
+    """Pumps recycle from A to B instead of B to A."""
+
+    @override
+    def recycle_flow(self, gain: jax.Array, command: jax.Array, volume_b: jax.Array) -> jax.Array:
+        return -super().recycle_flow(gain, command, volume_b)
+
+
+def _failures(results: Sequence[GateResult]) -> list[str]:
+    return [result.gate for result in results if result.verdict is Verdict.FAIL]
+
+
+@pytest.mark.parametrize("case", CASES)
+@pytest.mark.parametrize("delayed", [True, False], ids=["lt11_delayed", "lt11_immediate"])
+def test_boundary_alignment_matches_recorded_rows(case: int, delayed: bool) -> None:
+    result = _battery(RecycleBuild(), case, delayed=delayed)[0]
+    assert result.verdict is Verdict.PASS, result.reason
+    assert result.evaluated == 25
+
+
+@pytest.mark.parametrize("case", CASES)
+def test_held_out_error_is_within_level_limits_on_delayed_arm(case: int) -> None:
+    result = _battery(RecycleBuild(), case, delayed=True)[1]
+    assert result.verdict is Verdict.PASS, result.reason
+    assert result.worst_case is not None
+    assert result.worst_case <= 1.0
+
+
+@pytest.mark.parametrize("case", CASES)
+def test_inventory_closure_passes_per_vessel_and_plant(case: int) -> None:
+    result = _battery(RecycleBuild(), case, delayed=True)[2]
+    assert result.verdict is Verdict.PASS, result.reason
+
+
+def test_mid_interval_crossing_books_spill_after_the_crossing() -> None:
+    result = _crossing(RecycleBuild())
+    assert result.verdict is Verdict.PASS, result.reason
+
+
+@pytest.mark.parametrize("case", CASES)
+def test_sensor_delay_leaves_physical_quantities_unchanged(case: int) -> None:
+    result = _battery(RecycleBuild(), case, delayed=True)[3]
+    assert result.verdict is Verdict.PASS, result.reason
+
+
+def test_batched_transition_isolates_lanes_and_lands_on_the_first_affected_boundary() -> None:
+    result = _suite(RecycleBuild())[-1]
+    assert result.verdict is Verdict.PASS, result.reason
 
 
 def test_reference_build_tracks_oracle_masses_and_levels() -> None:
@@ -328,3 +527,13 @@ def test_reference_build_tracks_oracle_masses_and_levels() -> None:
         masses.append(np.asarray([build.inventories(state)[name] for name in ("A.tracer", "B.tracer")]))
     masses = np.asarray(masses)
     assert np.max(np.abs(masses - closure_truth[1:, 2:4])) <= 0.01
+
+
+def test_fault_injection_rejects_every_seeded_fault() -> None:
+    cases = [
+        FaultCase("LT11 and LT12 swapped", lambda: _suite(_SwappedLevels())),
+        FaultCase("endpoint-rate spill (Elm)", lambda: _suite(_EndpointSpill())),
+        FaultCase("reversed recycle sign", lambda: _suite(_ReversedRecycle())),
+    ]
+    result = fault_injection(cases, reference=lambda: _suite(RecycleBuild()))
+    assert result.verdict is Verdict.PASS, result.reason
