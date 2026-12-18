@@ -42,11 +42,8 @@ def test_etdrk4_is_exact_for_a_linear_diagonal_system() -> None:
     assert jnp.allclose(result.state, initial * jnp.exp(0.5 * rate), rtol=1e-13, atol=1e-13)
 
 
-def test_etdrk4_commits_the_rk4_weighted_ledger_quadrature() -> None:
-    """A linearly changing ledger rate integrates with RK4 stage weights.
-
-    This keeps ETDRK4 ledger totals aligned with the accepted plant step.
-    """
+def test_etdrk4_zero_diagonal_quadrature_reduces_to_rk4() -> None:
+    """A zero-diagonal, linearly changing ledger rate uses classical RK4 weights."""
     valid = StateCheck(jnp.asarray(False), jnp.asarray(False), jnp.asarray(0, jnp.int32))
 
     def stage(state: jax.Array, context: IntegrationContext) -> StageResult[jax.Array]:
@@ -57,6 +54,26 @@ def test_etdrk4_commits_the_rk4_weighted_ledger_quadrature() -> None:
     result = advance(system, jnp.asarray((0.0,)), IntegrationContext({}), 0.4, 1, integrator="etdrk4")
 
     assert jnp.allclose(result.quadratures["inventory"]["amount"], 0.5 * 0.4**2, rtol=1e-13, atol=1e-13)
+
+
+def test_etdrk4_ledger_matches_an_exponentially_decaying_inventory() -> None:
+    """Close an inventory ledger against the exact ETD state change in one stiff step."""
+    valid = StateCheck(jnp.asarray(False), jnp.asarray(False), jnp.asarray(0, jnp.int32))
+
+    def stage(state: jax.Array, context: IntegrationContext) -> StageResult[jax.Array]:
+        del context
+        return StageResult(
+            -10.0 * state,
+            {"inventory": {"removed": 10.0 * state}},
+            valid,
+        )
+
+    system = GuardedSystem(stage, lambda state, context: valid, lambda state: state, full_jvp_diagonal(stage, (0,)))
+    initial = jnp.asarray((1.0,))
+    result = advance(system, initial, IntegrationContext({}), 1.0, 1, integrator="etdrk4")
+
+    assert jnp.allclose(result.state[0], jnp.exp(-10.0), rtol=1e-13, atol=1e-13)
+    assert jnp.allclose(result.quadratures["inventory"]["removed"], initial[0] - result.state[0], rtol=1e-13, atol=1e-13)
 
 
 def test_etdrk4_converges_at_fourth_order_on_a_stiff_nonlinear_ode() -> None:

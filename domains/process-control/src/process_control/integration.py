@@ -170,9 +170,90 @@ def etdrk4_trial[S](
     raw = unravel(
         etd.exponential * flat_state + etd.f1 * n1 + 2 * etd.f2 * (n2 + n3) + etd.f3 * n4
     )
-    increments = segment_integral(first.rates, second.rates, third.rates, fourth.rates, h)
+    increments = _etdrk4_ledger_increment(
+        system,
+        context,
+        unravel,
+        flat_state,
+        a,
+        b,
+        c,
+        n1,
+        n2,
+        n3,
+        n4,
+        diagonal,
+        h,
+        (first.rates, second.rates, third.rates, fourth.rates),
+    )
     checks = _first_failure((first.check, second.check, third.check, fourth.check, system.check(raw, context)))
     return TrialResult(raw, increments, checks, first.check.hard)
+
+
+def _etdrk4_ledger_increment[S](
+    system: GuardedSystem[S],
+    context: IntegrationContext,
+    unravel: Callable[[jax.Array], S],
+    state: jax.Array,
+    second_state: jax.Array,
+    third_state: jax.Array,
+    fourth_state: jax.Array,
+    n1: jax.Array,
+    n2: jax.Array,
+    n3: jax.Array,
+    n4: jax.Array,
+    diagonal: jax.Array,
+    h: jax.Array,
+    rates: tuple[
+        Mapping[str, Mapping[str, jax.Array]],
+        Mapping[str, Mapping[str, jax.Array]],
+        Mapping[str, Mapping[str, jax.Array]],
+        Mapping[str, Mapping[str, jax.Array]],
+    ],
+) -> Mapping[str, Mapping[str, jax.Array]]:
+    """Integrate ledger rates as augmented ETD state components, including state-to-rate coupling."""
+    first_rates, second_rates, third_rates, fourth_rates = rates
+    if not first_rates:
+        return first_rates
+
+    z = h * diagonal
+    phi1, phi2, phi3 = _phi_functions(z)
+    divided_f1, divided_f2, divided_f3 = _etdrk4_divided_coefficients(z, phi1, phi2, phi3)
+    directions = jnp.stack(
+        (
+            state,
+            second_state,
+            third_state,
+            fourth_state,
+            h * phi1 * state,
+            h**2 * divided_f1 * n1,
+            h**2 * divided_f2 * (n2 + n3),
+            h**2 * divided_f3 * n4,
+        )
+    )
+
+    def flat_rates(values: jax.Array) -> jax.Array:
+        return ravel_pytree(system.stage(unravel(values), context).rates)[0]
+
+    def rate_sensitivity(direction: jax.Array) -> jax.Array:
+        return jax.jvp(flat_rates, (state,), (direction,))[1]
+
+    rate_sensitivities = jax.vmap(rate_sensitivity)(directions)
+    _, unravel_rates = ravel_pytree(first_rates)
+    first_flat, _ = ravel_pytree(first_rates)
+    second_flat, _ = ravel_pytree(second_rates)
+    third_flat, _ = ravel_pytree(third_rates)
+    fourth_flat, _ = ravel_pytree(fourth_rates)
+    weights = h * jnp.asarray((1.0 / 6.0, 1.0 / 3.0, 1.0 / 3.0, 1.0 / 6.0), dtype=state.dtype)
+    rk4_rates = jnp.sum(jnp.stack((first_flat, second_flat, third_flat, fourth_flat)) * weights[:, None], axis=0)
+    linearized_rates = jnp.sum(rate_sensitivities[:4] * weights[:, None], axis=0)
+    coupling = (
+        rate_sensitivities[4]
+        + rate_sensitivities[5]
+        + 2.0 * rate_sensitivities[6]
+        + rate_sensitivities[7]
+    )
+    return unravel_rates(rk4_rates - linearized_rates + coupling)
 
 
 def _etd_coefficients(h: jax.Array, diagonal: jax.Array) -> ETDCoefficients:
@@ -185,6 +266,26 @@ def _etd_coefficients(h: jax.Array, diagonal: jax.Array) -> ETDCoefficients:
     f2 = h * (phi2 - 2 * phi3)
     f3 = h * (4 * phi3 - phi2)
     return ETDCoefficients(exponential, half_exponential, q, f1, f2, f3)
+
+
+def _etdrk4_divided_coefficients(
+    z: jax.Array,
+    phi1: jax.Array,
+    phi2: jax.Array,
+    phi3: jax.Array,
+) -> tuple[jax.Array, jax.Array, jax.Array]:
+    safe_z = jnp.where(jnp.abs(z) < 1e-3, jnp.ones_like(z), z)
+    f1 = phi1 - 3.0 * phi2 + 4.0 * phi3
+    f2 = phi2 - 2.0 * phi3
+    f3 = 4.0 * phi3 - phi2
+    divided_f1 = (f1 - 1.0 / 6.0) / safe_z
+    divided_f2 = (f2 - 1.0 / 6.0) / safe_z
+    divided_f3 = (f3 - 1.0 / 6.0) / safe_z
+    small = jnp.abs(z) < 1e-3
+    divided_f1 = jnp.where(small, 1.0 / 6.0 + 3.0 * z / 40.0 + z**2 / 45.0 + 5.0 * z**3 / 1008.0, divided_f1)
+    divided_f2 = jnp.where(small, 1.0 / 12.0 + z / 40.0 + z**2 / 180.0 + z**3 / 1008.0, divided_f2)
+    divided_f3 = jnp.where(small, -z / 120.0 - z**2 / 360.0 - z**3 / 1680.0, divided_f3)
+    return divided_f1, divided_f2, divided_f3
 
 
 def _phi_functions(z: jax.Array) -> tuple[jax.Array, jax.Array, jax.Array]:
