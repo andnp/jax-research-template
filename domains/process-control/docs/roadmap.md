@@ -1,6 +1,6 @@
 # Process-control roadmap
 
-Keep only open work here. The [specification](../SPEC.md) and [decision records](adrs/) define SDK contracts.
+Keep the implementation queue limited to open work. Retain trial evidence to explain priorities. The [specification](../SPEC.md) and [decision records](adrs/) define SDK contracts.
 The goal is to turn a P&ID, equipment sheets and historian data into a JAX testbed for screening RL controllers.
 Model the interactions that could reverse a policy decision. State the operating envelope and uncertainty of each conclusion.
 
@@ -8,6 +8,22 @@ Model the interactions that could reverse a policy decision. State the operating
 M10 gates external distribution independently.
 Paths under `src/process_control/` are relative to this package. Project paths refer to
 `projects/process-control-baselines/` in the research monorepo. Keep private inputs and site results there.
+
+## Evidence from T-101 · single tank
+
+Four fresh Luna authors used [Quanser geometry and calibration](https://www.quanser.com/products/coupled-tanks/) with a synthetic diagram and historian. Both trials used core `32692e50`. Local evidence under project `results/` is gitignored. See `tank-authoring-32692e50/{REVIEW,COMPARISON}.md` and the frozen scores. Author reports alone proved unreliable.
+
+None of the four first transitions compiled under JIT. Both SDK authors used handwritten Python RK4 with unused SDK objects. A passed hidden accuracy, B dropped the terminal boundary. Both standalone authors passed accuracy. On retry we explicitly required JIT and actual SDK dynamics for A/B, keeping fits fixed.
+
+| Assisted build | Hidden level RMSE (mm) | Peak (mm) |
+|---|---:|---:|
+| SDK A and B, identical predictions | 1.526334 | 3.252101 |
+| Standalone C | 0.000019 | 0.000031 |
+| Standalone D | 0.291007 | 0.494466 |
+
+All passed 180 intervals at 2 mm RMSE and 5 mm peak limits. Independent batched wrappers confirmed the 30 s command first affected the 32 s reading. Blocking discharge gave 26.4 mL gain over 2 s at 4 V. Only the SDK builds exposed structured solver status. B reported near-zero historian error where replay measured 1.659 mm RMSE.
+
+Both SDK builds used empty action interfaces and held discharge from the predicted sensor for 2 s. That approximation reproduces their predictions within 0.00011 mm. C matched the generator’s 20 ms integration scheme and effectively its coefficient. The gap depends on modelling choices. Sensor lag could now change simulated drainage.
 
 ## M5c — Continuing control follow-up
 
