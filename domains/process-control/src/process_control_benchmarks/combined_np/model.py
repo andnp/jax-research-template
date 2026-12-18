@@ -204,12 +204,36 @@ def build_combined_np_model(config: CombinedNPConfig) -> BoundModel:
         "recycle_pump": RampPumpParams(jnp.asarray(0.0), jnp.asarray(config.q_recycle_max), jnp.asarray(1e6)),
         "iron_pump": RampPumpParams(jnp.asarray(0.0), jnp.asarray(config.fe_dose_max), jnp.asarray(1e6)),
     }
+    aeration_pump = RampLimitedPump()
+    recycle_pump = RampLimitedPump()
+    iron_pump = RampLimitedPump()
     instrumentation = Instrumentation(
         sensors=sensors,
         actuators={
-            "aeration": ActuatorBinding(RampLimitedPump(), KLA_AEROBIC, "aeration_pump", (), "h-1"),
-            "recycle": ActuatorBinding(RampLimitedPump(), Q_RECYCLE, "recycle_pump", (), "m3/h"),
-            "iron": ActuatorBinding(RampLimitedPump(), "iron_dose", "iron_pump", (), "mg Fe/L"),
+            "aeration": ActuatorBinding(
+                aeration_pump,
+                KLA_AEROBIC,
+                "aeration_pump",
+                (),
+                "h-1",
+                continuous=aeration_pump.continuous_input,
+            ),
+            "recycle": ActuatorBinding(
+                recycle_pump,
+                Q_RECYCLE,
+                "recycle_pump",
+                (),
+                "m3/h",
+                continuous=recycle_pump.continuous_input,
+            ),
+            "iron": ActuatorBinding(
+                iron_pump,
+                "iron_dose",
+                "iron_pump",
+                (),
+                "mg Fe/L",
+                continuous=iron_pump.continuous_input,
+            ),
         },
         loops={},
         signals={
