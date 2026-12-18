@@ -22,6 +22,7 @@ def test_getting_started_code_block_executes(capsys: pytest.CaptureFixture[str],
     executable = executable.replace("sampling_kind=SamplingKind.POINT", f"sampling_kind=SamplingKind.{sampling}")
     exec(compile(executable, str(guide), "exec"), {})
     output = capsys.readouterr().out
+    assert "Water balance failures: 0" in output.splitlines()
     score = re.search(r"Normalized replay RMSE: (\S+)", output)
     assert score is not None and math.isfinite(float(score.group(1)))
     if sampling == "POINT":
