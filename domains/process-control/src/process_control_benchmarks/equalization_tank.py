@@ -569,6 +569,7 @@ def _build_model(config: EqualizationTankConfig) -> BoundModel:
         jnp.asarray(inlet_flow_high),
         jnp.asarray(0.0),
     )
+    outlet_pump = RampLimitedPump()
     instrumentation = Instrumentation(
         sensors={
             "level": SensorBinding(LevelSensor(config.dt), "tank.level", "level", (), "m", level),
@@ -588,7 +589,13 @@ def _build_model(config: EqualizationTankConfig) -> BoundModel:
         },
         actuators={
             "outlet": ActuatorBinding(
-                RampLimitedPump(), "tank.q_outlet", "pump", (), "m3/h", outlet_feedback
+                outlet_pump,
+                "tank.q_outlet",
+                "pump",
+                (),
+                "m3/h",
+                outlet_feedback,
+                continuous=outlet_pump.continuous_input,
             )
         },
         loops={},

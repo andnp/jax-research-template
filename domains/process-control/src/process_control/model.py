@@ -8,7 +8,7 @@ import numpy as np
 
 from process_control._jax_dataclass import jax_dataclass
 from process_control.fields import Phase
-from process_control.flowsheet import Flowsheet, FlowsheetReport, Port
+from process_control.flowsheet import ContinuousInput, Flowsheet, FlowsheetReport, Port
 from process_control.instrumentation import (
     Instrumentation,
     IntervalIntegral,
@@ -339,7 +339,14 @@ class BoundModel:
                 commands[actuator_name] = action[spec.name]
             elif spec.target.startswith("loop."):
                 continue
+        actuators_valid = (
+            jnp.all(jnp.stack([jnp.all(jnp.isfinite(command)) for command in commands.values()]))
+            if commands
+            else jnp.asarray(True)
+        )
         actuator_states = dict(handle._state.actuator_states)
+        continuous_inputs: dict[str, ContinuousInput] = {}
+        continuous_actuators: dict[str, ContinuousInput] = {}
         for name, binding in self.instrumentation.actuators.items():
             command = commands.get(name, binding.adapter.output(actuator_states[name]))
             actuator_params = params.instruments[binding.params_name]
@@ -349,13 +356,26 @@ class BoundModel:
                 active = inputs[binding.active_signal] >= 0.5
                 command = jnp.where(active, command, jnp.zeros_like(command))
                 actuator_params = replace(actuator_params, active=active)
-            new_state, realized = binding.adapter.apply(
-                actuator_states[name], command, actuator_params, jnp.asarray(self.control_period)
-            )
-            actuator_states[name] = new_state
-            inputs[binding.signal] = realized
-        sensor_inputs = inputs | _actuator_output_values(self.instrumentation, actuator_states)
-
+            if binding.continuous is not None:
+                state_name = f"actuator.{name}"
+                signal = binding.continuous(
+                    state_name,
+                    binding.signal,
+                    actuator_states[name],
+                    command,
+                    actuator_params,
+                )
+                if signal.state_name != state_name or signal.signal != binding.signal:
+                    raise ValueError(f"continuous actuator {name!r} returned mismatched state or signal names")
+                continuous_inputs[state_name] = signal
+                continuous_actuators[name] = signal
+                inputs[binding.signal] = signal.output(signal.state)
+            else:
+                new_state, realized = binding.adapter.apply(
+                    actuator_states[name], command, actuator_params, jnp.asarray(self.control_period)
+                )
+                actuator_states[name] = new_state
+                inputs[binding.signal] = realized
         parameterized = _parameterized_flowsheet(self.flowsheet, params)
         advanced = parameterized.advance(
             handle._state.plant,
@@ -368,14 +388,31 @@ class BoundModel:
             self.integrator,
             observe_projection=_observe_projection,
             capture_substeps=capture_substeps,
+            continuous_inputs=continuous_inputs,
         )
         def select_report_value(new: jax.Array, old: jax.Array) -> jax.Array:
             return jnp.where(advanced.status == AdvanceStatus.SUCCESS, new, old)
 
-        report_state = jax.tree.map(select_report_value, advanced.state, handle._state.plant)
-        report_context = jax.tree.map(select_report_value, advanced.context, handle._state.context)
+        def plant_state(state: Mapping[str, object]) -> dict[str, object]:
+            return {name: state[name] for name in self.flowsheet.stateful_nodes}
+
+        def plant_context(context: IntegrationContext) -> IntegrationContext:
+            return IntegrationContext({name: context.modes[name] for name in self.flowsheet.mode_ports})
+
+        report_state = jax.tree.map(select_report_value, plant_state(advanced.state), handle._state.plant)
+        report_context = jax.tree.map(select_report_value, plant_context(advanced.context), handle._state.context)
+        for name, continuous in continuous_actuators.items():
+            actuator_states[name] = jax.tree.map(
+                select_report_value,
+                advanced.state[continuous.state_name],
+                handle._state.actuator_states[name],
+            )
+            inputs[continuous.signal] = self.instrumentation.actuators[name].adapter.output(actuator_states[name])
+        sensor_inputs = inputs | _actuator_output_values(self.instrumentation, actuator_states)
         report = parameterized.report(report_state, inlets, inputs | report_context.modes)
         for name, binding in self.instrumentation.actuators.items():
+            if name in continuous_actuators:
+                continue
             realized = binding.feedback(report) if binding.feedback is not None else inputs[binding.signal]
             actuator_states[name] = binding.adapter.commit(
                 actuator_states[name], realized, params.instruments[binding.params_name]
@@ -411,8 +448,8 @@ class BoundModel:
                 current_sensor_states, previous_quadratures = carry
                 plant, context, cumulative_quadratures, substep_index = values
                 substep_quadratures = jax.tree.map(quadrature_delta, cumulative_quadratures, previous_quadratures)
-                sampled_plant = jax.tree.map(select_report_value, plant, handle._state.plant)
-                sampled_context = jax.tree.map(select_report_value, context, handle._state.context)
+                sampled_plant = jax.tree.map(select_report_value, plant_state(plant), handle._state.plant)
+                sampled_context = jax.tree.map(select_report_value, plant_context(context), handle._state.context)
                 sampled_report = parameterized.report(sampled_plant, inlets, inputs | sampled_context.modes)
                 next_sensor_states = dict(current_sensor_states)
                 readings: dict[str, jax.Array] = {}
@@ -456,13 +493,13 @@ class BoundModel:
             sensor_states[name] = new_sensor_state
             proposed_sensors[name] = reading
         sensors_valid = jnp.all(jnp.stack([jnp.all(jnp.isfinite(value)) for value in proposed_sensors.values()])) if proposed_sensors else jnp.asarray(True)
-        success = (advanced.status == AdvanceStatus.SUCCESS) & sensors_valid & exogenous_valid
+        success = (advanced.status == AdvanceStatus.SUCCESS) & sensors_valid & exogenous_valid & actuators_valid
         proposed = _RuntimeState(
-            plant=advanced.state,
+            plant=report_state,
             inlets=inlets,
             inputs=inputs,
             streams=report.streams,
-            context=advanced.context,
+            context=report_context,
             sensor_states=sensor_states,
             actuator_states=actuator_states,
             controller_states=controller_states,

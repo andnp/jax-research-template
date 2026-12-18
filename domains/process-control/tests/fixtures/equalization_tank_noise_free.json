@@ -1,103 +1,1734 @@
 {
   "reset_seed": 0,
-  "step_seed_start": 1
-,
+  "step_seed_start": 1,
   "steps": [
-    {"action":0.0,"sensors":{"true_level":2.8541667461395264,"measured_level":2.8187501430511475,"inlet_flow":85.0,"realized_outlet":0.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.0,"observation":[0.5637500286102295,0.0,0.5666666666666667,-0.06375002861022949]},
-    {"action":75.0,"sensors":{"true_level":3.1065354347229004,"measured_level":3.077756881713867,"inlet_flow":85.5684814453125,"realized_outlet":25.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.4444444179534912,"observation":[0.6155513763427735,0.16666666666666666,0.57045654296875,-0.11555137634277343]},
-    {"action":150.0,"sensors":{"true_level":3.25638747215271,"measured_level":3.2385244369506836,"inlet_flow":85.96452331542969,"realized_outlet":50.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.1111111640930176,"observation":[0.6477048873901368,0.3333333333333333,0.5730968221028646,-0.1477048873901367]},
-    {"action":75.0,"sensors":{"true_level":3.303011417388916,"measured_level":3.296562671661377,"inlet_flow":86.189697265625,"realized_outlet":75.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.0,"observation":[0.6593125343322754,0.5,0.5745979817708333,-0.15931253433227538]},
-    {"action":0.0,"sensors":{"true_level":3.4540467262268066,"measured_level":3.438298225402832,"inlet_flow":86.24844360351562,"realized_outlet":50.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.1111111640930176,"observation":[0.6876596450805664,0.3333333333333333,0.5749896240234375,-0.1876596450805664]},
-    {"action":75.0,"sensors":{"true_level":3.5004963874816895,"measured_level":3.494276523590088,"inlet_flow":86.1479263305664,"realized_outlet":75.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.0,"observation":[0.6988553047180176,0.5,0.5743195088704427,-0.19885530471801757]},
-    {"action":150.0,"sensors":{"true_level":3.441737651824951,"measured_level":3.446991443634033,"inlet_flow":85.89790344238281,"realized_outlet":100.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.1111111640930176,"observation":[0.6893982887268066,0.6666666666666666,0.5726526896158854,-0.18939828872680664]},
-    {"action":75.0,"sensors":{"true_level":3.4855313301086426,"measured_level":3.481677293777466,"inlet_flow":85.510498046875,"realized_outlet":75.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.0,"observation":[0.6963354587554932,0.5,0.5700699869791667,-0.19633545875549316]},
-    {"action":0.0,"sensors":{"true_level":3.631364583969116,"measured_level":3.616395950317383,"inlet_flow":85.0,"realized_outlet":50.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.1111111640930176,"observation":[0.7232791900634765,0.3333333333333333,0.5666666666666667,-0.22327919006347657]},
-    {"action":75.0,"sensors":{"true_level":3.6704585552215576,"measured_level":3.6650524139404297,"inlet_flow":84.38253784179688,"realized_outlet":75.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.0,"observation":[0.7330104827880859,0.5,0.5625502522786459,-0.23301048278808595]},
-    {"action":150.0,"sensors":{"true_level":3.60244083404541,"measured_level":3.6087019443511963,"inlet_flow":83.6758041381836,"realized_outlet":100.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.1111111640930176,"observation":[0.7217403888702393,0.6666666666666666,0.5578386942545573,-0.22174038887023925]},
-    {"action":75.0,"sensors":{"true_level":3.635352373123169,"measured_level":3.6326873302459717,"inlet_flow":82.89871978759766,"realized_outlet":75.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.0,"observation":[0.7265374660491943,0.5,0.5526581319173177,-0.22653746604919434]},
-    {"action":0.0,"sensors":{"true_level":3.768981695175171,"measured_level":3.755352258682251,"inlet_flow":82.0710678100586,"realized_outlet":50.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.1111111640930176,"observation":[0.7510704517364502,0.3333333333333333,0.5471404520670573,-0.2510704517364502]},
-    {"action":75.0,"sensors":{"true_level":3.7948696613311768,"measured_level":3.7909178733825684,"inlet_flow":81.213134765625,"realized_outlet":75.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.0,"observation":[0.7581835746765136,0.5,0.5414208984375,-0.25818357467651365]},
-    {"action":150.0,"sensors":{"true_level":3.712975263595581,"measured_level":3.7207694053649902,"inlet_flow":80.34534454345703,"realized_outlet":100.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.1111111640930176,"observation":[0.7441538810729981,0.6666666666666666,0.5356356302897135,-0.24415388107299804]},
-    {"action":75.0,"sensors":{"true_level":3.7316746711730957,"measured_level":3.730584144592285,"inlet_flow":79.48786163330078,"realized_outlet":75.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.0,"observation":[0.746116828918457,0.5,0.5299190775553385,-0.24611682891845704]},
-    {"action":0.0,"sensors":{"true_level":3.851092576980591,"measured_level":3.8390417098999023,"inlet_flow":78.6602554321289,"realized_outlet":50.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.1111111640930176,"observation":[0.7678083419799805,0.3333333333333333,0.5244017028808594,-0.2678083419799805]},
-    {"action":75.0,"sensors":{"true_level":3.8630971908569336,"measured_level":3.860691547393799,"inlet_flow":77.88111114501953,"realized_outlet":75.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.0,"observation":[0.7721383094787597,0.5,0.5192074076334635,-0.2721383094787598]},
-    {"action":150.0,"sensors":{"true_level":3.767962694168091,"measured_level":3.777235507965088,"inlet_flow":77.167724609375,"realized_outlet":100.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.1111111640930176,"observation":[0.7554471015930175,0.6666666666666666,0.5144514973958333,-0.2554471015930176]},
-    {"action":75.0,"sensors":{"true_level":3.7743616104125977,"measured_level":3.774648904800415,"inlet_flow":76.5357666015625,"realized_outlet":75.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.0,"observation":[0.754929780960083,0.5,0.5102384440104166,-0.254929780960083]},
-    {"action":0.0,"sensors":{"true_level":3.882690906524658,"measured_level":3.871886730194092,"inlet_flow":75.9990005493164,"realized_outlet":50.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.1111111640930176,"observation":[0.7743773460388184,0.3333333333333333,0.5066600036621094,-0.27437734603881836]},
-    {"action":75.0,"sensors":{"true_level":3.8850619792938232,"measured_level":3.883744478225708,"inlet_flow":75.56905364990234,"realized_outlet":75.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.0,"observation":[0.7767488956451416,0.5,0.503793690999349,-0.2767488956451416]},
-    {"action":150.0,"sensors":{"true_level":3.78195858001709,"measured_level":3.7921371459960938,"inlet_flow":75.25518798828125,"realized_outlet":100.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.1111111640930176,"observation":[0.7584274291992188,0.6666666666666666,0.5017012532552083,-0.25842742919921874]},
-    {"action":75.0,"sensors":{"true_level":3.7822258472442627,"measured_level":3.783216953277588,"inlet_flow":75.06414031982422,"realized_outlet":75.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.0,"observation":[0.7566433906555176,0.5,0.5004276021321614,-0.25664339065551756]},
-    {"action":0.0,"sensors":{"true_level":3.88639235496521,"measured_level":3.87607479095459,"inlet_flow":75.0,"realized_outlet":50.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.1111111640930176,"observation":[0.775214958190918,0.3333333333333333,0.5,-0.27521495819091796]},
-    {"action":75.0,"sensors":{"true_level":3.886659860610962,"measured_level":3.885601282119751,"inlet_flow":75.06414031982422,"realized_outlet":75.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.0,"observation":[0.7771202564239502,0.5,0.5004276021321614,-0.2771202564239502]},
-    {"action":150.0,"sensors":{"true_level":3.7835564613342285,"measured_level":3.7937610149383545,"inlet_flow":75.25518798828125,"realized_outlet":100.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.1111111640930176,"observation":[0.7587522029876709,0.6666666666666666,0.5017012532552083,-0.2587522029876709]},
-    {"action":75.0,"sensors":{"true_level":3.7859272956848145,"measured_level":3.786710739135742,"inlet_flow":75.56906127929688,"realized_outlet":75.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.0,"observation":[0.7573421478271485,0.5,0.5037937418619791,-0.2573421478271484]},
-    {"action":0.0,"sensors":{"true_level":3.894256591796875,"measured_level":3.8835020065307617,"inlet_flow":75.9990005493164,"realized_outlet":50.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.1111111640930176,"observation":[0.7767004013061524,0.3333333333333333,0.5066600036621094,-0.27670040130615237]},
-    {"action":75.0,"sensors":{"true_level":3.900655508041382,"measured_level":3.898940086364746,"inlet_flow":76.5357666015625,"realized_outlet":75.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.0,"observation":[0.7797880172729492,0.5,0.5102384440104166,-0.2797880172729492]},
-    {"action":150.0,"sensors":{"true_level":3.805521249771118,"measured_level":3.8148632049560547,"inlet_flow":77.167724609375,"realized_outlet":100.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.1111111640930176,"observation":[0.762972640991211,0.6666666666666666,0.5144514973958333,-0.2629726409912109]},
-    {"action":75.0,"sensors":{"true_level":3.817525625228882,"measured_level":3.8172593116760254,"inlet_flow":77.88111114501953,"realized_outlet":75.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.0,"observation":[0.7634518623352051,0.5,0.5192074076334635,-0.26345186233520507]},
-    {"action":0.0,"sensors":{"true_level":3.936943531036377,"measured_level":3.9249751567840576,"inlet_flow":78.6602554321289,"realized_outlet":50.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.1111111640930176,"observation":[0.7849950313568115,0.3333333333333333,0.5244017028808594,-0.28499503135681153]},
-    {"action":75.0,"sensors":{"true_level":3.9556431770324707,"measured_level":3.9525763988494873,"inlet_flow":79.48786163330078,"realized_outlet":75.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.0,"observation":[0.7905152797698974,0.5,0.5299190775553385,-0.29051527976989744]},
-    {"action":150.0,"sensors":{"true_level":3.873748779296875,"measured_level":3.88163161277771,"inlet_flow":80.34534454345703,"realized_outlet":100.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.1111111640930176,"observation":[0.776326322555542,0.6666666666666666,0.5356356302897135,-0.276326322555542]},
-    {"action":75.0,"sensors":{"true_level":3.899636745452881,"measured_level":3.897836208343506,"inlet_flow":81.213134765625,"realized_outlet":75.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.0,"observation":[0.7795672416687012,0.5,0.5414208984375,-0.27956724166870117]},
-    {"action":0.0,"sensors":{"true_level":4.033266067504883,"measured_level":4.019722938537598,"inlet_flow":82.0710678100586,"realized_outlet":50.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.1111111640930176,"observation":[0.8039445877075195,0.3333333333333333,0.5471404520670573,-0.30394458770751953]},
-    {"action":75.0,"sensors":{"true_level":4.0661773681640625,"measured_level":4.061532020568848,"inlet_flow":82.89871978759766,"realized_outlet":75.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.0,"observation":[0.8123064041137695,0.5,0.5526581319173177,-0.31230640411376953]},
-    {"action":150.0,"sensors":{"true_level":3.998159885406494,"measured_level":4.004497051239014,"inlet_flow":83.6758041381836,"realized_outlet":100.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.1111111640930176,"observation":[0.8008994102478028,0.6666666666666666,0.5578386942545573,-0.30089941024780276]},
-    {"action":75.0,"sensors":{"true_level":4.0372538566589355,"measured_level":4.03397798538208,"inlet_flow":84.38253784179688,"realized_outlet":75.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.0,"observation":[0.806795597076416,0.5,0.5625502522786459,-0.306795597076416]},
-    {"action":0.0,"sensors":{"true_level":4.183087348937988,"measured_level":4.168176651000977,"inlet_flow":85.0,"realized_outlet":50.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.1111111640930176,"observation":[0.8336353302001953,0.3333333333333333,0.5666666666666667,-0.3336353302001953]},
-    {"action":75.0,"sensors":{"true_level":4.22688102722168,"measured_level":4.221010684967041,"inlet_flow":85.510498046875,"realized_outlet":75.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.0,"observation":[0.8442021369934082,0.5,0.5700699869791667,-0.3442021369934082]},
-    {"action":150.0,"sensors":{"true_level":4.168122291564941,"measured_level":4.173410892486572,"inlet_flow":85.89790344238281,"realized_outlet":100.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.1111111640930176,"observation":[0.8346821784973144,0.6666666666666666,0.5726526896158854,-0.33468217849731446]},
-    {"action":75.0,"sensors":{"true_level":4.214571952819824,"measured_level":4.210455894470215,"inlet_flow":86.1479263305664,"realized_outlet":75.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.0,"observation":[0.842091178894043,0.5,0.5743195088704427,-0.34209117889404295]},
-    {"action":0.0,"sensors":{"true_level":4.365607261657715,"measured_level":4.350091934204102,"inlet_flow":86.24844360351562,"realized_outlet":50.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.1218031644821167,"observation":[0.8700183868408203,0.3333333333333333,0.5749896240234375,-0.37001838684082033]},
-    {"action":75.0,"sensors":{"true_level":4.412230968475342,"measured_level":4.406017303466797,"inlet_flow":86.189697265625,"realized_outlet":75.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.0210551023483276,"observation":[0.8812034606933594,0.5,0.5745979817708333,-0.38120346069335936]},
-    {"action":150.0,"sensors":{"true_level":4.353749752044678,"measured_level":4.358976364135742,"inlet_flow":85.96452331542969,"realized_outlet":100.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.1197223663330078,"observation":[0.8717952728271484,0.6666666666666666,0.5730968221028646,-0.3717952728271484]},
-    {"action":75.0,"sensors":{"true_level":4.39778470993042,"measured_level":4.393903732299805,"inlet_flow":85.5684814453125,"realized_outlet":75.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.017472267150879,"observation":[0.878780746459961,0.5,0.57045654296875,-0.37878074645996096]},
-    {"action":0.0,"sensors":{"true_level":4.543618202209473,"measured_level":4.528646945953369,"inlet_flow":85.0,"realized_outlet":50.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.1800804138183594,"observation":[0.9057293891906738,0.3333333333333333,0.5666666666666667,-0.4057293891906738]},
-    {"action":75.0,"sensors":{"true_level":4.582203388214111,"measured_level":4.576847553253174,"inlet_flow":84.26041412353516,"realized_outlet":75.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.0882872343063354,"observation":[0.9153695106506348,0.5,0.5617360941569011,-0.41536951065063477]},
-    {"action":150.0,"sensors":{"true_level":4.512845039367676,"measured_level":4.519245147705078,"inlet_flow":83.35399627685547,"realized_outlet":100.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.1663811206817627,"observation":[0.9038490295410156,0.6666666666666666,0.5556933085123698,-0.40384902954101565]},
-    {"action":75.0,"sensors":{"true_level":4.543210983276367,"measured_level":4.540814399719238,"inlet_flow":82.28788757324219,"realized_outlet":75.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.0687780380249023,"observation":[0.9081628799438477,0.5,0.5485859171549479,-0.40816287994384765]},
-    {"action":0.0,"sensors":{"true_level":4.672677516937256,"measured_level":4.659491062164307,"inlet_flow":81.07205963134766,"realized_outlet":50.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.2540360689163208,"observation":[0.9318982124328613,0.3333333333333333,0.5404803975423177,-0.4318982124328613]},
-    {"action":75.0,"sensors":{"true_level":4.69234037399292,"measured_level":4.689055442810059,"inlet_flow":79.7191390991211,"realized_outlet":75.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.1565320491790771,"observation":[0.9378110885620117,0.5,0.531460927327474,-0.43781108856201173]},
-    {"action":150.0,"sensors":{"true_level":4.601691722869873,"measured_level":4.6104278564453125,"inlet_flow":78.24423217773438,"realized_outlet":100.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.210060715675354,"observation":[0.9220855712890625,0.6666666666666666,0.5216282145182292,-0.4220855712890625]},
-    {"action":75.0,"sensors":{"true_level":4.608627796173096,"measured_level":4.608807563781738,"inlet_flow":76.66472625732422,"realized_outlet":75.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.1028910875320435,"observation":[0.9217615127563477,0.5,0.5110981750488282,-0.42176151275634766]},
-    {"action":0.0,"sensors":{"true_level":4.712794303894043,"measured_level":4.702395439147949,"inlet_flow":75.0,"realized_outlet":50.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.282454013824463,"observation":[0.9404790878295899,0.3333333333333333,0.5,-0.44047908782958983]},
-    {"action":75.0,"sensors":{"true_level":4.705590724945068,"measured_level":4.705271244049072,"inlet_flow":73.27113342285156,"realized_outlet":75.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.1660501956939697,"observation":[0.9410542488098145,0.5,0.48847422281901043,-0.4410542488098145]},
-    {"action":150.0,"sensors":{"true_level":4.586843490600586,"measured_level":4.598686218261719,"inlet_flow":71.50057220458984,"realized_outlet":100.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.201882004737854,"observation":[0.9197372436523438,0.6666666666666666,0.4766704813639323,-0.41973724365234377]},
-    {"action":75.0,"sensors":{"true_level":4.564809322357178,"measured_level":4.568196773529053,"inlet_flow":69.71179962158203,"realized_outlet":75.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.0792838335037231,"observation":[0.9136393547058106,0.5,0.46474533081054686,-0.41363935470581054]},
-    {"action":0.0,"sensors":{"true_level":4.63951301574707,"measured_level":4.632381439208984,"inlet_flow":67.92892456054688,"realized_outlet":50.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.2324873208999634,"observation":[0.9264762878417969,0.3333333333333333,0.4528594970703125,-0.42647628784179686]},
-    {"action":75.0,"sensors":{"true_level":4.602747440338135,"measured_level":4.605710983276367,"inlet_flow":66.17633056640625,"realized_outlet":75.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.099544644355774,"observation":[0.9211421966552734,0.5,0.441175537109375,-0.4211421966552734]},
-    {"action":150.0,"sensors":{"true_level":4.454740524291992,"measured_level":4.469837665557861,"inlet_flow":64.47827911376953,"realized_outlet":100.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.1446460485458374,"observation":[0.8939675331115723,0.6666666666666666,0.4298551940917969,-0.3939675331115723]},
-    {"action":75.0,"sensors":{"true_level":4.40415096282959,"measured_level":4.410719394683838,"inlet_flow":62.858463287353516,"realized_outlet":75.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.0190099477767944,"observation":[0.8821438789367676,0.5,0.4190564219156901,-0.3821438789367676]},
-    {"action":0.0,"sensors":{"true_level":4.451399803161621,"measured_level":4.44733190536499,"inlet_flow":61.339744567871094,"realized_outlet":50.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.1435606479644775,"observation":[0.889466381072998,0.3333333333333333,0.40893163045247394,-0.389466381072998]},
-    {"action":75.0,"sensors":{"true_level":4.388664722442627,"measured_level":4.39453125,"inlet_flow":59.94365692138672,"realized_outlet":75.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.0153822898864746,"observation":[0.87890625,0.5,0.39962437947591145,-0.37890625]},
-    {"action":150.0,"sensors":{"true_level":4.216540336608887,"measured_level":4.234339237213135,"inlet_flow":58.69013214111328,"realized_outlet":100.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.1111111640930176,"observation":[0.846867847442627,0.6666666666666666,0.3912675476074219,-0.34686784744262694]},
-    {"action":75.0,"sensors":{"true_level":4.144028186798096,"measured_level":4.153059482574463,"inlet_flow":57.59716033935547,"realized_outlet":75.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.0,"observation":[0.8306118965148925,0.5,0.38398106892903644,-0.3306118965148926]},
-    {"action":0.0,"sensors":{"true_level":4.171864032745361,"measured_level":4.169983386993408,"inlet_flow":56.68048858642578,"realized_outlet":50.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.1111111640930176,"observation":[0.8339966773986817,0.3333333333333333,0.3778699239095052,-0.33399667739868166]},
-    {"action":75.0,"sensors":{"true_level":4.092503070831299,"measured_level":4.100251197814941,"inlet_flow":55.95335388183594,"realized_outlet":75.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.0,"observation":[0.8200502395629883,0.5,0.3730223592122396,-0.3200502395629883]},
-    {"action":150.0,"sensors":{"true_level":3.9067795276641846,"measured_level":3.926126718521118,"inlet_flow":55.426292419433594,"realized_outlet":100.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.1111111640930176,"observation":[0.7852253437042236,0.6666666666666666,0.36950861612955727,-0.28522534370422364]},
-    {"action":75.0,"sensors":{"true_level":3.8238916397094727,"measured_level":3.8341150283813477,"inlet_flow":55.106964111328125,"realized_outlet":75.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.0,"observation":[0.7668230056762695,0.5,0.3673797607421875,-0.26682300567626954]},
-    {"action":0.0,"sensors":{"true_level":3.8447251319885254,"measured_level":3.8436641693115234,"inlet_flow":55.0,"realized_outlet":50.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.1111111640930176,"observation":[0.7687328338623047,0.3333333333333333,0.36666666666666664,-0.2687328338623047]},
-    {"action":75.0,"sensors":{"true_level":3.7618372440338135,"measured_level":3.770020008087158,"inlet_flow":55.106964111328125,"realized_outlet":75.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.0,"observation":[0.7540040016174316,0.5,0.3673797607421875,-0.25400400161743164]},
-    {"action":150.0,"sensors":{"true_level":3.57611346244812,"measured_level":3.59550404548645,"inlet_flow":55.426292419433594,"realized_outlet":100.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.1111111640930176,"observation":[0.71910080909729,0.6666666666666666,0.36950861612955727,-0.21910080909729004]},
-    {"action":75.0,"sensors":{"true_level":3.4967525005340576,"measured_level":3.5066275596618652,"inlet_flow":55.95335388183594,"realized_outlet":75.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.0,"observation":[0.701325511932373,0.5,0.3730223592122396,-0.20132551193237305]},
-    {"action":0.0,"sensors":{"true_level":3.524587869644165,"measured_level":3.522791862487793,"inlet_flow":56.68049240112305,"realized_outlet":50.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.1111111640930176,"observation":[0.7045583724975586,0.3333333333333333,0.3778699493408203,-0.2045583724975586]},
-    {"action":75.0,"sensors":{"true_level":3.452075958251953,"measured_level":3.4591474533081055,"inlet_flow":57.59716033935547,"realized_outlet":75.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.0,"observation":[0.6918294906616211,0.5,0.38398106892903644,-0.19182949066162108]},
-    {"action":150.0,"sensors":{"true_level":3.279951572418213,"measured_level":3.2978711128234863,"inlet_flow":58.69013977050781,"realized_outlet":100.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.1111111640930176,"observation":[0.6595742225646972,0.6666666666666666,0.3912675984700521,-0.15957422256469728]},
-    {"action":75.0,"sensors":{"true_level":3.217216730117798,"measured_level":3.2252821922302246,"inlet_flow":59.94365692138672,"realized_outlet":75.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.0,"observation":[0.6450564384460449,0.5,0.39962437947591145,-0.14505643844604493]},
-    {"action":0.0,"sensors":{"true_level":3.264465570449829,"measured_level":3.260547161102295,"inlet_flow":61.339744567871094,"realized_outlet":50.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.1111111640930176,"observation":[0.652109432220459,0.3333333333333333,0.40893163045247394,-0.15210943222045897]},
-    {"action":75.0,"sensors":{"true_level":3.2138757705688477,"measured_level":3.2185428142547607,"inlet_flow":62.85847473144531,"realized_outlet":75.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.0,"observation":[0.6437085628509521,0.5,0.4190564982096354,-0.14370856285095215]},
-    {"action":150.0,"sensors":{"true_level":3.065868616104126,"measured_level":3.0811359882354736,"inlet_flow":64.47827911376953,"realized_outlet":100.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.1111111640930176,"observation":[0.6162271976470948,0.6666666666666666,0.4298551940917969,-0.11622719764709473]},
-    {"action":75.0,"sensors":{"true_level":3.0291032791137695,"measured_level":3.034306526184082,"inlet_flow":66.17633819580078,"realized_outlet":75.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.0,"observation":[0.6068613052368164,0.5,0.44117558797200523,-0.1068613052368164]},
-    {"action":0.0,"sensors":{"true_level":3.103807210922241,"measured_level":3.0968570709228516,"inlet_flow":67.92893981933594,"realized_outlet":50.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.1111111640930176,"observation":[0.6193714141845703,0.3333333333333333,0.4528595987955729,-0.11937141418457031]},
-    {"action":75.0,"sensors":{"true_level":3.081773042678833,"measured_level":3.0832815170288086,"inlet_flow":69.71180725097656,"realized_outlet":75.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.0,"observation":[0.6166563034057617,0.5,0.4647453816731771,-0.11665630340576172]},
-    {"action":150.0,"sensors":{"true_level":2.9630253314971924,"measured_level":2.975050926208496,"inlet_flow":71.50057983398438,"realized_outlet":100.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.1111111640930176,"observation":[0.5950101852416992,0.6666666666666666,0.4766705322265625,-0.09501018524169921]},
-    {"action":75.0,"sensors":{"true_level":2.9558217525482178,"measured_level":2.957744598388672,"inlet_flow":73.27113342285156,"realized_outlet":75.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.0,"observation":[0.5915489196777344,0.5,0.48847422281901043,-0.09154891967773438]},
-    {"action":0.0,"sensors":{"true_level":3.059988498687744,"measured_level":3.0497641563415527,"inlet_flow":75.00000762939453,"realized_outlet":50.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.1111111640930176,"observation":[0.6099528312683106,0.3333333333333333,0.5000000508626302,-0.10995283126831054]},
-    {"action":75.0,"sensors":{"true_level":3.066924810409546,"measured_level":3.065208673477173,"inlet_flow":76.66473388671875,"realized_outlet":75.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.0,"observation":[0.6130417346954345,0.5,0.5110982259114584,-0.11304173469543458]},
-    {"action":150.0,"sensors":{"true_level":2.976275682449341,"measured_level":2.985168933868408,"inlet_flow":78.24423217773438,"realized_outlet":100.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.1111111640930176,"observation":[0.5970337867736817,0.6666666666666666,0.5216282145182292,-0.09703378677368164]},
-    {"action":75.0,"sensors":{"true_level":2.995938539505005,"measured_level":2.994861602783203,"inlet_flow":79.71914672851562,"realized_outlet":75.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.0,"observation":[0.5989723205566406,0.5,0.5314609781901042,-0.09897232055664062]},
-    {"action":0.0,"sensors":{"true_level":3.1254055500030518,"measured_level":3.112351179122925,"inlet_flow":81.07206726074219,"realized_outlet":50.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.1111111640930176,"observation":[0.6224702358245849,0.3333333333333333,0.5404804484049479,-0.12247023582458497]},
-    {"action":75.0,"sensors":{"true_level":3.1557719707489014,"measured_level":3.1514298915863037,"inlet_flow":82.28789520263672,"realized_outlet":75.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.0,"observation":[0.6302859783172607,0.5,0.5485859680175781,-0.13028597831726074]},
-    {"action":150.0,"sensors":{"true_level":3.086413621902466,"measured_level":3.0929152965545654,"inlet_flow":83.35400390625,"realized_outlet":100.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.1111111640930176,"observation":[0.6185830593109131,0.6666666666666666,0.555693359375,-0.11858305931091309]},
-    {"action":75.0,"sensors":{"true_level":3.1249988079071045,"measured_level":3.1217904090881348,"inlet_flow":84.26041412353516,"realized_outlet":75.0,"overflow_flow":0.0,"unmet_outlet_flow":0.0},"reward":-1.0,"observation":[0.624358081817627,0.5,0.5617360941569011,-0.12435808181762695]}
+    {
+      "action": 0.0,
+      "sensors": {
+        "true_level": 2.8541667461395264,
+        "measured_level": 2.8187501430511475,
+        "inlet_flow": 85.0,
+        "realized_outlet": 0.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.0,
+      "observation": [
+        0.5637500286102295,
+        0.0,
+        0.5666666626930237,
+        -0.06375008821487427
+      ]
+    },
+    {
+      "action": 75.0,
+      "sensors": {
+        "true_level": 3.2107021808624268,
+        "measured_level": 3.171506881713867,
+        "inlet_flow": 85.5684814453125,
+        "realized_outlet": 25.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.4444444179534912,
+      "observation": [
+        0.6343013644218445,
+        0.1666666716337204,
+        0.5704565644264221,
+        -0.13430136442184448
+      ]
+    },
+    {
+      "action": 150.0,
+      "sensors": {
+        "true_level": 3.464721202850342,
+        "measured_level": 3.4353997707366943,
+        "inlet_flow": 85.96452331542969,
+        "realized_outlet": 50.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.1111111640930176,
+      "observation": [
+        0.6870799660682678,
+        0.3333333432674408,
+        0.5730968117713928,
+        -0.18707996606826782
+      ]
+    },
+    {
+      "action": 75.0,
+      "sensors": {
+        "true_level": 3.615511417388916,
+        "measured_level": 3.5975003242492676,
+        "inlet_flow": 86.189697265625,
+        "realized_outlet": 75.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.0,
+      "observation": [
+        0.7195000648498535,
+        0.5,
+        0.574597954750061,
+        -0.21950006484985352
+      ]
+    },
+    {
+      "action": 0.0,
+      "sensors": {
+        "true_level": 3.6623802185058594,
+        "measured_level": 3.6558921337127686,
+        "inlet_flow": 86.24844360351562,
+        "realized_outlet": 50.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.1111111640930176,
+      "observation": [
+        0.7311784625053406,
+        0.3333333432674408,
+        0.5749896168708801,
+        -0.2311784029006958
+      ]
+    },
+    {
+      "action": 75.0,
+      "sensors": {
+        "true_level": 3.8129966259002686,
+        "measured_level": 3.79728627204895,
+        "inlet_flow": 86.1479263305664,
+        "realized_outlet": 75.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.0,
+      "observation": [
+        0.7594572901725769,
+        0.5,
+        0.5743194818496704,
+        -0.25945723056793213
+      ]
+    },
+    {
+      "action": 150.0,
+      "sensors": {
+        "true_level": 3.8584043979644775,
+        "measured_level": 3.852292537689209,
+        "inlet_flow": 85.89790344238281,
+        "realized_outlet": 100.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.1111111640930176,
+      "observation": [
+        0.7704585194587708,
+        0.6666666865348816,
+        0.5726526975631714,
+        -0.27045851945877075
+      ]
+    },
+    {
+      "action": 75.0,
+      "sensors": {
+        "true_level": 3.7980315685272217,
+        "measured_level": 3.803457736968994,
+        "inlet_flow": 85.510498046875,
+        "realized_outlet": 75.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.0,
+      "observation": [
+        0.7606915831565857,
+        0.5,
+        0.5700700283050537,
+        -0.2606915235519409
+      ]
+    },
+    {
+      "action": 0.0,
+      "sensors": {
+        "true_level": 3.839698314666748,
+        "measured_level": 3.8360743522644043,
+        "inlet_flow": 85.0,
+        "realized_outlet": 50.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.1111111640930176,
+      "observation": [
+        0.7672148942947388,
+        0.3333333432674408,
+        0.5666666626930237,
+        -0.267214834690094
+      ]
+    },
+    {
+      "action": 75.0,
+      "sensors": {
+        "true_level": 3.9829587936401367,
+        "measured_level": 3.9682703018188477,
+        "inlet_flow": 84.38253784179688,
+        "realized_outlet": 75.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.0,
+      "observation": [
+        0.7936540842056274,
+        0.5,
+        0.5625502467155457,
+        -0.29365402460098267
+      ]
+    },
+    {
+      "action": 150.0,
+      "sensors": {
+        "true_level": 4.019107818603516,
+        "measured_level": 4.014024257659912,
+        "inlet_flow": 83.6758041381836,
+        "realized_outlet": 100.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.1111111640930176,
+      "observation": [
+        0.8028048872947693,
+        0.6666666865348816,
+        0.5578386783599854,
+        -0.3028048276901245
+      ]
+    },
+    {
+      "action": 75.0,
+      "sensors": {
+        "true_level": 3.947852611541748,
+        "measured_level": 3.954469680786133,
+        "inlet_flow": 82.89871978759766,
+        "realized_outlet": 75.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.0,
+      "observation": [
+        0.7908939719200134,
+        0.5,
+        0.5526581406593323,
+        -0.29089391231536865
+      ]
+    },
+    {
+      "action": 0.0,
+      "sensors": {
+        "true_level": 3.9773151874542236,
+        "measured_level": 3.9750306606292725,
+        "inlet_flow": 82.0710678100586,
+        "realized_outlet": 50.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.1111111640930176,
+      "observation": [
+        0.7950061559677124,
+        0.3333333432674408,
+        0.5471404790878296,
+        -0.2950060963630676
+      ]
+    },
+    {
+      "action": 75.0,
+      "sensors": {
+        "true_level": 4.107369899749756,
+        "measured_level": 4.094135761260986,
+        "inlet_flow": 81.213134765625,
+        "realized_outlet": 75.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.0,
+      "observation": [
+        0.8188271522521973,
+        0.5,
+        0.5414209365844727,
+        -0.31882715225219727
+      ]
+    },
+    {
+      "action": 150.0,
+      "sensors": {
+        "true_level": 4.129642009735107,
+        "measured_level": 4.126091480255127,
+        "inlet_flow": 80.34534454345703,
+        "realized_outlet": 100.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.1111111640930176,
+      "observation": [
+        0.8252183198928833,
+        0.6666666865348816,
+        0.5356356501579285,
+        -0.3252182602882385
+      ]
+    },
+    {
+      "action": 75.0,
+      "sensors": {
+        "true_level": 4.044175148010254,
+        "measured_level": 4.052366733551025,
+        "inlet_flow": 79.48786163330078,
+        "realized_outlet": 75.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.0,
+      "observation": [
+        0.8104733824729919,
+        0.5,
+        0.5299190878868103,
+        -0.31047332286834717
+      ]
+    },
+    {
+      "action": 0.0,
+      "sensors": {
+        "true_level": 4.059426307678223,
+        "measured_level": 4.058720588684082,
+        "inlet_flow": 78.6602554321289,
+        "realized_outlet": 50.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.1111111640930176,
+      "observation": [
+        0.8117441534996033,
+        0.3333333432674408,
+        0.5244017243385315,
+        -0.3117440938949585
+      ]
+    },
+    {
+      "action": 75.0,
+      "sensors": {
+        "true_level": 4.175597190856934,
+        "measured_level": 4.163909435272217,
+        "inlet_flow": 77.88111114501953,
+        "realized_outlet": 75.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.0,
+      "observation": [
+        0.8327819108963013,
+        0.5,
+        0.5192074179649353,
+        -0.3327818512916565
+      ]
+    },
+    {
+      "action": 150.0,
+      "sensors": {
+        "true_level": 4.184629440307617,
+        "measured_level": 4.182557582855225,
+        "inlet_flow": 77.167724609375,
+        "realized_outlet": 100.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.1111111640930176,
+      "observation": [
+        0.8365115523338318,
+        0.6666666865348816,
+        0.5144515037536621,
+        -0.336511492729187
+      ]
+    },
+    {
+      "action": 75.0,
+      "sensors": {
+        "true_level": 4.086862087249756,
+        "measured_level": 4.096431732177734,
+        "inlet_flow": 76.5357666015625,
+        "realized_outlet": 75.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.0,
+      "observation": [
+        0.8192863464355469,
+        0.5,
+        0.5102384686470032,
+        -0.3192863464355469
+      ]
+    },
+    {
+      "action": 0.0,
+      "sensors": {
+        "true_level": 4.091024398803711,
+        "measured_level": 4.091565132141113,
+        "inlet_flow": 75.9990005493164,
+        "realized_outlet": 50.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.1111111640930176,
+      "observation": [
+        0.8183130621910095,
+        0.3333333432674408,
+        0.506659984588623,
+        -0.31831300258636475
+      ]
+    },
+    {
+      "action": 75.0,
+      "sensors": {
+        "true_level": 4.197562217712402,
+        "measured_level": 4.186962604522705,
+        "inlet_flow": 75.56905364990234,
+        "realized_outlet": 75.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.0,
+      "observation": [
+        0.8373925089836121,
+        0.5,
+        0.5037937164306641,
+        -0.33739250898361206
+      ]
+    },
+    {
+      "action": 150.0,
+      "sensors": {
+        "true_level": 4.198625564575195,
+        "measured_level": 4.1974592208862305,
+        "inlet_flow": 75.25518798828125,
+        "realized_outlet": 100.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.1111111640930176,
+      "observation": [
+        0.8394918441772461,
+        0.6666666865348816,
+        0.5017012357711792,
+        -0.3394918441772461
+      ]
+    },
+    {
+      "action": 75.0,
+      "sensors": {
+        "true_level": 4.094726085662842,
+        "measured_level": 4.104999542236328,
+        "inlet_flow": 75.06414031982422,
+        "realized_outlet": 75.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.0,
+      "observation": [
+        0.8209999203681946,
+        0.5,
+        0.5004276037216187,
+        -0.3209999203681946
+      ]
+    },
+    {
+      "action": 0.0,
+      "sensors": {
+        "true_level": 4.094726085662842,
+        "measured_level": 4.095753192901611,
+        "inlet_flow": 75.0,
+        "realized_outlet": 50.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.1111111640930176,
+      "observation": [
+        0.8191506266593933,
+        0.3333333432674408,
+        0.5,
+        -0.3191506266593933
+      ]
+    },
+    {
+      "action": 75.0,
+      "sensors": {
+        "true_level": 4.199160099029541,
+        "measured_level": 4.188819408416748,
+        "inlet_flow": 75.06414031982422,
+        "realized_outlet": 75.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.0,
+      "observation": [
+        0.8377639055252075,
+        0.5,
+        0.5004276037216187,
+        -0.33776384592056274
+      ]
+    },
+    {
+      "action": 150.0,
+      "sensors": {
+        "true_level": 4.200223445892334,
+        "measured_level": 4.199082851409912,
+        "inlet_flow": 75.25518798828125,
+        "realized_outlet": 100.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.1111111640930176,
+      "observation": [
+        0.8398165702819824,
+        0.6666666865348816,
+        0.5017012357711792,
+        -0.3398165702819824
+      ]
+    },
+    {
+      "action": 75.0,
+      "sensors": {
+        "true_level": 4.098427772521973,
+        "measured_level": 4.108493328094482,
+        "inlet_flow": 75.56906127929688,
+        "realized_outlet": 75.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.0,
+      "observation": [
+        0.8216986656188965,
+        0.5,
+        0.5037937164306641,
+        -0.3216986656188965
+      ]
+    },
+    {
+      "action": 0.0,
+      "sensors": {
+        "true_level": 4.102590560913086,
+        "measured_level": 4.103180885314941,
+        "inlet_flow": 75.99900817871094,
+        "realized_outlet": 50.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.1111111640930176,
+      "observation": [
+        0.8206362128257751,
+        0.3333333432674408,
+        0.5066600441932678,
+        -0.32063615322113037
+      ]
+    },
+    {
+      "action": 75.0,
+      "sensors": {
+        "true_level": 4.213156223297119,
+        "measured_level": 4.2021589279174805,
+        "inlet_flow": 76.5357666015625,
+        "realized_outlet": 75.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.0,
+      "observation": [
+        0.840431809425354,
+        0.5,
+        0.5102384686470032,
+        -0.34043174982070923
+      ]
+    },
+    {
+      "action": 150.0,
+      "sensors": {
+        "true_level": 4.222188472747803,
+        "measured_level": 4.22018575668335,
+        "inlet_flow": 77.16773223876953,
+        "realized_outlet": 100.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.1111111640930176,
+      "observation": [
+        0.8440371751785278,
+        0.6666666865348816,
+        0.5144515633583069,
+        -0.34403711557388306
+      ]
+    },
+    {
+      "action": 75.0,
+      "sensors": {
+        "true_level": 4.130026340484619,
+        "measured_level": 4.139042377471924,
+        "inlet_flow": 77.88111877441406,
+        "realized_outlet": 75.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.0,
+      "observation": [
+        0.8278084993362427,
+        0.5,
+        0.5192074775695801,
+        -0.3278084397315979
+      ]
+    },
+    {
+      "action": 0.0,
+      "sensors": {
+        "true_level": 4.145277500152588,
+        "measured_level": 4.144653797149658,
+        "inlet_flow": 78.6602554321289,
+        "realized_outlet": 50.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.1111111640930176,
+      "observation": [
+        0.8289307951927185,
+        0.3333333432674408,
+        0.5244017243385315,
+        -0.32893073558807373
+      ]
+    },
+    {
+      "action": 75.0,
+      "sensors": {
+        "true_level": 4.268143653869629,
+        "measured_level": 4.255794525146484,
+        "inlet_flow": 79.48786163330078,
+        "realized_outlet": 75.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.000026822090149,
+      "observation": [
+        0.8511589169502258,
+        0.5,
+        0.5299190878868103,
+        -0.35115891695022583
+      ]
+    },
+    {
+      "action": 150.0,
+      "sensors": {
+        "true_level": 4.2904157638549805,
+        "measured_level": 4.286953449249268,
+        "inlet_flow": 80.34534454345703,
+        "realized_outlet": 100.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.112203598022461,
+      "observation": [
+        0.8573907017707825,
+        0.6666666865348816,
+        0.5356356501579285,
+        -0.35739070177078247
+      ]
+    },
+    {
+      "action": 75.0,
+      "sensors": {
+        "true_level": 4.212137222290039,
+        "measured_level": 4.219618797302246,
+        "inlet_flow": 81.213134765625,
+        "realized_outlet": 75.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.0,
+      "observation": [
+        0.8439237475395203,
+        0.5,
+        0.5414209365844727,
+        -0.34392374753952026
+      ]
+    },
+    {
+      "action": 0.0,
+      "sensors": {
+        "true_level": 4.2415995597839355,
+        "measured_level": 4.239401340484619,
+        "inlet_flow": 82.0710678100586,
+        "realized_outlet": 50.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.1111111640930176,
+      "observation": [
+        0.8478803038597107,
+        0.3333333432674408,
+        0.5471404790878296,
+        -0.3478802442550659
+      ]
+    },
+    {
+      "action": 75.0,
+      "sensors": {
+        "true_level": 4.3786773681640625,
+        "measured_level": 4.364749908447266,
+        "inlet_flow": 82.89871978759766,
+        "realized_outlet": 75.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.0105340480804443,
+      "observation": [
+        0.87295001745224,
+        0.5,
+        0.5526581406593323,
+        -0.3729499578475952
+      ]
+    },
+    {
+      "action": 150.0,
+      "sensors": {
+        "true_level": 4.4148268699646,
+        "measured_level": 4.40981912612915,
+        "inlet_flow": 83.6758041381836,
+        "realized_outlet": 100.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.131544828414917,
+      "observation": [
+        0.881963849067688,
+        0.6666666865348816,
+        0.5578386783599854,
+        -0.3819637894630432
+      ]
+    },
+    {
+      "action": 75.0,
+      "sensors": {
+        "true_level": 4.3497538566589355,
+        "measured_level": 4.35576057434082,
+        "inlet_flow": 84.38253784179688,
+        "realized_outlet": 75.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.0089482069015503,
+      "observation": [
+        0.8711521029472351,
+        0.5,
+        0.5625502467155457,
+        -0.3711521029472351
+      ]
+    },
+    {
+      "action": 0.0,
+      "sensors": {
+        "true_level": 4.391420841217041,
+        "measured_level": 4.387855052947998,
+        "inlet_flow": 85.0,
+        "realized_outlet": 50.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.126314401626587,
+      "observation": [
+        0.8775710463523865,
+        0.3333333432674408,
+        0.5666666626930237,
+        -0.3775709867477417
+      ]
+    },
+    {
+      "action": 75.0,
+      "sensors": {
+        "true_level": 4.53938102722168,
+        "measured_level": 4.524228572845459,
+        "inlet_flow": 85.510498046875,
+        "realized_outlet": 75.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.0601609945297241,
+      "observation": [
+        0.9048457145690918,
+        0.5,
+        0.5700700283050537,
+        -0.4048457145690918
+      ]
+    },
+    {
+      "action": 150.0,
+      "sensors": {
+        "true_level": 4.584789276123047,
+        "measured_level": 4.578733444213867,
+        "inlet_flow": 85.89790344238281,
+        "realized_outlet": 100.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.197563648223877,
+      "observation": [
+        0.9157466888427734,
+        0.6666666865348816,
+        0.5726526975631714,
+        -0.41574668884277344
+      ]
+    },
+    {
+      "action": 75.0,
+      "sensors": {
+        "true_level": 4.527072429656982,
+        "measured_level": 4.532238483428955,
+        "inlet_flow": 86.1479263305664,
+        "realized_outlet": 75.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.063726782798767,
+      "observation": [
+        0.90644770860672,
+        0.5,
+        0.5743194818496704,
+        -0.40644770860671997
+      ]
+    },
+    {
+      "action": 0.0,
+      "sensors": {
+        "true_level": 4.573940753936768,
+        "measured_level": 4.569770336151123,
+        "inlet_flow": 86.24844360351562,
+        "realized_outlet": 50.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.19291353225708,
+      "observation": [
+        0.9139540791511536,
+        0.3333333432674408,
+        0.5749896168708801,
+        -0.41395407915115356
+      ]
+    },
+    {
+      "action": 75.0,
+      "sensors": {
+        "true_level": 4.724730968475342,
+        "measured_level": 4.709234714508057,
+        "inlet_flow": 86.189697265625,
+        "realized_outlet": 75.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.1687172651290894,
+      "observation": [
+        0.9418469667434692,
+        0.5,
+        0.574597954750061,
+        -0.44184690713882446
+      ]
+    },
+    {
+      "action": 150.0,
+      "sensors": {
+        "true_level": 4.770416736602783,
+        "measured_level": 4.764298439025879,
+        "inlet_flow": 85.96452331542969,
+        "realized_outlet": 100.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.3227133750915527,
+      "observation": [
+        0.9528596997261047,
+        0.6666666865348816,
+        0.5730968117713928,
+        -0.45285969972610474
+      ]
+    },
+    {
+      "action": 75.0,
+      "sensors": {
+        "true_level": 4.710285186767578,
+        "measured_level": 4.715686321258545,
+        "inlet_flow": 85.5684814453125,
+        "realized_outlet": 75.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.1734910011291504,
+      "observation": [
+        0.9431372880935669,
+        0.5,
+        0.5704565644264221,
+        -0.4431372284889221
+      ]
+    },
+    {
+      "action": 0.0,
+      "sensors": {
+        "true_level": 4.751951694488525,
+        "measured_level": 4.748325347900391,
+        "inlet_flow": 85.0,
+        "realized_outlet": 50.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.309773564338684,
+      "observation": [
+        0.9496650695800781,
+        0.3333333432674408,
+        0.5666666626930237,
+        -0.4496650695800781
+      ]
+    },
+    {
+      "action": 75.0,
+      "sensors": {
+        "true_level": 4.894703388214111,
+        "measured_level": 4.880065441131592,
+        "inlet_flow": 84.26041412353516,
+        "realized_outlet": 75.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.317586064338684,
+      "observation": [
+        0.9760131239891052,
+        0.5,
+        0.5617361068725586,
+        -0.47601306438446045
+      ]
+    },
+    {
+      "action": 150.0,
+      "sensors": {
+        "true_level": 4.929511547088623,
+        "measured_level": 4.924566745758057,
+        "inlet_flow": 83.35398864746094,
+        "realized_outlet": 100.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.4751431941986084,
+      "observation": [
+        0.9849133491516113,
+        0.6666666865348816,
+        0.5556932687759399,
+        -0.48491334915161133
+      ]
+    },
+    {
+      "action": 75.0,
+      "sensors": {
+        "true_level": 4.855710983276367,
+        "measured_level": 4.86259651184082,
+        "inlet_flow": 82.28788757324219,
+        "realized_outlet": 75.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.3002196550369263,
+      "observation": [
+        0.9725193381309509,
+        0.5,
+        0.5485858917236328,
+        -0.47251927852630615
+      ]
+    },
+    {
+      "action": 0.0,
+      "sensors": {
+        "true_level": 4.881011009216309,
+        "measured_level": 4.879169464111328,
+        "inlet_flow": 81.07205963134766,
+        "realized_outlet": 50.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.4277944564819336,
+      "observation": [
+        0.9758338928222656,
+        0.3333333432674408,
+        0.540480375289917,
+        -0.4758338928222656
+      ]
+    },
+    {
+      "action": 75.0,
+      "sensors": {
+        "true_level": 5.000000476837158,
+        "measured_level": 4.987917423248291,
+        "inlet_flow": 79.71913146972656,
+        "realized_outlet": 75.0,
+        "overflow_flow": 4.7191314697265625,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.445515513420105,
+      "observation": [
+        0.9975835084915161,
+        0.5,
+        0.5314608812332153,
+        -0.49758344888687134
+      ]
+    },
+    {
+      "action": 150.0,
+      "sensors": {
+        "true_level": 5.000000476837158,
+        "measured_level": 4.9987921714782715,
+        "inlet_flow": 78.24423217773438,
+        "realized_outlet": 100.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.5596626996994019,
+      "observation": [
+        0.9997584223747253,
+        0.6666666865348816,
+        0.5216282606124878,
+        -0.49975842237472534
+      ]
+    },
+    {
+      "action": 75.0,
+      "sensors": {
+        "true_level": 4.902769565582275,
+        "measured_level": 4.912371635437012,
+        "inlet_flow": 76.66472625732422,
+        "realized_outlet": 75.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.3509888648986816,
+      "observation": [
+        0.9824743270874023,
+        0.5,
+        0.5110981464385986,
+        -0.48247432708740234
+      ]
+    },
+    {
+      "action": 0.0,
+      "sensors": {
+        "true_level": 4.902769565582275,
+        "measured_level": 4.9037299156188965,
+        "inlet_flow": 74.99998474121094,
+        "realized_outlet": 50.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.4530012607574463,
+      "observation": [
+        0.9807459712028503,
+        0.3333333432674408,
+        0.49999988079071045,
+        -0.48074597120285034
+      ]
+    },
+    {
+      "action": 75.0,
+      "sensors": {
+        "true_level": 4.999732494354248,
+        "measured_level": 4.9901323318481445,
+        "inlet_flow": 73.27113342285156,
+        "realized_outlet": 75.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.4382367134094238,
+      "observation": [
+        0.9980264902114868,
+        0.5,
+        0.4884742200374603,
+        -0.49802643060684204
+      ]
+    },
+    {
+      "action": 150.0,
+      "sensors": {
+        "true_level": 4.985151767730713,
+        "measured_level": 4.985649585723877,
+        "inlet_flow": 71.50057220458984,
+        "realized_outlet": 100.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.5440552234649658,
+      "observation": [
+        0.9971299171447754,
+        0.6666666865348816,
+        0.4766704738140106,
+        -0.4971299171447754
+      ]
+    },
+    {
+      "action": 75.0,
+      "sensors": {
+        "true_level": 4.858951091766357,
+        "measured_level": 4.871621131896973,
+        "inlet_flow": 69.7117919921875,
+        "realized_outlet": 75.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.3091301918029785,
+      "observation": [
+        0.9743242263793945,
+        0.5,
+        0.46474528312683105,
+        -0.47432422637939453
+      ]
+    },
+    {
+      "action": 0.0,
+      "sensors": {
+        "true_level": 4.829488277435303,
+        "measured_level": 4.8337016105651855,
+        "inlet_flow": 67.92892456054688,
+        "realized_outlet": 50.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.3836770057678223,
+      "observation": [
+        0.9667403101921082,
+        0.3333333432674408,
+        0.452859491109848,
+        -0.46674031019210815
+      ]
+    },
+    {
+      "action": 75.0,
+      "sensors": {
+        "true_level": 4.896889686584473,
+        "measured_level": 4.890571117401123,
+        "inlet_flow": 66.17633056640625,
+        "realized_outlet": 75.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.3282650709152222,
+      "observation": [
+        0.9781142473220825,
+        0.5,
+        0.44117555022239685,
+        -0.47811418771743774
+      ]
+    },
+    {
+      "action": 150.0,
+      "sensors": {
+        "true_level": 4.853048801422119,
+        "measured_level": 4.8568010330200195,
+        "inlet_flow": 64.47826385498047,
+        "realized_outlet": 100.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.405677080154419,
+      "observation": [
+        0.9713602066040039,
+        0.6666666865348816,
+        0.429855078458786,
+        -0.4713602066040039
+      ]
+    },
+    {
+      "action": 75.0,
+      "sensors": {
+        "true_level": 4.6982927322387695,
+        "measured_level": 4.714143753051758,
+        "inlet_flow": 62.858463287353516,
+        "realized_outlet": 75.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.1723434925079346,
+      "observation": [
+        0.9428287744522095,
+        0.5,
+        0.41905641555786133,
+        -0.4428287148475647
+      ]
+    },
+    {
+      "action": 0.0,
+      "sensors": {
+        "true_level": 4.6413750648498535,
+        "measured_level": 4.648652076721191,
+        "inlet_flow": 61.339744567871094,
+        "realized_outlet": 50.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.2382498979568481,
+      "observation": [
+        0.9297304153442383,
+        0.3333333432674408,
+        0.4089316129684448,
+        -0.4297304153442383
+      ]
+    },
+    {
+      "action": 75.0,
+      "sensors": {
+        "true_level": 4.682806491851807,
+        "measured_level": 4.679390907287598,
+        "inlet_flow": 59.94364929199219,
+        "realized_outlet": 75.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.1475012302398682,
+      "observation": [
+        0.9358782172203064,
+        0.5,
+        0.3996243178844452,
+        -0.4358781576156616
+      ]
+    },
+    {
+      "action": 150.0,
+      "sensors": {
+        "true_level": 4.614849090576172,
+        "measured_level": 4.621303081512451,
+        "inlet_flow": 58.69013214111328,
+        "realized_outlet": 100.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.2214038372039795,
+      "observation": [
+        0.9242606163024902,
+        0.6666666865348816,
+        0.3912675380706787,
+        -0.42426061630249023
+      ]
+    },
+    {
+      "action": 75.0,
+      "sensors": {
+        "true_level": 4.438170433044434,
+        "measured_level": 4.456483840942383,
+        "inlet_flow": 57.597164154052734,
+        "realized_outlet": 75.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.0341085195541382,
+      "observation": [
+        0.8912968039512634,
+        0.5,
+        0.3839810788631439,
+        -0.39129674434661865
+      ]
+    },
+    {
+      "action": 0.0,
+      "sensors": {
+        "true_level": 4.3618388175964355,
+        "measured_level": 4.371303081512451,
+        "inlet_flow": 56.68048095703125,
+        "realized_outlet": 50.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.1228827238082886,
+      "observation": [
+        0.8742606043815613,
+        0.3333333432674408,
+        0.3778699040412903,
+        -0.3742606043815613
+      ]
+    },
+    {
+      "action": 75.0,
+      "sensors": {
+        "true_level": 4.3866448402404785,
+        "measured_level": 4.385110855102539,
+        "inlet_flow": 55.95335388183594,
+        "realized_outlet": 75.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.0146039724349976,
+      "observation": [
+        0.8770222067832947,
+        0.5,
+        0.3730223774909973,
+        -0.3770221471786499
+      ]
+    },
+    {
+      "action": 150.0,
+      "sensors": {
+        "true_level": 4.305087566375732,
+        "measured_level": 4.313089847564697,
+        "inlet_flow": 55.426292419433594,
+        "realized_outlet": 100.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.1142953634262085,
+      "observation": [
+        0.8626179695129395,
+        0.6666666865348816,
+        0.36950862407684326,
+        -0.36261796951293945
+      ]
+    },
+    {
+      "action": 75.0,
+      "sensors": {
+        "true_level": 4.118033409118652,
+        "measured_level": 4.137538909912109,
+        "inlet_flow": 55.10696029663086,
+        "realized_outlet": 75.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.0,
+      "observation": [
+        0.8275077939033508,
+        0.5,
+        0.367379754781723,
+        -0.32750779390335083
+      ]
+    },
+    {
+      "action": 0.0,
+      "sensors": {
+        "true_level": 4.0346999168396,
+        "measured_level": 4.044983863830566,
+        "inlet_flow": 55.0,
+        "realized_outlet": 50.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.1111111640930176,
+      "observation": [
+        0.8089967966079712,
+        0.3333333432674408,
+        0.36666667461395264,
+        -0.3089967370033264
+      ]
+    },
+    {
+      "action": 75.0,
+      "sensors": {
+        "true_level": 4.055978775024414,
+        "measured_level": 4.054879188537598,
+        "inlet_flow": 55.106964111328125,
+        "realized_outlet": 75.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.0,
+      "observation": [
+        0.8109758496284485,
+        0.5,
+        0.367379754781723,
+        -0.3109758496284485
+      ]
+    },
+    {
+      "action": 150.0,
+      "sensors": {
+        "true_level": 3.974421739578247,
+        "measured_level": 3.9824674129486084,
+        "inlet_flow": 55.42629623413086,
+        "realized_outlet": 100.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.1111111640930176,
+      "observation": [
+        0.7964934706687927,
+        0.6666666865348816,
+        0.36950862407684326,
+        -0.2964934706687927
+      ]
+    },
+    {
+      "action": 75.0,
+      "sensors": {
+        "true_level": 3.790894031524658,
+        "measured_level": 3.810051441192627,
+        "inlet_flow": 55.95335388183594,
+        "realized_outlet": 75.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.0,
+      "observation": [
+        0.7620102763175964,
+        0.5,
+        0.3730223774909973,
+        -0.26201027631759644
+      ]
+    },
+    {
+      "action": 0.0,
+      "sensors": {
+        "true_level": 3.7145626544952393,
+        "measured_level": 3.724111557006836,
+        "inlet_flow": 56.68049240112305,
+        "realized_outlet": 50.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.1111111640930176,
+      "observation": [
+        0.7448223233222961,
+        0.3333333432674408,
+        0.37786993384361267,
+        -0.24482232332229614
+      ]
+    },
+    {
+      "action": 75.0,
+      "sensors": {
+        "true_level": 3.7462174892425537,
+        "measured_level": 3.744006872177124,
+        "inlet_flow": 57.59716796875,
+        "realized_outlet": 75.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.0,
+      "observation": [
+        0.7488014101982117,
+        0.5,
+        0.3839811086654663,
+        -0.2488013505935669
+      ]
+    },
+    {
+      "action": 150.0,
+      "sensors": {
+        "true_level": 3.6782596111297607,
+        "measured_level": 3.6848342418670654,
+        "inlet_flow": 58.69013977050781,
+        "realized_outlet": 100.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.1111111640930176,
+      "observation": [
+        0.7369668483734131,
+        0.6666666865348816,
+        0.3912675976753235,
+        -0.23696684837341309
+      ]
+    },
+    {
+      "action": 75.0,
+      "sensors": {
+        "true_level": 3.5113582611083984,
+        "measured_level": 3.5287058353424072,
+        "inlet_flow": 59.943660736083984,
+        "realized_outlet": 75.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.0,
+      "observation": [
+        0.7057411670684814,
+        0.5,
+        0.39962440729141235,
+        -0.20574116706848145
+      ]
+    },
+    {
+      "action": 0.0,
+      "sensors": {
+        "true_level": 3.4544408321380615,
+        "measured_level": 3.461867332458496,
+        "inlet_flow": 61.33975601196289,
+        "realized_outlet": 50.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.1111111640930176,
+      "observation": [
+        0.6923734545707703,
+        0.3333333432674408,
+        0.408931702375412,
+        -0.19237345457077026
+      ]
+    },
+    {
+      "action": 75.0,
+      "sensors": {
+        "true_level": 3.5080177783966064,
+        "measured_level": 3.5034027099609375,
+        "inlet_flow": 62.85847473144531,
+        "realized_outlet": 75.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.0,
+      "observation": [
+        0.7006805539131165,
+        0.5,
+        0.4190565049648285,
+        -0.20068055391311646
+      ]
+    },
+    {
+      "action": 150.0,
+      "sensors": {
+        "true_level": 3.464177131652832,
+        "measured_level": 3.468099594116211,
+        "inlet_flow": 64.47827911376953,
+        "realized_outlet": 100.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.1111111640930176,
+      "observation": [
+        0.6936199069023132,
+        0.6666666865348816,
+        0.42985519766807556,
+        -0.19361990690231323
+      ]
+    },
+    {
+      "action": 75.0,
+      "sensors": {
+        "true_level": 3.323245048522949,
+        "measured_level": 3.3377304077148438,
+        "inlet_flow": 66.17635345458984,
+        "realized_outlet": 75.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.0,
+      "observation": [
+        0.6675460934638977,
+        0.5,
+        0.4411756992340088,
+        -0.1675460934638977
+      ]
+    },
+    {
+      "action": 0.0,
+      "sensors": {
+        "true_level": 3.2937824726104736,
+        "measured_level": 3.2981772422790527,
+        "inlet_flow": 67.92893981933594,
+        "realized_outlet": 50.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.1111111640930176,
+      "observation": [
+        0.6596354842185974,
+        0.3333333432674408,
+        0.4528596103191376,
+        -0.15963542461395264
+      ]
+    },
+    {
+      "action": 75.0,
+      "sensors": {
+        "true_level": 3.375915050506592,
+        "measured_level": 3.3681411743164062,
+        "inlet_flow": 69.71180725097656,
+        "realized_outlet": 75.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.0,
+      "observation": [
+        0.6736282706260681,
+        0.5,
+        0.4647453725337982,
+        -0.17362821102142334
+      ]
+    },
+    {
+      "action": 150.0,
+      "sensors": {
+        "true_level": 3.3613340854644775,
+        "measured_level": 3.3620147705078125,
+        "inlet_flow": 71.5005874633789,
+        "realized_outlet": 100.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.1111111640930176,
+      "observation": [
+        0.6724029779434204,
+        0.6666666865348816,
+        0.47667059302330017,
+        -0.17240291833877563
+      ]
+    },
+    {
+      "action": 75.0,
+      "sensors": {
+        "true_level": 3.2499637603759766,
+        "measured_level": 3.261168956756592,
+        "inlet_flow": 73.27113342285156,
+        "realized_outlet": 75.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.0,
+      "observation": [
+        0.6522337794303894,
+        0.5,
+        0.4884742200374603,
+        -0.1522337794303894
+      ]
+    },
+    {
+      "action": 0.0,
+      "sensors": {
+        "true_level": 3.2499637603759766,
+        "measured_level": 3.251084327697754,
+        "inlet_flow": 75.00000762939453,
+        "realized_outlet": 50.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.1111111640930176,
+      "observation": [
+        0.6502168774604797,
+        0.3333333432674408,
+        0.5000000596046448,
+        -0.15021687746047974
+      ]
+    },
+    {
+      "action": 75.0,
+      "sensors": {
+        "true_level": 3.3610668182373047,
+        "measured_level": 3.3500685691833496,
+        "inlet_flow": 76.66474151611328,
+        "realized_outlet": 75.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.0,
+      "observation": [
+        0.6700137257575989,
+        0.5,
+        0.5110982656478882,
+        -0.17001372575759888
+      ]
+    },
+    {
+      "action": 150.0,
+      "sensors": {
+        "true_level": 3.374584674835205,
+        "measured_level": 3.3721330165863037,
+        "inlet_flow": 78.24423217773438,
+        "realized_outlet": 100.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.1111111640930176,
+      "observation": [
+        0.6744266152381897,
+        0.6666666865348816,
+        0.5216282606124878,
+        -0.1744266152381897
+      ]
+    },
+    {
+      "action": 75.0,
+      "sensors": {
+        "true_level": 3.290081262588501,
+        "measured_level": 3.2982864379882812,
+        "inlet_flow": 79.71914672851562,
+        "realized_outlet": 75.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.0,
+      "observation": [
+        0.6596572995185852,
+        0.5,
+        0.5314610004425049,
+        -0.1596572995185852
+      ]
+    },
+    {
+      "action": 0.0,
+      "sensors": {
+        "true_level": 3.3153815269470215,
+        "measured_level": 3.3136720657348633,
+        "inlet_flow": 81.07206726074219,
+        "realized_outlet": 50.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.1111111640930176,
+      "observation": [
+        0.6627344489097595,
+        0.3333333432674408,
+        0.5404804944992065,
+        -0.16273438930511475
+      ]
+    },
+    {
+      "action": 75.0,
+      "sensors": {
+        "true_level": 3.4499144554138184,
+        "measured_level": 3.4362902641296387,
+        "inlet_flow": 82.28789520263672,
+        "realized_outlet": 75.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.0,
+      "observation": [
+        0.6872580647468567,
+        0.5,
+        0.5485860109329224,
+        -0.1872580647468567
+      ]
+    },
+    {
+      "action": 150.0,
+      "sensors": {
+        "true_level": 3.484722852706909,
+        "measured_level": 3.47987961769104,
+        "inlet_flow": 83.35400390625,
+        "realized_outlet": 100.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.1111111640930176,
+      "observation": [
+        0.6959759593009949,
+        0.6666666865348816,
+        0.5556933879852295,
+        -0.19597584009170532
+      ]
+    },
+    {
+      "action": 75.0,
+      "sensors": {
+        "true_level": 3.4191412925720215,
+        "measured_level": 3.425215005874634,
+        "inlet_flow": 84.26042175292969,
+        "realized_outlet": 75.0,
+        "overflow_flow": 0.0,
+        "unmet_outlet_flow": 0.0
+      },
+      "reward": -1.0,
+      "observation": [
+        0.6850430369377136,
+        0.5,
+        0.5617361664772034,
+        -0.18504291772842407
+      ]
+    }
   ]
 }

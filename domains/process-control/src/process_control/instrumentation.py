@@ -43,6 +43,9 @@ class ActuatorInstrument[S, P](Protocol):
     def output(self, state: S) -> jax.Array: ...
 
 
+type ContinuousInputFactory[S, P] = Callable[[str, str, S, jax.Array, P], ContinuousInput[S, P]]
+
+
 class ControllerInstrument[S, P](Protocol):
     def reset(self, key: jax.Array, params: P) -> S: ...
 
@@ -228,6 +231,7 @@ class ActuatorBinding[S, P]:
     command_unit: str
     feedback: Callable[[object], jax.Array] | None = None
     active_signal: str | None = None
+    continuous: ContinuousInputFactory[S, P] | None = None
 
     def __post_init__(self) -> None:
         validate_unit(self.command_unit)
