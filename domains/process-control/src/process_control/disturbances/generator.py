@@ -153,7 +153,7 @@ def advance_disturbances(
     arrival_weight: jax.Array,
     max_arrival_weight: float,
 ) -> tuple[DisturbanceState, DisturbanceArrivals]:
-    """Expire prior pulses, sample new arrivals, and count arrivals that exceed fixed capacity."""
+    """Expire prior pulses, sample new arrivals and forced first arrivals, and count arrivals that exceed fixed capacity."""
     expiring = state.remaining_steps == 1
     expired_demand = jnp.sum(
         jnp.where(expiring & (state.type_ids == DISTURBANCE_DEMAND_SLUG), state.magnitudes, 0.0)
@@ -167,6 +167,8 @@ def advance_disturbances(
         active_magnitudes=jnp.maximum(
             state.active_magnitudes - jnp.stack((expired_demand, expired_rain)), 0.0
         ),
+        # Counts advances until the guaranteed arrival: 0 forces it this step, -1 means none.
+        first_arrival_step=jnp.where(state.first_arrival_step > 0, state.first_arrival_step - 1, -1),
     )
     remains_active = jnp.stack(
         (
@@ -195,7 +197,9 @@ def advance_disturbances(
         target_probability = -jnp.expm1(-target_rate)
         acceptance = target_probability / candidate_probability if spec.time_weighted else jnp.asarray(1.0)
         candidate = draws[index, 0] < candidate_probability
-        accepted = candidate & (draws[index, 1] < acceptance)
+        type_active = jnp.any((next_state.remaining_steps > 0) & (next_state.type_ids == spec.type_id))
+        forced = (state.first_arrival_step[index] == 0) & ~type_active
+        accepted = (candidate & (draws[index, 1] < acceptance)) | forced
         accepted_count = accepted.astype(jnp.int32)
         free_slots = next_state.remaining_steps == 0
         first_free_slot = free_slots & (jnp.cumsum(free_slots.astype(jnp.int32)) == 1)

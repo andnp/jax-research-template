@@ -116,7 +116,8 @@ def test_slot_count_is_the_smallest_capacity_below_the_poisson_tail_limit() -> N
 
 def test_slot_overflow_increments_when_all_slots_are_active() -> None:
     """An accepted pulse that cannot fit remains observable in the overflow counter."""
-    state = DisturbanceState.create((), jax.random.key(0), 2)
+    specs = (DisturbanceSpec(DISTURBANCE_RAIN_STORM, 100.0, 1.0, 5.0),)
+    state = DisturbanceState.create(specs, jax.random.key(0), 2)
     state = replace(
         state,
         remaining_steps=jnp.full((2,), 5, dtype=jnp.int32),
@@ -127,7 +128,7 @@ def test_slot_overflow_increments_when_all_slots_are_active() -> None:
 
     next_state, arrivals = advance_disturbances(
         state,
-        (DisturbanceSpec(DISTURBANCE_RAIN_STORM, 100.0, 1.0, 5.0),),
+        specs,
         jax.random.key(5),
         arrival_weight=jnp.asarray(1.0),
         max_arrival_weight=1.0,
