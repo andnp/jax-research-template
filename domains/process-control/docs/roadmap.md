@@ -4,8 +4,13 @@ Keep the implementation queue limited to open work. Retain trial evidence to exp
 The goal is to turn a P&ID, equipment sheets and historian data into a JAX testbed for screening RL controllers.
 Model the interactions that could reverse a policy decision. State the operating envelope and uncertainty of each conclusion.
 
-**Start with the single-tank trial in Step 1.** Use its findings to prioritize Steps 1–2, then test transfer on the recycle plant in Steps 3–4. Run M5c in parallel and verify it before interpreting Step 5. Site evidence can proceed independently.
-M10 gates external distribution independently.
+## Next implementation sequence
+
+1. **Start with Step 3.** Reproduce Elm’s partial-minute spill in a failing test. For 11.8 m³ at the start, a 12 m³ crest and net inflow 0.5 m³/min, spill starts at 0.4 min and totals 0.3 m³ in one minute. Reject the endpoint estimate of 0.5 m³. Trace [ledger integration](../src/process_control/ledger.py) through the public bound model before adding an API. Make accepted interval transfers and per-vessel residuals easy to inspect.
+2. Publish a tested authoring example. Route the T-101 pump voltage through the action interface, true head for gravity drainage at integration stages, and a held recycle command sampled from physical state. Show where each timing rule comes from. Change only sensor lag and confirm identical physical trajectories. Test failure reporting separately.
+3. Package the checks as an executable acceptance suite. Require a frozen fit, all N+1 boundaries, independent scoring, JIT and batched rollouts with a changed command. Verify actual SDK state evolution and count held, invalid and failed intervals. Include deliberate unit, timing and wiring errors that must fail.
+4. Repeat Step 4 before widening catalog coverage. Use Steps 1–2 for specific discoverability and fitting issues. Finish M5c before interpreting Step 5. Site evidence (Step 6) and release rights (M10) can proceed independently.
+
 Paths under `src/process_control/` are relative to this package. Project paths refer to
 `projects/process-control-baselines/` in the research monorepo. Keep private inputs and site results there.
 
@@ -45,7 +50,7 @@ These small synthetic trials establish neither an SDK advantage nor a general st
 
 Verify the [continuing-control contract](../SPEC.md) on the core revision used by project callers.
 
-1. Finish dry-tank handling. At minimum volume, limit withdrawals to available supply, charge the physical cost and verify recovery on refill without a solver failure. Force a separate numerical failure and check that the lane holds its last good state, reports it in `info` and retries next step.
+1. Verify dry-tank behavior in benchmark rollouts. At minimum volume, limit withdrawals to available supply, charge the physical cost and verify recovery on refill without a solver failure. Force a separate numerical failure and check that the lane holds its last good state, reports it in `info` and retries next step.
 2. Replace fixed disturbance lists with recurring random events. Match each benchmark's schedule in the default rates, magnitudes and durations. Use [chlorine](../src/process_control_benchmarks/chlorine/scenario.py) and [pH neutralization](../src/process_control_benchmarks/ph_neutralization/scenario.py) as fixed-event references. Test reproducibility with a fixed key and recurrence beyond the original schedule.
 3. Migrate project callers with the corresponding core pointer. Check that `done` stays false across former horizons and that only the training loop reports truncation via `episode_cutoff`.
 4. Run the validation suites and compare historian replay at unchanged tolerances. Report numerical changes separately from throughput regressions.
@@ -54,8 +59,6 @@ Verify the [continuing-control contract](../SPEC.md) on the core revision used b
 
 ## 1. Make the catalog useful before construction
 
-**First task — measure an unaided build.** Give a fresh agent a synthetic tank diagram, equipment sheet, historian CSV, [guide](getting-started.md) and installed public API. Change tag names, flow units and sampling interval from the guide. Withhold one noncritical equipment limit and the evaluator’s answers.
-Before the trial, independently calculate the inventory change over a constant-flow interval and the first sensor timestamp affected by a pump step. Require a runnable replay, tag map, assumptions and failure list. Record elapsed time, interventions and unsupported guesses.
 If the author cannot discover a documented connection, reproduce it with [catalog.py](../src/process_control/catalog.py) and [its tests](../tests/small/test_process_control_catalog.py). If the packet lacks a plant fact, require a clarification or bounded scenario. Repeat on changed inputs after the smallest relevant fix.
 
 An author needs to choose equipment before a flowsheet exists. A pointer to instance ports or an undeclared parameter range leaves that choice underdetermined.
@@ -93,7 +96,7 @@ Prepare two separate sets of materials.
 
 Keep the fixture's reference wiring, hidden traces and scoring code separate from the public example. The public example must expose integrated transfers and a conservation report, while the evaluator must include a crossing partway through an interval and a negative control with spill omitted. Record the SDK revision and the reference integration settings with each packet.
 
-A simple hand-check for the evaluator uses m³ and minutes. Start A and B at 10 and 8 m³. Hold fresh, A→B, recycle and product flows at 0.6, 0.8, 0.3 and 0.4 m³/min for five minutes without overflow or saturation. A gains 0.5 m³, B gains 0.5 m³ and total inventory gains 1 m³. This check catches a missing recycle in a vessel balance even when the whole-plant balance passes. Convert flows once at the boundary.
+A separate constant-flow hand-check (override the R-2 pump law for this test) for the evaluator uses m³ and minutes. Start A and B at 10 and 8 m³. Hold fresh, A→B, recycle and product flows at 0.6, 0.8, 0.3 and 0.4 m³/min for five minutes without overflow or saturation. A gains 0.5 m³, B gains 0.5 m³ and total inventory gains 1 m³. This check catches a missing recycle in a vessel balance even when the whole-plant balance passes. Convert flows once at the boundary.
 
 Add tests in increasing order of cost.
 
@@ -162,6 +165,6 @@ Require a reason for each unavailable check and a pass for every evaluable check
 
 ## Verification for the next handoff
 
-- From `core/`, verify the starting example with `uv run --frozen pytest -q domains/process-control/tests/medium/test_process_control_getting_started.py domains/process-control/tests/small/test_process_control_catalog.py`. Expand to medium conservation, small screening and large screening-guide tests. Run project tests from the project when changing site bindings.
+- From `core/`, verify the existing example with `uv run --frozen pytest -q domains/process-control/tests/medium/test_process_control_getting_started.py domains/process-control/tests/small/test_process_control_catalog.py`. Expand to medium conservation, small screening and large screening-guide tests. Run project tests from the project when changing site bindings.
 - For a study, follow the monorepo run-experiments skill and [workflow D](../../../docs/workflow.md). Check [experiment identity](../../../docs/experiment-efficiency.md) and [reporting](../../../docs/reading-results.md). Reserve an unused ID, commit the plan under `docs/experiments/NNN-slug/`, define `experiments/NNN_slug.py` and verify durable outputs under project `results/<slug>/`.
 - Record revisions, assumptions, failures and supporting evidence in the appropriate decision record or experiment diary. Remove completed items here and identify the next unmet exit check.
