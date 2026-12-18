@@ -13,7 +13,7 @@ def test_equalization_starves_then_refills_across_two_interval_decisions() -> No
     config = EqualizationTankConfig(
         tank_min_level=2.0, tank_max_level=2.5, tank_area=60.0,
         min_flow=75.0, max_flow=75.0, mean_flow=75.0,
-        pump_max_ramp_rate=1e6, decision_intervals=2, dt=0.25,
+        pump_max_ramp_rate=1e9, decision_intervals=2, dt=0.25,
     )
     env = make_equalization_environment(config)
     params = env.default_params()

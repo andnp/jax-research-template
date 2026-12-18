@@ -655,7 +655,7 @@ def _build_model(config: EqualizationTankConfig) -> BoundModel:
         specs,
         control_period=config.dt,
         substeps=1,
-        integrator="euler",
+        integrator="rk4",
         initial_state=initial_state,
         initial_modes=initial_modes,
     )
