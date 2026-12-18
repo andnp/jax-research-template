@@ -316,7 +316,7 @@ def digester_feed_schema() -> ComponentSchema:
 
 def digester_liquid_schema() -> ComponentSchema:
     names = ("substrate", "biomass", "inert", "vfa", "methane", "inorganic_carbon", "inorganic_nitrogen", "alkalinity")
-    basis = ("mg COD/L", "mg COD/L", "mg COD/L", "mg COD/L", "mg COD/L", "mg-CO2/L", "mg-N/L", "mg-CaCO3/L")
+    basis = ("mg COD/L", "mg COD/L", "mg COD/L", "mg COD/L", "mg COD/L", "mg CO2/L", "mg N/L", "mg-CaCO3/L")
     return ComponentSchema(
         names=names,
         particulate=(True, True, True, False, False, False, False, False),

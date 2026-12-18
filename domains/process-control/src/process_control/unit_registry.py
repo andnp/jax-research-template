@@ -51,6 +51,7 @@ UNIT_REGISTRY: Mapping[str, UnitDefinition] = MappingProxyType(
         "mm": UnitDefinition("length", 1e-3),
         "V": UnitDefinition("voltage", 1.0),
         "mV": UnitDefinition("voltage", 1e-3),
+        "mg CO2/L": UnitDefinition("mass_concentration[CO2]", 1e-3),
         "mg COD/L": UnitDefinition("mass_concentration[COD]", 1e-3),
         "mg Fe/L": UnitDefinition("mass_concentration[Fe]", 1e-3),
         "mg N/L": UnitDefinition("mass_concentration[N]", 1e-3),

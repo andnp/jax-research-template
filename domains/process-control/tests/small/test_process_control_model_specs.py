@@ -12,7 +12,8 @@ from process_control.instrumentation import (
     SensorBinding,
 )
 from process_control.model import ActionSpec, ExogenousSpec, FieldSpec, Interface, Params, SensorSpec
-from process_control.unit_registry import UnitDefinition, unit_definition
+from process_control.unit_registry import UnitDefinition, unit_definition, validate_unit
+from process_control.units.anaerobic_digester import digester_liquid_schema
 
 
 def test_interface_accepts_named_signal_and_stream_specs():
@@ -116,6 +117,13 @@ def test_unit_registry_keeps_basis_qualifiers_in_the_dimension() -> None:
     assert unit_definition("mg N/L").dimension != unit_definition("mg O2/L").dimension
     assert unit_definition("mg/L as Cl2").dimension != unit_definition("mg/L").dimension
     assert unit_definition("kg N").dimension != unit_definition("kg").dimension
+    assert unit_definition("mg CO2/L") == UnitDefinition("mass_concentration[CO2]", 1e-3)
+
+
+def test_digester_liquid_basis_labels_are_registered() -> None:
+    """Every digester liquid channel declares a registered basis label."""
+    for basis in digester_liquid_schema().bases:
+        validate_unit(basis.unit)
 
 
 @pytest.mark.parametrize(("label", "offset"), [("degC", 273.15), ("K", 0.0)])
