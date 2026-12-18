@@ -9,7 +9,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from process_control.acceptance.adapter import Build, ParameterVector, PyTree
+from process_control.acceptance.adapter import Build, Exogenous, ParameterVector, PyTree
 from process_control.acceptance.report import GateResult, Verdict, unavailable
 from process_control.acceptance.status import interval_counts, interval_failure, missing_status_flags
 
@@ -26,7 +26,7 @@ def _rollout(
     values: jax.Array,
     initial: Mapping[str, jax.Array],
     actions: Mapping[str, jax.Array],
-    exogenous: Mapping[str, jax.Array],
+    exogenous: Exogenous,
     keys: jax.Array,
 ) -> tuple[Mapping[str, jax.Array], ...]:
     """Return inventories and sensors at boundaries 0..N, then transfers and status per interval."""
@@ -34,7 +34,7 @@ def _rollout(
     state0 = build.initial_state(values, initial)
 
     def advance(
-        state: PyTree, inputs: tuple[Mapping[str, jax.Array], Mapping[str, jax.Array], jax.Array]
+        state: PyTree, inputs: tuple[Mapping[str, jax.Array], Exogenous, jax.Array]
     ) -> tuple[PyTree, tuple[Mapping[str, jax.Array], ...]]:
         action, exogenous_step, step_key = inputs
         step = transition(state, action, exogenous_step, step_key)
@@ -64,7 +64,7 @@ def delay_isolation(
     measurement_sensors: Sequence[str],
     initial: Mapping[str, jax.Array],
     actions: Mapping[str, jax.Array],
-    exogenous: Mapping[str, jax.Array],
+    exogenous: Exogenous,
     key: jax.Array,
     tolerance: float = TOLERANCE,
 ) -> GateResult:

@@ -1,12 +1,14 @@
 """Exercise the generic acceptance adapter against SDK benchmark flowsheets."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 
 import jax
 import jax.numpy as jnp
 import pytest
+from process_control.acceptance.adapter import Exogenous
 from process_control.acceptance.bound_model import (
     BoundModelBuild,
+    BoundModelState,
     ExternalTransferRoute,
     InventorySpec,
     InventoryTerm,
@@ -22,8 +24,22 @@ from process_control_benchmarks.chlorine.config import ChlorineBenchmarkConfig
 from process_control_benchmarks.chlorine.model import build_chlorine_model
 from process_control_benchmarks.equalization_tank import EqualizationTankConfig, make_equalization_environment
 
+type AcceptanceCase = tuple[BoundModelBuild, Mapping[str, jax.Array], Exogenous, Mapping[str, jax.Array]]
 
-def _equalization_case() -> tuple[BoundModelBuild, Mapping[str, jax.Array], Mapping[str, object], Mapping[str, jax.Array]]:
+
+def _first(value: jax.Array) -> jax.Array:
+    return value[0]
+
+
+def _duplicate(value: jax.Array) -> jax.Array:
+    return jnp.stack((value, value))
+
+
+def _change_second_lane(value: jax.Array) -> jax.Array:
+    return value.at[1].set(value[1] + 1.0)
+
+
+def _equalization_case() -> AcceptanceCase:
     config = EqualizationTankConfig(level_noise_std=0.0)
     model = make_equalization_environment(config).model
     exogenous = {
@@ -35,7 +51,7 @@ def _equalization_case() -> tuple[BoundModelBuild, Mapping[str, jax.Array], Mapp
         },
         "temperature": jnp.full((1,), 293.15),
     }
-    initial_exogenous = {name: jax.tree.map(lambda value: value[0], value) for name, value in exogenous.items()}
+    initial_exogenous = {name: jax.tree.map(_first, value) for name, value in exogenous.items()}
     initial_volume = config.tank_area * (config.tank_min_level + config.tank_max_level) / 2.0
     initial = {
         "tank.volume_m3": jnp.asarray(initial_volume),
@@ -62,7 +78,7 @@ def _equalization_case() -> tuple[BoundModelBuild, Mapping[str, jax.Array], Mapp
     return build, initial, exogenous, {"outlet": jnp.asarray((0.0,))}
 
 
-def _chlorine_case() -> tuple[BoundModelBuild, Mapping[str, jax.Array], Mapping[str, object], Mapping[str, jax.Array]]:
+def _chlorine_case() -> AcceptanceCase:
     config = ChlorineBenchmarkConfig(
         flow_noise_std=0.0,
         residual_noise_std=0.0,
@@ -72,7 +88,10 @@ def _chlorine_case() -> tuple[BoundModelBuild, Mapping[str, jax.Array], Mapping[
         disturbance_specs=(),
     )
     model = build_chlorine_model(config)
-    component_spec = next(spec for spec in model.specs.exogenous if spec.name == "influent").fields["components"]
+    influent_spec = next(spec for spec in model.specs.exogenous if spec.name == "influent")
+    assert influent_spec.fields is not None
+    component_spec = influent_spec.fields["components"]
+    assert isinstance(component_spec.low, tuple) and isinstance(component_spec.high, tuple)
     influent_components = jnp.asarray(component_spec.low).at[0].set(component_spec.high[0])
     exogenous = {
         "influent": {
@@ -82,7 +101,7 @@ def _chlorine_case() -> tuple[BoundModelBuild, Mapping[str, jax.Array], Mapping[
             "pressure_pa": jnp.full((1,), 101_325.0),
         }
     }
-    initial_exogenous = {"influent": jax.tree.map(lambda value: value[0], exogenous["influent"])}
+    initial_exogenous = {"influent": jax.tree.map(_first, exogenous["influent"])}
     initial = {f"segment_{index}": jnp.asarray((8.0, 0.0, 0.0, 0.0, 0.0)) for index in range(config.basin_segments)}
     params = model.default_params()
     path_values = {jax.tree_util.keystr(path): value for path, value in jax.tree_util.tree_leaves_with_path(params)}
@@ -107,7 +126,7 @@ def _chlorine_case() -> tuple[BoundModelBuild, Mapping[str, jax.Array], Mapping[
 def _exercise_acceptance_gates(
     build: BoundModelBuild,
     initial: Mapping[str, jax.Array],
-    exogenous: Mapping[str, object],
+    exogenous: Exogenous,
     actions: Mapping[str, jax.Array],
     *,
     expects_closure: bool,
@@ -118,7 +137,10 @@ def _exercise_acceptance_gates(
     transition = build.compile(params.values)
     keys = jax.random.split(key, jax.tree.leaves(actions)[0].shape[0])
 
-    def run(state, inputs):
+    def run(
+        state: BoundModelState,
+        inputs: tuple[Mapping[str, jax.Array], Exogenous, jax.Array],
+    ) -> tuple[BoundModelState, Mapping[str, jax.Array]]:
         action, exogenous_step, step_key = inputs
         step = transition(state, action, exogenous_step, step_key)
         return step.state, step.sensors
@@ -147,16 +169,16 @@ def _exercise_acceptance_gates(
     assert alignment.verdict is Verdict.PASS, alignment.reason
 
     batched_transition = jax.jit(jax.vmap(transition, in_axes=(0, 0, 0, 0)))
-    state_lanes = jax.tree.map(lambda value: jnp.stack((value, value)), state)
-    action_lanes = jax.tree.map(lambda value: jnp.stack((value, value)), jax.tree.map(lambda x: x[0], actions))
-    exogenous_first = jax.tree.map(lambda value: value[0], exogenous)
-    exogenous_lanes = jax.tree.map(lambda value: jnp.stack((value, value)), exogenous_first)
-    lane_actions = jax.tree.map(lambda value: value.at[1].set(value[1] + 1.0), action_lanes)
+    state_lanes = jax.tree.map(_duplicate, state)
+    action_lanes = jax.tree.map(_duplicate, jax.tree.map(_first, actions))
+    exogenous_first = jax.tree.map(_first, exogenous)
+    exogenous_lanes = jax.tree.map(_duplicate, exogenous_first)
+    lane_actions = jax.tree.map(_change_second_lane, action_lanes)
     lane_keys = jax.random.split(key, 2)
     lane_results = batched_transition(state_lanes, lane_actions, exogenous_lanes, lane_keys)
     baseline = batched_transition(state_lanes, action_lanes, exogenous_lanes, lane_keys)
-    first_lane = jax.tree.map(lambda value: value[0], lane_results.state)
-    baseline_first_lane = jax.tree.map(lambda value: value[0], baseline.state)
+    first_lane = jax.tree.map(_first, lane_results.state)
+    baseline_first_lane = jax.tree.map(_first, baseline.state)
     assert all(
         bool(jnp.array_equal(a, b))
         for a, b in zip(jax.tree.leaves(first_lane), jax.tree.leaves(baseline_first_lane), strict=True)
@@ -204,7 +226,7 @@ def _exercise_acceptance_gates(
 
 
 @pytest.mark.parametrize("case", (_equalization_case, _chlorine_case), ids=("equalization", "chlorine"))
-def test_bound_model_acceptance_gates_on_benchmarks(case) -> None:
+def test_bound_model_acceptance_gates_on_benchmarks(case: Callable[[], AcceptanceCase]) -> None:
     """Run boundary, batched transition, inventory closure, and delay isolation on SDK benchmarks."""
     result = _exercise_acceptance_gates(*case(), expects_closure=case is _equalization_case)
     assert all(jnp.isfinite(value) for value in result[:3])

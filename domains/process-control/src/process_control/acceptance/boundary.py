@@ -8,7 +8,7 @@ from collections.abc import Mapping
 import jax
 import jax.numpy as jnp
 
-from process_control.acceptance.adapter import Build, ParameterVector, PyTree
+from process_control.acceptance.adapter import Build, Exogenous, ParameterVector, PyTree
 from process_control.acceptance.report import GateResult, Verdict, unavailable
 from process_control.acceptance.status import interval_counts, interval_failure, missing_status_flags
 
@@ -21,7 +21,7 @@ def boundary_alignment(
     *,
     initial: Mapping[str, jax.Array],
     actions: Mapping[str, jax.Array],
-    exogenous: Mapping[str, jax.Array],
+    exogenous: Exogenous,
     rows: Mapping[str, jax.Array],
     key: jax.Array,
     tolerance: float = 1e-9,
@@ -42,7 +42,7 @@ def boundary_alignment(
     keys = jax.random.split(key, intervals)
 
     def advance(
-        state: PyTree, inputs: tuple[Mapping[str, jax.Array], Mapping[str, jax.Array], jax.Array]
+        state: PyTree, inputs: tuple[Mapping[str, jax.Array], Exogenous, jax.Array]
     ) -> tuple[PyTree, tuple[Mapping[str, jax.Array], Mapping[str, jax.Array]]]:
         action, exogenous_step, step_key = inputs
         step = transition(state, action, exogenous_step, step_key)

@@ -5,7 +5,7 @@ from typing import override
 import jax
 import jax.numpy as jnp
 import pytest
-from process_control.acceptance.adapter import Step
+from process_control.acceptance.adapter import Exogenous, Step
 from process_control.acceptance.bound_model import (
     BoundModelBuild,
     ExternalTransferRoute,
@@ -189,7 +189,7 @@ def _equalization_model(
     )
 
 
-def _inlet(flow: float | jax.Array = 75.0) -> dict[str, object]:
+def _inlet(flow: float | jax.Array = 75.0) -> dict[str, jax.Array | Mapping[str, jax.Array]]:
     return {
         "inlet": {
             "flow": jnp.asarray(flow),
@@ -893,7 +893,7 @@ def _acceptance_initial(volume: float) -> dict[str, jax.Array]:
     }
 
 
-def _acceptance_inputs(horizon: int, flow: float = 0.0) -> dict[str, object]:
+def _acceptance_inputs(horizon: int, flow: float = 0.0) -> Exogenous:
     return {
         "inlet": {
             "flow": jnp.full((horizon,), flow),
@@ -1012,9 +1012,11 @@ def test_continuous_ramp_delivers_the_ramped_interval_volume() -> None:
 
 def test_acceptance_step_is_a_jax_pytree() -> None:
     """Keep acceptance transition results compatible with jit and vmap."""
-    values = jax.jit(
-        jax.vmap(lambda value: Step(value, {"sensor": value}, {"flow": value}, {"ok": value > 0}))
-    )(jnp.asarray((1.0, 2.0)))
+
+    def make_step(value: jax.Array) -> Step:
+        return Step(value, {"sensor": value}, {"flow": value}, {"ok": value > 0})
+
+    values = jax.jit(jax.vmap(make_step))(jnp.asarray((1.0, 2.0)))
 
     assert jnp.array_equal(values.sensors["sensor"], jnp.asarray((1.0, 2.0)))
     assert jnp.array_equal(values.transfers["flow"], jnp.asarray((1.0, 2.0)))

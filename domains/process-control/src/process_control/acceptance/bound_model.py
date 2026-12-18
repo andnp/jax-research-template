@@ -8,9 +8,10 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from process_control.acceptance.adapter import Coordinate, ParameterVector, Step
+from process_control.acceptance.adapter import Coordinate, Exogenous, ParameterVector, Step
 from process_control.integration_records import AdvanceStatus
 from process_control.model import BoundModel, Handle, Params, StepStatus
+from process_control.streams import Stream
 from process_control.sysid.parameter_space import ParameterSpace
 from process_control.unit_registry import validate_unit
 
@@ -62,7 +63,7 @@ class BoundModelBuild:
     model: BoundModel
     parameter_space: ParameterSpace
     parameter_metadata: Mapping[str, ParameterMetadata]
-    initial_exogenous: Mapping[str, object]
+    initial_exogenous: Exogenous
     inventory_specs: Mapping[str, InventorySpec]
     transfer_routes: tuple[TransferRoute, ...]
     external_transfer_routes: tuple[ExternalTransferRoute, ...] = ()
@@ -138,7 +139,7 @@ class BoundModelBuild:
         sdk_params = self._decode(params)
 
         def explicit_initial_state(
-            current_params: Params, inlets: Mapping[str, object]
+            current_params: Params, inlets: Mapping[str, Stream]
         ) -> Mapping[str, object]:
             template = self.model.initial_state(current_params, inlets)
             return _replace_initial_values(template, initial)
@@ -160,14 +161,14 @@ class BoundModelBuild:
     def compile(
         self, params: jax.Array
     ) -> Callable[
-        [BoundModelState, Mapping[str, jax.Array], Mapping[str, jax.Array], jax.Array], Step
+        [BoundModelState, Mapping[str, jax.Array], Exogenous, jax.Array], Step
     ]:
         sdk_params = self._decode(params)
 
         def transition(
             state: BoundModelState,
             action: Mapping[str, jax.Array],
-            exogenous: Mapping[str, jax.Array],
+            exogenous: Exogenous,
             key: jax.Array,
         ) -> Step:
             handle, sensors, status = self.model.step(state.handle, action, exogenous, key, sdk_params)
@@ -282,7 +283,7 @@ def _legacy_random_keys(handle: Handle) -> Handle:
 
 
 def _exogenous_product(
-    exogenous: Mapping[str, jax.Array], paths: tuple[tuple[str, ...], ...]
+    exogenous: Exogenous, paths: tuple[tuple[str, ...], ...]
 ) -> jax.Array:
     values = [_exogenous_value(exogenous, path) for path in paths]
     product = jnp.ones_like(values[0])
@@ -291,7 +292,7 @@ def _exogenous_product(
     return product
 
 
-def _exogenous_value(exogenous: Mapping[str, jax.Array], path: tuple[str, ...]) -> jax.Array:
+def _exogenous_value(exogenous: Exogenous, path: tuple[str, ...]) -> jax.Array:
     value: object = exogenous
     for part in path:
         if isinstance(value, Mapping):

@@ -14,6 +14,7 @@ import numpy as np
 from process_control.unit_registry import validate_unit
 
 PyTree = Any
+type Exogenous = Mapping[str, jax.Array | Mapping[str, jax.Array]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,13 +69,16 @@ class Step(NamedTuple):
 class Build(Protocol):
     """Adapter that exposes an initial state and one compiled transition."""
 
-    sensor_units: Mapping[str, str]
-    transfer_units: Mapping[str, str]
+    @property
+    def sensor_units(self) -> Mapping[str, str]: ...
+
+    @property
+    def transfer_units(self) -> Mapping[str, str]: ...
 
     def initial_state(self, params: jax.Array, initial: Mapping[str, jax.Array]) -> PyTree: ...
 
     def compile(self, params: jax.Array) -> Callable[
-        [PyTree, Mapping[str, jax.Array], Mapping[str, jax.Array], jax.Array], Step
+        [PyTree, Mapping[str, jax.Array], Exogenous, jax.Array], Step
     ]:
         """Return transition(state, action, exogenous, key) -> Step, safe under jax.jit and jax.vmap."""
 
