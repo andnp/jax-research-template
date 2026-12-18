@@ -13,7 +13,7 @@ from process_control.chemistry.thermo import STANDARD_PRESSURE_PA
 from process_control.fields import EvaluationGroup, GroupResult, LocalField, Phase, PortSpec, StreamField
 from process_control.inventory import HoldupState
 from process_control.streams import Stream
-from process_control.units.contract import ContinuousUnit
+from process_control.units.contract import ContinuousUnit, unit_outlets
 from process_control.units.h2s_scrubber.bulk_chlorine_decay import BulkChlorineDecayParams
 from process_control.units.h2s_scrubber.chlorine_demand import FreeChlorineDemandParams
 from process_control.units.h2s_scrubber.column import process_column
@@ -208,6 +208,7 @@ class ScrubberPlantUnit(ContinuousUnit[ScrubberPlantState, ScrubberPlantParams])
         inlets: Mapping[str, Stream],
         inputs: Mapping[str, jax.Array],
         params: ScrubberPlantParams,
+        outlets: Mapping[str, Stream],
     ) -> ScrubberPlantState:
         del inlets
         temperature_k = state.temperature_c + 273.15
@@ -224,7 +225,8 @@ class ScrubberPlantUnit(ContinuousUnit[ScrubberPlantState, ScrubberPlantParams])
             ).signals(),
             **ThiosulfateOxidationParams(params.liquid.thiosulfate_oxidation.rate_m3_per_mol_h).signals(),
         }
-        sump_derivative = self._sump.derivatives(state.sump, streams, sump_inputs, params.sump)
+        sump_outlets = unit_outlets(self._sump, state.sump, streams, sump_inputs, params.sump)
+        sump_derivative = self._sump.derivatives(state.sump, streams, sump_inputs, params.sump, sump_outlets)
         heat_capacity = state.sump.volume_m3 * 998.0 * 4184.0
         heat_flow = inputs[GAS_FLOW] * STANDARD_PRESSURE_PA * 0.02897 / (8.314462618 * (inputs[GAS_TEMPERATURE] + 273.15)) * 1006.0
         temperature_rate = heat_flow * (inputs[GAS_TEMPERATURE] - state.temperature_c) / jnp.maximum(heat_capacity, 1e-9)

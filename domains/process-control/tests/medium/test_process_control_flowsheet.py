@@ -79,7 +79,8 @@ class DecayTank:
         return _evaluate_holding_tank(group_name, "in", state, reads)
 
     def derivatives(
-        self, state: jax.Array, inlets: Mapping[str, Stream], inputs: Mapping[str, jax.Array], params: DecayParams
+        self, state: jax.Array, inlets: Mapping[str, Stream], inputs: Mapping[str, jax.Array], params: DecayParams,
+        outlets: Mapping[str, Stream],
     ) -> jax.Array:
         feed = inlets["in"]
         return feed.flow / params.volume * (feed.components - state) - params.rate * state
@@ -115,7 +116,7 @@ class SampledTank:
     ) -> GroupResult:
         return _evaluate_holding_tank(group_name, "feed", state, reads)
 
-    def derivatives(self, state: jax.Array, inlets: Mapping[str, Stream], inputs: Mapping[str, jax.Array], params: None) -> jax.Array:
+    def derivatives(self, state: jax.Array, inlets: Mapping[str, Stream], inputs: Mapping[str, jax.Array], params: None, outlets: Mapping[str, Stream]) -> jax.Array:
         return inlets["sample"].flow * (inlets["sample"].components - state)
 
     def project(self, state: jax.Array, params: None) -> jax.Array:
@@ -144,7 +145,8 @@ class ModeSampler:
 class SampledRateTank(DecayTank):
     @override
     def derivatives(
-        self, state: jax.Array, inlets: Mapping[str, Stream], inputs: Mapping[str, jax.Array], params: DecayParams
+        self, state: jax.Array, inlets: Mapping[str, Stream], inputs: Mapping[str, jax.Array], params: DecayParams,
+        outlets: Mapping[str, Stream],
     ) -> jax.Array:
         del state, inlets, params
         return inputs["held"][None]
@@ -225,7 +227,7 @@ def _local_jacobian_diagonal(
     params: DecayParams,
 ) -> jax.Array:
     def derivative(local_state: jax.Array) -> jax.Array:
-        return unit.derivatives(local_state, inlets, inputs, params)
+        return unit.derivatives(local_state, inlets, inputs, params, {})
 
     jacobian = jax.jacfwd(derivative)(state)
     return jnp.diag(jacobian)
@@ -746,7 +748,7 @@ class Separator:
         heavy = {**feed, StreamField.FLOW: (1.0 - cut) * feed[StreamField.FLOW]}
         return GroupResult(tuple(outlet[kind] for outlet in (light, heavy) for kind in SEPARATOR_FIELDS), (cut,))
 
-    def derivatives(self, state: None, inlets: Mapping[str, Stream], inputs: Mapping[str, jax.Array], params: None) -> None:
+    def derivatives(self, state: None, inlets: Mapping[str, Stream], inputs: Mapping[str, jax.Array], params: None, outlets: Mapping[str, Stream]) -> None:
         return None
 
     def project(self, state: None, params: None) -> None:

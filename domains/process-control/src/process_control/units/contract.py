@@ -33,7 +33,14 @@ class ContinuousUnit[S, P](Protocol):
         self, group_name: str, state: S, reads: Mapping[LocalField, jax.Array], inputs: Mapping[str, jax.Array], params: P
     ) -> GroupResult: ...
 
-    def derivatives(self, state: S, inlets: Mapping[str, Stream], inputs: Mapping[str, jax.Array], params: P) -> S: ...
+    def derivatives(
+        self,
+        state: S,
+        inlets: Mapping[str, Stream],
+        inputs: Mapping[str, jax.Array],
+        params: P,
+        outlets: Mapping[str, Stream],
+    ) -> S: ...
 
     def project(self, state: S, params: P) -> S: ...
 

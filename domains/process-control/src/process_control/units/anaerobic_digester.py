@@ -431,6 +431,7 @@ class AnaerobicDigesterUnit(ContinuousUnit[DigesterState, DigesterParams]):
         inlets: Mapping[str, Stream],
         inputs: Mapping[str, jax.Array],
         params: DigesterParams,
+        outlets: Mapping[str, Stream],
     ) -> DigesterState:
         rates = digester_rates(state, inlets["feed"].components[0], inlets["feed"].flow, inputs["temperature"], params)
         return DigesterState(

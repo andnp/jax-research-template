@@ -63,7 +63,7 @@ def test_reactive_cstr_uses_the_inlet_flow_for_chlorine_dose() -> None:
     """
     zero = jnp.zeros((len(_schema().names),))
 
-    rate = _plant().derivatives(zero, {"in": _feed(3.0, zero)}, {"dose": jnp.asarray(2.0)}, _params(6.0))
+    rate = _plant().derivatives(zero, {"in": _feed(3.0, zero)}, {"dose": jnp.asarray(2.0)}, _params(6.0), {})
 
     assert jnp.allclose(rate, jnp.asarray((1.0, 0.0, 0.0, 0.0, 0.0)))
 
@@ -75,7 +75,7 @@ def test_demand_source_combines_fast_consumption_and_bulk_decay() -> None:
     """
     state = jnp.asarray((5.0, 2.0, 0.0, 0.0, 0.0))
 
-    rate = _plant().derivatives(state, {"in": _feed(0.0, jnp.zeros_like(state))}, {"dose": jnp.asarray(0.0)}, _params(40.0))
+    rate = _plant().derivatives(state, {"in": _feed(0.0, jnp.zeros_like(state))}, {"dose": jnp.asarray(0.0)}, _params(40.0), {})
 
     assert jnp.allclose(rate[:2], jnp.asarray((-2.1, -2.0)))
 
@@ -88,7 +88,7 @@ def test_chlorine_kinetic_rates_are_mutable_node_parameters() -> None:
         source_params={CHLORINE_DEMAND_TAU: jnp.asarray(0.5), CHLORINE_BULK_DECAY_RATE: jnp.asarray(0.1)},
     )
 
-    rate = _plant().derivatives(state, {"in": _feed(0.0, jnp.zeros_like(state))}, {"dose": jnp.asarray(0.0)}, params)
+    rate = _plant().derivatives(state, {"in": _feed(0.0, jnp.zeros_like(state))}, {"dose": jnp.asarray(0.0)}, params, {})
 
     assert jnp.allclose(rate[:2], jnp.asarray((-4.5, -4.0)))
 
@@ -99,7 +99,7 @@ def test_demand_source_attributes_ammonia_by_breakpoint_ratio() -> None:
     """
     state = jnp.asarray((10.0, 7.6, 1.0, 0.0, 0.0))
 
-    rate = _plant().derivatives(state, {"in": _feed(0.0, jnp.zeros_like(state))}, {"dose": jnp.asarray(0.0)}, _params(40.0))
+    rate = _plant().derivatives(state, {"in": _feed(0.0, jnp.zeros_like(state))}, {"dose": jnp.asarray(0.0)}, _params(40.0), {})
 
     assert jnp.allclose(rate[2], jnp.asarray(-1.0))
 

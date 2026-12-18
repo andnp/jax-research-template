@@ -95,7 +95,8 @@ class DigesterFeedSource:
                 raise ValueError(f"digester feed source has no group {group_name!r}")
 
     def derivatives(
-        self, state: None, inlets: Mapping[str, Stream], inputs: Mapping[str, jax.Array], params: None
+        self, state: None, inlets: Mapping[str, Stream], inputs: Mapping[str, jax.Array], params: None,
+        outlets: Mapping[str, Stream],
     ) -> None:
         del state, inlets, inputs, params
         return None

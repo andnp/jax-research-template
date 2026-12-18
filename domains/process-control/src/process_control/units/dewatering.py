@@ -108,7 +108,7 @@ class DewateringPress:
             case _:
                 raise ValueError(f"dewatering press has no group {group_name!r}")
 
-    def derivatives(self, state: None, inlets: Mapping[str, Stream], inputs: Mapping[str, jax.Array], params: DewateringParams) -> None:
+    def derivatives(self, state: None, inlets: Mapping[str, Stream], inputs: Mapping[str, jax.Array], params: DewateringParams, outlets: Mapping[str, Stream]) -> None:
         del state, inlets, inputs, params
         return None
 

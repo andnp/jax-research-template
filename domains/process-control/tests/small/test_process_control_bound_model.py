@@ -242,7 +242,8 @@ class _LoopProbeUnit(ContinuousUnit[jax.Array, None]):
         )
 
     def derivatives(
-        self, state: jax.Array, inlets: Mapping[str, Stream], inputs: Mapping[str, jax.Array], params: None
+        self, state: jax.Array, inlets: Mapping[str, Stream], inputs: Mapping[str, jax.Array], params: None,
+        outlets: Mapping[str, Stream],
     ) -> jax.Array:
         del inlets, inputs, params
         return jnp.zeros_like(state)
@@ -265,7 +266,8 @@ class _FloorProbeUnit(_LoopProbeUnit):
 
     @override
     def derivatives(
-        self, state: jax.Array, inlets: Mapping[str, Stream], inputs: Mapping[str, jax.Array], params: None
+        self, state: jax.Array, inlets: Mapping[str, Stream], inputs: Mapping[str, jax.Array], params: None,
+        outlets: Mapping[str, Stream],
     ) -> jax.Array:
         del inlets, inputs, params
         return jnp.full_like(state, -1.0)

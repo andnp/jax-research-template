@@ -137,7 +137,7 @@ class TestTransport:
         """Without reactions or aeration the state moves toward the feed at rate Q/V."""
         state = jnp.array([2.0, 0.0])
 
-        derivatives = INERT.derivatives(state, _feed(20.0, jnp.array([12.0, 0.0])), _signals(0.0), INERT_PARAMS)
+        derivatives = INERT.derivatives(state, _feed(20.0, jnp.array([12.0, 0.0])), _signals(0.0), INERT_PARAMS, {})
 
         assert jnp.allclose(derivatives, jnp.array([20.0 / 100.0 * (12.0 - 2.0), 0.0]))
 
@@ -178,7 +178,7 @@ class TestSources:
             jnp.zeros(2),
             _feed(0.0, jnp.zeros(2), SIGNED_SCHEMA),
             {"kla": jnp.asarray(2.0), "temperature": jnp.asarray(15.0), "unrelated": jnp.asarray(9.0)},
-            INERT_PARAMS,
+            INERT_PARAMS, {}
         )
 
         assert jnp.array_equal(derivatives, jnp.asarray((2.0, 0.0)))
@@ -188,7 +188,7 @@ class TestSources:
         reactor = ReactiveCSTR(SIGNED_SCHEMA, context=CONTEXT)
         state = jnp.array([1.0, -2.0])
 
-        derivatives = reactor.derivatives(state, _feed(10.0, jnp.zeros(2), SIGNED_SCHEMA), {"temperature": jnp.array(15.0)}, INERT_PARAMS)
+        derivatives = reactor.derivatives(state, _feed(10.0, jnp.zeros(2), SIGNED_SCHEMA), {"temperature": jnp.array(15.0)}, INERT_PARAMS, {})
 
         assert reactor.input_ports == ("temperature", "temperature_k")
         assert ReactiveCSTR(SIGNED_SCHEMA, temperature_input=False, context=CONTEXT).input_ports == ("temperature_k",)
@@ -210,7 +210,7 @@ class TestSources:
         reactor = ReactiveCSTR(SCHEMA, (uptake, AERATION), context=CONTEXT)
         state = jnp.array([0.0, 4.0])
 
-        derivatives = reactor.derivatives(state, _feed(0.0, jnp.zeros(2)), _signals(3.0), INERT_PARAMS)
+        derivatives = reactor.derivatives(state, _feed(0.0, jnp.zeros(2)), _signals(3.0), INERT_PARAMS, {})
 
         assert jnp.allclose(derivatives, jnp.array([0.0, -0.5 * 4.0 + 3.0 * (SATURATION - 4.0)]))
 
@@ -225,8 +225,8 @@ class TestSources:
         fixed = ReactiveCSTR(SCHEMA, (probe,), temperature_input=False, context=CONTEXT)
         batch = _feed(0.0, jnp.zeros(2))
 
-        read = ReactiveCSTR(SCHEMA, (probe,), context=CONTEXT).derivatives(jnp.zeros(2), batch, {"temperature": jnp.array(20.0)}, INERT_PARAMS)
-        fallback = fixed.derivatives(jnp.zeros(2), batch, {}, ReactiveCSTRParams(volume=100.0, temperature=25.0))
+        read = ReactiveCSTR(SCHEMA, (probe,), context=CONTEXT).derivatives(jnp.zeros(2), batch, {"temperature": jnp.array(20.0)}, INERT_PARAMS, {})
+        fallback = fixed.derivatives(jnp.zeros(2), batch, {}, ReactiveCSTRParams(volume=100.0, temperature=25.0), {})
 
         assert jnp.allclose(read[0], 293.15)
         assert jnp.allclose(fallback[0], 298.15)
@@ -236,7 +236,7 @@ class TestSources:
 
         def warm_transfer(params: DissolvedGasExchangeParams) -> jax.Array:
             reactor = ReactiveCSTR(SCHEMA, (dataclasses.replace(AERATION, params=params),), context=CONTEXT)
-            return reactor.derivatives(jnp.zeros(2), _feed(0.0, jnp.zeros(2)), _signals(1.0, temperature=20.0), INERT_PARAMS)[1]
+            return reactor.derivatives(jnp.zeros(2), _feed(0.0, jnp.zeros(2)), _signals(1.0, temperature=20.0), INERT_PARAMS, {})[1]
 
         thetas = jnp.array([1.0, 1.024])
         transfer = jax.jit(jax.vmap(warm_transfer))(
@@ -251,13 +251,13 @@ class TestAeration:
         """At the reference temperature oxygen enters at kLa (S_O,sat − S_O) and nothing else changes."""
         state = jnp.array([1.0, 4.0])
 
-        derivatives = INERT.derivatives(state, _feed(0.0, jnp.zeros(2)), _signals(3.0), INERT_PARAMS)
+        derivatives = INERT.derivatives(state, _feed(0.0, jnp.zeros(2)), _signals(3.0), INERT_PARAMS, {})
 
         assert jnp.allclose(derivatives, jnp.array([0.0, 3.0 * (SATURATION - 4.0)]))
 
     def test_kla_is_corrected_by_theta_to_the_temperature(self) -> None:
         """kLa scales by θ^(T − T_ref), with the BSM2 θ = 1.024 by default."""
-        warm = INERT.derivatives(jnp.zeros(2), _feed(0.0, jnp.zeros(2)), _signals(3.0, temperature=20.0), INERT_PARAMS)
+        warm = INERT.derivatives(jnp.zeros(2), _feed(0.0, jnp.zeros(2)), _signals(3.0, temperature=20.0), INERT_PARAMS, {})
 
         assert jnp.allclose(warm[1], 3.0 * 1.024**5 * SATURATION)
 
@@ -266,7 +266,7 @@ class TestAeration:
         reactor = ReactiveCSTR(SCHEMA, (AERATION,), temperature_input=False, context=CONTEXT)
         params = ReactiveCSTRParams(volume=100.0, temperature=25.0)
 
-        derivatives = reactor.derivatives(jnp.zeros(2), _feed(0.0, jnp.zeros(2)), {"kla": jnp.array(1.0)}, params)
+        derivatives = reactor.derivatives(jnp.zeros(2), _feed(0.0, jnp.zeros(2)), {"kla": jnp.array(1.0)}, params, {})
 
         assert reactor.input_ports == ("kla", "temperature_k")
         assert INERT.input_ports == ("kla", "temperature", "temperature_k")
@@ -298,10 +298,10 @@ class TestCarrierExtension:
         with jax.enable_x64(True):
             state, feed = jnp.array(self.STATE), jnp.array(self.FEED)
             permute = jnp.array(order)
-            canonical = _asm1_reactor(ASM1_SCHEMA).derivatives(state, _feed(80.0, feed, ASM1_SCHEMA), _signals(5.0, 12.0), ReactiveCSTRParams(1000.0))
+            canonical = _asm1_reactor(ASM1_SCHEMA).derivatives(state, _feed(80.0, feed, ASM1_SCHEMA), _signals(5.0, 12.0), ReactiveCSTRParams(1000.0), {})
 
             moved = _asm1_reactor(extended).derivatives(
-                jnp.append(state[permute], 3.0), _feed(80.0, jnp.append(feed[permute], 7.0), extended), _signals(5.0, 12.0), ReactiveCSTRParams(1000.0)
+                jnp.append(state[permute], 3.0), _feed(80.0, jnp.append(feed[permute], 7.0), extended), _signals(5.0, 12.0), ReactiveCSTRParams(1000.0), {}
             )
 
             assert jnp.allclose(moved[:13], canonical[permute], rtol=1e-12)
@@ -340,7 +340,7 @@ class TestASM1Conservation:
 
     def _derivatives(self, temperature: float) -> jax.Array:
         batch = _feed(0.0, jnp.zeros(13), schema=ASM1_SCHEMA)
-        return self.REACTOR.derivatives(self.STATE, batch, _signals(0.0, temperature), self.PARAMS)
+        return self.REACTOR.derivatives(self.STATE, batch, _signals(0.0, temperature), self.PARAMS, {})
 
     def test_cod_is_conserved(self) -> None:
         """Organic COD gained or lost is matched by oxygen consumed, at any temperature."""

@@ -68,6 +68,7 @@ class GasFluxCounter:
         inlets: Mapping[str, Stream],
         inputs: Mapping[str, jax.Array],
         params: None,
+        outlets: Mapping[str, Stream],
     ) -> GasFluxState:
         del state, params
         concentration = inlets["in"].components[self.component_index]
@@ -143,6 +144,7 @@ class AvNAccounting:
         inlets: Mapping[str, Stream],
         inputs: Mapping[str, jax.Array],
         params: None,
+        outlets: Mapping[str, Stream],
     ) -> AvNAccountingState:
         del state, inlets, params
         return AvNAccountingState(inputs["carbon_flow"], inputs["influent_n_rate"])

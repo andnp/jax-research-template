@@ -96,7 +96,7 @@ def _balance(settler: LayeredSettler, params: SettlerParams, underflow: float = 
     layers = depth * heterotroph_share * REACTOR_5
     layer_volume = params.area * params.height / params.n_layers
 
-    derivatives = settler.derivatives(layers, _feed(), _inputs(underflow), params)
+    derivatives = settler.derivatives(layers, _feed(), _inputs(underflow), params, {})
     outlets = unit_outlets(settler, layers, _feed(), _inputs(underflow), params)
 
     net_inflow = FEED_FLOW * REACTOR_5 - sum(stream.flow * stream.components for stream in outlets.values())

@@ -47,7 +47,7 @@ def compiled_advance() -> CompiledAdvance:
             phase=Phase.LIQUID,
         )
         inputs = {"temperature": jnp.asarray(35.0)}
-        derivative = unit.derivatives(state, {"feed": feed}, inputs, params)
+        derivative = unit.derivatives(state, {"feed": feed}, inputs, params, {})
         next_state = unit.project(_euler_step(state, derivative, jnp.asarray(0.001)), params)
         gas = unit_outlets(unit, state, {"feed": feed}, inputs, params)["biogas"]
         return next_state, gas.flow, gas.components[0]
@@ -107,7 +107,7 @@ def test_dissolved_gas_below_equilibrium_has_no_transfer_outflow() -> None:
     inputs = {"temperature": jnp.asarray(35.0)}
 
     rates = digester_rates(state, feed.components[0], feed.flow, inputs["temperature"], params)
-    derivative = unit.derivatives(state, {"feed": feed}, inputs, params)
+    derivative = unit.derivatives(state, {"feed": feed}, inputs, params, {})
     gas = unit_outlets(unit, state, {"feed": feed}, inputs, params)["biogas"]
 
     assert rates.methane_transfer == 0.0
@@ -131,7 +131,7 @@ def test_digester_unit_closes_short_cod_balance_with_gas_outflow() -> None:
     def advance(state: DigesterState, _index: jax.Array) -> tuple[DigesterState, jax.Array]:
         feed = _feed(feed_schema, flow)
         inputs = {"temperature": jnp.asarray(35.0)}
-        derivative = unit.derivatives(state, {"feed": feed}, inputs, params)
+        derivative = unit.derivatives(state, {"feed": feed}, inputs, params, {})
         gas = unit_outlets(unit, state, {"feed": feed}, inputs, params)["biogas"]
         next_state = unit.project(_euler_step(state, derivative, dt), params)
         pool = state.x_substrate + state.x_biomass + state.x_inert + state.s_vfa + state.s_ch4
@@ -162,7 +162,7 @@ def test_digester_unit_overload_lowers_ph_on_short_scan() -> None:
     feed = _feed(feed_schema, jnp.asarray(1_500.0))
 
     def advance(current: DigesterState, _index: jax.Array) -> tuple[DigesterState, jax.Array]:
-        derivative = unit.derivatives(current, {"feed": feed}, {"temperature": jnp.asarray(35.0)}, params)
+        derivative = unit.derivatives(current, {"feed": feed}, {"temperature": jnp.asarray(35.0)}, params, {})
         next_state = unit.project(_euler_step(current, derivative, dt), params)
         _, ph = inorganic_carbon_state(next_state.s_ic, next_state.alkalinity, jnp.asarray(35.0))
         return next_state, ph
@@ -186,7 +186,7 @@ def _rk4_step(
     dt: jax.Array,
 ) -> DigesterState:
     def rate(current: DigesterState) -> DigesterState:
-        return unit.derivatives(current, {"feed": feed}, {"temperature": temperature}, params)
+        return unit.derivatives(current, {"feed": feed}, {"temperature": temperature}, params, {})
 
     k1 = rate(state)
     k2 = rate(_euler_step(state, k1, dt / 2))

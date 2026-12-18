@@ -84,6 +84,7 @@ class BSM1Totalizer:
         inlets: Mapping[str, Stream],
         inputs: Mapping[str, jax.Array],
         params: None,
+        outlets: Mapping[str, Stream],
     ) -> BSM1TotalizerState:
         del state, params
         effluent = inlets["effluent"]

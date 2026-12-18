@@ -78,7 +78,7 @@ class IdealClarifier:
             case _:
                 raise ValueError(f"ideal clarifier has no group {group_name!r}")
 
-    def derivatives(self, state: None, inlets: Mapping[str, Stream], inputs: Mapping[str, jax.Array], params: None) -> None:
+    def derivatives(self, state: None, inlets: Mapping[str, Stream], inputs: Mapping[str, jax.Array], params: None, outlets: Mapping[str, Stream]) -> None:
         return None
 
     def project(self, state: None, params: None) -> None:

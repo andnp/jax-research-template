@@ -40,7 +40,7 @@ from process_control.integration_policy import IntegrationPolicy
 from process_control.integration_records import AdvanceResult, IntegrationContext, check_result, nonfinite_check
 from process_control.ledger import LedgerSpec
 from process_control.streams import Stream, mix_components
-from process_control.units.contract import ContinuousUnit, evaluate, outlet_streams
+from process_control.units.contract import ContinuousUnit, evaluate, outlet_streams, unit_outlets
 
 type Signals = Mapping[str, jax.Array]
 
@@ -134,7 +134,10 @@ class Mixer:
             case _:
                 raise ValueError(f"mixer has no group {group_name!r}")
 
-    def derivatives(self, state: None, inlets: Mapping[str, Stream], inputs: Signals, params: None) -> None:
+    def derivatives(
+        self, state: None, inlets: Mapping[str, Stream], inputs: Signals, params: None, outlets: Mapping[str, Stream]
+    ) -> None:
+        del outlets
         return None
 
     def project(self, state: None, params: None) -> None:
@@ -213,7 +216,10 @@ class Splitter:
             case _:
                 raise ValueError(f"splitter has no group {group_name!r}")
 
-    def derivatives(self, state: None, inlets: Mapping[str, Stream], inputs: Signals, params: None) -> None:
+    def derivatives(
+        self, state: None, inlets: Mapping[str, Stream], inputs: Signals, params: None, outlets: Mapping[str, Stream]
+    ) -> None:
+        del outlets
         return None
 
     def project(self, state: None, params: None) -> None:
@@ -268,7 +274,8 @@ def _unit_local_diagonal[S, P](
     colors = _state_color_map(state)
 
     def flat_derivative(values: jax.Array) -> jax.Array:
-        derivative = unit.derivatives(unravel(values), inlets, inputs, params)
+        unit_state = unravel(values)
+        derivative = unit.derivatives(unit_state, inlets, inputs, params, unit_outlets(unit, unit_state, inlets, inputs, params))
         return ravel_pytree(derivative)[0]
 
     return colored_jvp_diagonal(flat_derivative, flat_state, colors)
@@ -342,7 +349,11 @@ class Flowsheet:
         streams, diagnostics = self._resolve(state, inlets, inputs, gated=True)
         derivative = {
             name: self.nodes[name].unit.derivatives(
-                state[name], self._inlets_of(name, streams, inlets), self._inputs_of(name, inputs), self.nodes[name].params
+                state[name],
+                self._inlets_of(name, streams, inlets),
+                self._inputs_of(name, inputs),
+                self.nodes[name].params,
+                self._outlets_of(name, streams),
             )
             for name in self.stateful_nodes
         }
@@ -557,6 +568,9 @@ class Flowsheet:
             source = self.sources[Port(name, port)]
             resolved[port] = inlets[source] if isinstance(source, str) else streams[source]
         return resolved
+
+    def _outlets_of(self, name: str, streams: Mapping[Port, Stream]) -> dict[str, Stream]:
+        return {port: streams[Port(name, port)] for port in self.nodes[name].unit.outlet_ports}
 
     def _inputs_of(self, name: str, inputs: Signals) -> dict[str, jax.Array]:
         return {port: inputs[signal] for port, signal in self.routes[name].items()}

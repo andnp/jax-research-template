@@ -91,6 +91,7 @@ class ChlorineDoseTreatment:
         inlets: Mapping[str, Stream],
         inputs: Mapping[str, jax.Array],
         params: ChlorineDoseTreatmentParams,
+        outlets: Mapping[str, Stream],
     ) -> None:
         del state, inlets, inputs, params
         return None

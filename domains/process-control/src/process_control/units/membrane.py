@@ -248,6 +248,7 @@ class MembraneFiltration:
         inlets: Mapping[str, Stream],
         inputs: Mapping[str, jax.Array],
         params: MembraneParams,
+        outlets: Mapping[str, Stream],
     ) -> MembraneUnitState:
         feed = inlets["feed"]
         flux = _operating_flux(inputs, params)

@@ -217,7 +217,7 @@ class VariableHoldup:
             case _:
                 raise ValueError(f"variable holdup has no group {group_name!r}")
 
-    def derivatives(self, state: HoldupState, inlets: Mapping[str, Stream], inputs: Mapping[str, jax.Array], params: HoldupParams) -> HoldupState:
+    def derivatives(self, state: HoldupState, inlets: Mapping[str, Stream], inputs: Mapping[str, jax.Array], params: HoldupParams, outlets: Mapping[str, Stream]) -> HoldupState:
         inventory = reconstruct(self.chart, state)
         inlet_flows = jnp.stack([inlets[name].flow for name in self.inlets])
         draws = self._draw_flows(inlet_flows, inputs)

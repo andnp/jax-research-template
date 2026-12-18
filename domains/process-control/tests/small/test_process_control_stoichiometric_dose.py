@@ -80,8 +80,8 @@ def test_reactive_cstr_dose_uses_the_overridden_node_volume() -> None:
     inlets = {"in": feed}
     inputs = {"dose": jnp.float32(2.0), "temperature": jnp.float32(25.0)}
 
-    half_volume = reactor.derivatives(state, inlets, inputs, ReactiveCSTRParams(volume=2.0))
-    double_volume = reactor.derivatives(state, inlets, inputs, ReactiveCSTRParams(volume=4.0))
+    half_volume = reactor.derivatives(state, inlets, inputs, ReactiveCSTRParams(volume=2.0), {})
+    double_volume = reactor.derivatives(state, inlets, inputs, ReactiveCSTRParams(volume=4.0), {})
 
     assert jnp.allclose(half_volume, jnp.array((1.0, 0.0)))
     assert jnp.allclose(double_volume, jnp.array((0.5, 0.0)))
@@ -124,7 +124,7 @@ def test_reactive_cstr_source_receives_the_inlet_flow() -> None:
         zero,
         {"in": feed},
         {"temperature": jnp.float32(25.0)},
-        ReactiveCSTRParams(volume=3.0),
+        ReactiveCSTRParams(volume=3.0), {}
     )
 
     assert jnp.allclose(rates, jnp.asarray((2.5, 0.0)))
@@ -167,7 +167,7 @@ def test_reactive_cstr_converts_temperature_for_bound_sources() -> None:
         state,
         {"in": feed},
         {"temperature": jnp.float32(25.0)},
-        ReactiveCSTRParams(volume=1.0),
+        ReactiveCSTRParams(volume=1.0), {}
     )
 
     assert jnp.allclose(derivative[0], 298.15)
@@ -207,7 +207,7 @@ def test_variable_holdup_dose_uses_current_inventory_volume() -> None:
             HoldupState(jnp.asarray(volume), jnp.zeros((2,))),
             {"in": feed},
             inputs,
-            params,
+            params, {}
         )
         for volume in (2.0, 4.0)
     )

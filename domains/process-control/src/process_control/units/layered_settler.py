@@ -160,7 +160,7 @@ class LayeredSettler:
             case _:
                 raise ValueError(f"layered settler has no group {group_name!r}")
 
-    def derivatives(self, state: jax.Array, inlets: Mapping[str, Stream], inputs: Mapping[str, jax.Array], params: SettlerParams) -> jax.Array:
+    def derivatives(self, state: jax.Array, inlets: Mapping[str, Stream], inputs: Mapping[str, jax.Array], params: SettlerParams, outlets: Mapping[str, Stream]) -> jax.Array:
         feed = inlets["feed"]
         effluent, underflow = _hydraulics(feed.flow, inputs["q_underflow"])
         layer_height = params.height / params.n_layers

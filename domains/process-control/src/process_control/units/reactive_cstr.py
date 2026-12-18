@@ -130,7 +130,7 @@ class ReactiveCSTR:
             case _:
                 raise ValueError(f"reactive CSTR has no group {group_name!r}")
 
-    def derivatives(self, state: jax.Array, inlets: Mapping[str, Stream], inputs: Mapping[str, jax.Array], params: ReactiveCSTRParams) -> jax.Array:
+    def derivatives(self, state: jax.Array, inlets: Mapping[str, Stream], inputs: Mapping[str, jax.Array], params: ReactiveCSTRParams, outlets: Mapping[str, Stream]) -> jax.Array:
         feed = inlets["in"]
         temperature = inputs["temperature"] if self.temperature_input else jnp.asarray(params.temperature)
         temperature_k = temperature + ZERO_CELSIUS
