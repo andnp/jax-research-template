@@ -213,6 +213,15 @@ Evaluate in this order.
 
 Change the packet from the public example. Predeclare a common time budget and identical physical gates. Record interrupted attempts separately. Compare usable builds, time to first verified replay, interventions and missed faults.
 
+**Preparing the three-arm rerun.** An inventory of the first trials (2026-12-17) found what must change:
+
+- The first trials ran on core `32692e50`; the guide and API have changed since. Pin a new core revision and record Python, JAX and NumPy versions per trial (R-2 has no `environment.txt`).
+- Generate fresh inputs with the seeded generators (`evaluator/generate.py` in each trial directory). Hash every author, arm-specific and evaluator file, including the per-arm `START.md` variants and `standalone-brief.md`, which the first manifests omitted, and hash the score files.
+- Isolate arms by filesystem, not instruction. In the first trials, evaluator code and hidden data sat in the same results tree as the author packets, readable by every arm.
+- Require `fit.py` and `REPORT.md` from every arm (Elm delivered neither) and a run log with model ID, start and end time, interventions and restarts. The first trials recorded none of these. Rerun interrupted sessions; do not patch them.
+- Freeze the first pass before any assisted retry, in a separate directory.
+- Arm (c) gets the public acceptance suite ([ADR 008](adrs/008-acceptance-adapter.md)), never the hidden evaluator. Build it first.
+
 **Exit check** — the fresh author produces a runnable, auditable build without private implementation access. The evaluator can reproduce the report and identify any failed gate. If the author had to guess a critical unit or inspect private state, improve the relevant public surface before expanding the equipment library.
 
 ## 5. Test whether the controller ranking survives plausible alternatives
