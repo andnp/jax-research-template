@@ -193,7 +193,7 @@ end-of-interval flow, while the old tank reported interval-average realized flow
 measured in M2 and must be stated in the trace report; do not loosen its tolerance to the pump's
 full range or describe it as an unexplained numerical error. The identity chart also stores full
 component inventories rather than only scalar level. M3 removes the old equalization benchmark,
-its registry entry, and its callers; `units/tank.py` is removed when equalization migrates in M5.
+its registry entry, and its callers; `units/tank.py` has been removed.
 
 The M3 noise-free fixture records the legacy run before deleting that implementation. With the
 16-substep bound model, maximum absolute/relative differences over all 96 intervals are: true
