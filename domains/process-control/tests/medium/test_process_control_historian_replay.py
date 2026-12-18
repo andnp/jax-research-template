@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 import jax
 import jax.numpy as jnp
 import polars as pl
+import pytest
 from process_control.historian import HistorianMap, MaskPredicate, TagBinding, load_historian
 from process_control.model import Handle, StepStatus
 from process_control.sysid.calibration_residuals import replay_rmse_sum
@@ -21,7 +22,7 @@ def test_historian_round_trip_matches_bound_model_scan() -> None:
     start = datetime(2024, 1, 1, tzinfo=UTC)
     frame = pl.DataFrame(
         {
-            "time": [start, start + timedelta(milliseconds=125), start + timedelta(milliseconds=500)],
+            "time": [start, start + timedelta(minutes=7, seconds=30), start + timedelta(minutes=30)],
             "inlet_flow": [50.0, 75.0, 250.0],
             "components": [1.0, 1.0, 1.0],
             "inlet_temperature": [293.15, 293.15, 293.15],
@@ -35,7 +36,7 @@ def test_historian_round_trip_matches_bound_model_scan() -> None:
     )
     mapping = HistorianMap(
         "time",
-        0.25,
+        900.0,
         (
             TagBinding("inlet_flow", "m3/h", "exogenous.inlet.flow", "m3/h"),
             TagBinding(
@@ -59,6 +60,16 @@ def test_historian_round_trip_matches_bound_model_scan() -> None:
     trace = load_historian(frame, mapping, model.specs, predicates)
     params = model.default_params()
     key = jax.random.key(19)
+
+    mismatch_model = replace(model, control_period=2.0 / 60.0)
+    mismatch_trace = load_historian(
+        frame,
+        replace(mapping, sample_period=2.0),
+        model.specs,
+        predicates,
+    )
+    with pytest.raises(ValueError, match=r"sample_period.*2 s.*control_period.*0\.0333333 h"):
+        replay_bound_model(mismatch_model, params, mismatch_trace, key)
 
     assert trace.n_steps == 3
     assert jnp.array_equal(trace.arrays.masks["observed:inlet_flow"], jnp.array([True, False, True]))

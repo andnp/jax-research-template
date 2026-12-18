@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from math import isfinite
+from math import isclose, isfinite
 
 import jax
 import jax.numpy as jnp
@@ -134,6 +134,12 @@ def replay_bound_model(
     row i + 1. Bucket traces request sensor readings at each nominal substep boundary. The final
     prediction has no corresponding point sample unless the historian includes the next boundary.
     """
+    sample_period_hours = trace.sample_period / 3600.0
+    if not isclose(sample_period_hours, model.control_period, rel_tol=1e-9, abs_tol=1e-12):
+        raise ValueError(
+            f"historian sample_period {trace.sample_period:g} s does not match "
+            f"model control_period {model.control_period:g} h"
+        )
     selected_exogenous = trace.arrays.exogenous if exogenous is None else exogenous
     expected_exogenous = {spec.name for spec in model.specs.exogenous}
     if set(selected_exogenous) != expected_exogenous:
