@@ -17,9 +17,22 @@ TOLERANCE = 1e-12
 LANE_AXIS = "lanes"
 
 
+def _difference(x: jax.Array, y: jax.Array) -> jax.Array:
+    if x.dtype == jnp.bool_:
+        return (x != y).astype(jnp.float32)
+    return jnp.abs(x - y)
+
+
 def _lane_deviation(base: PyTree, changed: PyTree, lanes: int) -> jax.Array:
-    """Largest absolute difference per lane over every leaf of two lane-batched pytrees."""
-    per_leaf = [jnp.max(jnp.abs(x - y).reshape(lanes, -1), axis=1) for x, y in zip(jax.tree.leaves(base), jax.tree.leaves(changed), strict=True)]
+    """Largest absolute difference per lane over every leaf of two lane-batched pytrees.
+
+    PRNG keys and empty leaves carry no comparable state and are skipped; flags are compared as 0 or 1.
+    """
+    per_leaf = [
+        jnp.max(_difference(x, y).reshape(lanes, -1), axis=1)
+        for x, y in zip(jax.tree.leaves(base), jax.tree.leaves(changed), strict=True)
+        if x.size and not jax.dtypes.issubdtype(x.dtype, jax.dtypes.prng_key)
+    ]
     return jnp.max(jnp.stack(per_leaf), axis=0)
 
 
