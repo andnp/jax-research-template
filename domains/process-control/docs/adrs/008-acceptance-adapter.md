@@ -130,7 +130,7 @@ Thresholds are inherited from synthetic trials and apply to those fixtures only.
 
 ### Open questions
 
-1. Where does the public suite live? The SDK must not import benchmarks, and this package is generic. A `process_control.acceptance` module would need oracles that are plant-specific; they could live in fixtures beside the trials instead.
+1. Where does the public suite live? Decided (Andy, 2026-12-18): in `process_control.acceptance`, with plant-specific oracles kept as test fixtures beside it. The SDK must not import benchmarks, and this package is generic. A `process_control.acceptance` module would need oracles that are plant-specific; they could live in fixtures beside the trials instead.
 2. Should batched and unbatched results be bit-identical or within 1e-12? G3 assumes the latter.
 3. Does `Handle` register as a JAX pytree, so the wrapper can pass it through `jit`? This needs verification in `model.py`.
 4. Should the suite require explicit initial conditions in the adapter, or accept them only through parameters, as the SDK does today?
