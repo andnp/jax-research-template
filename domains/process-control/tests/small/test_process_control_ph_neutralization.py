@@ -281,17 +281,20 @@ def test_noise_and_disturbances_keep_observations_inside_the_declared_space(STEA
 
     def transition(
         carry: EnvState[Handle, PhScenarioState], key: jax.Array
-    ) -> tuple[EnvState[Handle, PhScenarioState], jax.Array]:
-        next_observation, next_state, _reward, _done, _info = environment.step(
+    ) -> tuple[EnvState[Handle, PhScenarioState], tuple[jax.Array, jax.Array]]:
+        next_observation, next_state, _reward, _done, info = environment.step(
             key, carry, jnp.asarray((0.2, 0.1)), params
         )
-        return next_state, next_observation
+        return next_state, (next_observation, info["event_flow"])
 
     def run_scan(carry: EnvState[Handle, PhScenarioState], keys: jax.Array):
         return jax.lax.scan(transition, carry, keys)
 
-    _, observations = jax.jit(run_scan)(state, jax.random.split(jax.random.PRNGKey(51), 3))
+    _, (observations, event_flows) = jax.jit(run_scan)(
+        state, jax.random.split(jax.random.PRNGKey(51), 3)
+    )
     assert jnp.all(jax.vmap(environment.observation_space.contains)(observations))
+    assert jnp.allclose(event_flows, 100.0)
 
 
 def test_same_seed_reproduces_the_complete_noisy_trajectory(STEADY: PhNeutralizationConfig) -> None:
