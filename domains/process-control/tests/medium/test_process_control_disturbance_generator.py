@@ -113,3 +113,66 @@ def test_time_of_day_thinning_follows_flow_profile() -> None:
     assert jnp.allclose(states.active_magnitudes[:, 0], active_magnitudes)
     assert jnp.all(states.active_magnitudes[:, 1] == 0.0)
     assert high_flow_count > 1.5 * low_flow_count
+
+
+def _windowed_rollout(rate: float, window: int | None, steps: int, lane_count: int, root_key: jax.Array):
+    """Return each lane's drawn first-arrival step and its per-step arrival counts under jit and vmap."""
+    specs = (DisturbanceSpec(DISTURBANCE_RAIN_STORM, rate, 1.0, 1.0, first_arrival_window_steps=window),)
+    slot_count = required_disturbance_slots(specs)
+
+    def run_lane(lane_key: jax.Array):
+        init_key, step_key = jax.random.split(lane_key)
+        initial = DisturbanceState.create(specs, init_key, slot_count)
+
+        def step(state: DisturbanceState, index: jax.Array):
+            next_state, arrivals = advance_disturbances(
+                state,
+                specs,
+                jax.random.fold_in(step_key, index),
+                arrival_weight=jnp.asarray(1.0),
+                max_arrival_weight=1.0,
+            )
+            return next_state, arrivals.counts[0]
+
+        _, counts = jax.lax.scan(step, initial, jnp.arange(steps))
+        return initial.first_arrival_step[0], counts
+
+    return jax.jit(jax.vmap(run_lane))(jax.random.split(root_key, lane_count))
+
+
+def test_guaranteed_arrival_lands_on_the_drawn_step_in_every_lane() -> None:
+    """With no Poisson arrivals each windowed lane has exactly one arrival, at its drawn step."""
+    drawn, counts = _windowed_rollout(rate=0.0, window=20, steps=40, lane_count=500, root_key=jax.random.key(11))
+
+    assert drawn.shape == (500,)
+    assert counts.shape == (500, 40)
+    assert jnp.all(counts.sum(axis=1) == 1)
+    assert jnp.array_equal(jnp.argmax(counts > 0, axis=1), drawn)
+    assert set(drawn.tolist()) == set(range(20))
+
+
+def test_background_arrivals_never_leave_a_windowed_lane_without_an_event() -> None:
+    """Every lane with a window has an arrival inside it, whatever the Poisson draws do."""
+    _, counts = _windowed_rollout(rate=0.05, window=20, steps=40, lane_count=500, root_key=jax.random.key(12))
+
+    assert jnp.all(counts[:, :20].sum(axis=1) >= 1)
+
+
+def test_arrivals_after_the_guaranteed_step_keep_the_configured_rate() -> None:
+    """Post-window arrival counts match rate times exposed steps within five Poisson standard deviations."""
+    rate = 0.02
+    drawn, counts = _windowed_rollout(rate=rate, window=20, steps=400, lane_count=500, root_key=jax.random.key(13))
+    indices = jnp.arange(400)
+    observed = jnp.sum(jnp.where(indices[None, :] > drawn[:, None], counts, 0))
+    exposed = jnp.sum(399 - drawn)
+    expected = rate * exposed
+
+    assert abs(float(observed) - float(expected)) < 5 * float(jnp.sqrt(expected))
+
+
+def test_without_a_window_zero_rate_produces_no_arrivals() -> None:
+    """Specs without a window draw no guaranteed event, so a zero-rate spec stays silent."""
+    drawn, counts = _windowed_rollout(rate=0.0, window=None, steps=40, lane_count=500, root_key=jax.random.key(14))
+
+    assert jnp.all(drawn == -1)
+    assert jnp.all(counts == 0)
