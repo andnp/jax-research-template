@@ -9,14 +9,10 @@ import jax
 import jax.numpy as jnp
 
 from process_control.acceptance.adapter import Build, ParameterVector
-from process_control.acceptance.report import GateResult, Verdict
-from process_control.acceptance.status import STATUS_FLAGS
+from process_control.acceptance.report import GateResult, Verdict, unavailable
+from process_control.acceptance.status import interval_counts, interval_failure, missing_status_flags
 
 GATE = "G5 mid-interval spill"
-
-
-def _unavailable(reason: str) -> GateResult:
-    return GateResult(GATE, Verdict.UNAVAILABLE, reason, 0, 0, 0, 0, None, None)
 
 
 def spill_across_crossing(
@@ -41,19 +37,17 @@ def spill_across_crossing(
     state0 = build.initial_state(params.values, initial)
     start = build.inventories(state0)
     if inventory not in start:
-        return _unavailable(f"build reports no inventory {inventory!r}")
+        return unavailable(GATE, f"build reports no inventory {inventory!r}")
     step = build.compile(params.values)(state0, action, exogenous, key)
     missing_keys = sorted(name for name in (*transfer_keys, spill_key) if name not in step.transfers)
     if missing_keys:
-        return _unavailable(f"step reports no transfers {missing_keys}")
-    missing_flags = sorted(flag for flag in STATUS_FLAGS if flag not in step.status)
+        return unavailable(GATE, f"step reports no transfers {missing_keys}")
+    missing_flags = missing_status_flags(step.status)
     if missing_flags:
-        return _unavailable(f"step status has no flags {missing_flags}")
+        return unavailable(GATE, f"step status has no flags {missing_flags}")
 
     end = build.inventories(step.state)
-    held = int(jnp.sum(step.status["held"]))
-    invalid = int(jnp.sum(~(step.status["sensors_valid"] & step.status["exogenous_valid"])))
-    failed = int(jnp.sum(~step.status["plant_valid"]))
+    held, invalid, failed = interval_counts(step.status)
 
     spill = -float(step.transfers[spill_key])
     transferred = sum(step.transfers[name] for name in transfer_keys)
@@ -61,9 +55,10 @@ def spill_across_crossing(
     spill_error = abs(spill - expected_spill)
     worst_case = float(jnp.max(jnp.abs(jnp.asarray([spill_error, closure]))))
 
-    if held or invalid or failed:
+    integrity = interval_failure(held, invalid, failed)
+    if integrity is not None:
         verdict = Verdict.FAIL
-        reason = f"{held} held, {invalid} invalid and {failed} failed intervals"
+        reason = integrity
     elif not worst_case <= threshold:
         verdict = Verdict.FAIL
         reason = (
