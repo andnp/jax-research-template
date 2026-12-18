@@ -195,7 +195,12 @@ class BoundModelBuild:
         return transition
 
     def inventories(self, state: BoundModelState) -> Mapping[str, jax.Array]:
-        values = _plant_values(state.handle._state.plant)
+        plant = {
+            name.removeprefix("plant."): item.value
+            for name, item in self.model.inspect(state.handle).items()
+            if name.startswith("plant.")
+        }
+        values = _plant_values(plant)
         result = {}
         for name, spec in self.inventory_specs.items():
             if not spec.terms:
