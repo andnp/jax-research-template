@@ -440,6 +440,23 @@ class TestStepSampler:
 
         assert jnp.allclose(_array(result.state["tank"]), jnp.array([2.0]), atol=1e-6)
 
+    def test_finite_only_node_initializes_with_a_sampled_input_the_caller_omits(self) -> None:
+        """Initial checks of a finite-only node read its state only, so a sampled input is not needed before stepping."""
+        tank = SampledRateTank(input_ports=("held",))
+        plant = build_flowsheet(
+            {"tank": Node(tank, TANK_PARAMS, step_sampler=BoundarySampler(), sampled_inputs=("held",), policy=finite_only_policy())},
+            [],
+            {"influent": Port("tank", "in")},
+            {"effluent": Port("tank", "out")},
+        )
+        state = {"tank": jnp.array([1.0])}
+
+        initial = plant._guarded_system({"influent": _liquid(FEED_FLOW, [FEED_CONCENTRATION])}, {}).check(state, plant.initial_context({}))
+        result = plant.advance(state, _feed(), {}, jnp.array(1.0), 8, plant.initial_context({}))
+
+        assert not bool(initial.hard)
+        assert int(result.status) == AdvanceStatus.SUCCESS
+
     def test_sampler_reads_the_node_mode_from_the_context(self) -> None:
         """A sampler sees the node's persistent mode entries just as the node's own evaluation does."""
         node = Node(

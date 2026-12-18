@@ -745,7 +745,9 @@ class Flowsheet:
                 continue
             modes = {mode: context.modes[f"{name}.{mode}"] for mode in policy.modes}
             check = policy.check_domain if domain_only else policy.check
-            result = check(state.get(name), self._inputs_of(name, signals), node.params, modes)
+            # Only domain checks read routed inputs; a finiteness-only node may route a sampled input absent before stepping.
+            inputs = self._inputs_of(name, signals) if policy.check_names else {}
+            result = check(state.get(name), inputs, node.params, modes)
             if domain_only and policy.finite_state:
                 result = check_result((jnp.zeros((), bool), *result.failed))
             hard = jnp.asarray([check not in policy.continuation for check in policy.full_check_names], dtype=bool)
