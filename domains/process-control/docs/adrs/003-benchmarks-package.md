@@ -9,7 +9,7 @@ Accepted
 The process-control distribution currently has one import package, `process_control`. Its
 `process_control.benchmarks` package combines the reusable Flowsheet SDK with twelve benchmark
 implementations, the registry, and legacy environment factories. The equalization benchmark is
-still implemented by `units.tank.Tank` and the shared `control_slots` evaluator. In contrast, M2
+still implemented by `units.tank.Tank` and the shared `control_slots` evaluator (2026-12-17: `control_slots/` has been removed.). In contrast, M2
 already supplies `model.bind`, a pure-JAX `Model` with explicit `Params`, an opaque `Handle`, named
 sensor readings, and `StepStatus`. A benchmark should compose this SDK model with its constants,
 scenario, reward, and episode rules; it should not add plant physics to the SDK.
@@ -112,7 +112,7 @@ equalization only to the new registry and removes it from the legacy registry. T
 and its entries disappear one-by-one as each plant migrates, with `process_control.benchmarks`
 deleted after the final M5 migration.
 
-### `control_slots` disposition
+### `control_slots` disposition (2026-12-17: `control_slots/` has been removed.)
 
 The migration separates agent-facing action policy from reusable control instrumentation. The
 equalization implementation stops using `control_slots` in M3. Shared legacy symbols remain only
@@ -216,7 +216,7 @@ The direct legacy equalization config import in
 `process_control_benchmarks.equalization_tank`. The project's `envs.py` and `rl_evaluation.py`
 resolve benchmark metadata through the RL bridge because the two package registries are separate.
 Its `control_slots.loop` and `control_slots.sources` imports remain for project-side chlorine
-controller baselines. Equalization is also selected by name in project experiments, evaluation,
+controller baselines (2026-12-17: `control_slots/` has been removed; these imports are stale.). Equalization is also selected by name in project experiments, evaluation,
 baselines, qualitative/qualification helpers, and bridge tests; those names remain stable and
 resolve through the new registry. Telemetry consumers use `measured_level`, `realized_outlet`, and
 the inspect-derived evaluation diagnostic `true_level`; duplicate `level` and `outlet_flow` info
@@ -238,4 +238,4 @@ its noise-free trace comparison exposes semantic differences while its noisy run
 keyed sensor-noise contract. The bridge resolves one package registry at a time, preserving the
 eleven unmigrated benchmarks until M5 without placing legacy entries in the new package. The
 package adds a second import namespace and environment contract; the old registry and
-`control_slots` evaluator are removed as their final callers migrate.
+`control_slots` evaluator are removed as their final callers migrate (2026-12-17: `control_slots/` has been removed.).
