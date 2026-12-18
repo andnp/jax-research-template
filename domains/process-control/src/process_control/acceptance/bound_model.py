@@ -1,0 +1,303 @@
+"""Generic adapter from a BoundModel to the acceptance Build protocol."""
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, replace
+from typing import NamedTuple
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+from process_control.acceptance.adapter import Coordinate, ParameterVector, Step
+from process_control.integration_records import AdvanceStatus
+from process_control.model import BoundModel, Handle, Params, StepStatus
+from process_control.sysid.parameter_space import ParameterSpace
+from process_control.unit_registry import validate_unit
+
+
+@dataclass(frozen=True, slots=True)
+class ParameterMetadata:
+    unit: str
+    source: str
+
+
+@dataclass(frozen=True, slots=True)
+class InventoryTerm:
+    path: str
+    factor: float = 1.0
+    index: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class InventorySpec:
+    unit: str
+    terms: tuple[InventoryTerm, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class TransferRoute:
+    ledger: str
+    rate: str
+    key: str
+    sign: float
+    unit: str
+
+
+@dataclass(frozen=True, slots=True)
+class ExternalTransferRoute:
+    key: str
+    exogenous_factors: tuple[tuple[str, ...], ...]
+    sign: float
+    unit: str
+    coefficient: float = 1.0
+
+
+class BoundModelState(NamedTuple):
+    handle: Handle
+    sensors: Mapping[str, jax.Array]
+
+
+@dataclass(frozen=True, slots=True)
+class BoundModelBuild:
+    model: BoundModel
+    parameter_space: ParameterSpace
+    parameter_metadata: Mapping[str, ParameterMetadata]
+    initial_exogenous: Mapping[str, object]
+    inventory_specs: Mapping[str, InventorySpec]
+    transfer_routes: tuple[TransferRoute, ...]
+    external_transfer_routes: tuple[ExternalTransferRoute, ...] = ()
+
+    def __post_init__(self) -> None:
+        default_params = self.model.default_params()
+        coordinates = self.parameter_space.coordinates
+        paths = {coordinate.path for coordinate in coordinates}
+        metadata_paths = set(self.parameter_metadata)
+        if paths != metadata_paths:
+            missing = sorted(paths - metadata_paths)
+            extra = sorted(metadata_paths - paths)
+            raise ValueError(f"parameter metadata paths differ: missing={missing}, extra={extra}")
+        values = np.asarray(self.parameter_space.encode(default_params), dtype=np.float64)
+        for coordinate, value in zip(coordinates, values, strict=True):
+            metadata = self.parameter_metadata[coordinate.path]
+            validate_unit(metadata.unit)
+            if not metadata.source.strip():
+                raise ValueError(f"parameter {coordinate.path!r} needs a nonempty source")
+            if not coordinate.lower <= value <= coordinate.upper:
+                raise ValueError(f"default parameter {coordinate.path!r} is outside its declared range")
+        for spec in self.inventory_specs.values():
+            validate_unit(spec.unit)
+        ledger_units = {ledger.name: ledger.units for ledger in self.model.flowsheet.ledgers}
+        transfer_keys = [route.key for route in (*self.transfer_routes, *self.external_transfer_routes)]
+        if len(set(transfer_keys)) != len(transfer_keys):
+            raise ValueError("transfer route keys must be unique")
+        for route in self.transfer_routes:
+            if route.sign not in (-1.0, 1.0):
+                raise ValueError(f"transfer route {route.key!r} sign must be -1 or 1")
+            try:
+                rate_unit = ledger_units[route.ledger][route.rate]
+            except KeyError as error:
+                raise ValueError(f"transfer route {route.key!r} names an unknown ledger rate") from error
+            validate_unit(rate_unit)
+            validate_unit(route.unit)
+        exogenous_names = {spec.name for spec in self.model.specs.exogenous}
+        for route in self.external_transfer_routes:
+            if route.sign not in (-1.0, 1.0):
+                raise ValueError(f"external transfer route {route.key!r} sign must be -1 or 1")
+            if not route.exogenous_factors or any(not path or path[0] not in exogenous_names for path in route.exogenous_factors):
+                raise ValueError(f"external transfer route {route.key!r} needs declared exogenous paths")
+            validate_unit(route.unit)
+
+    @property
+    def sensor_units(self) -> Mapping[str, str]:
+        return {spec.name: spec.unit for spec in self.model.specs.sensors}
+
+    @property
+    def transfer_units(self) -> Mapping[str, str]:
+        return {
+            route.key: route.unit
+            for route in (*self.transfer_routes, *self.external_transfer_routes)
+        }
+
+    def parameter_vector(self) -> ParameterVector:
+        params = self.model.default_params()
+        values = self.parameter_space.encode(params)
+        coordinates = tuple(
+            Coordinate(
+                path=coordinate.path,
+                value=float(value),
+                unit=self.parameter_metadata[coordinate.path].unit,
+                low=coordinate.lower,
+                high=coordinate.upper,
+                source=self.parameter_metadata[coordinate.path].source,
+            )
+            for coordinate, value in zip(self.parameter_space.coordinates, np.asarray(values), strict=True)
+        )
+        return ParameterVector(values, coordinates)
+
+    def initial_state(self, params: jax.Array, initial: Mapping[str, jax.Array]) -> BoundModelState:
+        sdk_params = self._decode(params)
+
+        def explicit_initial_state(
+            current_params: Params, inlets: Mapping[str, object]
+        ) -> Mapping[str, object]:
+            template = self.model.initial_state(current_params, inlets)
+            return _replace_initial_values(template, initial)
+
+        initialized_model = replace(self.model, initial_state=explicit_initial_state)
+        handle, sensors, status = initialized_model.init(
+            jax.random.key(0), sdk_params, self.initial_exogenous
+        )
+        initialized = (
+            (status.integration_status == AdvanceStatus.SUCCESS)
+            & status.plant_valid
+            & status.sensors_valid
+            & status.exogenous_valid
+        )
+        if not bool(initialized):
+            raise ValueError("explicit initial state or configured initial exogenous values are invalid")
+        return BoundModelState(_legacy_random_keys(handle), sensors)
+
+    def compile(
+        self, params: jax.Array
+    ) -> Callable[
+        [BoundModelState, Mapping[str, jax.Array], Mapping[str, jax.Array], jax.Array], Step
+    ]:
+        sdk_params = self._decode(params)
+
+        def transition(
+            state: BoundModelState,
+            action: Mapping[str, jax.Array],
+            exogenous: Mapping[str, jax.Array],
+            key: jax.Array,
+        ) -> Step:
+            handle, sensors, status = self.model.step(state.handle, action, exogenous, key, sdk_params)
+            transfers = {
+                route.key: route.sign * status.ledger_quadratures[route.ledger][route.rate]
+                for route in self.transfer_routes
+            }
+            transfers.update(
+                {
+                    route.key: route.sign
+                    * route.coefficient
+                    * self.model.control_period
+                    * _exogenous_product(exogenous, route.exogenous_factors)
+                    for route in self.external_transfer_routes
+                }
+            )
+            return Step(
+                state=BoundModelState(_legacy_random_keys(handle), sensors),
+                sensors=sensors,
+                transfers=transfers,
+                status=_status_flags(status),
+            )
+
+        return transition
+
+    def inventories(self, state: BoundModelState) -> Mapping[str, jax.Array]:
+        values = _plant_values(state.handle._state.plant)
+        result = {}
+        for name, spec in self.inventory_specs.items():
+            if not spec.terms:
+                raise ValueError(f"inventory {name!r} must have at least one state term")
+            missing = sorted(term.path for term in spec.terms if term.path not in values)
+            if missing:
+                raise ValueError(f"inventory {name!r} names missing state paths {missing}")
+            first = values[spec.terms[0].path]
+            first = first if spec.terms[0].index is None else first[spec.terms[0].index]
+            total = jnp.zeros_like(first)
+            for term in spec.terms:
+                value = values[term.path]
+                if term.index is not None:
+                    value = value[term.index]
+                total = total + term.factor * value
+            result[name] = total
+        return result
+
+    def sensors(self, state: BoundModelState) -> Mapping[str, jax.Array]:
+        return state.sensors
+
+    def _decode(self, values: jax.Array) -> Params:
+        return self.parameter_space.decode(self.model.default_params(), values)
+
+
+def _plant_values(plant: Mapping[str, object]) -> dict[str, jax.Array]:
+    path_leaves, _ = jax.tree_util.tree_flatten_with_path(plant)
+    return {_plant_path(path): jnp.asarray(value) for path, value in path_leaves}
+
+
+def _replace_initial_values(
+    template: Mapping[str, object], initial: Mapping[str, jax.Array]
+) -> Mapping[str, object]:
+    supplied = dict(initial)
+    seen: set[str] = set()
+
+    def replace_leaf(path: tuple[object, ...], original: object) -> jax.Array:
+        name = _plant_path(path)
+        if name not in supplied:
+            raise ValueError(f"initial state is missing {name!r}")
+        seen.add(name)
+        original_value = jnp.asarray(original)
+        value = jnp.asarray(supplied[name])
+        if value.shape != original_value.shape:
+            raise ValueError(f"initial state {name!r} must have shape {original_value.shape}, got {value.shape}")
+        return value.astype(original_value.dtype)
+
+    result = jax.tree_util.tree_map_with_path(replace_leaf, template)
+    extra = sorted(set(supplied) - seen)
+    if extra:
+        raise ValueError(f"initial state has unknown paths {extra}")
+    return result
+
+
+def _plant_path(path: tuple[object, ...]) -> str:
+    parts = []
+    for key in path:
+        if isinstance(key, jax.tree_util.DictKey):
+            parts.append(str(key.key))
+        elif isinstance(key, jax.tree_util.GetAttrKey):
+            parts.append(key.name)
+        elif isinstance(key, jax.tree_util.SequenceKey):
+            parts.append(str(key.idx))
+        else:
+            raise ValueError(f"unsupported state path component {key!r}")
+    return ".".join(parts)
+
+
+def _status_flags(status: StepStatus) -> Mapping[str, jax.Array]:
+    return {
+        "held": status.held_last_good,
+        "sensors_valid": status.sensors_valid,
+        "exogenous_valid": status.exogenous_valid,
+        "plant_valid": status.plant_valid,
+    }
+
+
+def _legacy_random_keys(handle: Handle) -> Handle:
+    def normalize(value: jax.Array) -> jax.Array:
+        if jax.dtypes.issubdtype(value.dtype, jax.dtypes.prng_key):
+            return jax.random.key_data(value)
+        return value
+
+    return jax.tree.map(normalize, handle)
+
+
+def _exogenous_product(
+    exogenous: Mapping[str, jax.Array], paths: tuple[tuple[str, ...], ...]
+) -> jax.Array:
+    values = [_exogenous_value(exogenous, path) for path in paths]
+    product = jnp.ones_like(values[0])
+    for value in values:
+        product = product * value
+    return product
+
+
+def _exogenous_value(exogenous: Mapping[str, jax.Array], path: tuple[str, ...]) -> jax.Array:
+    value: object = exogenous
+    for part in path:
+        if isinstance(value, Mapping):
+            value = value[part]
+        elif part.isdecimal():
+            value = jnp.asarray(value)[int(part)]
+        else:
+            raise ValueError(f"exogenous path {'.'.join(path)!r} is not present")
+    return jnp.asarray(value)

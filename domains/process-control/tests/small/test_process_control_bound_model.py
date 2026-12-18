@@ -5,6 +5,16 @@ from typing import override
 import jax
 import jax.numpy as jnp
 import pytest
+from process_control.acceptance.bound_model import (
+    BoundModelBuild,
+    ExternalTransferRoute,
+    InventorySpec,
+    InventoryTerm,
+    ParameterMetadata,
+    TransferRoute,
+)
+from process_control.acceptance.closure import inventory_closure
+from process_control.acceptance.report import Verdict
 from process_control.actuators.ramp_limited import RampLimitedActuatorState
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.controllers.loop_mode import LoopModeCodes
@@ -35,6 +45,7 @@ from process_control.ledger import LedgerSpec
 from process_control.model import ActionSpec, BoundModel, ExogenousSpec, FieldSpec, Handle, Interface, Params, SensorSpec, StepStatus, bind
 from process_control.sensors.response_time import SensorState
 from process_control.streams import Stream
+from process_control.sysid.parameter_space import ParameterCoordinate, ParameterSpace
 from process_control.units.contract import ContinuousUnit
 from process_control.units.holdup import CAPACITY_ACTIVE, HoldupParams, OverflowLaw, VariableHoldup, holdup_policy
 
@@ -801,6 +812,152 @@ def _flow_ledger() -> LedgerSpec:
         return {"volume": inputs["q_outlet"]}
 
     return LedgerSpec("delivered", {"volume": "m3"}, rates)
+
+
+def _acceptance_holdup_build(
+    initial_volume: float = 240.0,
+    *,
+    capacity_overflow: bool = False,
+    initial_flow: float = 0.0,
+) -> BoundModelBuild:
+    """Build a synthetic holdup with an explicit inlet source and outlet ledgers."""
+    base = _equalization_model(
+        initial_volume=initial_volume,
+        capacity_overflow=capacity_overflow,
+        pump_ramp_rate=100.0,
+        noise_period=0.25,
+    )
+    level_params = base.instrumentation.default_params["level"]
+    assert isinstance(level_params, LevelSensorParams)
+    instrumentation = replace(
+        base.instrumentation,
+        default_params={
+            **base.instrumentation.default_params,
+            "level": replace(level_params, t90=jnp.asarray(0.0)),
+        },
+    )
+
+    def flow_rate(port: str):
+        def rates(
+            _: Mapping[str, object],
+            evaluation: RhsEvaluation,
+            __: Mapping[str, jax.Array],
+            ___: IntegrationContext,
+        ) -> Mapping[str, jax.Array]:
+            return {"volume": evaluation.streams[Port("tank", port)].flow}
+
+        return rates
+
+    ledgers = [LedgerSpec("outlet", {"volume": "m3/h"}, flow_rate("outlet"))]
+    if capacity_overflow:
+        ledgers.append(LedgerSpec("overflow", {"volume": "m3/h"}, flow_rate("overflow")))
+    model = replace(
+        base,
+        instrumentation=instrumentation,
+        flowsheet=replace(base.flowsheet, ledgers=tuple(ledgers)),
+    )
+    params = model.default_params()
+    leaf_paths = {
+        jax.tree_util.keystr(path): value for path, value in jax.tree_util.tree_leaves_with_path(params)
+    }
+    t90_path = next(path for path in leaf_paths if path.endswith(".t90"))
+    parameter_space = ParameterSpace(
+        (ParameterCoordinate("level.t90", t90_path, 0.0, 0.5),),
+        params,
+    )
+    metadata = {t90_path: ParameterMetadata("h", "synthetic sensor datasheet")}
+    routes = (
+        TransferRoute("outlet", "volume", "tank.water.out", -1.0, "m3"),
+        *((TransferRoute("overflow", "volume", "tank.water.spill", -1.0, "m3"),) if capacity_overflow else ()),
+    )
+    return BoundModelBuild(
+        model=model,
+        parameter_space=parameter_space,
+        parameter_metadata=metadata,
+        initial_exogenous=_inlet(initial_flow),
+        inventory_specs={
+            "tank.water": InventorySpec("m3", (InventoryTerm("tank.volume_m3"),)),
+        },
+        transfer_routes=routes,
+        external_transfer_routes=(
+            ExternalTransferRoute("tank.water.in", (("inlet", "flow"),), 1.0, "m3"),
+        ),
+    )
+
+
+def _acceptance_initial(volume: float) -> dict[str, jax.Array]:
+    return {
+        "tank.volume_m3": jnp.asarray(volume),
+        "tank.amount_coordinates": jnp.asarray([volume]),
+    }
+
+
+def _acceptance_inputs(horizon: int, flow: float = 0.0) -> dict[str, object]:
+    return {
+        "inlet": {
+            "flow": jnp.full((horizon,), flow),
+            "components": jnp.ones((horizon, 1)),
+            "temperature_k": jnp.full((horizon,), 293.15),
+            "pressure_pa": jnp.full((horizon,), 101_325.0),
+        },
+        "temperature": jnp.full((horizon,), 293.15),
+    }
+
+
+def test_bound_model_acceptance_adapter_closes_a_synthetic_holdup() -> None:
+    """Adapt an explicit holdup state and close its water balance through the SDK ledger.
+
+    The zero-inflow outlet integral must equal the tank's volume loss over one interval.
+    """
+    with jax.enable_x64(True):
+        build = _acceptance_holdup_build(initial_volume=100.0)
+        params = build.parameter_vector()
+        initial = _acceptance_initial(240.0)
+        actions = {"outlet": jnp.asarray([75.0])}
+        exogenous = _acceptance_inputs(1)
+        key = jax.random.key(73)
+        state = build.initial_state(params.values, initial)
+        assert float(build.sensors(state)["level"]) == pytest.approx(4.0)
+
+        result = inventory_closure(
+            build,
+            params,
+            initial=initial,
+            actions=actions,
+            exogenous=exogenous,
+            key=key,
+            scopes={"tank.water": ("tank.water.in", "tank.water.out")},
+            thresholds={"water": 1e-6},
+        )
+
+    assert result.verdict is Verdict.PASS, result.reason
+    assert result.evaluated == 1
+
+
+def test_bound_model_acceptance_adapter_requires_exact_parameter_metadata() -> None:
+    """Require units and provenance for every declared ParameterSpace path."""
+    build = _acceptance_holdup_build()
+
+    with pytest.raises(ValueError, match="parameter metadata paths differ"):
+        replace(build, parameter_metadata={})
+
+
+def test_bound_model_acceptance_adapter_requires_complete_initial_state() -> None:
+    """Reject missing or extra node.field values instead of retaining initializer defaults."""
+    build = _acceptance_holdup_build()
+    params = build.parameter_vector()
+
+    with pytest.raises(ValueError, match="initial state is missing"):
+        build.initial_state(params.values, {"tank.volume_m3": jnp.asarray(240.0)})
+
+    with pytest.raises(ValueError, match="initial state has unknown paths"):
+        build.initial_state(
+            params.values,
+            {
+                **_acceptance_initial(240.0),
+                "tank.not_a_state_field": jnp.asarray(0.0),
+            },
+        )
 
 
 def _advance_continuous_input(
