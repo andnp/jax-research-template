@@ -382,7 +382,7 @@ class Flowsheet:
             raise ValueError(f"signals {clash} collide with persistent modes")
         sampled: dict[str, jax.Array] = {}
         if any(node.step_sampler is not None for node in self.nodes.values()):
-            _, _, sampled = self._resolve_impl(state, inlets, inputs, sample_step_inputs=True)
+            _, _, sampled = self._resolve_impl(state, inlets, {**inputs, **context.modes}, sample_step_inputs=True)
         return advance_system(
             self._guarded_system(
                 inlets,

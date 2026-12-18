@@ -132,6 +132,15 @@ class BoundarySampler:
 
 
 @dataclass(frozen=True)
+class ModeSampler:
+    def sample(
+        self, state: jax.Array, inlets: Mapping[str, Stream], inputs: Mapping[str, jax.Array], params: DecayParams
+    ) -> Mapping[str, jax.Array]:
+        del state, inlets, params
+        return {"held": jnp.asarray(inputs["capacity_active"], dtype=jnp.float32)}
+
+
+@dataclass(frozen=True)
 class SampledRateTank(DecayTank):
     @override
     def derivatives(
@@ -430,6 +439,28 @@ class TestStepSampler:
         )
 
         assert jnp.allclose(_array(result.state["tank"]), jnp.array([2.0]), atol=1e-6)
+
+    def test_sampler_reads_the_node_mode_from_the_context(self) -> None:
+        """A sampler sees the node's persistent mode entries just as the node's own evaluation does."""
+        node = Node(
+            SampledRateTank(input_ports=("held", "capacity_active")),
+            TANK_PARAMS,
+            step_sampler=ModeSampler(),
+            sampled_inputs=("held",),
+            policy=_modal_policy({"capacity": "capacity_active"}),
+        )
+        plant = build_flowsheet({"tank": node}, [], {"influent": Port("tank", "in")}, {"effluent": Port("tank", "out")})
+
+        result = plant.advance(
+            {"tank": jnp.array([0.0])},
+            _feed(),
+            {},
+            jnp.array(1.0),
+            8,
+            plant.initial_context({"tank.capacity": True}),
+        )
+
+        assert jnp.allclose(_array(result.state["tank"]), jnp.array([1.0]), atol=1e-6)
 
 
 class TestBuildValidation:
