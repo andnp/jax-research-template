@@ -6,7 +6,8 @@ Model the interactions that could reverse a policy decision. State the operating
 
 ## Next implementation sequence
 
-1. **Start with Step 3.** Reproduce Elm’s partial-minute spill in a failing test. For 11.8 m³ at the start, a 12 m³ crest and net inflow 0.5 m³/min, spill starts at 0.4 min and totals 0.3 m³ in one minute. Reject the endpoint estimate of 0.5 m³. Trace [ledger integration](../src/process_control/ledger.py) through the public bound model before adding an API. Make accepted interval transfers and per-vessel residuals easy to inspect.
+1. **Start with Step 3.** Extend the [tested single-vessel balance](../tests/medium/test_process_control_spill_accounting.py) to the two-vessel fixture. Use [liquid transfer ledgers](../src/process_control/conservation/transfers.py) and [interval checks](../src/process_control/conservation/balance.py) as in the [guide](getting-started.md). Prove water and tracer closure at vessel and plant scope.
+   Resolve the dry-state dependency cycle explicitly. Both default service draws depend on inlet supply. Specify how a sampled B-to-A pump reserves available inventory at low level. Verify starvation and refill before relying on the wet-only R-2 diagnostic.
 2. Publish a tested authoring example. Route the T-101 pump voltage through the action interface, true head for gravity drainage at integration stages, and a held recycle command sampled from physical state. Show where each timing rule comes from. Change only sensor lag and confirm identical physical trajectories. Test failure reporting separately.
 3. Package the checks as an executable acceptance suite. Require a frozen fit, all N+1 boundaries, independent scoring, JIT and batched rollouts with a changed command. Verify actual SDK state evolution and count held, invalid and failed intervals. Include deliberate unit, timing and wiring errors that must fail.
 4. Repeat Step 4 before widening catalog coverage. Use Steps 1–2 for specific discoverability and fitting issues. Finish M5c before interpreting Step 5. Site evidence (Step 6) and release rights (M10) can proceed independently.
@@ -42,7 +43,7 @@ Four new Luna authors had explicit JIT and batching requirements from the outset
 | Standalone Pine | 0.00211 | 0.00043 | Only numerical pass. Tracer substeps recompute recycle while water uses the specified minute hold. |
 
 All compiled and isolated the one-sample delay across three 24-minute scenarios. None flagged a nominal failure. The evaluator checked tracer inventories against an independent adaptive solver. An integrated tracer ledger remains open.
-Reconstructing spill from Elm’s starting inventories and held rates reduced peak error to 0.00244 L in a diagnostic calculation. The original score stands. This shortcut depends on constant rates.
+Reconstructing spill from Elm’s starting inventories and held rates reduced peak error to 0.00244 L in a diagnostic calculation. A subsequent diagnostic using an accepted spill ledger reduced the peak to 0.00196 L on the original fixture (project `results/recycle-blind-32692e50/elm-integrated/`). The original score stands. This shortcut depends on constant rates.
 
 These small synthetic trials establish neither an SDK advantage nor a general standalone advantage. They tested authoring and replay. Controller ranking, development time and site fidelity remain unmeasured.
 
