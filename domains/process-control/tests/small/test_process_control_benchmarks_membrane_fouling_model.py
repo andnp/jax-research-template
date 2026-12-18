@@ -5,6 +5,7 @@ from dataclasses import replace
 import jax
 import jax.numpy as jnp
 import pytest
+from process_control.instrumentation import RampPumpParams
 from process_control.model import Handle
 from process_control_benchmarks.environment import EnvState
 from process_control_benchmarks.membrane_fouling.config import MembraneFoulingConfig
@@ -71,6 +72,18 @@ def test_normalized_flux_action_meets_demand_and_reports_permeate_quality() -> N
     config = MembraneFoulingConfig(tmp_noise_std=0.0, feed_tss_drift_scale=0.0)
     environment = make_membrane_fouling_environment(config)
     params = environment.default_params()
+    flux_params = params.model_params.instruments["flux"]
+    assert isinstance(flux_params, RampPumpParams)
+    params = replace(
+        params,
+        model_params=replace(
+            params.model_params,
+            instruments={
+                **params.model_params.instruments,
+                "flux": replace(flux_params, ramp_rate=jnp.asarray(jnp.inf)),
+            },
+        ),
+    )
     observation, state = environment.reset(jax.random.key(0), params)
     _, _, _, _, low_info = environment.step(jax.random.key(2), state, jnp.asarray([0.0, 0.0, 0.0]), params)
 
@@ -185,6 +198,18 @@ def test_forced_cip_takes_unit_offline_then_production_resumes_at_lower_flux() -
     )
     environment = make_membrane_fouling_environment(config)
     params = environment.default_params()
+    flux_params = params.model_params.instruments["flux"]
+    assert isinstance(flux_params, RampPumpParams)
+    params = replace(
+        params,
+        model_params=replace(
+            params.model_params,
+            instruments={
+                **params.model_params.instruments,
+                "flux": replace(flux_params, ramp_rate=jnp.asarray(jnp.inf)),
+            },
+        ),
+    )
     _, state = environment.reset(jax.random.key(7), params)
     actions = jnp.asarray([[1.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]])
 

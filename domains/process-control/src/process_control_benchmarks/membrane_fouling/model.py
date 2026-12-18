@@ -10,6 +10,7 @@ from process_control.instrumentation import (
     InputSignalSpec,
     Instrumentation,
     IntervalIntegral,
+    PassthroughActuator,
     PassthroughInstrument,
     RampLimitedPump,
     RampPumpParams,
@@ -56,6 +57,29 @@ def build_membrane_model(config: MembraneFoulingConfig) -> BoundModel:
         {"permeate": Port("membrane", "permeate"), "retentate": Port("membrane", "retentate")},
         ledgers=(membrane_ledger(),),
     )
+    flux_pump = RampLimitedPump()
+    scour_pump = RampLimitedPump()
+    actuators: dict[str, ActuatorBinding] = {
+        FLUX_INPUT: ActuatorBinding(
+            flux_pump,
+            f"membrane.{FLUX_INPUT}",
+            "flux",
+            (),
+            "m/h",
+            continuous=flux_pump.continuous_input,
+        ),
+        SCOUR_INPUT: ActuatorBinding(
+            scour_pump,
+            f"membrane.{SCOUR_INPUT}",
+            "air_scour",
+            (),
+            "dimensionless",
+            continuous=scour_pump.continuous_input,
+        ),
+        BACKWASH_INPUT: ActuatorBinding(
+            PassthroughActuator(), f"membrane.{BACKWASH_INPUT}", "backwash", (), "dimensionless"
+        ),
+    }
     instrumentation = Instrumentation(
         sensors={
             "tmp": SensorBinding(
@@ -109,13 +133,7 @@ def build_membrane_model(config: MembraneFoulingConfig) -> BoundModel:
                 PassthroughInstrument(), actuator_output_signal(SCOUR_INPUT), "air_scour", (), "dimensionless", _actuator_read(SCOUR_INPUT)
             ),
         },
-        actuators={
-            FLUX_INPUT: ActuatorBinding(RampLimitedPump(), f"membrane.{FLUX_INPUT}", "flux", (), "m/h"),
-            SCOUR_INPUT: ActuatorBinding(RampLimitedPump(), f"membrane.{SCOUR_INPUT}", "air_scour", (), "dimensionless"),
-            BACKWASH_INPUT: ActuatorBinding(
-                RampLimitedPump(), f"membrane.{BACKWASH_INPUT}", "backwash", (), "dimensionless"
-            ),
-        },
+        actuators=actuators,
         loops={},
         signals={
             f"membrane.{FLUX_INPUT}": InputSignalSpec((), "m/h"),
@@ -140,7 +158,7 @@ def build_membrane_model(config: MembraneFoulingConfig) -> BoundModel:
             "pumping_energy": None,
             "flux": RampPumpParams(jnp.asarray(config.flux_min), jnp.asarray(config.flux_max), jnp.asarray(1e6)),
             "air_scour": RampPumpParams(jnp.asarray(0.0), jnp.asarray(1.0), jnp.asarray(1e6)),
-            "backwash": RampPumpParams(jnp.asarray(0.0), jnp.asarray(1.0), jnp.asarray(1e6)),
+            "backwash": jnp.asarray(0.0),
         },
     )
     tss_high = config.feed_tss_max
