@@ -9,16 +9,12 @@ import jax
 import jax.numpy as jnp
 
 from process_control.acceptance.adapter import Build, ParameterVector, PyTree
-from process_control.acceptance.report import GateResult, Verdict
-from process_control.acceptance.status import STATUS_FLAGS
+from process_control.acceptance.report import GateResult, Verdict, unavailable
+from process_control.acceptance.status import interval_counts, interval_failure, missing_status_flags
 
 GATE = "G3 batched transition"
 TOLERANCE = 1e-12
 LANE_AXIS = "lanes"
-
-
-def _unavailable(reason: str) -> GateResult:
-    return GateResult(GATE, Verdict.UNAVAILABLE, reason, 0, 0, 0, 0, None, None)
 
 
 def _lane_deviation(base: PyTree, changed: PyTree, lanes: int) -> jax.Array:
@@ -49,9 +45,9 @@ def batched_transition(
     first changed sensor must be at boundary `first_affected`, where boundary 0 is the initial state.
     """
     if lanes < 2:
-        return _unavailable("lane isolation needs at least two lanes")
+        return unavailable(GATE, "lane isolation needs at least two lanes")
     if command not in actions:
-        return _unavailable(f"build has no command {command!r} to change")
+        return unavailable(GATE, f"build has no command {command!r} to change")
     transition = build.compile(params.values)
     state0 = build.initial_state(params.values, initial)
     boundary0 = build.sensors(state0)
@@ -89,19 +85,16 @@ def batched_transition(
             None,
         )
 
-    missing_flags = sorted(flag for flag in STATUS_FLAGS if flag not in base_status or flag not in changed_status)
+    missing_flags = missing_status_flags(base_status, changed_status)
     if missing_flags:
-        return _unavailable(f"step status has no flags {missing_flags}")
+        return unavailable(GATE, f"step status has no flags {missing_flags}")
     if not base_sensors:
-        return _unavailable("step output has no sensors")
+        return unavailable(GATE, "step output has no sensors")
     unread = sorted(name for name in base_sensors if name not in boundary0)
     if unread:
-        return _unavailable(f"build reads no initial boundary sensors {unread}")
+        return unavailable(GATE, f"build reads no initial boundary sensors {unread}")
 
-    statuses = (base_status, changed_status)
-    held = sum(int(jnp.sum(status["held"])) for status in statuses)
-    invalid = sum(int(jnp.sum(~(status["sensors_valid"] & status["exogenous_valid"]))) for status in statuses)
-    failed = sum(int(jnp.sum(~status["plant_valid"])) for status in statuses)
+    held, invalid, failed = interval_counts(base_status, changed_status)
     evaluated = 2 * lanes * horizon
 
     others = jnp.arange(lanes) != changed_lane
@@ -111,9 +104,10 @@ def batched_transition(
     moved = jnp.stack([jnp.abs(base_sensors[name][changed_lane] - changed_sensors[name][changed_lane]) for name in base_sensors])
     changed_samples = jnp.any(moved > TOLERANCE, axis=0)
 
-    if held or invalid or failed:
+    integrity = interval_failure(held, invalid, failed)
+    if integrity is not None:
         verdict = Verdict.FAIL
-        reason = f"{held} held, {invalid} invalid and {failed} failed intervals"
+        reason = integrity
     elif not worst_case <= TOLERANCE:
         verdict = Verdict.FAIL
         reason = f"lane isolation violated: other lanes deviate by {worst_case:.3g}"
