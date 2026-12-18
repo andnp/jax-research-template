@@ -9,7 +9,7 @@ def chlorine_schema() -> ComponentSchema:
         bases=(
             ComponentBasis("mg/L as Cl2", Quantity.PROXY, "Cl2"),
             ComponentBasis("mg/L as Cl2", Quantity.PROXY, "Cl2-demand"),
-            ComponentBasis("mg/L as N", Quantity.PROXY, "N"),
+            ComponentBasis("mg N/L", Quantity.PROXY, "N"),
             ComponentBasis("NTU", Quantity.PROXY, "NTU"),
             ComponentBasis("mg/L", Quantity.PROXY, "organics"),
         ),

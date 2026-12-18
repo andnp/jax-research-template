@@ -21,7 +21,6 @@ class UnitDefinition(NamedTuple):
 UNIT_REGISTRY: Mapping[str, UnitDefinition] = MappingProxyType(
     {
         "%": UnitDefinition("dimensionless", 0.01),
-        "1": UnitDefinition("dimensionless", 1.0),
         "K": UnitDefinition("temperature", 1.0),
         "L": UnitDefinition("volume", 1e-3),
         "L/h": UnitDefinition("volume_flow", 1e-3 / 3600.0),

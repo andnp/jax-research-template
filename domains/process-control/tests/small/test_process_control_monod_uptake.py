@@ -8,8 +8,8 @@ SCHEMA = ComponentSchema(
     particulate=(False, False),
     tss_factor=(0.0, 0.0),
     bases=(
-        ComponentBasis("mg/L as N", Quantity.PROXY, "N"),
-        ComponentBasis("mg/L as N", Quantity.PROXY, "N"),
+        ComponentBasis("mg N/L", Quantity.PROXY, "N"),
+        ComponentBasis("mg N/L", Quantity.PROXY, "N"),
     ),
 )
 SOURCE = MonodUptakeSource(SCHEMA, "ammonia_n", "nitrification_max_rate", "ammonia_half_saturation")

@@ -113,7 +113,7 @@ class DigesterParams:
 
     # Methanogenesis (Monod)
     mu_max: float = 0.30  # max specific growth rate (1/d) at t_ref
-    k_s_vfa: float = 200.0  # VFA half-saturation (mg-COD/L)
+    k_s_vfa: float = 200.0  # VFA half-saturation (mg COD/L)
     y_bio: float = 0.05  # biomass yield (g-COD biomass / g-COD VFA consumed)
     # CH4 gets the COD-conserving remainder (1 - y_bio) of VFA-COD consumed
     # (COD is defined as O2-equivalent oxidising capacity, and CH4 is the
@@ -168,18 +168,18 @@ class DigesterParams:
     # Constraints
     min_vfa: float = 0.0
     min_x_sub: float = 0.0
-    min_x_bio: float = 1.0  # minimum viable biomass (mg-COD/L)
+    min_x_bio: float = 1.0  # minimum viable biomass (mg COD/L)
     min_alkalinity: float = 0.0
     min_ic: float = 0.0
 
 
 @jax_dataclass
 class DigesterState:
-    x_substrate: jax.Array  # particulate substrate (mg-COD/L)
-    x_biomass: jax.Array  # methanogenic biomass (mg-COD/L)
-    x_inert: jax.Array  # inert particulate COD from hydrolysis remainder (mg-COD/L)
-    s_vfa: jax.Array  # total VFA (mg-COD/L)
-    s_ch4: jax.Array  # dissolved methane (mg-COD/L)
+    x_substrate: jax.Array  # particulate substrate (mg COD/L)
+    x_biomass: jax.Array  # methanogenic biomass (mg COD/L)
+    x_inert: jax.Array  # inert particulate COD from hydrolysis remainder (mg COD/L)
+    s_vfa: jax.Array  # total VFA (mg COD/L)
+    s_ch4: jax.Array  # dissolved methane (mg COD/L)
     s_ic: jax.Array  # total dissolved inorganic carbon, CO2(aq)+HCO3- (mg/L as CO2)
     s_in: jax.Array  # inorganic nitrogen (mg-N/L)
     alkalinity: jax.Array  # total alkalinity (mg CaCO3/L equivalent)
@@ -302,13 +302,13 @@ def digester_feed_schema() -> ComponentSchema:
         names=("cod",),
         particulate=(False,),
         tss_factor=(0.0,),
-        bases=(ComponentBasis("mg-COD/L", Quantity.PROXY, "COD"),),
+        bases=(ComponentBasis("mg COD/L", Quantity.PROXY, "COD"),),
     )
 
 
 def digester_liquid_schema() -> ComponentSchema:
     names = ("substrate", "biomass", "inert", "vfa", "methane", "inorganic_carbon", "inorganic_nitrogen", "alkalinity")
-    basis = ("mg-COD/L", "mg-COD/L", "mg-COD/L", "mg-COD/L", "mg-COD/L", "mg-CO2/L", "mg-N/L", "mg-CaCO3/L")
+    basis = ("mg COD/L", "mg COD/L", "mg COD/L", "mg COD/L", "mg COD/L", "mg-CO2/L", "mg-N/L", "mg-CaCO3/L")
     return ComponentSchema(
         names=names,
         particulate=(True, True, True, False, False, False, False, False),

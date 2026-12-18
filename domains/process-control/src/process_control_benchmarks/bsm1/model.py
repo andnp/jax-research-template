@@ -236,7 +236,7 @@ def build_bsm1_model(config: BSM1Config | None = None) -> BoundModel:
     signals.update(
         {
             "q_underflow": InputSignalSpec((), "m3/h"),
-            "temperature": InputSignalSpec((), "°C"),
+            "temperature": InputSignalSpec((), "degC"),
             "temperature_k": InputSignalSpec((), "K"),
             "influent_flow": InputSignalSpec((), "m3/h"),
         }
@@ -308,7 +308,7 @@ def build_bsm1_model(config: BSM1Config | None = None) -> BoundModel:
             "temperature",
             "temperature_analyzer",
             (),
-            "°C",
+            "degC",
             lambda _plant, _inlets, inputs, _report: inputs["temperature"],
         ),
         **{name: _totalizer_sensor(name) for name in TOTALIZER_FIELDS},
@@ -497,7 +497,7 @@ def build_bsm1_model(config: BSM1Config | None = None) -> BoundModel:
             ExogenousSpec("influent", "influent", fields=influent_fields),
             ExogenousSpec("q_underflow", "q_underflow", (), "m3/h", 0.0, 1e6),
             ExogenousSpec("influent_flow", "influent_flow", (), "m3/h", 0.0, 1e6),
-            ExogenousSpec("temperature", "temperature", (), "°C", 0.0, 35.0),
+            ExogenousSpec("temperature", "temperature", (), "degC", 0.0, 35.0),
             ExogenousSpec("temperature_k", "temperature_k", (), "K", 273.15, 323.15),
             *fixed_and_duplicate,
         ),
@@ -619,7 +619,7 @@ def _totalizer_sensor(name: str) -> SensorBinding:
         "mixing_kwh": "kWh",
         "waste_solids_kg": "kg",
         "limit_violation_h": "h",
-        "kla_h": "1",
+        "kla_h": "dimensionless",
         "q_a_m3": "m3",
         "q_r_m3": "m3",
         "q_w_m3": "m3",
