@@ -110,6 +110,14 @@ def test_unit_registry_accepts_second_and_minute_as_time_units() -> None:
     assert unit_definition("min") == UnitDefinition("time", 60.0)
 
 
+def test_unit_registry_keeps_basis_qualifiers_in_the_dimension() -> None:
+    """Stop qualified and bare labels, or different bases, from sharing a dimension."""
+    assert unit_definition("mg N/L").dimension != unit_definition("mg/L").dimension
+    assert unit_definition("mg N/L").dimension != unit_definition("mg O2/L").dimension
+    assert unit_definition("mg/L as Cl2").dimension != unit_definition("mg/L").dimension
+    assert unit_definition("kg N").dimension != unit_definition("kg").dimension
+
+
 @pytest.mark.parametrize(("label", "offset"), [("degC", 273.15), ("°C", 273.15), ("K", 0.0)])
 def test_unit_registry_records_temperature_offsets(label: str, offset: float) -> None:
     """Keep Celsius affine so that it cannot be converted to kelvin by scale alone."""

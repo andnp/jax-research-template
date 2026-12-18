@@ -1,7 +1,8 @@
 """Known unit labels with their physical dimension and SI scale.
 
 A label converts as `value_SI = scale * value + offset`; only affine temperatures (`degC`, `°C`) carry a nonzero
-offset, so a converter cannot treat them as kelvin by scale alone.
+offset, so a converter cannot treat them as kelvin by scale alone. A basis qualifier is part of the dimension,
+written `dimension[basis]` (`kg N` is `mass[N]`), so `mg N/L` and `mg/L` are not interchangeable.
 """
 
 from collections.abc import Mapping
@@ -38,7 +39,7 @@ UNIT_REGISTRY: Mapping[str, UnitDefinition] = MappingProxyType(
         "h-1": UnitDefinition("frequency", 1.0 / 3600.0),
         "kWh": UnitDefinition("energy", 3.6e6),
         "kg": UnitDefinition("mass", 1.0),
-        "kg N": UnitDefinition("mass", 1.0),
+        "kg N": UnitDefinition("mass[N]", 1.0),
         "kg/h": UnitDefinition("mass_flow", 1.0 / 3600.0),
         "kg/m3": UnitDefinition("mass_concentration", 1.0),
         "m": UnitDefinition("length", 1.0),
@@ -47,16 +48,16 @@ UNIT_REGISTRY: Mapping[str, UnitDefinition] = MappingProxyType(
         "m3/d": UnitDefinition("volume_flow", 1.0 / 86400.0),
         "m3/h": UnitDefinition("volume_flow", 1.0 / 3600.0),
         "mV": UnitDefinition("voltage", 1e-3),
-        "mg COD/L": UnitDefinition("mass_concentration", 1e-3),
-        "mg Fe/L": UnitDefinition("mass_concentration", 1e-3),
-        "mg N/L": UnitDefinition("mass_concentration", 1e-3),
-        "mg O2/L": UnitDefinition("mass_concentration", 1e-3),
-        "mg P/L": UnitDefinition("mass_concentration", 1e-3),
-        "mg-COD/L": UnitDefinition("mass_concentration", 1e-3),
-        "mg-CaCO3/L": UnitDefinition("mass_concentration", 1e-3),
+        "mg COD/L": UnitDefinition("mass_concentration[COD]", 1e-3),
+        "mg Fe/L": UnitDefinition("mass_concentration[Fe]", 1e-3),
+        "mg N/L": UnitDefinition("mass_concentration[N]", 1e-3),
+        "mg O2/L": UnitDefinition("mass_concentration[O2]", 1e-3),
+        "mg P/L": UnitDefinition("mass_concentration[P]", 1e-3),
+        "mg-COD/L": UnitDefinition("mass_concentration[COD]", 1e-3),
+        "mg-CaCO3/L": UnitDefinition("mass_concentration[CaCO3]", 1e-3),
         "mg/L": UnitDefinition("mass_concentration", 1e-3),
-        "mg/L as Cl2": UnitDefinition("mass_concentration", 1e-3),
-        "mg/L as N": UnitDefinition("mass_concentration", 1e-3),
+        "mg/L as Cl2": UnitDefinition("mass_concentration[Cl2]", 1e-3),
+        "mg/L as N": UnitDefinition("mass_concentration[N]", 1e-3),
         "min": UnitDefinition("time", 60.0),
         "mol/h": UnitDefinition("molar_flow", 1.0 / 3600.0),
         "mol/m3": UnitDefinition("molar_concentration", 1.0),
