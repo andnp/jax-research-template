@@ -32,7 +32,8 @@ space = ParameterSpace(
     (
         ParameterCoordinate("pump_ramp_rate", ".instruments['pump'].ramp_rate", 70.0, 130.0),
         ParameterCoordinate("level_noise_std", ".instruments['level'].noise_std", 0.0, 0.05),
-    )
+    ),
+    defaults.model_params,
 )
 base_vector = space.encode(defaults.model_params)
 vectors = jnp.stack((base_vector * jnp.asarray((0.9, 1.2)), base_vector * jnp.asarray((1.1, 0.8))))

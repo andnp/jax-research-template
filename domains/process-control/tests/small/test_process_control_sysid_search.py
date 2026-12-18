@@ -17,7 +17,7 @@ from process_control.sysid.search_refine import cross_entropy_search, near_optim
 
 def _space_and_params() -> tuple[ParameterSpace, Params]:
     params = Params(nodes={"n": {"gain": jnp.array(2.0)}}, instruments={})
-    space = ParameterSpace((ParameterCoordinate("gain", ".nodes['n']['gain']", 0.0, 4.0),))
+    space = ParameterSpace((ParameterCoordinate("gain", ".nodes['n']['gain']", 0.0, 4.0),), params)
     return space, params
 
 
