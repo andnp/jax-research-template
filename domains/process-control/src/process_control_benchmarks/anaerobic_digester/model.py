@@ -127,6 +127,8 @@ def build_anaerobic_digester_model(config: AnaerobicDigesterConfig) -> BoundMode
         {"effluent": Port(DIGESTER_NODE, "effluent"), "biogas": Port(DIGESTER_NODE, "biogas")},
     )
     dt_days = config.dt
+    feed_pump = RampLimitedPump()
+    temperature_pump = RampLimitedPump()
     instrumentation = Instrumentation(
         sensors={
             "feed_flow": SensorBinding(
@@ -139,7 +141,7 @@ def build_anaerobic_digester_model(config: AnaerobicDigesterConfig) -> BoundMode
             ),
             "feed_cod": SensorBinding(
                 ResponseAnalyzerInstrument(noise_period_h=dt_days, sample_interval_h=config.sensor_sample_interval_h / 24.0),
-                "feed_cod", "feed_cod_analyzer", (), "mg-COD/L", input_signal_read("feed_cod"),
+                "feed_cod", "feed_cod_analyzer", (), "mg COD/L", input_signal_read("feed_cod"),
             ),
             "biogas_flow": SensorBinding(
                 ResponseAnalyzerInstrument(noise_period_h=dt_days, sample_interval_h=config.sensor_sample_interval_h / 24.0),
@@ -153,10 +155,10 @@ def build_anaerobic_digester_model(config: AnaerobicDigesterConfig) -> BoundMode
             ),
             "vfa": SensorBinding(
                 ResponseAnalyzerInstrument(noise_period_h=dt_days, sample_interval_h=config.sensor_sample_interval_h / 24.0),
-                "effluent.vfa", "vfa_analyzer", (), "mg-COD/L", _effluent_component(3),
+                "effluent.vfa", "vfa_analyzer", (), "mg COD/L", _effluent_component(3),
             ),
             "vfa_ideal": SensorBinding(
-                PassthroughInstrument(), "effluent.vfa", "vfa_ideal", (), "mg-COD/L", _effluent_component(3),
+                PassthroughInstrument(), "effluent.vfa", "vfa_ideal", (), "mg COD/L", _effluent_component(3),
             ),
             "ph": SensorBinding(
                 ResponseAnalyzerInstrument(noise_period_h=dt_days, sample_interval_h=config.sensor_sample_interval_h / 24.0),
@@ -169,14 +171,26 @@ def build_anaerobic_digester_model(config: AnaerobicDigesterConfig) -> BoundMode
             ),
         },
         actuators={
-            "feed_flow": ActuatorBinding(RampLimitedPump(), "feed_flow", "feed_flow_pump", (), "m3/d"),
+            "feed_flow": ActuatorBinding(
+                feed_pump,
+                "feed_flow",
+                "feed_flow_pump",
+                (),
+                "m3/d",
+                continuous=feed_pump.continuous_input,
+            ),
             "temperature": ActuatorBinding(
-                RampLimitedPump(), "temperature", "temperature_pump", (), "degC"
+                temperature_pump,
+                "temperature",
+                "temperature_pump",
+                (),
+                "degC",
+                continuous=temperature_pump.continuous_input,
             ),
         },
         loops={},
         signals={
-            "feed_cod": InputSignalSpec((), "mg-COD/L"),
+            "feed_cod": InputSignalSpec((), "mg COD/L"),
             "feed_flow": InputSignalSpec((), "m3/d"),
             "temperature": InputSignalSpec((), "degC"),
         },
@@ -203,16 +217,16 @@ def build_anaerobic_digester_model(config: AnaerobicDigesterConfig) -> BoundMode
             ActionSpec("feed_flow", (), "m3/d", config.q_feed_min, config.q_feed_max, "actuator.feed_flow"),
             ActionSpec("temperature_setpoint", (), "degC", config.t_min, config.t_max, "actuator.temperature"),
         ),
-        exogenous=(ExogenousSpec("feed_cod", "feed_cod", (), "mg-COD/L", config.feed_cod_min, config.feed_cod_max),),
+        exogenous=(ExogenousSpec("feed_cod", "feed_cod", (), "mg COD/L", config.feed_cod_min, config.feed_cod_max),),
         sensors=(
             SensorSpec("feed_flow", (), "m3/d", config.q_feed_min, config.q_feed_max, "feed_flow"),
             SensorSpec("temperature", (), "degC", 0.0, 45.0, "temperature"),
-            SensorSpec("feed_cod", (), "mg-COD/L", config.feed_cod_min, config.feed_cod_max, "feed_cod"),
+            SensorSpec("feed_cod", (), "mg COD/L", config.feed_cod_min, config.feed_cod_max, "feed_cod"),
             SensorSpec("biogas_flow", (), "m3/d", 0.0, config.biogas_range_high, "biogas_flow"),
             SensorSpec("biogas_flow_ideal", (), "m3/d", 0.0, config.biogas_range_high, "biogas_flow_ideal"),
             SensorSpec("methane_fraction", (), "mol/mol", 0.0, 1.0, "methane_fraction"),
-            SensorSpec("vfa", (), "mg-COD/L", 0.0, 10_000.0, "vfa"),
-            SensorSpec("vfa_ideal", (), "mg-COD/L", 0.0, 10_000.0, "vfa_ideal"),
+            SensorSpec("vfa", (), "mg COD/L", 0.0, 10_000.0, "vfa"),
+            SensorSpec("vfa_ideal", (), "mg COD/L", 0.0, 10_000.0, "vfa_ideal"),
             SensorSpec("ph", (), "pH", 5.0, 9.0, "ph"),
             SensorSpec("ph_ideal", (), "pH", 5.0, 9.0, "ph_ideal"),
             SensorSpec("alkalinity", (), "mg-CaCO3/L", 0.0, config.alkalinity_range_high, "alkalinity"),
