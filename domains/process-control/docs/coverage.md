@@ -48,3 +48,12 @@ The final column proposes missing evidence. Absence here means unverified in thi
 | BSM1 | Published target checks | `bsm1_benchmark_rollouts` | Verify component balances across weather transitions |
 | BSM1 AvN | Reference and controller checks | Batched weather in `benchmarks_bsm1_avn` | Verify actuator authority and carbon/N balances |
 | H₂S scrubber | Below-crest water, sulfur, chlorine, sodium and pump response | JIT in `benchmarks_h2s_scrubber` | Combine overflow, evaporation and gas/liquid transfers |
+
+## Recommended shared work
+
+1. Define one registry-driven test protocol with family-specific quantities, signed boundaries, reaction terms, tolerances and independently calculated expectations. Report missing evidence explicitly. Start with equalization, active-dose pH and dewatering to cover storage, chemistry and separation.
+2. Reuse [accepted transfer integration](../src/process_control/ledger.py). The [liquid helper](../src/process_control/conservation/transfers.py) requires kg/m³ and [balance check](../src/process_control/conservation/balance.py) takes scalar traces. Neither is called directly by benchmark source at this revision. Existing bespoke ledgers remain useful. Extend to declared molar, elemental and proxy bases before broad adoption. Never sum unlike bases.
+3. Apply one executable control check per family. Compile a batched scan with identical initial states and disturbance keys. Perturb a command in one lane. Check realized action, physical response and first changed observation. Repeat open loop with sensor delay only. Force one failing lane, verify hold and recovery, and ensure its neighbor is unchanged.
+4. Require a negative control for each independent balance. Omit spill, reverse a source, or shift a command by one row. A suite that accepts the corrupted case cannot qualify a model. Report numerical health, physical closure and site fidelity separately.
+
+Only after these checks work across different families should the next blind authoring comparison use them as common gates.
