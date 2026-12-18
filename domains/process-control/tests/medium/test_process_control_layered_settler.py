@@ -96,8 +96,8 @@ def _balance(settler: LayeredSettler, params: SettlerParams, underflow: float = 
     layers = depth * heterotroph_share * REACTOR_5
     layer_volume = params.area * params.height / params.n_layers
 
-    derivatives = settler.derivatives(layers, _feed(), _inputs(underflow), params, {})
     outlets = unit_outlets(settler, layers, _feed(), _inputs(underflow), params)
+    derivatives = settler.derivatives(layers, _feed(), _inputs(underflow), params, outlets)
 
     net_inflow = FEED_FLOW * REACTOR_5 - sum(stream.flow * stream.components for stream in outlets.values())
     return layer_volume * derivatives.sum(axis=0), net_inflow
@@ -107,6 +107,25 @@ TOLERANCE = 1e-5 * FEED_FLOW * float(REACTOR_5.max())
 
 
 class TestMassBalance:
+    @SETTLERS
+    def test_rates_use_resolved_outlet_streams(self, settler: LayeredSettler) -> None:
+        """Layer inventory rates balance against the resolved outlet streams."""
+        feed = _feed()
+        inputs = _inputs()
+        layers = jnp.tile(REACTOR_5, (BSM1_SETTLER.n_layers, 1))
+        outlets = unit_outlets(settler, layers, feed, inputs, BSM1_SETTLER)
+        outlets["effluent"] = dataclasses.replace(outlets["effluent"], flow=outlets["effluent"].flow * 0.8)
+        derivatives = settler.derivatives(layers, feed, inputs, BSM1_SETTLER, outlets)
+
+        inventory_change = BSM1_SETTLER.area * BSM1_SETTLER.height / BSM1_SETTLER.n_layers * derivatives.sum(axis=0)
+        net_inflow = feed["feed"].flow * feed["feed"].components - sum(stream.flow * stream.components for stream in outlets.values())
+
+        if settler.particulates is ParticulateOutlets.LAYER_COMPOSITION:
+            assert jnp.allclose(inventory_change, net_inflow, rtol=1e-4, atol=TOLERANCE)
+        else:
+            assert jnp.allclose(ASM1_SCHEMA.tss(inventory_change), ASM1_SCHEMA.tss(net_inflow), rtol=1e-4, atol=TOLERANCE)
+            assert jnp.allclose(inventory_change[SOLUBLES], net_inflow[SOLUBLES], rtol=1e-4, atol=TOLERANCE)
+
     def test_transported_components_are_each_conserved(self) -> None:
         """Carrying layer compositions, each component's inventory changes by what flows in less what flows out."""
         inventory_change, net_inflow = _balance(TRANSPORTING, BSM1_SETTLER)

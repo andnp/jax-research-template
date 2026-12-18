@@ -162,7 +162,8 @@ class LayeredSettler:
 
     def derivatives(self, state: jax.Array, inlets: Mapping[str, Stream], inputs: Mapping[str, jax.Array], params: SettlerParams, outlets: Mapping[str, Stream]) -> jax.Array:
         feed = inlets["feed"]
-        effluent, underflow = _hydraulics(feed.flow, inputs["q_underflow"])
+        effluent = outlets["effluent"].flow
+        underflow = outlets["underflow"].flow
         layer_height = params.height / params.n_layers
         return (self._advection(state, feed, effluent, underflow, params) + self._settling(state, feed, params)) / layer_height
 
