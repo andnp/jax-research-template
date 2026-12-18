@@ -7,6 +7,7 @@ from typing import Protocol
 import jax
 import jax.numpy as jnp
 import numpy as np
+import pytest
 from process_control.inventory import HoldupState
 from process_control.model import Handle
 from process_control_benchmarks.environment import EnvState
@@ -116,16 +117,17 @@ def _ph_inventory(states: EnvState[Handle, PhScenarioState], config: PhNeutraliz
     )
 
 
-def test_ph_inventory_matches_reported_interval_accounting() -> None:
+@pytest.mark.parametrize("action_values", ((0.0, 0.0), (0.8, 0.4)), ids=("no_dose", "active_dose"))
+def test_ph_inventory_matches_reported_interval_accounting(action_values: tuple[float, float]) -> None:
     """Carbon and strong charge close across both tanks on eight matched starts.
 
     Interval flow, acid, and alkalinity come from benchmark step accounting;
-    flow-meter noise is disabled because it is a measurement, and zero dosing
-    isolates the inlet and effluent balance. Euler uses the interval's left-end
+    flow-meter noise is disabled. Realized NaOH in mol/min contributes only
+    to strong charge. Euler uses the interval's left-end
     effluent rate. Tolerance is ten times the measured RK4 ×128-to-×256
     inventory floor, plus dtype roundoff.
     """
-    action = jnp.zeros((2,))
+    action = jnp.asarray(action_values)
     configured = make_ph_neutralization_environment(PhNeutralizationConfig(flow_noise_std=0.0))
     assert isinstance(configured, PhNeutralizationEnvironment)
     start_environment = replace(configured, model=replace(configured.model, integrator="rk4", substeps=256))
@@ -144,6 +146,8 @@ def test_ph_inventory_matches_reported_interval_accounting() -> None:
     expected = dt_h * flow_m3_h[:, None] * np.stack(
         (carbon_in - effluent[..., 1], charge_in - effluent[..., 0]), axis=-1
     )
+    realized = np.asarray(info["realized_dose"])
+    expected[:, 1] += np.sum(realized, axis=-1) * configured.config.dt
 
     def fine_inventory(substeps: int) -> np.ndarray:
         environment = replace(configured, model=replace(configured.model, integrator="rk4", substeps=substeps))
@@ -153,3 +157,10 @@ def test_ph_inventory_matches_reported_interval_accounting() -> None:
     floor = float(np.max(np.abs(fine_inventory(128) - fine_inventory(256))))
     floor = max(floor, np.finfo(before.dtype).eps * float(np.max(np.abs(before))))
     np.testing.assert_allclose(after - before, expected, rtol=0.0, atol=10.0 * floor)
+    if any(action_values):
+        assert np.all(np.any(realized > 0.0, axis=0))
+        without_dose = expected.copy()
+        without_dose[:, 1] -= np.sum(realized, axis=-1) * configured.config.dt
+        assert np.max(np.abs((after - before) - without_dose)) > 10.0 * floor
+    else:
+        assert np.all(realized == 0.0)
