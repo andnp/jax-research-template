@@ -57,6 +57,7 @@ UNIT_REGISTRY: Mapping[str, UnitDefinition] = MappingProxyType(
         "mg/L": UnitDefinition("mass_concentration", 1e-3),
         "mg/L as Cl2": UnitDefinition("mass_concentration", 1e-3),
         "mg/L as N": UnitDefinition("mass_concentration", 1e-3),
+        "min": UnitDefinition("time", 60.0),
         "mol/h": UnitDefinition("molar_flow", 1.0 / 3600.0),
         "mol/m3": UnitDefinition("molar_concentration", 1.0),
         "mol/min": UnitDefinition("molar_flow", 1.0 / 60.0),
@@ -64,6 +65,7 @@ UNIT_REGISTRY: Mapping[str, UnitDefinition] = MappingProxyType(
         "pH": UnitDefinition("pH", 1.0),
         "ppmv": UnitDefinition("dimensionless", 1e-6),
         "rpm": UnitDefinition("frequency", 2.0 * pi / 60.0),
+        "s": UnitDefinition("time", 1.0),
         "°C": UnitDefinition("temperature", 1.0, 273.15),
         "°C·h": UnitDefinition("temperature_time", 3600.0),
     }

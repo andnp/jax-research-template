@@ -104,6 +104,12 @@ def test_unit_registry_stores_dimension_and_si_scale() -> None:
     assert unit_definition("°C·h") == UnitDefinition("temperature_time", 3600.0)
 
 
+def test_unit_registry_accepts_second_and_minute_as_time_units() -> None:
+    """Accept authoring-boundary time labels in seconds and minutes beside hours."""
+    assert unit_definition("s") == UnitDefinition("time", 1.0)
+    assert unit_definition("min") == UnitDefinition("time", 60.0)
+
+
 @pytest.mark.parametrize(("label", "offset"), [("degC", 273.15), ("°C", 273.15), ("K", 0.0)])
 def test_unit_registry_records_temperature_offsets(label: str, offset: float) -> None:
     """Keep Celsius affine so that it cannot be converted to kelvin by scale alone."""
