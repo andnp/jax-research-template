@@ -175,3 +175,100 @@ def test_digester_unit_overload_lowers_ph_on_short_scan() -> None:
 
     assert final.s_vfa > state.s_vfa
     assert ph[-1] < initial_ph - 0.1
+
+
+def _rk4_step(
+    unit: AnaerobicDigesterUnit,
+    state: DigesterState,
+    feed: Stream,
+    temperature: jax.Array,
+    params: DigesterParams,
+    dt: jax.Array,
+) -> DigesterState:
+    def rate(current: DigesterState) -> DigesterState:
+        return unit.derivatives(current, {"feed": feed}, {"temperature": temperature}, params)
+
+    k1 = rate(state)
+    k2 = rate(_euler_step(state, k1, dt / 2))
+    k3 = rate(_euler_step(state, k2, dt / 2))
+    k4 = rate(_euler_step(state, k3, dt))
+
+    def combine(value: jax.Array, a: jax.Array, b: jax.Array, c: jax.Array, d: jax.Array) -> jax.Array:
+        return value + dt / 6 * (a + 2 * b + 2 * c + d)
+
+    return jax.tree.map(combine, state, k1, k2, k3, k4)
+
+
+def _rollout(
+    unit: AnaerobicDigesterUnit,
+    params: DigesterParams,
+    initial: DigesterState,
+    feed: Stream,
+    temperature: jax.Array,
+    hours: int,
+    substeps: int,
+) -> tuple[DigesterState, tuple[DigesterState, DigesterState]]:
+    """Advance hourly with RK4 substeps, returning the raw and projected state of every substep."""
+    dt = jnp.asarray(1.0 / 24.0 / substeps)
+
+    def substep(state: DigesterState, _: None) -> tuple[DigesterState, tuple[DigesterState, DigesterState]]:
+        raw = _rk4_step(unit, state, feed, temperature, params, dt)
+        projected = unit.project(raw, params)
+        return projected, (raw, projected)
+
+    def hour(state: DigesterState, _: None):
+        return jax.lax.scan(substep, state, None, length=substeps)
+
+    return jax.lax.scan(hour, initial, None, length=hours)
+
+
+def test_overload_never_projects_alkalinity() -> None:
+    """Acid production stops consuming alkalinity once none is left, so the projection never fires.
+
+    200 hourly steps at 800 m3/d, 40 C and feed COD 15,000 mg/L drain the buffer while the VFA
+    accumulates instead.
+    """
+    with jax.enable_x64(True):
+        unit, params, feed_schema = _unit()
+        feed = _feed(feed_schema, jnp.asarray(800.0), cod=15_000.0)
+        initial = unit.initial_state(30_000.0, params)
+        final, (raw, projected) = _rollout(unit, params, initial, feed, jnp.asarray(40.0), hours=200, substeps=16)
+
+        assert jnp.min(raw.alkalinity) < 10.0
+        assert jnp.min(raw.alkalinity) >= 0.0
+        assert jnp.max(jnp.abs(projected.alkalinity - raw.alkalinity)) <= 1e-9
+        assert final.s_vfa > 10.0 * initial.s_vfa
+
+
+def test_carbonate_state_at_zero_alkalinity_is_finite_and_continuous() -> None:
+    """Zero alkalinity gives a finite CO2 fraction and a pH inside the documented 5-9 range.
+
+    The pH matches the value at a small positive alkalinity, so the boundary introduces no jump.
+    """
+    s_ic = jnp.asarray(2_000.0)
+    temperature = jnp.asarray(35.0)
+    co2_zero, ph_zero = inorganic_carbon_state(s_ic, jnp.asarray(0.0), temperature)
+    co2_small, ph_small = inorganic_carbon_state(s_ic, jnp.asarray(1e-6), temperature)
+
+    assert jnp.isfinite(co2_zero) and jnp.isfinite(ph_zero)
+    assert 5.0 <= ph_zero <= 9.0
+    assert float(ph_zero) == pytest.approx(float(ph_small), abs=1e-3)
+    assert float(co2_zero) == pytest.approx(float(co2_small), rel=1e-6)
+
+
+def test_nominal_rollout_stays_close_to_pre_bound_trajectory() -> None:
+    """A non-overload 200-hour rollout stays within 0.5% of its pre-bound endpoint.
+
+    Reference endpoint from before the neutralization bound at 150 m3/d, 35 C and feed COD
+    30,000 mg/L. The acid-term factor K/(alkalinity + K) is near 1 at nominal alkalinity, so the
+    measured shifts are below 0.01%.
+    """
+    unit, params, feed_schema = _unit()
+    feed = _feed(feed_schema, jnp.asarray(150.0), cod=30_000.0)
+    final, _ = _rollout(unit, params, unit.initial_state(30_000.0, params), feed, jnp.asarray(35.0), hours=200, substeps=8)
+    _, ph = inorganic_carbon_state(final.s_ic, final.alkalinity, jnp.asarray(35.0))
+    before = {"vfa": 51.928082, "alkalinity": 2178.700439, "ph": 6.936950, "methane": 50.476490}
+    after = {"vfa": final.s_vfa, "alkalinity": final.alkalinity, "ph": ph, "methane": final.s_ch4}
+
+    for name, reference in before.items():
+        assert float(after[name]) == pytest.approx(reference, rel=0.005), name
