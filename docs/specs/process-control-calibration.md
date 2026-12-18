@@ -100,3 +100,16 @@ This first contract does not prescribe an optimizer, infer parameter bounds,
 fit stochastic noise, search time lags, or automatically choose a model family.
 Those decisions belong to a caller with evidence about the simulator and the
 available excitation.
+
+## Proposed evidence for a frozen model
+
+For [testbed validation](../../domains/process-control/SPEC.md), ship an executable fit and a
+command-only replay with the fitted vector frozen. Record initial-state policy, input hashes,
+SDK revision, ordered parameter paths, units, bounds and sources. Perturb a coordinate and
+verify only the intended leaf changes. Reserve chronological holdouts before fitting.
+
+For N commands retain N+1 point boundaries including the terminal reading. Command i acts
+after boundary i. Compare its endpoint to reading i+1. For interval means use N integrated
+buckets. Save masks, per-regime errors, coverage and rejection reasons. Failed replays,
+empty support and nonfinite scored samples cannot win. Test actuator response separately
+when recorded doses bypass pump commands.
