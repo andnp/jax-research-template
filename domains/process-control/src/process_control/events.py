@@ -29,8 +29,9 @@ class EventSpec[S, P]:
     """A scalar surface whose directional zero crossing changes a node's discrete modes.
 
     `surface` reads the node's state and parameters, its local modes, its routed inputs and the resolved
-    fields named in `stage_reads`. It is evaluated only while `active` holds for the local modes. `transition`
-    returns new values for exactly the modes in `sets_modes`; `reset_state` applies a hybrid jump to the node state.
+    fields named in `stage_reads`. It is evaluated only while `active` holds for the local modes. `time_to_crossing`
+    may provide an exact per-lane time to the same transition. `transition` returns new values for exactly the modes
+    in `sets_modes`; `reset_state` applies a hybrid jump to the node state.
     """
 
     name: str
@@ -43,6 +44,7 @@ class EventSpec[S, P]:
     sets_modes: tuple[str, ...]
     stage_reads: tuple[LocalField, ...] = ()
     reset_state: Callable[[S], S] | None = None
+    time_to_crossing: Callable[[S, P, Modes, Modes, Mapping[LocalField, jax.Array]], jax.Array] | None = None
 
 
 @dataclass(frozen=True)

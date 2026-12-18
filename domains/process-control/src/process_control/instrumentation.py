@@ -413,6 +413,19 @@ class RampLimitedPump:
                 del current_modes
                 return {mode: jnp.asarray(False)}
 
+            def time_to_crossing(
+                current: RampLimitedActuatorState,
+                actuator_params: RampPumpParams,
+                _: Mapping[str, jax.Array],
+                values: Mapping[str, jax.Array],
+                ___: Mapping[LocalField, jax.Array],
+            ) -> jax.Array:
+                target = jnp.clip(values["command"], actuator_params.minimum, actuator_params.maximum)
+                distance = target - current.current_output if direction == "up" else current.current_output - target
+                rate = jnp.maximum(actuator_params.ramp_rate, 0.0)
+                safe_rate = jnp.where(rate > 0.0, rate, 1.0)
+                return jnp.where(rate > 0.0, jnp.maximum(distance, 0.0) / safe_rate, jnp.inf)
+
             return EventSpec[RampLimitedActuatorState, RampPumpParams](
                 f"target_{direction}",
                 surface,
@@ -422,6 +435,7 @@ class RampLimitedPump:
                 EventTolerance(1e-10, 1e-10),
                 stop_ramping,
                 (mode,),
+                time_to_crossing=time_to_crossing,
             )
 
         event_specs = tuple(

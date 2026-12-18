@@ -208,3 +208,51 @@ def test_nonfinite_rk_stage_derivative_is_rejected_at_endpoint() -> None:
     assert bool(jnp.isfinite(result.state))
     assert float(result.completed_time_h) == 0.0
     assert int(result.checks.retries) > 0
+
+
+def test_scheduled_event_ties_with_a_located_event() -> None:
+    """A timed ramp boundary and a physical crossing at the same instant both transition."""
+    def event(name: str, mode: str) -> EventSpec[jax.Array, None]:
+        return EventSpec(
+            name,
+            lambda state, _params, _modes, _inputs, _fields: state - 0.5,
+            "state",
+            CrossingDirection.UP,
+            lambda modes: modes[mode] == 0,
+            EventTolerance(1e-6, 1e-6),
+            lambda _modes: {mode: jnp.asarray(1, jnp.int32)},
+            (mode,),
+        )
+
+    policy = IntegrationPolicy(
+        (),
+        legacy_policy().check_domain_state,
+        modes={"scheduled": "scheduled", "physical": "physical"},
+        events=(event("scheduled", "scheduled"), event("physical", "physical")),
+    )
+
+    def stage(state: jax.Array, _context: IntegrationContext) -> StageResult[jax.Array]:
+        return StageResult(jnp.asarray(1.0), {}, state_check(check_result(()), ()))
+
+    system = GuardedSystem(
+        stage=stage,
+        check=lambda _state, _context: state_check(check_result(()), ()),
+        project=lambda state: state,
+        diagonal=lambda _state, _context: jnp.zeros((1,)),
+        registry=compile_registry({"unit": policy}),
+        surfaces=lambda state, _context: jnp.asarray([jnp.inf, state - 0.5]),
+        event_times=lambda _state, _context: jnp.asarray([0.5, jnp.inf]),
+    )
+
+    result = advance(
+        system,
+        jnp.asarray(0.0),
+        IntegrationContext({"unit.scheduled": jnp.asarray(0, jnp.int32), "unit.physical": jnp.asarray(0, jnp.int32)}),
+        1.0,
+        substeps=1,
+        integrator="euler",
+    )
+
+    assert int(result.status) == AdvanceStatus.SUCCESS
+    assert result.context.modes == {"unit.scheduled": 1, "unit.physical": 1}
+    assert int(result.checks.transitions) == 2

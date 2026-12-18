@@ -82,6 +82,7 @@ class GuardedSystem[S]:
     registry: EventRegistry = EventRegistry(())
     surfaces: Callable[[S, IntegrationContext], jax.Array] | None = None
     observe_projection: Callable[[S, S], Mapping[str, jax.Array]] | None = None
+    event_times: Callable[[S, IntegrationContext], jax.Array] | None = None
 
 
 @dataclass(frozen=True)
@@ -990,6 +991,42 @@ def _attempt[S](
 
     def trial_from(segment: _Segment[S]) -> _Segment[S]:
         h = jnp.minimum(segment.h_try, segment.remaining)
+        event_times = (
+            system.event_times(segment.state, segment.context)
+            if system.event_times is not None
+            else jnp.full((len(registry.events),), jnp.inf)
+        )
+        active_events = registry.active(segment.context)
+        scheduled_now = active_events & (event_times <= 0.0)
+
+        def at_scheduled_now(current: _Segment[S]) -> _Segment[S]:
+            applied = _apply_events(registry, budget, current, scheduled_now, jnp.argmax(scheduled_now))
+            return replace(
+                applied,
+                tape=_mark_event_resets(applied.tape, applied.tape_index, scheduled_now, before=True),
+            )
+
+        def continue_trial(current: _Segment[S]) -> _Segment[S]:
+            return _trial_from_duration(current, h, event_times, active_events)
+
+        if registry.events:
+            return jax.lax.cond(
+                jnp.any(scheduled_now),
+                at_scheduled_now,
+                continue_trial,
+                segment,
+            )
+        return _trial_from_duration(segment, h, event_times, active_events)
+
+    def _trial_from_duration(
+        segment: _Segment[S],
+        h: jax.Array,
+        event_times: jax.Array,
+        active_events: jax.Array,
+    ) -> _Segment[S]:
+        scheduled_h = jnp.min(jnp.where(active_events, event_times, jnp.inf)) if registry.events else jnp.inf
+        h = jnp.minimum(h, scheduled_h)
+        scheduled_at_endpoint = active_events & (event_times <= h)
         trial = _trial(
             system,
             segment.state,
@@ -1007,15 +1044,42 @@ def _attempt[S](
         surfaces = _surfaces(system, segment.state, segment.context, h)
         active = registry.active(segment.context) & ~trial.check.hard
         zero_time, crossing = _candidates(registry, active, surfaces, _surfaces(system, trial.state, segment.context, h))
+        crossing = crossing & ~scheduled_at_endpoint
 
         def ordinary(current: _Segment[S]) -> _Segment[S]:
-            return _commit_or_reject(current, trial, h, acceptable)
+            committed = _commit_or_reject(current, trial, h, acceptable)
+
+            def fire_scheduled(value: _Segment[S]) -> _Segment[S]:
+                applied = _apply_events(
+                    registry, budget, value, scheduled_at_endpoint, jnp.argmax(scheduled_at_endpoint)
+                )
+                return replace(
+                    applied,
+                    tape=_mark_event_resets(applied.tape, applied.tape_index, scheduled_at_endpoint, before=False),
+                )
+
+            return jax.lax.cond(
+                acceptable & jnp.any(scheduled_at_endpoint),
+                fire_scheduled,
+                _keep,
+                committed,
+            )
 
         def at_once(current: _Segment[S]) -> _Segment[S]:
             return _apply_events(registry, budget, current, zero_time, jnp.argmax(zero_time))
 
         def split(current: _Segment[S]) -> _Segment[S]:
-            return _locate_and_split(system, budget, current, h, surfaces, crossing, integrator, diagonal)
+            return _locate_and_split(
+                system,
+                budget,
+                current,
+                h,
+                surfaces,
+                crossing,
+                integrator,
+                diagonal,
+                scheduled_at_endpoint,
+            )
 
         branch = jnp.where(jnp.any(zero_time), 1, jnp.where(jnp.any(crossing), 2, 0))
         normal = ordinary(segment)
@@ -1154,6 +1218,7 @@ def _locate_and_split[S](
     crossing: jax.Array,
     integrator: Integrator,
     diagonal: jax.Array | None,
+    scheduled_at_endpoint: jax.Array,
 ) -> _Segment[S]:
     """Bracket each crossing over complete trials from the accepted origin, then accept the segment ending at the earliest.
 
@@ -1202,12 +1267,14 @@ def _locate_and_split[S](
         tape=tape,
         tape_index=tape_index,
     )
-    applied = _apply_events(registry, budget, split, selection.simultaneous & accepted, selection.index)
+    simultaneous = selection.simultaneous | (
+        scheduled_at_endpoint & (jnp.abs(h_event - h) <= tie)
+    )
+    firing = simultaneous & accepted
+    applied = _apply_events(registry, budget, split, firing, selection.index)
     applied = replace(
         applied,
-        tape=_mark_event_resets(
-            applied.tape, applied.tape_index, selection.simultaneous & accepted, before=False
-        ),
+        tape=_mark_event_resets(applied.tape, applied.tape_index, firing, before=False),
     )
     return replace(applied, done=accepted & (remaining <= 0) & (applied.status == AdvanceStatus.SUCCESS))
 

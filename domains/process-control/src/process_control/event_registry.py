@@ -63,6 +63,23 @@ class EventRegistry:
         ]
         return jnp.stack(values) if values else jnp.zeros((0,))
 
+    def scheduled_times(self, point: EventPoint) -> jax.Array:
+        values = [
+            jnp.asarray(
+                event.spec.time_to_crossing(
+                    point.state[event.node],
+                    point.params[event.node],
+                    event.local_view(point.context),
+                    point.inputs[event.node],
+                    point.fields[event.node],
+                )
+                if event.spec.time_to_crossing is not None
+                else jnp.inf
+            )
+            for event in self.events
+        ]
+        return jnp.stack(values) if values else jnp.zeros((0,))
+
     def conflicts(self, selected: jax.Array) -> jax.Array:
         """True when two distinct selected events write the same mode, so their transitions cannot both be honoured."""
         count = len(self.events)

@@ -690,7 +690,7 @@ class Flowsheet:
                 )
             return ravel_pytree(diagonals)[0]
 
-        def surfaces(state: Mapping[str, object], context: IntegrationContext) -> jax.Array:
+        def event_point(state: Mapping[str, object], context: IntegrationContext) -> EventPoint:
             current = signals(state, context)
             plant = plant_state(state)
             safe = self._sanitize(plant, self._state_flags(plant, current, context)[1])
@@ -700,14 +700,19 @@ class Flowsheet:
                 for name, reads in stage_reads.items():
                     resolved = self._inlets_of(name, streams, inlets) if reads else {}
                     fields[name] = {read: resolved[read.port].value(read.field) for read in reads}
-            point = EventPoint(
+            return EventPoint(
                 state={**{name: safe.get(name) for name in self.nodes}, **{name: state[name] for name in dynamic}},
                 params={**{name: node.params for name, node in self.nodes.items()}, **{name: signal.params for name, signal in dynamic.items()}},
                 context=context,
                 inputs={**{name: self._inputs_of(name, current) for name in self.nodes}, **{name: {"command": signal.command} for name, signal in dynamic.items()}},
                 fields={**fields, **{name: {} for name in dynamic}},
             )
-            return registry.surfaces(point)
+
+        def surfaces(state: Mapping[str, object], context: IntegrationContext) -> jax.Array:
+            return registry.surfaces(event_point(state, context))
+
+        def event_times(state: Mapping[str, object], context: IntegrationContext) -> jax.Array:
+            return registry.scheduled_times(event_point(state, context))
 
         def project(state: Mapping[str, object]) -> Mapping[str, object]:
             return {**self.project(plant_state(state)), **{name: state[name] for name in dynamic}}
@@ -725,6 +730,7 @@ class Flowsheet:
             registry,
             surfaces if registry.events else None,
             observe if observe_projection is not None else None,
+            event_times if any(event.spec.time_to_crossing is not None for event in registry.events) else None,
         )
 
     def _state_flags(

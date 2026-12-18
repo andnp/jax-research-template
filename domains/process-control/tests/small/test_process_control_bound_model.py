@@ -849,6 +849,7 @@ def test_continuous_ramp_delivers_the_ramped_interval_volume() -> None:
     assert delivered == pytest.approx(15.625, abs=1e-8)
     assert result.quadratures["delivered"]["volume"] == pytest.approx(15.625, abs=1e-8)
     assert _ramp_state(result.state).current_output == pytest.approx(75.0, abs=1e-8)
+    assert result.checks.location_iterations == 0
 
 
 def test_continuous_ramp_treats_infinite_rate_as_a_boundary_jump() -> None:
@@ -1002,7 +1003,7 @@ def test_continuous_input_ledger_matches_state_change(integrator: Integrator) ->
 
 
 def test_continuous_ramp_event_has_jit_vmap_stable_shape_and_gradient() -> None:
-    """Located ramp completion preserves the output shape under jit/vmap and its event-time gradient."""
+    """Scheduled ramp completion preserves jit/vmap shape and its event-time gradient."""
     model = _continuous_flow_model(period=0.5)
     inlets, temperature = _continuous_flow_inputs(model)
     plant = model.initial_state(model.default_params(), inlets)
@@ -1187,7 +1188,8 @@ def test_bound_model_holds_last_good_state_for_out_of_bounds_signal():
 def test_held_failed_capacity_step_has_finite_gradients_through_previous_state():
     """Held failures preserve the prior gradients.
 
-    At capacity, level stays pinned while concentration remains differentiable.
+    At capacity, level stays pinned while concentration remains differentiable; the x64 central difference uses a
+    0.1 command step and 1% tolerance to stay above event-time roundoff after exact ramp splitting.
     """
     with jax.enable_x64(True):
         model = _equalization_model(initial_volume=299.9, initial_concentration=2.0, substeps=1)
@@ -1228,7 +1230,7 @@ def test_held_failed_capacity_step_has_finite_gradients_through_previous_state()
         assert not bool(failed_status.exogenous_valid)
         previous_gradients = jax.jacrev(previous_outputs)(action)
         held_gradients = jax.jacrev(held_outputs)(action)
-        finite_difference_step = jnp.asarray(1e-2, dtype=jnp.float64)
+        finite_difference_step = jnp.asarray(1e-1, dtype=jnp.float64)
         concentration_plus = held_outputs(action + finite_difference_step)[1]
         concentration_minus = held_outputs(action - finite_difference_step)[1]
         concentration_finite_difference = (concentration_plus - concentration_minus) / (2.0 * finite_difference_step)
@@ -1236,7 +1238,7 @@ def test_held_failed_capacity_step_has_finite_gradients_through_previous_state()
         assert all(bool(jnp.isfinite(gradient)) for gradient in held_gradients)
         assert bool(jnp.abs(held_gradients[0]) <= 1e-12)
         assert bool(
-            jnp.allclose(held_gradients[1], concentration_finite_difference, rtol=1e-3, atol=1e-13)
+            jnp.allclose(held_gradients[1], concentration_finite_difference, rtol=1e-2, atol=1e-13)
         )
         assert all(
             bool(jnp.allclose(held, previous, rtol=1e-5, atol=1e-12))
