@@ -1,4 +1,7 @@
-"""Gate verdicts in the form the SPEC requires for every acceptance check."""
+"""Gate verdicts in the form the SPEC requires for every acceptance check.
+
+No published source: implements ADR 008.
+"""
 
 from dataclasses import dataclass
 from enum import StrEnum

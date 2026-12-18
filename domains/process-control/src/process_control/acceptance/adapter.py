@@ -1,4 +1,7 @@
-"""Build adapter types for the acceptance suite; oracles never import a build (ADR 008 section 1)."""
+"""Build adapter types for the acceptance suite; oracles never import a build (ADR 008 section 1).
+
+No published source: implements ADR 008.
+"""
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -78,3 +81,6 @@ class Build(Protocol):
 
     def inventories(self, state: PyTree) -> Mapping[str, jax.Array]:
         """Inventory per declared scope and basis, e.g. "T101.water" in m3."""
+
+    def sensors(self, state: PyTree) -> Mapping[str, jax.Array]:
+        """Read every declared sensor at a boundary without advancing."""

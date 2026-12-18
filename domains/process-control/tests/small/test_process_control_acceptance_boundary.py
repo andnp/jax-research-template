@@ -1,4 +1,5 @@
 from collections.abc import Mapping
+from typing import override
 
 import jax
 import jax.numpy as jnp
@@ -52,6 +53,25 @@ class SingleTank:
     def inventories(self, state: jax.Array) -> dict[str, jax.Array]:
         return {"tank.water": AREA * state}
 
+    def sensors(self, state: jax.Array) -> Mapping[str, jax.Array]:
+        return {"level": state}
+
+
+class MisreadInitialTank(SingleTank):
+    """Reads its initial boundary 0.25 m high; later transition readings are correct."""
+
+    @override
+    def sensors(self, state: jax.Array) -> Mapping[str, jax.Array]:
+        return {"level": state + INFLOW * DT / AREA}
+
+
+class BlindTank(SingleTank):
+    """Declares a level sensor but cannot read it from the initial state."""
+
+    @override
+    def sensors(self, state: jax.Array) -> Mapping[str, jax.Array]:
+        return {}
+
 
 def _params() -> ParameterVector:
     coordinate = Coordinate("tank.outlet.cd", 0.0, "m3/h", 0.0, 1.0, "test fixture")
@@ -70,22 +90,17 @@ def _ramp_rows() -> dict[str, jax.Array]:
     return {"level": jnp.array([_ramp_level(k) for k in range(INTERVALS + 1)])}
 
 
-INITIAL_SENSORS = {"level": jnp.array(LEVEL_0)}
-
-
 def _run(
     build: Build,
     *,
     actions: Mapping[str, jax.Array] | None = None,
     rows: Mapping[str, jax.Array] | None = None,
-    initial_sensors: Mapping[str, jax.Array] | None = INITIAL_SENSORS,
 ) -> GateResult:
     actions = _inflows(INTERVALS) if actions is None else actions
     return boundary_alignment(
         build,
         _params(),
         initial={"level": jnp.array(LEVEL_0)},
-        initial_sensors=initial_sensors,
         actions=actions,
         exogenous={},
         rows=_ramp_rows() if rows is None else rows,
@@ -114,6 +129,14 @@ def test_predictions_shifted_by_one_row_fail() -> None:
     assert result.worst_case == pytest.approx(INFLOW * DT / AREA, rel=1e-6)
 
 
+def test_wrong_initial_reading_fails_even_when_later_boundaries_align() -> None:
+    """Negative control: boundary 0 comes from the build's initial state, so a biased read must fail."""
+    result = _run(MisreadInitialTank())
+
+    assert result.verdict is Verdict.FAIL
+    assert result.worst_case == pytest.approx(INFLOW * DT / AREA, rel=1e-6)
+
+
 def test_build_returning_n_boundaries_instead_of_n_plus_one_fails() -> None:
     """A run over N-1 intervals returns N boundaries and cannot match N+1 recorded rows."""
     result = _run(SingleTank(), actions=_inflows(INTERVALS - 1))
@@ -133,9 +156,9 @@ def test_non_finite_exogenous_input_is_counted_as_invalid_and_fails() -> None:
     assert result.invalid >= 1
 
 
-def test_missing_initial_sensor_readings_make_the_gate_unavailable() -> None:
-    """Without the initial boundary reading the initial boundary cannot be scored, so no verdict."""
-    result = _run(SingleTank(), initial_sensors=None)
+def test_build_that_cannot_read_its_initial_boundary_is_unavailable() -> None:
+    """A recorded sensor the build cannot read at boundary 0 yields no verdict."""
+    result = _run(BlindTank())
 
     assert result.verdict is Verdict.UNAVAILABLE
     assert result.evaluated == 0
@@ -146,9 +169,7 @@ def test_sensor_absent_from_the_build_makes_the_gate_unavailable() -> None:
     """A recorded sensor the build never declares is reported as unavailable, not passed."""
     rows = {**_ramp_rows(), "flow": jnp.zeros(INTERVALS + 1)}
 
-    initial_sensors = {**INITIAL_SENSORS, "flow": jnp.array(0.0)}
-
-    result = _run(SingleTank(), rows=rows, initial_sensors=initial_sensors)
+    result = _run(SingleTank(), rows=rows)
 
     assert result.verdict is Verdict.UNAVAILABLE
     assert "flow" in result.reason

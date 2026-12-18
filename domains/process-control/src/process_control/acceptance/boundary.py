@@ -1,4 +1,7 @@
-"""Gate G1: N+1 boundary alignment of a build's sensor trajectory against recorded rows."""
+"""Gate G1: N+1 boundary alignment of a build's sensor trajectory against recorded rows.
+
+No published source: implements ADR 008.
+"""
 
 from collections.abc import Mapping
 
@@ -21,7 +24,6 @@ def boundary_alignment(
     params: ParameterVector,
     *,
     initial: Mapping[str, jax.Array],
-    initial_sensors: Mapping[str, jax.Array] | None,
     actions: Mapping[str, jax.Array],
     exogenous: Mapping[str, jax.Array],
     rows: Mapping[str, jax.Array],
@@ -34,14 +36,12 @@ def boundary_alignment(
     undeclared = sorted(name for name in rows if name not in build.sensor_units)
     if undeclared:
         return _unavailable(f"build declares no unit for sensors {undeclared}")
-    if initial_sensors is None:
-        return _unavailable("initial boundary sensor readings were not provided")
-    unread = sorted(name for name in rows if name not in initial_sensors)
-    if unread:
-        return _unavailable(f"initial boundary has no reading for sensors {unread}")
-
     transition = build.compile(params.values)
     state0 = build.initial_state(params.values, initial)
+    boundary0 = build.sensors(state0)
+    unread = sorted(name for name in rows if name not in boundary0)
+    if unread:
+        return _unavailable(f"build reads no initial boundary sensors {unread}")
     intervals = jax.tree.leaves(actions)[0].shape[0]
     keys = jax.random.split(key, intervals)
 
@@ -73,9 +73,7 @@ def boundary_alignment(
         reason = f"build returned {boundaries} boundaries but recorded rows are {row_counts}"
     else:
         predicted = {
-            name: jnp.concatenate(
-                (jnp.expand_dims(jnp.asarray(initial_sensors[name]), 0), sensors[name])
-            )
+            name: jnp.concatenate((jnp.expand_dims(jnp.asarray(boundary0[name]), 0), sensors[name]))
             for name in rows
         }
         worst_case = float(
