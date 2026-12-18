@@ -119,6 +119,8 @@ class TabularInfluentParams:
 class TabularInfluentState:
     profile: jax.Array
     time: jax.Array
+    start_time: jax.Array
+    steps: jax.Array
     flow_scale: jax.Array
     load_scale: jax.Array
     flow_noise: jax.Array
@@ -135,9 +137,12 @@ def reset(params: TabularInfluentParams, rng_key: jax.Array) -> TabularInfluentS
     )
     profile = jax.random.choice(profile_key, len(params.profiles), p=weights / weights.sum())
     periods = jnp.array([candidate.period for candidate in params.profiles.values()])
+    start_time = randomization.start_fraction.sample(start_key) * periods[profile]
     return TabularInfluentState(
         profile=profile,
-        time=randomization.start_fraction.sample(start_key) * periods[profile],
+        time=start_time,
+        start_time=start_time,
+        steps=jnp.asarray(0, jnp.int32),
         flow_scale=randomization.flow_scale.sample(flow_key),
         load_scale=randomization.load_scale.sample(load_key),
         flow_noise=randomization.flow_noise_std * jax.random.normal(noise_key),
@@ -166,7 +171,10 @@ def influent(state: TabularInfluentState, params: TabularInfluentParams) -> tupl
 
 
 def advance(state: TabularInfluentState, params: TabularInfluentParams, dt: jax.Array, rng_key: jax.Array) -> TabularInfluentState:
-    """Move the episode on by dt, evolving the flow noise exactly for that interval."""
+    """Move the episode on by dt, evolving the flow noise exactly for that interval.
+
+    Time is the start plus whole steps of dt, so an episode must be advanced with one fixed dt.
+    """
     randomization = params.randomization
     persistence = jnp.exp(-dt / randomization.flow_noise_correlation_time)
     flow_noise = ou_ar1_step(
@@ -175,4 +183,5 @@ def advance(state: TabularInfluentState, params: TabularInfluentParams, dt: jax.
         randomization.flow_noise_std * jnp.sqrt(1.0 - persistence**2),
         rng_key,
     )
-    return dataclasses.replace(state, time=state.time + dt, flow_noise=flow_noise)
+    steps = state.steps + 1
+    return dataclasses.replace(state, time=state.start_time + steps * dt, steps=steps, flow_noise=flow_noise)

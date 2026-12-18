@@ -42,6 +42,8 @@ def _state(profile: int = 0, time: float = 0.0, flow_scale: float = 1.0, load_sc
     return TabularInfluentState(
         profile=jnp.array(profile),
         time=jnp.array(time),
+        start_time=jnp.array(time),
+        steps=jnp.array(0, jnp.int32),
         flow_scale=jnp.array(flow_scale),
         load_scale=jnp.array(load_scale),
         flow_noise=jnp.array(0.0),
@@ -248,3 +250,18 @@ class TestBSM1Preset:
         assert jnp.allclose(dry.components[1], 63.63455)
         assert jnp.allclose(constant.flow, 18446.0 / 24.0)
         assert jnp.allclose(constant.components[3], 202.32)
+
+
+class TestClock:
+    def test_a_year_of_float32_steps_lands_on_the_exact_hour(self) -> None:
+        """Advancing a year of 1/60 h steps keeps the clock within float32 rounding of 8760 h."""
+        params = _params()
+        dt = jnp.asarray(1.0 / 60.0, jnp.float32)
+
+        def step(state: TabularInfluentState, _: None) -> tuple[TabularInfluentState, None]:
+            return advance(state, params, dt, jax.random.key(0)), None
+
+        final, _ = jax.lax.scan(step, _state(), None, length=365 * 24 * 60)
+
+        assert float(final.time) == pytest.approx(8760.0, abs=1e-3)
+
