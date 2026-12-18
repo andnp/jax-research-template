@@ -129,21 +129,6 @@ class DisturbanceArrivals(NamedTuple):
     durations: jax.Array
 
 
-def _insert_event(
-    state: DisturbanceState,
-    slot: jax.Array,
-    duration: jax.Array,
-    magnitude: jax.Array,
-    type_id: jax.Array,
-) -> DisturbanceState:
-    return replace(
-        state,
-        remaining_steps=state.remaining_steps.at[slot].set(duration),
-        magnitudes=state.magnitudes.at[slot].set(magnitude),
-        type_ids=state.type_ids.at[slot].set(type_id),
-    )
-
-
 def advance_disturbances(
     state: DisturbanceState,
     specs: tuple[DisturbanceSpec, ...],
@@ -196,9 +181,10 @@ def advance_disturbances(
         candidate = draws[index, 0] < candidate_probability
         accepted = candidate & (draws[index, 1] < acceptance)
         accepted_count = accepted.astype(jnp.int32)
-        has_slot = jnp.any(next_state.remaining_steps == 0)
-        insert_event = (accepted_count > 0) & has_slot
-        slot = jnp.argmax(next_state.remaining_steps == 0)
+        free_slots = next_state.remaining_steps == 0
+        first_free_slot = free_slots & (jnp.cumsum(free_slots.astype(jnp.int32)) == 1)
+        onehot = first_free_slot & accepted
+        insert_event = jnp.any(onehot)
         magnitude = -spec.mean_magnitude * jnp.log1p(-draws[index, 2])
         duration = jnp.maximum(
             jnp.ceil(
@@ -208,20 +194,20 @@ def advance_disturbances(
             1,
         )
 
-        inserted = _insert_event(
-            next_state,
-            slot,
-            duration,
-            magnitude,
-            jnp.asarray(spec.type_id, dtype=jnp.int32),
-        )
+        active_type = jnp.arange(2) == (spec.type_id - 1)
         next_state = replace(
             next_state,
-            remaining_steps=jnp.where(insert_event, inserted.remaining_steps, next_state.remaining_steps),
-            magnitudes=jnp.where(insert_event, inserted.magnitudes, next_state.magnitudes),
-            type_ids=jnp.where(insert_event, inserted.type_ids, next_state.type_ids),
-            active_magnitudes=next_state.active_magnitudes.at[spec.type_id - 1].add(
-                jnp.where(insert_event, magnitude, 0.0)
+            remaining_steps=jnp.where(onehot, duration, next_state.remaining_steps),
+            magnitudes=jnp.where(onehot, magnitude, next_state.magnitudes),
+            type_ids=jnp.where(
+                onehot,
+                jnp.asarray(spec.type_id, dtype=jnp.int32),
+                next_state.type_ids,
+            ),
+            active_magnitudes=jnp.where(
+                active_type,
+                next_state.active_magnitudes + jnp.where(insert_event, magnitude, 0.0),
+                next_state.active_magnitudes,
             ),
         )
         dropped = accepted_count - insert_event.astype(jnp.int32)
