@@ -3,11 +3,10 @@ from dataclasses import replace
 import jax
 import jax.numpy as jnp
 from process_control._jax_dataclass import jax_dataclass
-from process_control.disturbances.events import (
-    DisturbanceSchedule,
-    add_event,
-    apply_active,
-    create_empty,
+from process_control.disturbances.generator import (
+    DisturbanceState,
+    advance_disturbances,
+    apply_disturbances,
 )
 from process_control.kinetics import ZERO_CELSIUS
 from process_control.model import StepStatus
@@ -95,7 +94,7 @@ class PhScenarioState:
     alk_drift: jax.Array
     flow_slug: PulseTrainState
     acid_slug: PulseTrainState
-    disturbance_schedule: DisturbanceSchedule
+    disturbance_state: DisturbanceState
     initial_status: StepStatus
     last_observation: jax.Array
     last_metrics: PhMetrics
@@ -154,23 +153,30 @@ def _scenario_step(
         flow_key,
     )
     flow_slug_state, flow_pulse = pulse_train.step(state.flow_slug, config.flow_slug, flow_slug_key)
-    composition_dtype = jnp.result_type(flow_base, state.disturbance_schedule.magnitudes)
+    disturbance_state = state.disturbance_state
+    if config.disturbance_specs:
+        disturbance_state, _ = advance_disturbances(
+            disturbance_state,
+            config.disturbance_specs,
+            jax.random.fold_in(key, 5),
+            arrival_weight=flow_base / params.mean_flow,
+            max_arrival_weight=max(config.max_flow / config.mean_flow, 1e-6),
+        )
+    composition_dtype = jnp.result_type(flow_base, disturbance_state.magnitudes)
     zero_component = jnp.zeros((), dtype=composition_dtype)
-    transport = apply_active(
-        state.disturbance_schedule,
-        Transport(
-            Hydraulics(flow_base + flow_pulse),
-            Composition(
-                chlorine_residual=zero_component,
-                demand=zero_component,
-                ammonia=zero_component,
-                turbidity=zero_component,
-                organics=zero_component,
-            ),
-            BulkProperties.create(config.temperature_k - ZERO_CELSIUS),
+    transport = Transport(
+        Hydraulics(flow_base + flow_pulse),
+        Composition(
+            chlorine_residual=zero_component,
+            demand=zero_component,
+            ammonia=zero_component,
+            turbidity=zero_component,
+            organics=zero_component,
         ),
-        state.step_count,
+        BulkProperties.create(config.temperature_k - ZERO_CELSIUS),
     )
+    if config.disturbance_specs:
+        transport = apply_disturbances(disturbance_state, transport)
     flow_l_per_min = transport.hydraulics.flow
     acid_drift, acid = channel_step(state.acid_drift, jnp.sin(2.0 * jnp.pi * time), acid_params, acid_key)
     acid_slug_state, acid_pulse = pulse_train.step(state.acid_slug, config.acid_slug, acid_slug_key)
@@ -202,17 +208,11 @@ def _scenario_step(
             alk_drift=alk_drift,
             flow_slug=flow_slug_state,
             acid_slug=acid_slug_state,
+            disturbance_state=disturbance_state,
         ),
         exogenous,
         source_metrics,
     )
-
-
-def _disturbance_schedule(config: PhNeutralizationConfig) -> DisturbanceSchedule:
-    schedule = create_empty(config.max_disturbance_events)
-    for start_step, end_step, magnitude, type_id in config.disturbance_events:
-        schedule = add_event(schedule, start_step, end_step, magnitude, type_id)
-    return schedule
 
 
 def _influent_flow_m3h(flow_l_per_minute: jax.Array, ceiling_m3h: jax.Array) -> jax.Array:

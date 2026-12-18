@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-from process_control.disturbances.events import validate_disturbance_events
+from process_control.disturbances.generator import DisturbanceSpec, required_disturbance_slots
 from process_control.scenarios.pulse_train import PulseTrainParams
 
 HOURS_PER_MINUTE = 1.0 / 60.0
@@ -67,8 +67,14 @@ class PhNeutralizationConfig:
     solver_iterations: int = 20
     # Float32 solver tolerance remains far below the configured electrode noise.
     solver_tolerance: float = 1e-3
-    max_disturbance_events: int = 16
-    disturbance_events: tuple[tuple[int, int, float, int], ...] = ()
+    disturbance_specs: tuple[DisturbanceSpec, ...] = ()
+
+    @property
+    def disturbance_slot_count(self) -> int:
+        return required_disturbance_slots(
+            self.disturbance_specs,
+            max_arrival_weight=max(self.max_flow / self.mean_flow, 1e-6),
+        )
 
     def __post_init__(self) -> None:
         if self.dt <= 0.0 or self.volume_1 <= 0.0 or self.volume_2 <= 0.0:
@@ -89,4 +95,3 @@ class PhNeutralizationConfig:
             raise ValueError("pH reward band must satisfy 0 <= low < high <= 14")
         if not 0.0 <= self.margin_low < self.margin_high <= 14.0:
             raise ValueError("pH margin band must satisfy 0 <= low < high <= 14")
-        validate_disturbance_events(self.max_disturbance_events, self.disturbance_events)

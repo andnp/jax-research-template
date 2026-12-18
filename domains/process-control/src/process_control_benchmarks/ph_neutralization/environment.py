@@ -4,6 +4,7 @@ from dataclasses import dataclass, replace
 import jax
 import jax.numpy as jnp
 from process_control.chemistry.stocks import NAOH_MOLAR_MASS_G_PER_MOL
+from process_control.disturbances.generator import DisturbanceState
 from process_control.model import BoundModel, Handle, Params, StepStatus
 from process_control.scenarios import pulse_train
 
@@ -18,7 +19,6 @@ from process_control_benchmarks.ph_neutralization.scenario import (
     PhMetrics,
     PhScenarioParams,
     PhScenarioState,
-    _disturbance_schedule,
     _initial_exogenous,
     _scenario_step,
 )
@@ -94,7 +94,7 @@ class PhNeutralizationEnvironment:
             alk_drift=alk_drift,
             flow_slug=pulse_train.reset(),
             acid_slug=pulse_train.reset(),
-            disturbance_schedule=_disturbance_schedule(self.config),
+            disturbance_state=DisturbanceState.create(self.config.disturbance_slot_count),
             initial_status=initial_status(),
             last_observation=jnp.zeros(self.observation_space.shape, dtype=self.observation_space.dtype),
             last_metrics=PhMetrics.zeros(self.observation_space.dtype),

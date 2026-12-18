@@ -222,8 +222,8 @@ def _build_model(config: PhNeutralizationConfig) -> BoundModel:
 def _flow_sensor_high(config: PhNeutralizationConfig) -> float:
     slug = max(config.flow_slug.high, 0.0)
     rain = sum(
-        max(magnitude, 0.0) * 10.0
-        for _, _, magnitude, type_id in config.disturbance_events
-        if type_id == DISTURBANCE_RAIN_STORM
+        40.0 * spec.mean_magnitude * 10.0
+        for spec in config.disturbance_specs
+        if spec.type_id == DISTURBANCE_RAIN_STORM
     )
     return config.max_flow + slug + rain

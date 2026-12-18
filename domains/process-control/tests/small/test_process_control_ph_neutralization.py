@@ -4,6 +4,7 @@ from dataclasses import replace
 import jax
 import jax.numpy as jnp
 import pytest
+from process_control.disturbances.generator import DisturbanceSpec
 from process_control.disturbances.types import DISTURBANCE_RAIN_STORM
 from process_control.instrumentation import ResponseAnalyzerParams
 from process_control.model import Handle, Params
@@ -259,11 +260,23 @@ def test_noise_and_disturbances_keep_observations_inside_the_declared_space(STEA
         flow_noise_std=20.0,
         ph_noise_std=0.5,
         flow_slug=PulseTrainParams(1.0, 2.0, 5.0, 5.0),
-        disturbance_events=((0, 3, 10.0, DISTURBANCE_RAIN_STORM),),
+        disturbance_specs=(DisturbanceSpec(DISTURBANCE_RAIN_STORM, 0.0, 10.0, 3.0),),
     )
     environment = make_ph_neutralization_environment(config)
     params = environment.default_params()
     observation, state = environment.reset(jax.random.PRNGKey(50), params)
+    disturbance_state = state.scenario_state.disturbance_state
+    disturbance_state = replace(
+        disturbance_state,
+        remaining_steps=disturbance_state.remaining_steps.at[0].set(4),
+        magnitudes=disturbance_state.magnitudes.at[0].set(10.0),
+        type_ids=disturbance_state.type_ids.at[0].set(DISTURBANCE_RAIN_STORM),
+        active_magnitudes=disturbance_state.active_magnitudes.at[1].set(10.0),
+    )
+    state = replace(
+        state,
+        scenario_state=replace(state.scenario_state, disturbance_state=disturbance_state),
+    )
     assert bool(environment.observation_space.contains(observation))
 
     def transition(

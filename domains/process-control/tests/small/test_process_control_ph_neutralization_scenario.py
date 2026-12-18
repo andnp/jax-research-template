@@ -1,6 +1,6 @@
 import jax
 import jax.numpy as jnp
-from process_control.disturbances.events import create_empty
+from process_control.disturbances.generator import DisturbanceState
 from process_control.integration_records import AdvanceStatus
 from process_control.model import StepStatus
 from process_control.scenarios import pulse_train
@@ -46,7 +46,7 @@ def test_scenario_key_reproduces_one_stream_draw_and_changes_another() -> None:
         alk_drift=jnp.asarray(0.0),
         flow_slug=pulse_train.reset(),
         acid_slug=pulse_train.reset(),
-        disturbance_schedule=create_empty(config.max_disturbance_events),
+        disturbance_state=DisturbanceState.create(config.disturbance_slot_count),
         initial_status=StepStatus(
             integration_status=jnp.asarray(AdvanceStatus.SUCCESS, dtype=jnp.int32),
             reason=jnp.asarray(0, dtype=jnp.int32),
