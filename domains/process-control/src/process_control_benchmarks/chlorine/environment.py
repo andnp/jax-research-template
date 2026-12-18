@@ -4,7 +4,7 @@ from dataclasses import dataclass, replace
 import jax
 import jax.numpy as jnp
 from process_control._jax_dataclass import jax_dataclass
-from process_control.disturbances.events import DisturbanceSchedule
+from process_control.disturbances.generator import DisturbanceState
 from process_control.model import BoundModel, Handle, Params, StepStatus
 from process_control.scenarios.diurnal_source import DiurnalSourceState
 from process_control.scenarios.diurnal_source import reset as reset_source
@@ -14,7 +14,6 @@ from process_control_benchmarks.chlorine.scenario import (
     ChlorineScenarioParams,
     advance_scenario,
     default_scenario_params,
-    disturbance_schedule,
     initial_exogenous,
 )
 from process_control_benchmarks.environment import EnvParams, EnvState
@@ -50,7 +49,7 @@ class ChlorineMetrics:
 class ChlorineScenarioState:
     step_count: jax.Array
     source_state: DiurnalSourceState
-    disturbance_schedule: DisturbanceSchedule
+    disturbance_state: DisturbanceState
     initial_status: StepStatus
     last_observation: jax.Array
     last_metrics: ChlorineMetrics
@@ -86,7 +85,7 @@ class ChlorineEnvironment:
         scenario_state = ChlorineScenarioState(
             step_count=jnp.asarray(0, dtype=jnp.int32),
             source_state=reset_source(scenario_key),
-            disturbance_schedule=disturbance_schedule(self.config),
+            disturbance_state=DisturbanceState.create(self.config.disturbance_slot_count),
             initial_status=initial_status(),
             last_observation=jnp.zeros(self.observation_space.shape, dtype=self.observation_space.dtype),
             last_metrics=ChlorineMetrics.zeros(self.observation_space.dtype),
@@ -142,7 +141,7 @@ class ChlorineEnvironment:
                 self.config,
                 params.scenario_params,
                 carry.scenario_state.source_state,
-                carry.scenario_state.disturbance_schedule,
+                carry.scenario_state.disturbance_state,
                 carry.scenario_state.step_count,
                 interval_key(step_key, 3),
             )
@@ -173,6 +172,7 @@ class ChlorineEnvironment:
                 carry.scenario_state,
                 step_count=carry.scenario_state.step_count + 1,
                 source_state=next_scenario.source_state,
+                disturbance_state=next_scenario.disturbance_state,
                 initial_status=status,
                 last_observation=observation,
                 last_metrics=next_metrics,

@@ -54,6 +54,9 @@ from process_control.units.reactive_cstr import ReactiveCSTR, ReactiveCSTRParams
 from process_control_benchmarks.chlorine.config import ChlorineBenchmarkConfig
 from process_control_benchmarks.chlorine.schema import chlorine_schema
 
+# Finite model interfaces cover practical exponential tails while keeping compiled field bounds finite.
+_DISTURBANCE_BOUND_MEAN_MULTIPLE = 40.0
+
 
 def build_chlorine_model(config: ChlorineBenchmarkConfig) -> BoundModel:
     schema = chlorine_schema()
@@ -238,23 +241,23 @@ def _residual_read(schema: ComponentSchema):
 
 def flow_ceiling(config: ChlorineBenchmarkConfig) -> float:
     added_flow = sum(
-        RAIN_STORM_FLOW_PER_MAGNITUDE * magnitude
-        for _, _, magnitude, type_id in config.disturbance_events
-        if type_id == DISTURBANCE_RAIN_STORM
+        RAIN_STORM_FLOW_PER_MAGNITUDE * _DISTURBANCE_BOUND_MEAN_MULTIPLE * spec.mean_magnitude
+        for spec in config.disturbance_specs
+        if spec.type_id == DISTURBANCE_RAIN_STORM
     )
     return config.max_flow + added_flow
 
 
 def _component_bounds(config: ChlorineBenchmarkConfig) -> tuple[tuple[float, ...], tuple[float, ...]]:
     slug_magnitude = sum(
-        magnitude
-        for _, _, magnitude, type_id in config.disturbance_events
-        if type_id == DISTURBANCE_DEMAND_SLUG
+        _DISTURBANCE_BOUND_MEAN_MULTIPLE * spec.mean_magnitude
+        for spec in config.disturbance_specs
+        if spec.type_id == DISTURBANCE_DEMAND_SLUG
     )
     rain_magnitude = sum(
-        magnitude
-        for _, _, magnitude, type_id in config.disturbance_events
-        if type_id == DISTURBANCE_RAIN_STORM
+        _DISTURBANCE_BOUND_MEAN_MULTIPLE * spec.mean_magnitude
+        for spec in config.disturbance_specs
+        if spec.type_id == DISTURBANCE_RAIN_STORM
     )
     ammonia_high = (
         DIURNAL_BASE_AMMONIA

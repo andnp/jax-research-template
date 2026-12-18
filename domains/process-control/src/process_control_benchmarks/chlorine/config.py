@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-from process_control.disturbances.events import validate_disturbance_events
+from process_control.disturbances.generator import DisturbanceSpec, required_disturbance_slots
 from process_control.disturbances.types import DISTURBANCE_DEMAND_SLUG, DISTURBANCE_RAIN_STORM
 
 
@@ -48,13 +48,22 @@ class ChlorineBenchmarkConfig:
     demand_noise_std: float = 0.01
     drift_scale: float = 0.2
     steps_per_day: int = 96
-    max_disturbance_events: int = 16
-    disturbance_events: tuple[tuple[int, int, float, int], ...] = ()
+    disturbance_specs: tuple[DisturbanceSpec, ...] = (
+        DisturbanceSpec(DISTURBANCE_DEMAND_SLUG, 1 / 5_000, 1.5, 500.0, time_weighted=True),
+        DisturbanceSpec(DISTURBANCE_RAIN_STORM, 1 / 5_000, 2.0, 500.0),
+    )
     controller: ChlorineControllerConfig = ChlorineControllerConfig()
 
     @property
     def residual_range_high(self) -> float:
         return max(10.0, self.pump_max_dose * 2.0)
+
+    @property
+    def disturbance_slot_count(self) -> int:
+        return required_disturbance_slots(
+            self.disturbance_specs,
+            max_arrival_weight=max(self.max_flow / self.mean_flow, 1e-6),
+        )
 
     def __post_init__(self) -> None:
         if self.dt_h <= 0.0 or self.decision_intervals <= 0:
@@ -87,9 +96,3 @@ class ChlorineBenchmarkConfig:
             raise ValueError("controller mode must be local, remote, or manual")
         if self.target_residual < 0.0 or self.target_residual > self.residual_range_high:
             raise ValueError("target residual must fit the analyzer range")
-        validate_disturbance_events(self.max_disturbance_events, self.disturbance_events)
-        if any(
-            magnitude < 0.0 and type_id in {DISTURBANCE_DEMAND_SLUG, DISTURBANCE_RAIN_STORM}
-            for _, _, magnitude, type_id in self.disturbance_events
-        ):
-            raise ValueError("chlorine demand-slug and rain-storm magnitudes must be non-negative")

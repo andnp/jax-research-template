@@ -3,7 +3,7 @@ from typing import NamedTuple
 import jax
 import jax.numpy as jnp
 from process_control._jax_dataclass import jax_dataclass
-from process_control.disturbances.events import DisturbanceSchedule, add_event, apply_active, create_empty
+from process_control.disturbances.generator import DisturbanceState, advance_disturbances, apply_disturbances
 from process_control.kinetics import ZERO_CELSIUS
 from process_control.scenarios.diurnal_source import DIURNAL_TEMPERATURE_C, DiurnalSourceParams, DiurnalSourceState
 from process_control.scenarios.diurnal_source import step as source_step
@@ -25,6 +25,7 @@ class ChlorineScenarioParams:
 
 class ScenarioAdvance(NamedTuple):
     source_state: DiurnalSourceState
+    disturbance_state: DisturbanceState
     exogenous: dict[str, dict[str, jax.Array]]
 
 
@@ -44,7 +45,7 @@ def advance_scenario(
     config: ChlorineBenchmarkConfig,
     params: ChlorineScenarioParams,
     source_state: DiurnalSourceState,
-    disturbance_schedule: DisturbanceSchedule,
+    disturbance_state: DisturbanceState,
     step_count: jax.Array,
     key: jax.Array,
 ) -> ScenarioAdvance:
@@ -60,7 +61,14 @@ def advance_scenario(
         steps_per_day=config.steps_per_day,
     )
     next_source_state, transport, _, _ = source_step(source_state, step_count, source_params, key)
-    transport = apply_active(disturbance_schedule, transport, step_count)
+    next_disturbance_state, _ = advance_disturbances(
+        disturbance_state,
+        config.disturbance_specs,
+        jax.random.fold_in(key, 1),
+        arrival_weight=transport.hydraulics.flow / params.mean_flow,
+        max_arrival_weight=max(config.max_flow / config.mean_flow, 1e-6),
+    )
+    transport = apply_disturbances(next_disturbance_state, transport)
     composition = transport.composition
     components = jnp.stack(
         (
@@ -80,14 +88,7 @@ def advance_scenario(
             "pressure_pa": jnp.asarray(101_325.0),
         }
     }
-    return ScenarioAdvance(next_source_state, exogenous)
-
-
-def disturbance_schedule(config: ChlorineBenchmarkConfig) -> DisturbanceSchedule:
-    schedule = create_empty(config.max_disturbance_events)
-    for start_step, end_step, magnitude, type_id in config.disturbance_events:
-        schedule = add_event(schedule, start_step, end_step, magnitude, type_id)
-    return schedule
+    return ScenarioAdvance(next_source_state, next_disturbance_state, exogenous)
 
 
 def default_scenario_params(config: ChlorineBenchmarkConfig) -> ChlorineScenarioParams:
