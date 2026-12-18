@@ -488,6 +488,14 @@ def test_held_out_error_is_within_level_limits_on_delayed_arm(case: int) -> None
 
 
 @pytest.mark.parametrize("case", CASES)
+def test_held_out_error_is_within_level_limits_on_immediate_arm(case: int) -> None:
+    result = _battery(RecycleBuild(), case, delayed=False)[1]
+    assert result.verdict is Verdict.PASS, result.reason
+    assert result.worst_case is not None
+    assert result.worst_case <= 1.0
+
+
+@pytest.mark.parametrize("case", CASES)
 def test_inventory_closure_passes_per_vessel_and_plant(case: int) -> None:
     result = _battery(RecycleBuild(), case, delayed=True)[2]
     assert result.verdict is Verdict.PASS, result.reason
