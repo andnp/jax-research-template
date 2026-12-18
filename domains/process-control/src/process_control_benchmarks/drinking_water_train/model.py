@@ -10,6 +10,7 @@ from process_control.instrumentation import (
     InputSignalSpec,
     Instrumentation,
     IntervalIntegral,
+    PassthroughActuator,
     PassthroughInstrument,
     RampLimitedPump,
     RampPumpParams,
@@ -136,6 +137,34 @@ def build_drinking_water_model(config: DrinkingWaterTrainConfig) -> BoundModel:
     units = tuple(basis.unit for basis in schema.bases)
     lows = (0.0, 2.0, 0.0)
     highs = (tss_high, 10.0, 0.0)
+    coagulant_pump = RampLimitedPump()
+    chlorine_pump = RampLimitedPump()
+    backwash_pump = PassthroughActuator()
+    actuators: dict[str, ActuatorBinding] = {
+        COAGULANT_DOSE_INPUT: ActuatorBinding(
+            coagulant_pump,
+            COAGULANT_DOSE_INPUT,
+            "coagulant_pump",
+            (),
+            "mg/L",
+            continuous=coagulant_pump.continuous_input,
+        ),
+        CHLORINE_DOSE_INPUT: ActuatorBinding(
+            chlorine_pump,
+            CHLORINE_DOSE_INPUT,
+            "chlorine_pump",
+            (),
+            "mg/L as Cl2",
+            continuous=chlorine_pump.continuous_input,
+        ),
+        BACKWASH_INPUT: ActuatorBinding(
+            backwash_pump,
+            BACKWASH_INPUT,
+            "backwash_pump",
+            (),
+            "dimensionless",
+        ),
+    }
     instrumentation = Instrumentation(
         sensors={
             "raw_turbidity": SensorBinding(
@@ -202,15 +231,7 @@ def build_drinking_water_model(config: DrinkingWaterTrainConfig) -> BoundModel:
                 PassthroughInstrument(), "feed.flow", "flow_sensor", (), "m3/h", inlet_flow_read("feed")
             ),
         },
-        actuators={
-            COAGULANT_DOSE_INPUT: ActuatorBinding(
-                RampLimitedPump(), COAGULANT_DOSE_INPUT, "coagulant_pump", (), "mg/L"
-            ),
-            CHLORINE_DOSE_INPUT: ActuatorBinding(
-                RampLimitedPump(), CHLORINE_DOSE_INPUT, "chlorine_pump", (), "mg/L as Cl2"
-            ),
-            BACKWASH_INPUT: ActuatorBinding(RampLimitedPump(), BACKWASH_INPUT, "backwash_pump", (), "dimensionless"),
-        },
+        actuators=actuators,
         loops={},
         signals={
             COAGULANT_DOSE_INPUT: InputSignalSpec((), "mg/L"),
@@ -248,7 +269,7 @@ def build_drinking_water_model(config: DrinkingWaterTrainConfig) -> BoundModel:
                 jnp.asarray(0.0), jnp.asarray(config.coagulant_dose_max), jnp.asarray(1e6)
             ),
             "chlorine_pump": RampPumpParams(jnp.asarray(0.0), jnp.asarray(config.cl2_dose_max), jnp.asarray(1e6)),
-            "backwash_pump": RampPumpParams(jnp.asarray(0.0), jnp.asarray(1.0), jnp.asarray(1e6)),
+            "backwash_pump": jnp.asarray(0.0),
         },
     )
     return bind(
