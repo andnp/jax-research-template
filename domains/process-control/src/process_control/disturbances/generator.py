@@ -23,8 +23,9 @@ from process_control.disturbances.types import (
     DISTURBANCE_DEMAND_SLUG,
     DISTURBANCE_RAIN_STORM,
     apply_disturbance_type,
+    rain_storm_flow,
 )
-from process_control.transport import Transport
+from process_control.streams import Stream
 
 DEFAULT_DISTURBANCE_SLOTS = 16
 
@@ -239,16 +240,21 @@ def advance_disturbances(
     return next_state, DisturbanceArrivals(jnp.stack(counts), jnp.stack(magnitudes), jnp.stack(durations))
 
 
-def apply_disturbances(state: DisturbanceState, transport: Transport) -> Transport:
+def apply_disturbances(state: DisturbanceState, stream: Stream) -> Stream:
     """Apply carried sums of active marks, once per disturbance type."""
     demand_total, rain_total = state.active_magnitudes
-    transport = apply_disturbance_type(
-        transport,
+    stream = apply_disturbance_type(
+        stream,
         jnp.asarray(DISTURBANCE_DEMAND_SLUG, dtype=jnp.int32),
         demand_total,
     )
     return apply_disturbance_type(
-        transport,
+        stream,
         jnp.asarray(DISTURBANCE_RAIN_STORM, dtype=jnp.int32),
         rain_total,
     )
+
+
+def disturbed_flow(state: DisturbanceState, flow: jax.Array) -> jax.Array:
+    """Flow after the carried rain marks, for scenarios that do not track disturbed composition."""
+    return rain_storm_flow(flow, state.active_magnitudes[1])

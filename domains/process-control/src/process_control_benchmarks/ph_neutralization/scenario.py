@@ -6,7 +6,7 @@ from process_control._jax_dataclass import jax_dataclass
 from process_control.disturbances.generator import (
     DisturbanceState,
     advance_disturbances,
-    apply_disturbances,
+    disturbed_flow,
 )
 from process_control.kinetics import ZERO_CELSIUS
 from process_control.model import StepStatus
@@ -14,7 +14,6 @@ from process_control.scenarios import pulse_train
 from process_control.scenarios.diurnal_phase import diurnal_phase
 from process_control.scenarios.pulse_train import PulseTrainState
 from process_control.scenarios.sinusoidal_channel import ChannelParams, channel_step
-from process_control.transport import BulkProperties, Composition, Hydraulics, Transport
 
 from process_control_benchmarks.ph_neutralization.config import (
     PRESSURE_PA,
@@ -162,22 +161,9 @@ def _scenario_step(
             arrival_weight=flow_base / params.mean_flow,
             max_arrival_weight=max(config.max_flow / config.mean_flow, 1e-6),
         )
-    composition_dtype = jnp.result_type(flow_base, disturbance_state.magnitudes)
-    zero_component = jnp.zeros((), dtype=composition_dtype)
-    transport = Transport(
-        Hydraulics(flow_base + flow_pulse),
-        Composition(
-            chlorine_residual=zero_component,
-            demand=zero_component,
-            ammonia=zero_component,
-            turbidity=zero_component,
-            organics=zero_component,
-        ),
-        BulkProperties.create(config.temperature_k - ZERO_CELSIUS),
-    )
+    flow_l_per_min = flow_base + flow_pulse
     if config.disturbance_specs:
-        transport = apply_disturbances(disturbance_state, transport)
-    flow_l_per_min = transport.hydraulics.flow
+        flow_l_per_min = disturbed_flow(disturbance_state, flow_l_per_min)
     acid_drift, acid = channel_step(state.acid_drift, jnp.sin(2.0 * jnp.pi * time), acid_params, acid_key)
     acid_slug_state, acid_pulse = pulse_train.step(state.acid_slug, config.acid_slug, acid_slug_key)
     acid = jnp.clip(acid + acid_pulse, params.acid_min, params.acid_max)

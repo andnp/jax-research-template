@@ -5,12 +5,17 @@ import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
 from process_control.chemistry.demand_model import compute_demand
+from process_control.components import ComponentSchema
+from process_control.disturbances.types import AMMONIA_N, DEMAND, FREE_CHLORINE, ORGANICS, TURBIDITY
+from process_control.fields import Phase
+from process_control.kinetics import ZERO_CELSIUS
 from process_control.scenarios.diurnal_phase import diurnal_phase
 from process_control.scenarios.drift import random_walk_step
 from process_control.scenarios.sinusoidal_channel import ChannelParams, channel_step
-from process_control.transport import BulkProperties, Composition, Hydraulics, Transport
+from process_control.streams import Stream
 
 DIURNAL_TEMPERATURE_C = 20.0
+DIURNAL_PRESSURE_PA = 101_325.0
 DIURNAL_BASE_AMMONIA = 0.3
 DIURNAL_BASE_ORGANICS = 2.0
 DIURNAL_BASE_TURBIDITY = 5.0
@@ -61,7 +66,8 @@ def step(
     step_count: jax.Array,
     params: DiurnalSourceParams,
     rng_key: jax.Array,
-) -> tuple[DiurnalSourceState, Transport, jax.Array, jax.Array]:
+    schema: ComponentSchema,
+) -> tuple[DiurnalSourceState, Stream, jax.Array, jax.Array]:
     k1, k2, k3 = jax.random.split(rng_key, 3)
 
     # Flow channel: double-harmonic diurnal waveform (sin + cos)
@@ -98,15 +104,22 @@ def step(
     demand = compute_demand(ammonia, organics, turbidity) + params.demand_offset
 
     new_state = DiurnalSourceState(flow_drift=new_flow_drift, demand_drift=new_demand_drift)
-    transport = Transport(
-        hydraulics=Hydraulics(flow=flow),
-        composition=Composition(
-            chlorine_residual=jnp.array(0.0),
-            demand=demand,
-            ammonia=ammonia,
-            turbidity=turbidity,
-            organics=organics,
-        ),
-        bulk_properties=BulkProperties(temperature=jnp.array(DIURNAL_TEMPERATURE_C)),
+    values = {
+        FREE_CHLORINE: jnp.array(0.0),
+        DEMAND: demand,
+        AMMONIA_N: ammonia,
+        TURBIDITY: turbidity,
+        ORGANICS: organics,
+    }
+    unknown = [name for name in schema.names if name not in values]
+    if unknown:
+        raise ValueError(f"diurnal source supplies {sorted(values)}; schema names {unknown} have no value")
+    stream = Stream(
+        flow=flow,
+        components=jnp.stack([values[name] for name in schema.names]),
+        temperature_k=jnp.array(DIURNAL_TEMPERATURE_C) + ZERO_CELSIUS,
+        pressure_pa=jnp.asarray(DIURNAL_PRESSURE_PA),
+        schema=schema,
+        phase=Phase.LIQUID,
     )
-    return new_state, transport, flow, demand
+    return new_state, stream, flow, demand

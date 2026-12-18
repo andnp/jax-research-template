@@ -4,15 +4,49 @@ import jax
 import jax.numpy as jnp
 import pytest
 from process_control.chemistry.demand_model import compute_demand
+from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.disturbances.generator import (
     DisturbanceSpec,
     DisturbanceState,
     advance_disturbances,
     apply_disturbances,
+    disturbed_flow,
     required_disturbance_slots,
 )
-from process_control.disturbances.types import DISTURBANCE_DEMAND_SLUG, DISTURBANCE_RAIN_STORM
-from process_control.transport import BulkProperties, Composition, Hydraulics, Transport
+from process_control.disturbances.types import (
+    AMMONIA_N,
+    DEMAND,
+    DISTURBANCE_COMPONENTS,
+    DISTURBANCE_DEMAND_SLUG,
+    DISTURBANCE_RAIN_STORM,
+    FREE_CHLORINE,
+    ORGANICS,
+    TURBIDITY,
+)
+from process_control.fields import Phase
+from process_control.streams import Stream
+
+SCHEMA = ComponentSchema(
+    names=DISTURBANCE_COMPONENTS,
+    particulate=(False,) * len(DISTURBANCE_COMPONENTS),
+    tss_factor=(0.0,) * len(DISTURBANCE_COMPONENTS),
+    bases=tuple(ComponentBasis("mg/L", Quantity.PROXY, name) for name in DISTURBANCE_COMPONENTS),
+)
+
+
+def _stream(flow: float, values: dict[str, jax.typing.ArrayLike]) -> Stream:
+    return Stream(
+        flow=jnp.asarray(flow),
+        components=jnp.stack([jnp.asarray(values.get(name, 0.0)) for name in SCHEMA.names]),
+        temperature_k=jnp.asarray(293.15),
+        pressure_pa=jnp.asarray(101_325.0),
+        schema=SCHEMA,
+        phase=Phase.LIQUID,
+    )
+
+
+def _value(stream: Stream, name: str) -> jax.Array:
+    return stream.components[SCHEMA.index(name)]
 
 
 def test_generator_has_fixed_shape_and_lane_specific_sequences_under_jit_vmap() -> None:
@@ -63,43 +97,49 @@ def test_overlapping_marks_are_combined_once_per_disturbance_type() -> None:
         ),
         active_magnitudes=jnp.asarray((2.0, 3.0)),
     )
-    transport = Transport(
-        Hydraulics(flow=jnp.asarray(100.0)),
-        Composition(
-            chlorine_residual=jnp.asarray(1.0),
-            demand=jnp.asarray(0.0),
-            ammonia=jnp.asarray(0.0),
-            turbidity=jnp.asarray(0.0),
-            organics=jnp.asarray(0.0),
-        ),
-        BulkProperties.create(20.0),
+    stream = _stream(100.0, {FREE_CHLORINE: 1.0})
+
+    result = jax.jit(apply_disturbances)(state, stream)
+
+    assert result.flow == pytest.approx(130.0)
+    assert _value(result, AMMONIA_N) == pytest.approx(0.2 * (100.0 / 130.0) + 0.6)
+    assert _value(result, TURBIDITY) == pytest.approx(49.0)
+    assert _value(result, ORGANICS) == pytest.approx(1.0 * (100.0 / 130.0) + 0.9)
+
+
+def test_flow_only_path_matches_the_full_stream_flow() -> None:
+    """Scenarios that drop disturbed composition get the same flow as the full stream path."""
+    state = DisturbanceState.create((), jax.random.key(0), 2)
+    state = replace(
+        state,
+        remaining_steps=state.remaining_steps.at[:2].set(jnp.asarray((2, 2))),
+        magnitudes=state.magnitudes.at[:2].set(jnp.asarray((2.0, 3.0))),
+        type_ids=state.type_ids.at[:2].set(jnp.asarray((DISTURBANCE_DEMAND_SLUG, DISTURBANCE_RAIN_STORM))),
+        active_magnitudes=jnp.asarray((2.0, 3.0)),
     )
+    stream = _stream(100.0, {FREE_CHLORINE: 1.0})
 
-    result = jax.jit(apply_disturbances)(state, transport)
+    flow = jax.jit(disturbed_flow)(state, stream.flow)
 
-    assert result.hydraulics.flow == pytest.approx(130.0)
-    assert result.composition.ammonia == pytest.approx(0.2 * (100.0 / 130.0) + 0.6)
-    assert result.composition.turbidity == pytest.approx(49.0)
-    assert result.composition.organics == pytest.approx(1.0 * (100.0 / 130.0) + 0.9)
+    assert jnp.array_equal(flow, apply_disturbances(state, stream).flow)
 
 
-def test_applying_no_active_marks_preserves_transport_exactly() -> None:
+def test_applying_no_active_marks_preserves_stream_exactly() -> None:
     """Unconditional zero-magnitude application is an exact identity."""
-    transport = Transport(
-        Hydraulics(flow=jnp.asarray(0.0)),
-        Composition(
-            chlorine_residual=jnp.asarray(1.0),
-            demand=compute_demand(jnp.asarray(3.0), jnp.asarray(5.0), jnp.asarray(4.0)),
-            ammonia=jnp.asarray(3.0),
-            turbidity=jnp.asarray(4.0),
-            organics=jnp.asarray(5.0),
-        ),
-        BulkProperties.create(20.0),
+    stream = _stream(
+        0.0,
+        {
+            FREE_CHLORINE: 1.0,
+            DEMAND: compute_demand(jnp.asarray(3.0), jnp.asarray(5.0), jnp.asarray(4.0)),
+            AMMONIA_N: 3.0,
+            TURBIDITY: 4.0,
+            ORGANICS: 5.0,
+        },
     )
 
-    result = jax.jit(apply_disturbances)(DisturbanceState.create((), jax.random.key(0), 2), transport)
+    result = jax.jit(apply_disturbances)(DisturbanceState.create((), jax.random.key(0), 2), stream)
 
-    for actual, expected in zip(jax.tree.leaves(result), jax.tree.leaves(transport), strict=True):
+    for actual, expected in zip(jax.tree.leaves(result), jax.tree.leaves(stream), strict=True):
         assert jnp.array_equal(actual, expected)
 
 

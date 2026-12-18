@@ -15,7 +15,7 @@ def test_every_model_and_law_module_declares_citation_provenance():
         for path in (package / directory).rglob("*.py")
         if path.name != "__init__.py"
     ]
-    modules.extend((package / "kinetics.py", package / "transport.py"))
+    modules.append(package / "kinetics.py")
 
     exception_reasons = []
     for path in modules:

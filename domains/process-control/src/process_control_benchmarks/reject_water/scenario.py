@@ -6,6 +6,7 @@ from process_control._jax_dataclass import jax_dataclass
 from process_control.scenarios.diurnal_source import DiurnalSourceParams, DiurnalSourceState
 from process_control.scenarios.diurnal_source import step as source_step
 
+from process_control_benchmarks.chlorine.schema import chlorine_schema
 from process_control_benchmarks.reject_water.config import RejectWaterConfig
 from process_control_benchmarks.reject_water.model import PRESSURE_PA, TEMPERATURE_K
 
@@ -74,5 +75,5 @@ def advance_scenario(
         drift_scale=params.drift_scale,
         steps_per_day=config.steps_per_day,
     )
-    next_source_state, _transport, main_flow, _demand = source_step(source_state, step_count, source_params, key)
+    next_source_state, _transport, main_flow, _demand = source_step(source_state, step_count, source_params, key, chlorine_schema())
     return ScenarioAdvance(next_source_state, exogenous(params, main_flow))

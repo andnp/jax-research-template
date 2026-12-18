@@ -9,6 +9,7 @@ from process_control.scenarios.diurnal_source import reset as source_reset
 from process_control.scenarios.diurnal_source import step as source_step
 from process_control.scenarios.sinusoidal_channel import ChannelParams, channel_step
 
+from process_control_benchmarks.chlorine.schema import chlorine_schema
 from process_control_benchmarks.drinking_water_train.config import DrinkingWaterTrainConfig
 from process_control_benchmarks.drinking_water_train.model import PRESSURE_PA, TEMPERATURE_K
 
@@ -88,7 +89,7 @@ def advance_scenario(
         steps_per_day=config.steps_per_day,
     )
     source_key, turbidity_key = jax.random.split(key)
-    new_source, _, inflow, _ = source_step(state.source, state.step_count, source_params, source_key)
+    new_source, _, inflow, _ = source_step(state.source, state.step_count, source_params, source_key, chlorine_schema())
     phase = diurnal_phase(state.step_count, config.steps_per_day, config.steps_per_day)
     turbidity_params = ChannelParams(
         mean=params.turbidity_mean,

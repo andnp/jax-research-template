@@ -6,6 +6,7 @@ from process_control._jax_dataclass import jax_dataclass
 from process_control.feeds.asm2d_influent import ASM2D_INFLUENT
 from process_control.scenarios.diurnal_source import DiurnalSourceParams, DiurnalSourceState
 from process_control.scenarios.diurnal_source import step as source_step
+from process_control_benchmarks.chlorine.schema import chlorine_schema
 from process_control_benchmarks.combined_np.config import CombinedNPConfig
 from process_control_benchmarks.combined_np.model import (
     ATMOSPHERIC_PRESSURE_PA,
@@ -68,7 +69,7 @@ def advance_scenario(
         drift_scale=params.drift_scale,
         steps_per_day=config.steps_per_day,
     )
-    next_state, _transport, flow, _demand = source_step(source_state, step_count, source_params, key)
+    next_state, _transport, flow, _demand = source_step(source_state, step_count, source_params, key, chlorine_schema())
     return ScenarioAdvance(
         next_state,
         _exogenous(config, flow, _influent_components(params, flow, carbon_dose)),

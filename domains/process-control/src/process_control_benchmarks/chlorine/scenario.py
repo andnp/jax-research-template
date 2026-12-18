@@ -60,32 +60,21 @@ def advance_scenario(
         drift_scale=params.drift_scale,
         steps_per_day=config.steps_per_day,
     )
-    next_source_state, transport, _, _ = source_step(source_state, step_count, source_params, key)
+    next_source_state, stream, _, _ = source_step(source_state, step_count, source_params, key, chlorine_schema())
     next_disturbance_state, _ = advance_disturbances(
         disturbance_state,
         config.disturbance_specs,
         jax.random.fold_in(key, 1),
-        arrival_weight=transport.hydraulics.flow / params.mean_flow,
+        arrival_weight=stream.flow / params.mean_flow,
         max_arrival_weight=max(config.max_flow / config.mean_flow, 1e-6),
     )
-    transport = apply_disturbances(next_disturbance_state, transport)
-    composition = transport.composition
-    components = jnp.stack(
-        (
-            composition.chlorine_residual,
-            composition.demand,
-            composition.ammonia,
-            composition.turbidity,
-            composition.organics,
-        )
-    )
-    temperature_k = transport.bulk_properties.temperature + ZERO_CELSIUS
+    stream = apply_disturbances(next_disturbance_state, stream)
     exogenous: dict[str, dict[str, jax.Array]] = {
         "influent": {
-            "flow": transport.hydraulics.flow,
-            "components": components,
-            "temperature_k": temperature_k,
-            "pressure_pa": jnp.asarray(101_325.0),
+            "flow": stream.flow,
+            "components": stream.components,
+            "temperature_k": stream.temperature_k,
+            "pressure_pa": stream.pressure_pa,
         }
     }
     return ScenarioAdvance(next_source_state, next_disturbance_state, exogenous)

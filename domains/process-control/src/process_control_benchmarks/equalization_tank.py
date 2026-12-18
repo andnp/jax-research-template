@@ -48,6 +48,7 @@ from process_control.scenarios.diurnal_source import step as source_step
 from process_control.streams import Stream
 from process_control.units.holdup import DRAW_INTERLOCK, HoldupParams, OverflowLaw, VariableHoldup, holdup_policy
 
+from process_control_benchmarks.chlorine.schema import chlorine_schema
 from process_control_benchmarks.environment import EnvParams, EnvState
 from process_control_benchmarks.observations import normalize_observation
 from process_control_benchmarks.rollout import (
@@ -696,20 +697,22 @@ def _scenario_step(
         drift_scale=params.drift_scale,
         steps_per_day=config.steps_per_day,
     )
-    next_source, transport, _, _ = source_step(state.source, time_index, source_params, jax.random.fold_in(key, 3))
+    next_source, stream, _, _ = source_step(
+        state.source, time_index, source_params, jax.random.fold_in(key, 3), chlorine_schema()
+    )
     disturbance_state = state.disturbance_state
     if config.disturbance_specs:
         disturbance_state, _ = advance_disturbances(
             disturbance_state,
             config.disturbance_specs,
             jax.random.fold_in(key, 4),
-            arrival_weight=transport.hydraulics.flow / params.mean_flow,
+            arrival_weight=stream.flow / params.mean_flow,
             max_arrival_weight=max(config.max_flow / config.mean_flow, 1e-6),
         )
-        transport = apply_disturbances(disturbance_state, transport)
+        stream = apply_disturbances(disturbance_state, stream)
     inlet = {
         "inlet": {
-            "flow": transport.hydraulics.flow,
+            "flow": stream.flow,
             "components": jnp.asarray((1.0,)),
             "temperature_k": jnp.asarray(293.15),
             "pressure_pa": jnp.asarray(101_325.0),
