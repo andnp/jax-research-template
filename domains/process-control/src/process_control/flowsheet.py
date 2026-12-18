@@ -63,6 +63,25 @@ class StepInputSampler[S, P](Protocol):
     ) -> Mapping[str, jax.Array]: ...
 
 
+@dataclass(frozen=True)
+class ContinuousInput[S, P]:
+    """An integrated state that supplies one routed signal during a flowsheet advance."""
+
+    state_name: str
+    signal: str
+    state: S
+    command: jax.Array
+    params: P
+    output: Callable[[S], jax.Array]
+    derivative: Callable[[S, jax.Array, P, Mapping[str, jax.Array]], S]
+    policy: IntegrationPolicy[S, P]
+    initial_modes: Mapping[str, jax.Array | bool | int] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if self.policy.validity or any(event.stage_reads for event in self.policy.events):
+            raise ValueError("continuous input policies cannot declare group validity or stage-field reads")
+
+
 FLOW = StreamField.FLOW
 COMPONENTS = StreamField.COMPONENTS
 SPLIT_DEFICIT = "split_deficit"
@@ -366,6 +385,7 @@ class Flowsheet:
         observe_projection: Callable[[Mapping[str, object], Mapping[str, object]], Mapping[str, jax.Array]] | None = None,
         *,
         capture_substeps: bool = False,
+        continuous_inputs: Mapping[str, ContinuousInput] | None = None,
     ) -> AdvanceResult[Mapping[str, object]]:
         """Advance the whole plant over dt with the guarded integrator, holding external inlets and signals constant.
 
@@ -375,22 +395,55 @@ class Flowsheet:
         When `capture_substeps` is true, the accepted state, context, and cumulative quadratures after each
         nominal substep are returned in fixed-shape arrays.
         """
+        continuous = dict(continuous_inputs or {})
+        mode_ports = dict(self.mode_ports)
+        state_names = set(self.stateful_nodes)
+        for key, signal in continuous.items():
+            if key != signal.state_name or key in state_names or key in self.nodes:
+                raise ValueError(f"continuous input key {key!r} must be its unique non-node state name")
+            if signal.signal in self.mode_ports:
+                raise ValueError(f"continuous input signal {signal.signal!r} collides with a persistent mode")
+            if set(signal.initial_modes) != set(signal.policy.modes):
+                raise ValueError(
+                    f"continuous input {key!r} initial modes must be exactly {sorted(signal.policy.modes)}"
+                )
+            new_modes = {f"{key}.{mode}": Port(key, port) for mode, port in signal.policy.modes.items()}
+            if set(mode_ports) & set(new_modes):
+                raise ValueError(f"continuous input {key!r} declares duplicate mode names")
+            mode_ports.update(new_modes)
+            if signal.signal not in inputs:
+                raise ValueError(f"continuous input signal {signal.signal!r} must be declared in flowsheet inputs")
         if set(context.modes) != set(self.mode_ports):
-            raise ValueError(f"context must hold exactly the modes {sorted(self.mode_ports)}, got {sorted(context.modes)}")
-        clash = sorted(set(inputs) & set(self.mode_ports))
+            raise ValueError(f"context must hold exactly the plant modes {sorted(self.mode_ports)}, got {sorted(context.modes)}")
+        context_modes = dict(context.modes)
+        clash = sorted(set(inputs) & set(mode_ports))
         if clash:
             raise ValueError(f"signals {clash} collide with persistent modes")
+        dynamic_modes = {
+            f"{key}.{mode}": jnp.asarray(signal.initial_modes[mode], dtype=jnp.int32)
+            for key, signal in continuous.items()
+            for mode in signal.policy.modes
+        }
+        current_context = IntegrationContext({**context_modes, **dynamic_modes})
+        full_state = {**state, **{key: signal.state for key, signal in continuous.items()}}
+        stage_inputs = {
+            **inputs,
+            **{signal.signal: signal.output(signal.state) for signal in continuous.values()},
+        }
         sampled: dict[str, jax.Array] = {}
         if any(node.step_sampler is not None for node in self.nodes.values()):
-            _, _, sampled = self._resolve_impl(state, inlets, {**inputs, **context.modes}, sample_step_inputs=True)
+            _, _, sampled = self._resolve_impl(
+                state, inlets, {**stage_inputs, **current_context.modes}, sample_step_inputs=True
+            )
         return advance_system(
             self._guarded_system(
                 inlets,
                 {**inputs, **sampled},
                 observe_projection,
+                continuous,
             ),
-            state,
-            context,
+            full_state,
+            current_context,
             dt,
             substeps,
             budget,
@@ -513,36 +566,78 @@ class Flowsheet:
         inlets: Mapping[str, Stream],
         inputs: Signals,
         observe_projection: Callable[[Mapping[str, object], Mapping[str, object]], Mapping[str, jax.Array]] | None = None,
+        continuous_inputs: Mapping[str, ContinuousInput] | None = None,
     ) -> GuardedSystem[Mapping[str, object]]:
         """The plant as the integrator sees it: node checks in fixed order, witnesses for failing nodes, gated stages, ledgers and events."""
-        registry = compile_registry({name: node.policy for name, node in self.nodes.items()})
-        pre_mask = (False, *(check in node.policy.continuation for node in self.nodes.values() for check in node.policy.full_check_names))
-        stage_mask = pre_mask + (False,) * (len(self.check_names) - len(pre_mask))
-        stage_reads = {name: tuple(read for event in node.policy.events for read in event.stage_reads) for name, node in self.nodes.items()}
+        dynamic = dict(continuous_inputs or {})
+        policies = {name: node.policy for name, node in self.nodes.items()} | {
+            name: signal.policy for name, signal in dynamic.items()
+        }
+        registry = compile_registry(policies)
+        validity_count = sum(len(node.policy.validity) for node in self.nodes.values())
+        pre_mask = (False, *(check in policy.continuation for policy in policies.values() for check in policy.full_check_names))
+        stage_mask = pre_mask + (False,) * validity_count
+        stage_reads = {name: tuple(read for event in policy.events for read in event.stage_reads) for name, policy in policies.items()}
         unit_groups: dict[int, list[str]] = {}
         for name in self.stateful_nodes:
             unit_groups.setdefault(id(self.nodes[name].unit), []).append(name)
 
-        def signals(context: IntegrationContext) -> dict[str, jax.Array]:
-            return {**inputs, **context.modes}
+        def plant_state(state: Mapping[str, object]) -> dict[str, object]:
+            return {name: state[name] for name in self.stateful_nodes}
+
+        def dynamic_modes(name: str, context: IntegrationContext) -> dict[str, jax.Array]:
+            return {mode: context.modes[f"{name}.{mode}"] for mode in dynamic[name].policy.modes}
+
+        def signals(state: Mapping[str, object], context: IntegrationContext) -> dict[str, jax.Array]:
+            outputs = {signal.signal: signal.output(state[name]) for name, signal in dynamic.items()}
+            return {**inputs, **outputs, **context.modes}
+
+        def dynamic_flags(
+            state: Mapping[str, object], context: IntegrationContext, domain_only: bool
+        ) -> tuple[jax.Array, ...]:
+            flags = []
+            for name, signal in dynamic.items():
+                policy = signal.policy
+                modes = dynamic_modes(name, context)
+                result = (
+                    policy.check_domain(state[name], {"command": signal.command}, signal.params, modes)
+                    if domain_only
+                    else policy.check(state[name], {"command": signal.command}, signal.params, modes)
+                )
+                if domain_only and policy.finite_state:
+                    result = check_result((jnp.zeros((), bool), *result.failed))
+                flags.extend(result.failed)
+            return tuple(flags)
 
         def check(state: Mapping[str, object], context: IntegrationContext) -> StateCheck:
-            flags, _ = self._state_flags(state, signals(context), context)
+            current = signals(state, context)
+            flags, _ = self._state_flags(plant_state(state), current, context)
+            flags = (*flags, *dynamic_flags(state, context, domain_only=False))
             return state_check(check_result((nonfinite_check({NONFINITE_STATE: state}).failed[0], *flags)), pre_mask)
 
         def stage(state: Mapping[str, object], context: IntegrationContext) -> StageResult[Mapping[str, object]]:
             # Whole-state finiteness is left to the trial endpoint, which any nonfinite stage poisons.
-            current = signals(context)
-            flags, _ = self._state_flags(state, current, context, domain_only=True)
-            flags = (jnp.zeros((), bool), *flags)
-            evaluation = self.evaluate_rhs(state, inlets, current)
-            rates = {ledger.name: ledger.evaluate(state, evaluation, current, context) for ledger in self.ledgers}
-            return StageResult(evaluation.derivative, rates, state_check(check_result((*flags, *self._evaluation_flags(evaluation))), stage_mask))
+            current = signals(state, context)
+            plant = plant_state(state)
+            flags, _ = self._state_flags(plant, current, context, domain_only=True)
+            flags = (jnp.zeros((), bool), *flags, *dynamic_flags(state, context, domain_only=True))
+            evaluation = self.evaluate_rhs(plant, inlets, current)
+            derivatives = dict(evaluation.derivative)
+            derivatives.update({
+                name: signal.derivative(state[name], signal.command, signal.params, dynamic_modes(name, context))
+                for name, signal in dynamic.items()
+            })
+            rates = {ledger.name: ledger.evaluate(plant, evaluation, current, context) for ledger in self.ledgers}
+            return StageResult(
+                derivatives,
+                rates,
+                state_check(check_result((*flags, *self._evaluation_flags(evaluation))), stage_mask),
+            )
 
         def diagonal(state: Mapping[str, object], context: IntegrationContext) -> jax.Array:
             """Color each unit's derivative with its routed inlets frozen, omitting coupling between units."""
-            current = signals(context)
-            safe = self._sanitize(state, self._state_flags(state, current, context)[1])
+            current = signals(state, context)
+            safe = self._sanitize(plant_state(state), self._state_flags(plant_state(state), current, context)[1])
             streams, _ = self._resolve(safe, inlets, current, gated=True)
             local_diagonals: dict[str, object] = {}
             for names in unit_groups.values():
@@ -574,11 +669,31 @@ class Flowsheet:
                         )
                         for index, name in enumerate(names)
                     )
-            return ravel_pytree({name: local_diagonals[name] for name in state})[0]
+            diagonals = {name: local_diagonals[name] for name in self.stateful_nodes}
+            for name, signal in dynamic.items():
+                dynamic_state = state[name]
+                flat_state, unravel = ravel_pytree(dynamic_state)
+                modes = dynamic_modes(name, context)
+
+                def derivative(
+                    values: jax.Array,
+                    signal: ContinuousInput = signal,
+                    unravel: Callable[[jax.Array], object] = unravel,
+                    modes: Mapping[str, jax.Array] = modes,
+                ) -> jax.Array:
+                    return ravel_pytree(
+                        signal.derivative(unravel(values), signal.command, signal.params, modes)
+                    )[0]
+
+                diagonals[name] = colored_jvp_diagonal(
+                    derivative, flat_state, _state_color_map(dynamic_state)
+                )
+            return ravel_pytree(diagonals)[0]
 
         def surfaces(state: Mapping[str, object], context: IntegrationContext) -> jax.Array:
-            current = signals(context)
-            safe = self._sanitize(state, self._state_flags(state, current, context)[1])
+            current = signals(state, context)
+            plant = plant_state(state)
+            safe = self._sanitize(plant, self._state_flags(plant, current, context)[1])
             fields: dict[str, dict[LocalField, jax.Array]] = {name: {} for name in self.nodes}
             if any(stage_reads.values()):
                 streams, _ = self._resolve(safe, inlets, current, gated=True)
@@ -586,22 +701,30 @@ class Flowsheet:
                     resolved = self._inlets_of(name, streams, inlets) if reads else {}
                     fields[name] = {read: resolved[read.port].value(read.field) for read in reads}
             point = EventPoint(
-                state={name: safe.get(name) for name in self.nodes},
-                params={name: node.params for name, node in self.nodes.items()},
+                state={**{name: safe.get(name) for name in self.nodes}, **{name: state[name] for name in dynamic}},
+                params={**{name: node.params for name, node in self.nodes.items()}, **{name: signal.params for name, signal in dynamic.items()}},
                 context=context,
-                inputs={name: self._inputs_of(name, current) for name in self.nodes},
-                fields=fields,
+                inputs={**{name: self._inputs_of(name, current) for name in self.nodes}, **{name: {"command": signal.command} for name, signal in dynamic.items()}},
+                fields={**fields, **{name: {} for name in dynamic}},
             )
             return registry.surfaces(point)
+
+        def project(state: Mapping[str, object]) -> Mapping[str, object]:
+            return {**self.project(plant_state(state)), **{name: state[name] for name in dynamic}}
+
+        def observe(advanced: Mapping[str, object], projected: Mapping[str, object]) -> Mapping[str, jax.Array]:
+            if observe_projection is None:
+                return {}
+            return observe_projection(plant_state(advanced), plant_state(projected))
 
         return GuardedSystem(
             stage,
             check,
-            self.project,
+            project,
             diagonal,
             registry,
             surfaces if registry.events else None,
-            observe_projection,
+            observe if observe_projection is not None else None,
         )
 
     def _state_flags(

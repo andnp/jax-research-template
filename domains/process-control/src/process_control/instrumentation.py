@@ -12,8 +12,11 @@ from process_control.controllers.loop_mode import LoopModeCodes
 from process_control.controllers.pi_controller import PIControllerParams, PIControllerState, track_output
 from process_control.controllers.pi_controller import reset as pi_reset
 from process_control.controllers.pi_controller import step as pi_step
-from process_control.flowsheet import FlowsheetReport, Port, RhsEvaluation
-from process_control.integration_records import IntegrationContext
+from process_control.events import CrossingDirection, EventSpec, EventTolerance
+from process_control.fields import LocalField
+from process_control.flowsheet import ContinuousInput, FlowsheetReport, Port, RhsEvaluation
+from process_control.integration_policy import IntegrationPolicy
+from process_control.integration_records import CheckResult, IntegrationContext, check_result
 from process_control.sensors import flow_sensor
 from process_control.sensors.response_time import SensorClass, SensorParams, SensorState
 from process_control.sensors.response_time import reset as sensor_reset
@@ -338,6 +341,109 @@ class RampLimitedPump:
 
     def output(self, state: RampLimitedActuatorState) -> jax.Array:
         return state.current_output
+
+    def continuous_input(
+        self,
+        state_name: str,
+        signal: str,
+        state: RampLimitedActuatorState,
+        command: jax.Array,
+        params: RampPumpParams,
+    ) -> ContinuousInput[RampLimitedActuatorState, RampPumpParams]:
+        """Prepare a pump's boundary jump and expose its ramp as integrated state."""
+        stopped = ~params.active | ((params.minimum > 0.0) & (command <= params.stop_output))
+        starting = (state.current_output <= params.stop_output) & (command > params.stop_output)
+        target = jnp.clip(command, params.minimum, params.maximum)
+        output = jnp.where(
+            stopped,
+            0.0,
+            jnp.where(starting, jnp.maximum(state.current_output, jnp.maximum(params.minimum, params.stop_output)), state.current_output),
+        )
+        modes = {
+            "ramping_up": ~stopped & (target > output),
+            "ramping_down": ~stopped & (target < output),
+        }
+
+        def no_checks(
+            current: RampLimitedActuatorState,
+            _: Mapping[str, jax.Array],
+            __: RampPumpParams,
+            ___: Mapping[str, jax.Array],
+        ) -> CheckResult:
+            del current
+            return check_result(())
+
+        def surface(
+            current: RampLimitedActuatorState,
+            actuator_params: RampPumpParams,
+            __: Mapping[str, jax.Array],
+            values: Mapping[str, jax.Array],
+            ___: Mapping[LocalField, jax.Array],
+        ) -> jax.Array:
+            target = jnp.clip(values["command"], actuator_params.minimum, actuator_params.maximum)
+            return current.current_output - target
+
+        def event_spec(
+            direction: str,
+            mode: str,
+            crossing: CrossingDirection,
+            params_unit: str,
+        ) -> EventSpec[RampLimitedActuatorState, RampPumpParams]:
+            def active_mode(current_modes: Mapping[str, jax.Array]) -> jax.Array:
+                return current_modes[mode]
+
+            def stop_ramping(current_modes: Mapping[str, jax.Array]) -> Mapping[str, jax.Array]:
+                del current_modes
+                return {mode: jnp.asarray(False)}
+
+            return EventSpec[RampLimitedActuatorState, RampPumpParams](
+                f"target_{direction}",
+                surface,
+                params_unit,
+                crossing,
+                active_mode,
+                EventTolerance(1e-10, 1e-10),
+                stop_ramping,
+                (mode,),
+            )
+
+        event_specs = tuple(
+            event_spec(direction, mode, crossing, params_unit)
+            for direction, mode, crossing, params_unit in (
+                ("up", "ramping_up", CrossingDirection.UP, "actuator output"),
+                ("down", "ramping_down", CrossingDirection.DOWN, "actuator output"),
+            )
+        )
+        policy = IntegrationPolicy(
+            check_names=(),
+            check_domain_state=no_checks,
+            modes={name: name for name in modes},
+            finite_state=True,
+            events=event_specs,
+        )
+
+        def derivative(
+            current: RampLimitedActuatorState,
+            _: jax.Array,
+            actuator_params: RampPumpParams,
+            current_modes: Mapping[str, jax.Array],
+        ) -> RampLimitedActuatorState:
+            rate = jnp.maximum(actuator_params.ramp_rate, 0.0)
+            return RampLimitedActuatorState(
+                jnp.where(current_modes["ramping_up"], rate, jnp.where(current_modes["ramping_down"], -rate, 0.0))
+            )
+
+        return ContinuousInput(
+            state_name=state_name,
+            signal=signal,
+            state=RampLimitedActuatorState(output),
+            command=command,
+            params=params,
+            output=self.output,
+            derivative=derivative,
+            policy=policy,
+            initial_modes=modes,
+        )
 
 
 @jax_dataclass

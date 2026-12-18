@@ -9,7 +9,7 @@ from process_control.actuators.ramp_limited import RampLimitedActuatorState
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.controllers.loop_mode import LoopModeCodes
 from process_control.fields import EvaluationGroup, GroupResult, LocalField, Phase, PortSpec, PrescribedContext, StreamField
-from process_control.flowsheet import FlowsheetReport, Node, Port, RhsEvaluation, build_flowsheet
+from process_control.flowsheet import ContinuousInput, FlowsheetReport, Node, Port, RhsEvaluation, build_flowsheet
 from process_control.instrumentation import (
     ActuatorBinding,
     InputSignalSpec,
@@ -27,8 +27,9 @@ from process_control.instrumentation import (
     actuator_output_signal,
     input_signal_read,
 )
-from process_control.integration import _advance_impl, _replay_accepted_path, advance_ode
-from process_control.integration_records import AdvanceStatus, IntegrationContext
+from process_control.integration import Integrator, _advance_impl, _replay_accepted_path, advance_ode
+from process_control.integration_policy import legacy_policy
+from process_control.integration_records import AdvanceResult, AdvanceStatus, IntegrationContext
 from process_control.inventory import HoldupState, IdentityChart
 from process_control.ledger import LedgerSpec
 from process_control.model import ActionSpec, BoundModel, ExogenousSpec, FieldSpec, Handle, Interface, Params, SensorSpec, StepStatus, bind
@@ -49,7 +50,7 @@ def _equalization_model(
     noise_period: float = 0.25,
     pump_ramp_rate: float = 100.0,
     pump_stop_output: float = 0.0,
-):
+) -> BoundModel:
     schema = ComponentSchema(
         names=("inert",),
         particulate=(False,),
@@ -734,6 +735,209 @@ def test_accepted_path_replay_matches_equalization_event_primals():
             )
         )
         assert jnp.array_equal(primal.completed_time_h, replay_completed)
+
+
+def _continuous_flow_model(period: float = 0.25, initial_volume: float = 100.0) -> BoundModel:
+    """A level-neutral equalization tank that exposes outlet flow integration directly."""
+    return _equalization_model(
+        initial_volume=initial_volume,
+        minimum_volume=1e-3,
+        capacity_overflow=False,
+        control_period=period,
+        pump_max=150.0,
+        pump_ramp_rate=100.0,
+    )
+
+
+def _continuous_flow_inputs(model: BoundModel) -> tuple[Mapping[str, Stream], jax.Array]:
+    schema = model.flowsheet.nodes["tank"].unit.inlet_ports["inlet"].schema
+    stream = Stream(
+        jnp.asarray(0.0),
+        jnp.asarray([1.0]),
+        jnp.asarray(293.15),
+        jnp.asarray(101_325.0),
+        schema,
+        Phase.LIQUID,
+    )
+    return {"inlet": stream}, jnp.asarray(293.15)
+
+
+def _tank_volume(state: Mapping[str, object]) -> jax.Array:
+    tank = state["tank"]
+    assert isinstance(tank, HoldupState)
+    return tank.volume_m3
+
+
+def _ramp_state(state: Mapping[str, object]) -> RampLimitedActuatorState:
+    actuator = state["actuator.outlet"]
+    assert isinstance(actuator, RampLimitedActuatorState)
+    return actuator
+
+
+def _flow_ledger() -> LedgerSpec:
+    def rates(
+        _: Mapping[str, object],
+        __: RhsEvaluation,
+        inputs: Mapping[str, jax.Array],
+        ___: IntegrationContext,
+    ) -> Mapping[str, jax.Array]:
+        return {"volume": inputs["q_outlet"]}
+
+    return LedgerSpec("delivered", {"volume": "m3"}, rates)
+
+
+def _advance_continuous_input(
+    model: BoundModel,
+    command: jax.Array,
+    dt: float,
+    substeps: int,
+    integrator: Integrator = "rk4",
+    initial_output: float = 0.0,
+) -> AdvanceResult[Mapping[str, object]]:
+    params = model.default_params()
+    inlets, temperature = _continuous_flow_inputs(model)
+    plant = model.initial_state(params, inlets)
+    pump_params = params.instruments["pump"]
+    assert isinstance(pump_params, RampPumpParams)
+    continuous = RampLimitedPump().continuous_input(
+        "actuator.outlet",
+        "q_outlet",
+        RampLimitedActuatorState(jnp.asarray(initial_output)),
+        command,
+        pump_params,
+    )
+    flowsheet = replace(model.flowsheet, ledgers=(_flow_ledger(),))
+    result = flowsheet.advance(
+        plant,
+        inlets,
+        {"q_outlet": command, "temperature": temperature},
+        dt,
+        substeps,
+        flowsheet.initial_context(model.initial_modes),
+        integrator=integrator,
+        continuous_inputs={continuous.state_name: continuous},
+    )
+    return result
+
+
+def test_continuous_ramp_delivers_the_ramped_interval_volume() -> None:
+    """A 50-to-75 m3/h ramp over 0.25 h delivers 15.625 m3, not 18.75 m3."""
+    model = _continuous_flow_model()
+    inlets, _ = _continuous_flow_inputs(model)
+    initial = model.initial_state(model.default_params(), inlets)
+
+    result = _advance_continuous_input(model, jnp.asarray(75.0), 0.25, 4, initial_output=50.0)
+    delivered = _tank_volume(initial) - _tank_volume(result.state)
+
+    assert delivered == pytest.approx(15.625, abs=1e-8)
+    assert result.quadratures["delivered"]["volume"] == pytest.approx(15.625, abs=1e-8)
+    assert _ramp_state(result.state).current_output == pytest.approx(75.0, abs=1e-8)
+
+
+def test_continuous_first_order_lag_integrates_delivered_flow() -> None:
+    """RK4 integrates a first-order actuator's delivered volume against its closed form."""
+    model = _continuous_flow_model(period=1.0, initial_volume=1.0)
+    params = model.default_params()
+    inlets, temperature = _continuous_flow_inputs(model)
+    plant = model.initial_state(params, inlets)
+    tau = jnp.asarray(1.0)
+    continuous = ContinuousInput(
+        state_name="actuator.lag",
+        signal="q_outlet",
+        state=jnp.asarray(0.0),
+        command=jnp.asarray(1.0),
+        params=tau,
+        output=lambda output: output,
+        derivative=lambda output, command, time_constant, _: (command - output) / time_constant,
+        policy=legacy_policy(),
+    )
+    result = replace(model.flowsheet, ledgers=(_flow_ledger(),)).advance(
+        plant,
+        inlets,
+        {"q_outlet": jnp.asarray(1.0), "temperature": temperature},
+        1.0,
+        32,
+        model.flowsheet.initial_context(model.initial_modes),
+        continuous_inputs={continuous.state_name: continuous},
+    )
+    delivered = _tank_volume(plant) - _tank_volume(result.state)
+
+    assert float(delivered) == pytest.approx(1.0 / jnp.e, abs=1e-5)
+    assert float(result.quadratures["delivered"]["volume"]) == pytest.approx(float(delivered), abs=2e-7)
+
+
+@pytest.mark.parametrize("integrator", ("rk4", "etdrk4"))
+def test_continuous_input_ledger_matches_state_change(integrator: Integrator) -> None:
+    """The integrated delivery ledger equals the plant inventory change for both solvers."""
+    model = _continuous_flow_model(period=1.0, initial_volume=1.0)
+    params = model.default_params()
+    inlets, temperature = _continuous_flow_inputs(model)
+    plant = model.initial_state(params, inlets)
+    tau = jnp.asarray(0.5)
+    continuous = ContinuousInput(
+        state_name="actuator.lag",
+        signal="q_outlet",
+        state=jnp.asarray(0.0),
+        command=jnp.asarray(1.0),
+        params=tau,
+        output=lambda output: output,
+        derivative=lambda output, command, time_constant, _: (command - output) / time_constant,
+        policy=legacy_policy(),
+    )
+    result = replace(model.flowsheet, ledgers=(_flow_ledger(),)).advance(
+        plant,
+        inlets,
+        {"q_outlet": jnp.asarray(1.0), "temperature": temperature},
+        1.0,
+        24,
+        model.flowsheet.initial_context(model.initial_modes),
+        integrator=integrator,
+        continuous_inputs={continuous.state_name: continuous},
+    )
+
+    volume_change = _tank_volume(plant) - _tank_volume(result.state)
+    assert jnp.isfinite(volume_change)
+    assert float(result.quadratures["delivered"]["volume"]) == pytest.approx(float(volume_change), abs=2e-7)
+
+
+def test_continuous_ramp_event_has_jit_vmap_stable_shape_and_gradient() -> None:
+    """Located ramp completion preserves the output shape under jit/vmap and its event-time gradient."""
+    model = _continuous_flow_model(period=0.5)
+    inlets, temperature = _continuous_flow_inputs(model)
+    plant = model.initial_state(model.default_params(), inlets)
+
+    def run(initial_output: jax.Array, command: jax.Array) -> jax.Array:
+        pump_params = model.default_params().instruments["pump"]
+        assert isinstance(pump_params, RampPumpParams)
+        continuous = RampLimitedPump().continuous_input(
+            "actuator.outlet",
+            "q_outlet",
+            RampLimitedActuatorState(initial_output),
+            command,
+            pump_params,
+        )
+        result = model.flowsheet.advance(
+            plant,
+            inlets,
+            {"q_outlet": command, "temperature": temperature},
+            0.5,
+            1,
+            model.flowsheet.initial_context(model.initial_modes),
+            continuous_inputs={continuous.state_name: continuous},
+        )
+        return _tank_volume(plant) - _tank_volume(result.state)
+
+    compiled_batch = jax.jit(jax.vmap(run))
+    values = compiled_batch(jnp.asarray((50.0, 40.0)), jnp.asarray((75.0, 80.0)))
+
+    def delivery_for_command(command: jax.Array) -> jax.Array:
+        return run(jnp.asarray(50.0), command)
+
+    command_gradient = jax.grad(delivery_for_command)(jnp.asarray(75.0))
+
+    assert values.shape == (2,)
+    assert jnp.all(jnp.isfinite(values))
+    assert command_gradient == pytest.approx(0.25, abs=1e-6)
 
 
 def test_bound_model_is_deterministic_and_differentiable_in_params():
