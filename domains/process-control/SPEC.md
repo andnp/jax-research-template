@@ -133,6 +133,24 @@ Report quantity, basis, units, interval, owner, signed contributions, residual, 
 excursion. At 11.8 m³ with a 12 m³ crest and net inflow 0.5 m³/min, one minute yields 0.3 m³ spill.
 Tests must catch an omitted spill, a reversed sign and using the final rate for the whole minute.
 
+### Validate the submitted model independently
+
+```python
+report = validate_testbed(model, cases=cases, checks=checks, provenance=record)
+report.write_json(path)
+```
+
+Run the actual transition under `jit`, `vmap` and `lax.scan`. Change one pump action in one lane.
+Check actuator direction, first affected observation, saturation, recovery and deterministic replay.
+Verify finite states and separately count numerical failures, held steps and invalid inputs or sensors.
+Force a failure to prove detection. Check delay isolation and the balances above against independent
+expectations. Keep diagnostics outside default observations and render reports on the host.
+
+For every check publish pass, fail or unavailable, reason, support, threshold and worst case.
+A required unavailable check blocks qualification. Preserve input hashes, fitted values, revisions
+and seeds. Link [calibration](../../docs/specs/process-control-calibration.md) evidence to the
+[screening consumer](../../docs/specs/process-control-policy-screening.md). Policy evaluation stays outside the SDK.
+
 ## Benchmarks
 
 Identified plants published as RL research benchmarks live in this library, in a separate package (for example
