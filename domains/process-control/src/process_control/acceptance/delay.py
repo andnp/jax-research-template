@@ -10,15 +10,11 @@ import jax.numpy as jnp
 import numpy as np
 
 from process_control.acceptance.adapter import Build, ParameterVector, PyTree
-from process_control.acceptance.report import GateResult, Verdict
-from process_control.acceptance.status import STATUS_FLAGS
+from process_control.acceptance.report import GateResult, Verdict, unavailable
+from process_control.acceptance.status import interval_counts, interval_failure, missing_status_flags
 
 GATE = "G6 sensor-delay isolation"
 TOLERANCE = 1e-5
-
-
-def _unavailable(reason: str) -> GateResult:
-    return GateResult(GATE, Verdict.UNAVAILABLE, reason, 0, 0, 0, 0, None, None)
 
 
 def _layout(params: ParameterVector) -> tuple[tuple[str, str, float, float, str], ...]:
@@ -78,25 +74,25 @@ def delay_isolation(
     sensors that must move; no sensor is compared for equality because every sensor is a measurement.
     """
     if not sensor_paths:
-        return _unavailable("no sensor-dynamics coordinates were named")
+        return unavailable(GATE, "no sensor-dynamics coordinates were named")
     if not measurement_sensors:
-        return _unavailable("no measurement sensors were named")
+        return unavailable(GATE, "no measurement sensors were named")
     if _layout(params) != _layout(delayed):
-        return _unavailable("the two parameter vectors declare different coordinates")
+        return unavailable(GATE, "the two parameter vectors declare different coordinates")
     paths = [coordinate.path for coordinate in params.coordinates]
     undeclared = sorted(set(sensor_paths) - set(paths))
     if undeclared:
-        return _unavailable(f"sensor-dynamics coordinates {undeclared} are not declared")
+        return unavailable(GATE, f"sensor-dynamics coordinates {undeclared} are not declared")
     unknown_sensors = sorted(set(measurement_sensors) - set(build.sensor_units))
     if unknown_sensors:
-        return _unavailable(f"build declares no sensors {unknown_sensors}")
+        return unavailable(GATE, f"build declares no sensors {unknown_sensors}")
     base_values = np.asarray(params.values, dtype=np.float64)
     other_values = np.asarray(delayed.values, dtype=np.float64)
     physics_changed = sorted(
         path for path, a, b in zip(paths, base_values, other_values, strict=True) if a != b and path not in sensor_paths
     )
     if physics_changed:
-        return _unavailable(f"coordinates {physics_changed} differ but are not sensor-dynamics coordinates")
+        return unavailable(GATE, f"coordinates {physics_changed} differ but are not sensor-dynamics coordinates")
 
     intervals = jax.tree.leaves(actions)[0].shape[0]
     keys = jax.random.split(key, intervals)
@@ -106,22 +102,19 @@ def delay_isolation(
     other_inv, other_sensors, other_transfers, other_status = _rollout(
         build, delayed.values, initial, actions, exogenous, keys
     )
-    missing_flags = sorted(flag for flag in STATUS_FLAGS if flag not in base_status or flag not in other_status)
+    missing_flags = missing_status_flags(base_status, other_status)
     if missing_flags:
-        return _unavailable(f"step status has no flags {missing_flags}")
+        return unavailable(GATE, f"step status has no flags {missing_flags}")
     missing_transfers = sorted(name for name in build.transfer_units if name not in base_transfers)
     if missing_transfers:
-        return _unavailable(f"step reports no transfers {missing_transfers}")
+        return unavailable(GATE, f"step reports no transfers {missing_transfers}")
     unread = sorted(name for name in measurement_sensors if name not in base_sensors)
     if unread:
-        return _unavailable(f"step output has no sensors {unread}")
+        return unavailable(GATE, f"step output has no sensors {unread}")
     if not base_inv:
-        return _unavailable("build declares no inventories to compare")
+        return unavailable(GATE, "build declares no inventories to compare")
 
-    statuses = (base_status, other_status)
-    held = sum(int(jnp.sum(status["held"])) for status in statuses)
-    invalid = sum(int(jnp.sum(~(status["sensors_valid"] & status["exogenous_valid"]))) for status in statuses)
-    failed = sum(int(jnp.sum(~status["plant_valid"])) for status in statuses)
+    held, invalid, failed = interval_counts(base_status, other_status)
 
     deviations: dict[str, jax.Array] = {}
     for name in base_inv:
@@ -136,9 +129,10 @@ def delay_isolation(
 
     moved_physics = [(label, value) for label, value in values.items() if not value <= tolerance]
     moved_sensors = [name for name, value in sensor_moves.items() if not value <= tolerance]
-    if held or invalid or failed:
+    integrity = interval_failure(held, invalid, failed)
+    if integrity is not None:
         verdict = Verdict.FAIL
-        reason = f"{held} held, {invalid} invalid and {failed} failed intervals"
+        reason = integrity
     elif moved_physics:
         label, value = moved_physics[0]
         verdict = Verdict.FAIL
