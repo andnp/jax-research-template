@@ -84,16 +84,16 @@ def test_equalization_inventory_matches_reported_interval_flows() -> None:
     start_environment = replace(configured, model=replace(configured.model, integrator="rk4", substeps=256))
     starts, keys = _starts(start_environment, action)
     next_states, info = _step_starts(configured, starts, keys, action)
-    assert np.all(np.asarray(info["transitions"]) == 0)
+    for mode in ("tank.capacity_active", "tank.draw_interlock"):
+        np.testing.assert_array_equal(
+            np.asarray(starts.handle._state.context.modes[mode]),
+            np.asarray(next_states.handle._state.context.modes[mode]),
+        )
     assert np.all(np.asarray(info["integration_status"]) == 0)
     before = np.asarray(_equalization_volumes(starts))
     after = np.asarray(_equalization_volumes(next_states))
-    config = configured.config
-    expected = config.dt * (
-        np.asarray(info["inlet_flow"])
-        - np.asarray(info["realized_outlet"])
-        - np.asarray(info["overflow_flow"])
-    )
+    assert float(info["outlet_volume"][1]) == pytest.approx(15.625, abs=2e-5)
+    expected = np.asarray(info["inlet_volume"] - info["outlet_volume"] - info["overflow_volume"])
 
     def fine_volumes(substeps: int) -> jax.Array:
         environment = replace(configured, model=replace(configured.model, integrator="rk4", substeps=substeps))
