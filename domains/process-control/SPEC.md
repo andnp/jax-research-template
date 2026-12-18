@@ -80,6 +80,23 @@ The following examples specify **target APIs**. New names are illustrative and u
 Keep the [bound model contract](docs/adrs/001-bound-model.md) and one execution path through
 `build_flowsheet` and `bind`. The [roadmap](docs/roadmap.md) records the motivating trials.
 
+### Describe equipment in engineering units
+
+```python
+tank = CylindricalTank("T101", diameter_mm=44.5, height_mm=300, initial_depth_mm=100)
+pump = LinearPump("P101", gain_ml_s_per_v=3.3, command=Action("P101_V", unit="V", limits=(2, 7)))
+drain = GravityOrifice("FO101", diameter_mm=4.8, cd=Fitted("cd"))
+plant = Plant(connections=[(basin, pump, tank), (tank, drain, basin)])
+plant.measure("LT101_V", tank.depth, mm_per_volt=61, delay_ticks=0)
+model = plant.bind(period_s=2, parameters=fit.values)
+```
+
+Here `basin` is an external constant-head boundary. The voltage limits describe the study envelope.
+Require a source for equipment ratings. Resolve fitted paths before compilation and convert units once.
+Show required ports, quantities, direction and configuration-dependent arity before instantiation.
+On invalid wiring, name both tags, the offending field and a corrective action. Allow a project-defined
+pure JAX law with declared dependencies, units and evidence through the same assembly checks.
+
 ## Benchmarks
 
 Identified plants published as RL research benchmarks live in this library, in a separate package (for example
