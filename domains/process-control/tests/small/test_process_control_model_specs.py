@@ -12,7 +12,7 @@ from process_control.instrumentation import (
     SensorBinding,
 )
 from process_control.model import ActionSpec, ExogenousSpec, FieldSpec, Interface, Params, SensorSpec
-from process_control.unit_registry import unit_definition
+from process_control.unit_registry import UnitDefinition, unit_definition
 
 
 def test_interface_accepts_named_signal_and_stream_specs():
@@ -97,11 +97,18 @@ def test_instrumentation_rejects_unknown_units_with_nearest_known_label() -> Non
 
 def test_unit_registry_stores_dimension_and_si_scale() -> None:
     """Keep representative labels mapped to dimensions and SI scale factors."""
-    assert unit_definition("m3/h") == ("volume_flow", 1.0 / 3600.0)
-    assert unit_definition("L/min") == ("volume_flow", 1e-3 / 60.0)
-    assert unit_definition("mg/L") == ("mass_concentration", 1e-3)
-    assert unit_definition("g") == ("mass", 1e-3)
-    assert unit_definition("°C·h") == ("temperature_time", 3600.0)
+    assert unit_definition("m3/h") == UnitDefinition("volume_flow", 1.0 / 3600.0)
+    assert unit_definition("L/min") == UnitDefinition("volume_flow", 1e-3 / 60.0)
+    assert unit_definition("mg/L") == UnitDefinition("mass_concentration", 1e-3)
+    assert unit_definition("g") == UnitDefinition("mass", 1e-3)
+    assert unit_definition("°C·h") == UnitDefinition("temperature_time", 3600.0)
+
+
+@pytest.mark.parametrize(("label", "offset"), [("degC", 273.15), ("°C", 273.15), ("K", 0.0)])
+def test_unit_registry_records_temperature_offsets(label: str, offset: float) -> None:
+    """Keep Celsius affine so that it cannot be converted to kelvin by scale alone."""
+    assert unit_definition(label).offset == offset
+    assert unit_definition(label).scale == 1.0
 
 
 def test_input_signal_can_declare_units_per_array_column() -> None:

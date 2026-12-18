@@ -1,65 +1,77 @@
-"""Known unit labels with their physical dimension and SI scale."""
+"""Known unit labels with their physical dimension and SI scale.
+
+A label converts as `value_SI = scale * value + offset`; only affine temperatures (`degC`, `°C`) carry a nonzero
+offset, so a converter cannot treat them as kelvin by scale alone.
+"""
 
 from collections.abc import Mapping
 from difflib import get_close_matches
 from math import pi
 from types import MappingProxyType
+from typing import NamedTuple
 
-UNIT_REGISTRY: Mapping[str, tuple[str, float]] = MappingProxyType(
+
+class UnitDefinition(NamedTuple):
+    dimension: str
+    scale: float
+    offset: float = 0.0
+
+
+UNIT_REGISTRY: Mapping[str, UnitDefinition] = MappingProxyType(
     {
-        "%": ("dimensionless", 0.01),
-        "1": ("dimensionless", 1.0),
-        "K": ("temperature", 1.0),
-        "L": ("volume", 1e-3),
-        "L/h": ("volume_flow", 1e-3 / 3600.0),
-        "L/h/rpm": ("volume_per_rotation", 1e-3 / 3600.0 * 60.0 / (2.0 * pi)),
-        "L/min": ("volume_flow", 1e-3 / 60.0),
-        "NTU": ("turbidity", 1.0),
-        "Pa": ("pressure", 1.0),
-        "degC": ("temperature", 1.0),
-        "dimensionless": ("dimensionless", 1.0),
-        "eq/m3": ("equivalent_concentration", 1.0),
-        "fraction": ("dimensionless", 1.0),
-        "g": ("mass", 1e-3),
-        "g/m3": ("mass_concentration", 1e-3),
-        "h": ("time", 3600.0),
-        "h-1": ("frequency", 1.0 / 3600.0),
-        "kWh": ("energy", 3.6e6),
-        "kg": ("mass", 1.0),
-        "kg N": ("mass", 1.0),
-        "kg/h": ("mass_flow", 1.0 / 3600.0),
-        "kg/m3": ("mass_concentration", 1.0),
-        "m": ("length", 1.0),
-        "m/h": ("velocity", 1.0 / 3600.0),
-        "m3": ("volume", 1.0),
-        "m3/d": ("volume_flow", 1.0 / 86400.0),
-        "m3/h": ("volume_flow", 1.0 / 3600.0),
-        "mV": ("voltage", 1e-3),
-        "mg COD/L": ("mass_concentration", 1e-3),
-        "mg Fe/L": ("mass_concentration", 1e-3),
-        "mg N/L": ("mass_concentration", 1e-3),
-        "mg O2/L": ("mass_concentration", 1e-3),
-        "mg P/L": ("mass_concentration", 1e-3),
-        "mg-COD/L": ("mass_concentration", 1e-3),
-        "mg-CaCO3/L": ("mass_concentration", 1e-3),
-        "mg/L": ("mass_concentration", 1e-3),
-        "mg/L as Cl2": ("mass_concentration", 1e-3),
-        "mg/L as N": ("mass_concentration", 1e-3),
-        "mol/h": ("molar_flow", 1.0 / 3600.0),
-        "mol/m3": ("molar_concentration", 1.0),
-        "mol/min": ("molar_flow", 1.0 / 60.0),
-        "mol/mol": ("dimensionless", 1.0),
-        "pH": ("pH", 1.0),
-        "ppmv": ("dimensionless", 1e-6),
-        "rpm": ("frequency", 2.0 * pi / 60.0),
-        "°C": ("temperature", 1.0),
-        "°C·h": ("temperature_time", 3600.0),
+        "%": UnitDefinition("dimensionless", 0.01),
+        "1": UnitDefinition("dimensionless", 1.0),
+        "K": UnitDefinition("temperature", 1.0),
+        "L": UnitDefinition("volume", 1e-3),
+        "L/h": UnitDefinition("volume_flow", 1e-3 / 3600.0),
+        "L/h/rpm": UnitDefinition("volume_per_rotation", 1e-3 / 3600.0 * 60.0 / (2.0 * pi)),
+        "L/min": UnitDefinition("volume_flow", 1e-3 / 60.0),
+        "NTU": UnitDefinition("turbidity", 1.0),
+        "Pa": UnitDefinition("pressure", 1.0),
+        "degC": UnitDefinition("temperature", 1.0, 273.15),
+        "dimensionless": UnitDefinition("dimensionless", 1.0),
+        "eq/m3": UnitDefinition("equivalent_concentration", 1.0),
+        "fraction": UnitDefinition("dimensionless", 1.0),
+        "g": UnitDefinition("mass", 1e-3),
+        "g/m3": UnitDefinition("mass_concentration", 1e-3),
+        "h": UnitDefinition("time", 3600.0),
+        "h-1": UnitDefinition("frequency", 1.0 / 3600.0),
+        "kWh": UnitDefinition("energy", 3.6e6),
+        "kg": UnitDefinition("mass", 1.0),
+        "kg N": UnitDefinition("mass", 1.0),
+        "kg/h": UnitDefinition("mass_flow", 1.0 / 3600.0),
+        "kg/m3": UnitDefinition("mass_concentration", 1.0),
+        "m": UnitDefinition("length", 1.0),
+        "m/h": UnitDefinition("velocity", 1.0 / 3600.0),
+        "m3": UnitDefinition("volume", 1.0),
+        "m3/d": UnitDefinition("volume_flow", 1.0 / 86400.0),
+        "m3/h": UnitDefinition("volume_flow", 1.0 / 3600.0),
+        "mV": UnitDefinition("voltage", 1e-3),
+        "mg COD/L": UnitDefinition("mass_concentration", 1e-3),
+        "mg Fe/L": UnitDefinition("mass_concentration", 1e-3),
+        "mg N/L": UnitDefinition("mass_concentration", 1e-3),
+        "mg O2/L": UnitDefinition("mass_concentration", 1e-3),
+        "mg P/L": UnitDefinition("mass_concentration", 1e-3),
+        "mg-COD/L": UnitDefinition("mass_concentration", 1e-3),
+        "mg-CaCO3/L": UnitDefinition("mass_concentration", 1e-3),
+        "mg/L": UnitDefinition("mass_concentration", 1e-3),
+        "mg/L as Cl2": UnitDefinition("mass_concentration", 1e-3),
+        "mg/L as N": UnitDefinition("mass_concentration", 1e-3),
+        "mol/h": UnitDefinition("molar_flow", 1.0 / 3600.0),
+        "mol/m3": UnitDefinition("molar_concentration", 1.0),
+        "mol/min": UnitDefinition("molar_flow", 1.0 / 60.0),
+        "mol/mol": UnitDefinition("dimensionless", 1.0),
+        "pH": UnitDefinition("pH", 1.0),
+        "ppmv": UnitDefinition("dimensionless", 1e-6),
+        "rpm": UnitDefinition("frequency", 2.0 * pi / 60.0),
+        "°C": UnitDefinition("temperature", 1.0, 273.15),
+        "°C·h": UnitDefinition("temperature_time", 3600.0),
     }
 )
 
 
-def unit_definition(label: str) -> tuple[str, float]:
-    """Return a unit label's dimension and scale to SI, or suggest a known label."""
+def unit_definition(label: str) -> UnitDefinition:
+    """Return a unit label's dimension, SI scale and offset, or suggest a known label."""
     try:
         return UNIT_REGISTRY[label]
     except KeyError as error:
