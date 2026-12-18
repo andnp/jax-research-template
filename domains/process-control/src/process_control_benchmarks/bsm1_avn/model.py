@@ -11,7 +11,7 @@ from process_control.actuators.lagged import BSM1_KLA_ACTUATOR, LaggedActuatorSt
 from process_control.actuators.lagged import reset as reset_lagged_actuator
 from process_control.actuators.lagged import step as step_lagged_actuator
 from process_control.components import ComponentSchema
-from process_control.flowsheet import Node, Port, build_flowsheet
+from process_control.flowsheet import ContinuousInput, Node, Port, build_flowsheet
 from process_control.instrumentation import (
     ActuatorBinding,
     FlowsheetReport,
@@ -24,6 +24,8 @@ from process_control.instrumentation import (
     SensorBinding,
     actuator_output_signal,
 )
+from process_control.integration_policy import IntegrationPolicy
+from process_control.integration_records import CheckResult, check_result
 from process_control.model import ActionSpec, ExogenousSpec, FieldSpec, Interface, Params, SensorSpec, bind
 from process_control.plants.activated_sludge import activated_sludge_flowsheet, settled_state
 from process_control.plants.bsm1_totalizer import BSM1Totalizer, BSM1TotalizerState
@@ -75,6 +77,48 @@ class BSM1AvNActuator:
 
     def output(self, state: BSM1AvNActuatorState) -> jax.Array:
         return state.stages[-1]
+
+    def continuous_input(
+        self,
+        state_name: str,
+        signal: str,
+        state: BSM1AvNActuatorState,
+        command: jax.Array,
+        params: KLAParams,
+    ) -> ContinuousInput[BSM1AvNActuatorState, KLAParams]:
+        def no_checks(
+            current: BSM1AvNActuatorState,
+            _: Mapping[str, jax.Array],
+            __: KLAParams,
+            ___: Mapping[str, jax.Array],
+        ) -> CheckResult:
+            del current
+            return check_result(())
+
+        def derivative(
+            current: BSM1AvNActuatorState,
+            selected_command: jax.Array,
+            actuator_params: KLAParams,
+            _: Mapping[str, jax.Array],
+        ) -> BSM1AvNActuatorState:
+            target = jnp.clip(
+                jnp.where(actuator_params.active, selected_command, 0.0),
+                BSM1_KLA_ACTUATOR.low,
+                BSM1_KLA_ACTUATOR.high,
+            )
+            previous_stages = jnp.concatenate((target[None], current.stages[:-1]))
+            return BSM1AvNActuatorState((previous_stages - current.stages) / BSM1_KLA_ACTUATOR.time_constant)
+
+        return ContinuousInput(
+            state_name=state_name,
+            signal=signal,
+            state=state,
+            command=command,
+            params=params,
+            output=self.output,
+            derivative=derivative,
+            policy=IntegrationPolicy((), no_checks, finite_state=True),
+        )
 
 
 @jax_dataclass
@@ -140,7 +184,14 @@ def build_bsm1_avn_model(
     sensors, instrument_params = _sensors(schema, config)
     actuators: dict[str, ActuatorBinding[BSM1AvNActuatorState, KLAParams]] = {
         **{
-            name: ActuatorBinding(BSM1AvNActuator(True), name, f"{name}_actuator", (), "h-1")
+            name: ActuatorBinding(
+                BSM1AvNActuator(True),
+                name,
+                f"{name}_actuator",
+                (),
+                "h-1",
+                continuous=BSM1AvNActuator(True).continuous_input,
+            )
             for name in ("kla_3", "kla_4", "kla_5")
         },
         "q_a": ActuatorBinding(BSM1AvNActuator(False), "q_a", "q_a_actuator", (), "m3/h"),
@@ -235,7 +286,7 @@ def build_bsm1_avn_model(
             ExogenousSpec("drive_q_r", "q_r", (), "m3/h", 0.0, HANDLE_LIMITS["q_r"][1]),
             *(() if isinstance(config.wastage, Open) else (ExogenousSpec("drive_q_w", "q_w", (), "m3/h", 0.0, HANDLE_LIMITS["q_w"][1]),)),
             ExogenousSpec("q_underflow", "q_underflow", (), "m3/h", 0.0, 1e6),
-            ExogenousSpec("temperature", "temperature", (), "°C", 0.0, 35.0),
+            ExogenousSpec("temperature", "temperature", (), "degC", 0.0, 35.0),
             ExogenousSpec("temperature_k", "temperature_k", (), "K", 273.15, 323.15),
             ExogenousSpec("influent_flow", "influent_flow", (), "m3/h", 0.0, 1e6),
             ExogenousSpec("influent_n_rate", "influent_n_rate", (), "kg/h", 0.0, 1e6),
@@ -332,7 +383,7 @@ def _signals() -> dict[str, InputSignalSpec]:
         "q_r": InputSignalSpec((), "m3/h"),
         "q_w": InputSignalSpec((), "m3/h"),
         "q_underflow": InputSignalSpec((), "m3/h"),
-        "temperature": InputSignalSpec((), "°C"),
+        "temperature": InputSignalSpec((), "degC"),
         "temperature_k": InputSignalSpec((), "K"),
         "influent_flow": InputSignalSpec((), "m3/h"),
         "influent_n_rate": InputSignalSpec((), "kg/h"),
@@ -400,7 +451,7 @@ def _sensors(schema: ComponentSchema, config: BSM1AvNConfig) -> tuple[dict[str, 
         (1.0 / 6.0, 0.0, 50.0, 1.25),
     )
     add(
-        "temperature", "temperature_sensor", "°C",
+        "temperature", "temperature_sensor", "degC",
         lambda _plant, _inlets, inputs, _report: inputs["temperature"],
         (1.0 / 60.0, 5.0, 35.0, 0.5),
     )
