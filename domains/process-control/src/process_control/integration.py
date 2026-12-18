@@ -7,7 +7,7 @@ projection once per nominal substep. Work is bounded so the advance stages under
 `vmap`. Reverse-mode differentiation follows the fixed retry and event path.
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Literal, NamedTuple
 
@@ -660,59 +660,55 @@ def _replay_accepted_path[S](
         endpoint_values = ()
 
     if system.registry.events:
-        @jax.custom_jvp
-        def event_duration(
+        def event_duration_with_events(
             origin: S,
             modes: IntegrationContext,
             duration: jax.Array,
             selected: jax.Array,
-            values: tuple[jax.Array, ...],
+            values: Sequence[jax.Array],
         ) -> jax.Array:
-            del origin, modes, selected, values
-            return duration
-
-        @event_duration.defjvp
-        def event_duration_jvp(primals, tangents):
-            origin, modes, duration, selected, values = primals
-            origin_dot, modes_dot, duration_dot, _, values_dot = tangents
             fixed_step = jax.lax.stop_gradient(duration)
-            _, state_surface_dot = jax.jvp(
-                lambda start, context, endpoint_values: endpoint(
-                    start, context, fixed_step, *endpoint_values
-                ),
-                (origin, modes, values),
-                (origin_dot, modes_dot, values_dot),
-            )
-            _, duration_surface_rate = jax.jvp(
-                lambda step: endpoint(
+            state_surface = endpoint(origin, modes, fixed_step, *values)
+            state_surface_dot = state_surface - jax.lax.stop_gradient(state_surface)
+
+            def duration_surface(step: jax.Array) -> jax.Array:
+                return endpoint(
                     jax.tree.map(jax.lax.stop_gradient, origin),
                     jax.tree.map(jax.lax.stop_gradient, modes),
                     step,
                     *jax.tree.map(jax.lax.stop_gradient, values),
-                ),
+                )
+
+            _, duration_surface_rate = jax.jvp(
+                duration_surface,
                 (fixed_step,),
                 (jnp.ones_like(fixed_step),),
             )
             weights = selected.astype(duration.dtype)
             denominator = jnp.sum(jnp.square(weights * duration_surface_rate))
             numerator = jnp.sum(weights * duration_surface_rate * state_surface_dot)
-            implicit_duration_dot = -numerator / jnp.where(denominator > 0.0, denominator, 1.0)
-            duration_dot = jnp.where(jnp.any(selected), implicit_duration_dot, duration_dot)
-            return duration, duration_dot
+            implicit_duration_delta = -numerator / jnp.where(denominator > 0.0, denominator, 1.0)
+            return fixed_step + jnp.where(
+                jnp.any(selected),
+                implicit_duration_delta,
+                duration - fixed_step,
+            )
+        event_duration = event_duration_with_events
     else:
-        def event_duration(
+        def event_duration_without_events(
             origin: S,
             modes: IntegrationContext,
             duration: jax.Array,
             selected: jax.Array,
-            values: tuple[jax.Array, ...],
+            values: Sequence[jax.Array],
         ) -> jax.Array:
             del origin, modes, selected, values
             return duration
+        event_duration = event_duration_without_events
 
     if system.registry.events:
         @jax.custom_jvp
-        def boundary_duration(
+        def boundary_duration_with_events(
             duration: jax.Array,
             event_offset: jax.Array,
             nominal_duration: jax.Array,
@@ -721,14 +717,18 @@ def _replay_accepted_path[S](
             del event_offset, nominal_duration, boundary
             return duration
 
-        @boundary_duration.defjvp
-        def boundary_duration_jvp(primals, tangents):
+        @boundary_duration_with_events.defjvp
+        def boundary_duration_jvp(
+            primals: tuple[jax.Array, jax.Array, jax.Array, jax.Array],
+            tangents: tuple[jax.Array, jax.Array, jax.Array, jax.Array],
+        ) -> tuple[jax.Array, jax.Array]:
             duration, event_offset, nominal_duration, boundary = primals
             duration_dot, event_offset_dot, nominal_duration_dot, _ = tangents
             duration_dot = jnp.where(boundary, nominal_duration_dot - event_offset_dot, duration_dot)
             return duration, duration_dot
+        boundary_duration = boundary_duration_with_events
     else:
-        def boundary_duration(
+        def boundary_duration_without_events(
             duration: jax.Array,
             event_offset: jax.Array,
             nominal_duration: jax.Array,
@@ -736,6 +736,7 @@ def _replay_accepted_path[S](
         ) -> jax.Array:
             del event_offset, nominal_duration, boundary
             return duration
+        boundary_duration = boundary_duration_without_events
 
     def replay(
         carry: tuple[S, Mapping[str, Mapping[str, jax.Array]], jax.Array, jax.Array],
