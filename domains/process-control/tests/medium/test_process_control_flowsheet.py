@@ -10,7 +10,7 @@ from jax.flatten_util import ravel_pytree
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.fields import EvaluationGroup, GroupResult, LocalField, Phase, PortSpec, PrescribedContext, StreamField
 from process_control.flowsheet import Flowsheet, Mixer, Node, Port, Splitter, advance_unit, build_flowsheet
-from process_control.integration_policy import IntegrationPolicy, ValidityRequirement, legacy_policy
+from process_control.integration_policy import IntegrationPolicy, ValidityRequirement, finite_only_policy, legacy_policy
 from process_control.integration_records import AdvanceStatus, check_result
 from process_control.streams import Stream
 
@@ -621,6 +621,20 @@ class TestIntegrationPolicies:
                 inlets={"influent": Port("n", "in")},
                 outlets={"waste": Port("n", "waste"), "rest": Port("n", "rest")},
             )
+
+    @pytest.mark.parametrize(("feed_flow", "succeeds"), [(FEED_FLOW, True), (jnp.nan, False)])
+    def test_finite_only_node_rejects_an_interval_that_goes_nonfinite(self, feed_flow: float, succeeds: bool) -> None:
+        """A finite-only node accepts a finite interval and reports one that drives its state non-finite."""
+        plant = build_flowsheet(
+            nodes={"t1": Node(DecayTank(), TANK_PARAMS, policy=finite_only_policy())},
+            connections=[],
+            inlets={"influent": Port("t1", "in")},
+            outlets={"effluent": Port("t1", "out")},
+        )
+
+        result = plant.advance({"t1": jnp.zeros(1)}, _feed(feed_flow), {}, 1.0, 10, plant.initial_context({}))
+
+        assert (int(result.status) == AdvanceStatus.SUCCESS) is succeeds
 
     def test_mode_ports_are_keyed_by_node_and_mode(self) -> None:
         """A mode maps to the input port that carries it, qualified by its node."""

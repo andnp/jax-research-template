@@ -3,7 +3,7 @@ from collections.abc import Mapping
 import jax
 import jax.numpy as jnp
 import pytest
-from process_control.integration_policy import IntegrationPolicy, legacy_policy
+from process_control.integration_policy import IntegrationPolicy, finite_only_policy, legacy_policy
 from process_control.integration_records import (
     NO_REASON,
     AdvanceChecks,
@@ -72,6 +72,24 @@ class TestIntegrationPolicy:
 
         assert result.failed.shape == (0,)
         assert dict(policy.modes) == {}
+
+    def test_finite_only_policy_flags_a_nonfinite_state_and_nothing_else(self) -> None:
+        """The finite-only policy declares no domain checks and owns no modes, but still rejects NaN state."""
+        policy = finite_only_policy()
+
+        finite = policy.check(jnp.array([1.0, 2.0]), {}, None, {})
+        nonfinite = policy.check(jnp.array([1.0, jnp.nan]), {}, None, {})
+
+        assert policy.check_names == ()
+        assert dict(policy.modes) == {}
+        assert finite.failed.tolist() == [False]
+        assert nonfinite.failed.tolist() == [True]
+
+    def test_finite_only_policy_accepts_a_stateless_node(self) -> None:
+        """A node with no state leaves has nothing to be non-finite, so the finite-only check passes."""
+        result = finite_only_policy().check(None, {}, None, {})
+
+        assert result.failed.tolist() == [False]
 
     def test_full_check_adds_finiteness_around_the_domain_only_check(self) -> None:
         """Stages can call the domain-only entry while complete checks retain finite-state rejection."""

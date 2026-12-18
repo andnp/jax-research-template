@@ -74,8 +74,8 @@ class IntegrationPolicy[S, P]:
         domain = self.check_domain(state, inputs, params, modes)
         if not self.finite_state:
             return domain
-        finite = jnp.all(jnp.stack(tuple(jnp.isfinite(value).all() for value in jax.tree.leaves(state))))
-        return check_result((~finite, *domain.failed))
+        nonfinite = jnp.any(jnp.stack([jnp.any(~jnp.isfinite(leaf)) for leaf in jax.tree.leaves(state)] or [jnp.array(False)]))
+        return check_result((nonfinite, *domain.failed))
 
 
 def legacy_policy[S, P]() -> IntegrationPolicy[S, P]:
@@ -85,3 +85,12 @@ def legacy_policy[S, P]() -> IntegrationPolicy[S, P]:
         return check_result(())
 
     return IntegrationPolicy((), no_checks, finite_state=False)
+
+
+def finite_only_policy[S, P]() -> IntegrationPolicy[S, P]:
+    """A policy that checks only that the state stays finite: no domain checks and no modes."""
+
+    def no_checks(state: S, inputs: Mapping[str, jax.Array], params: P, modes: Mapping[str, jax.Array]) -> CheckResult:
+        return check_result(())
+
+    return IntegrationPolicy((), no_checks, finite_state=True)
