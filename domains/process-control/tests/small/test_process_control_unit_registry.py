@@ -1,0 +1,24 @@
+"""Voltage and per-volt flow labels, as the T-101 trial declares its native units."""
+
+import math
+
+from process_control.unit_registry import unit_definition, validate_unit
+
+
+class TestVoltageLabels:
+    """Command and sensor voltages carry the voltage dimension at SI scale."""
+
+    def test_volt_shares_the_voltage_dimension_at_unit_scale(self) -> None:
+        """A volt label is the SI unit of the existing millivolt dimension."""
+        volt = unit_definition("V")
+
+        assert volt.dimension == unit_definition("mV").dimension
+        assert volt.scale == 1.0
+
+    def test_per_volt_flow_converts_hourly_gain_to_cubic_metres_per_second_per_volt(self) -> None:
+        """A pump gain of 0.01188 m3/h per volt is 3.3 mL/s per volt, and the label validates."""
+        validate_unit("m3/h/V")
+
+        gain_si = unit_definition("m3/h/V").scale * 0.01188
+
+        assert math.isclose(gain_si, 3.3e-6, rel_tol=1e-12)

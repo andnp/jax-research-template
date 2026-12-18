@@ -46,6 +46,8 @@ UNIT_REGISTRY: Mapping[str, UnitDefinition] = MappingProxyType(
         "m3": UnitDefinition("volume", 1.0),
         "m3/d": UnitDefinition("volume_flow", 1.0 / 86400.0),
         "m3/h": UnitDefinition("volume_flow", 1.0 / 3600.0),
+        "m3/h/V": UnitDefinition("volume_flow_per_voltage", 1.0 / 3600.0),
+        "V": UnitDefinition("voltage", 1.0),
         "mV": UnitDefinition("voltage", 1e-3),
         "mg COD/L": UnitDefinition("mass_concentration[COD]", 1e-3),
         "mg Fe/L": UnitDefinition("mass_concentration[Fe]", 1e-3),
