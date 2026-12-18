@@ -1,5 +1,6 @@
 from collections.abc import Callable, Mapping
 from dataclasses import fields, replace
+from typing import override
 
 import jax
 import jax.numpy as jnp
@@ -239,8 +240,25 @@ _LOOP_SCHEMA = ComponentSchema(
 )
 
 
-def _dynamic_loop_model():
-    unit = _LoopProbeUnit()
+class _FloorProbeUnit(_LoopProbeUnit):
+    """Drains at a constant rate and projects the state back to zero, so every substep's floor injects mass."""
+
+    @override
+    def derivatives(
+        self, state: jax.Array, inlets: Mapping[str, Stream], inputs: Mapping[str, jax.Array], params: None
+    ) -> jax.Array:
+        del inlets, inputs, params
+        return jnp.full_like(state, -1.0)
+
+    @override
+    def project(self, state: jax.Array, params: None) -> jax.Array:
+        del params
+        return jnp.maximum(state, 0.0)
+
+
+def _dynamic_loop_model(unit: _LoopProbeUnit | None = None, substeps: int = 1):
+    if unit is None:
+        unit = _LoopProbeUnit()
     signals = {
         "q_outlet": InputSignalSpec((), "m3/h"),
         "mode": InputSignalSpec((), "dimensionless"),
@@ -314,7 +332,7 @@ def _dynamic_loop_model():
         del params, inlets
         return {"probe": jnp.asarray(0.0)}
 
-    return bind(flowsheet, instrumentation, specs, 0.25, 1, initial_state, {})
+    return bind(flowsheet, instrumentation, specs, 0.25, substeps, initial_state, {})
 
 
 type DynamicLoopCase = tuple[
@@ -353,6 +371,45 @@ def test_bound_model_routes_dynamic_loop_mode_setpoint_and_manual_output(dynamic
         )
         assert status.integration_status == AdvanceStatus.SUCCESS
         assert jnp.allclose(sensors["output"], expected)
+
+
+def _dynamic_loop_exogenous() -> dict[str, jax.Array]:
+    return {
+        "mode": jnp.asarray(1),
+        "local_setpoint": jnp.asarray(20.0),
+        "manual_output": jnp.asarray(7.0),
+        "setpoint_weight": jnp.asarray(0.5),
+        "temperature": jnp.asarray(293.15),
+    }
+
+
+def test_step_status_reports_projection_injected_mass_summed_over_substeps() -> None:
+    """A floor that injects mass is reported per state component, accumulated over the step's substeps."""
+    model = _dynamic_loop_model(_FloorProbeUnit(), substeps=4)
+    params = model.default_params()
+    exogenous = _dynamic_loop_exogenous()
+    key = jax.random.key(131)
+    handle, _, _ = model.init(key, params, exogenous)
+    _, _, status = model.step(handle, {"setpoint": jnp.asarray(10.0)}, exogenous, key, params)
+
+    delta = status.projection_delta["probe"]
+    assert status.integration_status == AdvanceStatus.SUCCESS
+    assert isinstance(delta, jax.Array)
+    assert jnp.allclose(delta, 0.25)
+
+
+def test_step_status_projection_delta_is_zero_without_projection() -> None:
+    """Identity projections report no delta."""
+    model = _dynamic_loop_model()
+    params = model.default_params()
+    exogenous = _dynamic_loop_exogenous()
+    key = jax.random.key(132)
+    handle, _, _ = model.init(key, params, exogenous)
+    _, _, status = model.step(handle, {"setpoint": jnp.asarray(10.0)}, exogenous, key, params)
+
+    delta = status.projection_delta["probe"]
+    assert isinstance(delta, jax.Array)
+    assert jnp.array_equal(delta, jnp.asarray(0.0))
 
 
 def test_bound_model_runs_under_jit_vmap_and_scan():
