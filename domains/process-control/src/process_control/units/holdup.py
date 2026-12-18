@@ -220,8 +220,8 @@ class VariableHoldup:
     def derivatives(self, state: HoldupState, inlets: Mapping[str, Stream], inputs: Mapping[str, jax.Array], params: HoldupParams, outlets: Mapping[str, Stream]) -> HoldupState:
         inventory = reconstruct(self.chart, state)
         inlet_flows = jnp.stack([inlets[name].flow for name in self.inlets])
-        draws = self._draw_flows(inlet_flows, inputs)
-        overflow = self._overflow_flow(state, inlet_flows, draws, inputs, params)
+        draws = jnp.stack([outlets[name].flow for name in self.draws]) if self.draws else jnp.zeros((0,), dtype=inlet_flows.dtype)
+        overflow = outlets[self.overflow].flow if self.overflow is not None else jnp.zeros((), dtype=inlet_flows.dtype)
 
         source_rate = jnp.zeros_like(inventory.concentrations)
         for source in self.sources:

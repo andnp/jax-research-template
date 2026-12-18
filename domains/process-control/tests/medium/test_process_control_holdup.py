@@ -3,7 +3,7 @@
 Chemistry here is illustrative; the unit itself is generic.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import jax
 import jax.numpy as jnp
@@ -57,6 +57,16 @@ def _stream(flow: float, *components: float, schema: ComponentSchema = SCHEMA) -
 
 def _inputs(**signals: float) -> dict[str, jax.Array]:
     return {"temperature_k": TEMPERATURE, DRAW_INTERLOCK: jnp.asarray(0)} | {name: jnp.asarray(value) for name, value in signals.items()}
+
+
+def _rates(
+    unit: VariableHoldup,
+    state: HoldupState,
+    inlets: dict[str, Stream],
+    inputs: dict[str, jax.Array],
+    params: HoldupParams,
+) -> HoldupState:
+    return unit.derivatives(state, inlets, inputs, params, unit_outlets(unit, state, inlets, inputs, params))
 
 
 @dataclass(frozen=True)
@@ -294,17 +304,31 @@ class TestHydraulics:
         unit = _holdup(draws=("pump",), overflow="spill")
         state = HoldupState(jnp.asarray(5.0), jnp.array([10.0, 5.0]))
         q = float(weir_overflow_m3_per_h(jnp.asarray(5.0), GEOMETRY, WEIR))
-        derivative = unit.derivatives(state, {"feed": _stream(0.0, 0.0, 0.0)}, _inputs(q_pump=0.0), PARAMS, {})
+        derivative = _rates(unit, state, {"feed": _stream(0.0, 0.0, 0.0)}, _inputs(q_pump=0.0), PARAMS)
         assert float(derivative.volume_m3) == pytest.approx(-q)
         assert np.allclose(derivative.amount_coordinates, [-q * 2.0, -q * 1.0])
 
 
 class TestBalances:
+    def test_inventory_rates_use_the_resolved_draw_stream(self):
+        """Inventory rates consume the resolved outlet without recalculating its draw law."""
+        unit = _holdup()
+        state = HoldupState(jnp.asarray(5.0), jnp.array([10.0, 5.0]))
+        feed = {"feed": _stream(1.0, 2.0, 1.0)}
+        inputs = _inputs(q_pump=4.0)
+        outlets = unit_outlets(unit, state, feed, inputs, PLAIN_PARAMS)
+        outlets["pump"] = replace(outlets["pump"], flow=jnp.asarray(2.0))
+
+        derivative = unit.derivatives(state, feed, inputs, PLAIN_PARAMS, outlets)
+
+        assert float(derivative.volume_m3) == pytest.approx(-1.0)
+        assert np.allclose(derivative.amount_coordinates, [-2.0, -1.0])
+
     def test_draw_exceeding_inflow_drains_inventory(self):
         """Stored liquid supplies the excess draw, so volume and inventory both fall."""
         unit = _holdup()
         state = HoldupState(jnp.asarray(5.0), jnp.array([10.0, 5.0]))
-        derivative = unit.derivatives(state, {"feed": _stream(1.0, 2.0, 1.0)}, _inputs(q_pump=4.0), PLAIN_PARAMS, {})
+        derivative = _rates(unit, state, {"feed": _stream(1.0, 2.0, 1.0)}, _inputs(q_pump=4.0), PLAIN_PARAMS)
         assert float(derivative.volume_m3) == pytest.approx(-3.0)
         assert np.allclose(derivative.amount_coordinates, [2.0 - 4.0 * 2.0, 1.0 - 4.0 * 1.0])
 
@@ -315,7 +339,7 @@ class TestBalances:
         feed = {"feed": _stream(2.0, 0.0, 0.0)}
         signals = _inputs(q_pump=0.0)
 
-        derivative = unit.derivatives(state, feed, signals, PLAIN_PARAMS, {})
+        derivative = _rates(unit, state, feed, signals, PLAIN_PARAMS)
         assert float(derivative.amount_coordinates[0]) == pytest.approx(-0.3 * 8.0)
 
         result = advance_unit(unit, state, feed, signals, PLAIN_PARAMS, jnp.asarray(1.0), 20, finite_only_policy())
@@ -330,7 +354,8 @@ class TestBalances:
         streams = {"x": _stream(1.5, 1.0, 0.0), "y": _stream(0.25, 0.0, 6.0), "z": _stream(3.0, 2.0, 2.0)}
         state = HoldupState(jnp.asarray(5.0), jnp.array([10.0, 5.0]))
         derivatives = [
-            _holdup(inlets=order).derivatives(state, streams, _inputs(q_pump=1.0), PLAIN_PARAMS, {}) for order in (("x", "y", "z"), ("z", "x", "y"), ("y", "z", "x"))
+            _rates(_holdup(inlets=order), state, streams, _inputs(q_pump=1.0), PLAIN_PARAMS)
+            for order in (("x", "y", "z"), ("z", "x", "y"), ("y", "z", "x"))
         ]
         for other in derivatives[1:]:
             assert np.allclose(other.amount_coordinates, derivatives[0].amount_coordinates, rtol=0, atol=1e-12)
@@ -340,7 +365,7 @@ class TestBalances:
         """A holdup holding no liquid raises instead of dividing by its volume."""
         unit = _holdup()
         with pytest.raises(ValueError, match="holdup volume"):
-            unit.derivatives(HoldupState(jnp.asarray(0.0), jnp.ones(2)), {"feed": _stream(1.0, 0.0, 0.0)}, _inputs(q_pump=0.0), PLAIN_PARAMS, {})
+            _rates(unit, HoldupState(jnp.asarray(0.0), jnp.ones(2)), {"feed": _stream(1.0, 0.0, 0.0)}, _inputs(q_pump=0.0), PLAIN_PARAMS)
 
 
 class TestLoads:
@@ -359,10 +384,14 @@ class TestLoads:
     def test_load_and_inlet_carrying_the_same_mass_differ_only_in_volume(self):
         """A load matches an inlet's amount rate but adds no volume."""
         state = HoldupState(jnp.asarray(5.0), jnp.array([10.0, 5.0]))
-        loaded = _holdup(loads=("gas",)).derivatives(
-            state, {"feed": _stream(0.0, 0.0, 0.0)}, _inputs(q_pump=1.0) | {load_signal("gas"): jnp.array([6.0, 0.0])}, PLAIN_PARAMS, {}
+        loaded = _rates(
+            _holdup(loads=("gas",)),
+            state,
+            {"feed": _stream(0.0, 0.0, 0.0)},
+            _inputs(q_pump=1.0) | {load_signal("gas"): jnp.array([6.0, 0.0])},
+            PLAIN_PARAMS,
         )
-        fed = _holdup().derivatives(state, {"feed": _stream(2.0, 3.0, 0.0)}, _inputs(q_pump=1.0), PLAIN_PARAMS, {})
+        fed = _rates(_holdup(), state, {"feed": _stream(2.0, 3.0, 0.0)}, _inputs(q_pump=1.0), PLAIN_PARAMS)
         assert np.allclose(loaded.amount_coordinates, fed.amount_coordinates)
         assert float(loaded.volume_m3) == pytest.approx(-1.0)
         assert float(fed.volume_m3) == pytest.approx(1.0)
@@ -371,8 +400,8 @@ class TestLoads:
         """Declaring a load that carries nothing reproduces the derivative of a holdup without loads."""
         state = HoldupState(jnp.asarray(5.0), jnp.array([10.0, 5.0]))
         feed = {"feed": _stream(1.0, 2.0, 1.0)}
-        plain = _holdup().derivatives(state, feed, _inputs(q_pump=3.0), PLAIN_PARAMS, {})
-        loaded = _holdup(loads=("gas",)).derivatives(state, feed, _inputs(q_pump=3.0) | {load_signal("gas"): jnp.zeros(2)}, PLAIN_PARAMS, {})
+        plain = _rates(_holdup(), state, feed, _inputs(q_pump=3.0), PLAIN_PARAMS)
+        loaded = _rates(_holdup(loads=("gas",)), state, feed, _inputs(q_pump=3.0) | {load_signal("gas"): jnp.zeros(2)}, PLAIN_PARAMS)
         assert np.allclose(loaded.amount_coordinates, plain.amount_coordinates)
         assert float(loaded.volume_m3) == float(plain.volume_m3)
 
@@ -399,7 +428,7 @@ class TestFastChart:
             "feed": _stream(1.0, 3.0, 0.0, 0.0, 0.0, 0.0, 1.0, schema=schema),
             "feed2": _stream(0.5, 0.0, 4.0, 0.2, 0.1, 0.4, 0.0, schema=schema),
         }
-        derivative = unit.derivatives(state, feeds, _inputs(q_pump=2.0), PLAIN_PARAMS, {})
+        derivative = _rates(unit, state, feeds, _inputs(q_pump=2.0), PLAIN_PARAMS)
 
         physical = np.asarray(start.amounts)
         concentration = physical / 5.0
@@ -447,7 +476,7 @@ class TestCapacityLaw:
         state = HoldupState(jnp.asarray(volume), jnp.array([volume * 1.0, volume * 0.5]))
         inputs = _inputs(q_pump=draw) | {CAPACITY_ACTIVE: jnp.asarray(active)}
         spill = float(unit_outlets(unit, state, self.FEED, inputs, CAPACITY_PARAMS)["spill"].flow)
-        derivative = unit.derivatives(state, self.FEED, inputs, CAPACITY_PARAMS, {})
+        derivative = _rates(unit, state, self.FEED, inputs, CAPACITY_PARAMS)
         return spill, float(derivative.volume_m3), np.asarray(derivative.amount_coordinates)
 
     def test_below_capacity_nothing_spills_and_the_example_reaches_capacity_after_one_hour(self):
@@ -519,7 +548,7 @@ class TestWetInterlock:
         signals = _inputs(q_recirc=6.0, q_blowdown=3.0) | {DRAW_INTERLOCK: jnp.asarray(1)}
 
         outlets = unit_outlets(unit, state, feeds, signals, PLAIN_PARAMS)
-        derivative = unit.derivatives(state, feeds, signals, PLAIN_PARAMS, {})
+        derivative = _rates(unit, state, feeds, signals, PLAIN_PARAMS)
 
         assert float(outlets["recirc"].flow) == pytest.approx(6.0)
         assert float(outlets["blowdown"].flow) == pytest.approx(1.0)
@@ -544,7 +573,7 @@ class TestWetInterlock:
         signals = _inputs(q_recirc=2.0, q_blowdown=1.0) | {DRAW_INTERLOCK: jnp.asarray(1)}
         starved = unit_outlets(unit, state, feed, signals, PLAIN_PARAMS)
         assert float(starved["recirc"].flow + starved["blowdown"].flow) == pytest.approx(0.0)
-        derivative = unit.derivatives(state, feed, signals, PLAIN_PARAMS, {})
+        derivative = _rates(unit, state, feed, signals, PLAIN_PARAMS)
         assert float(derivative.volume_m3) == pytest.approx(0.0)
 
 

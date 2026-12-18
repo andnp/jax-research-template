@@ -7,7 +7,8 @@ from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.fields import Phase, PrescribedContext
 from process_control.inventory import HoldupState
 from process_control.streams import Stream
-from process_control.units.holdup import HoldupParams, VariableHoldup
+from process_control.units.contract import unit_outlets
+from process_control.units.holdup import DRAW_INTERLOCK, HoldupParams, VariableHoldup
 from process_control.units.reactive_cstr import ReactiveCSTR, ReactiveCSTRParams
 from process_control.units.stoichiometric_dose import StoichiometricDoseParams, StoichiometricDoseSource
 
@@ -199,18 +200,20 @@ def test_variable_holdup_dose_uses_current_inventory_volume() -> None:
         schema=schema,
         phase=Phase.LIQUID,
     )
-    inputs = {"q_out": jnp.asarray(0.0), "dose": jnp.asarray(2.0), "temperature_k": jnp.asarray(298.15)}
+    inputs = {
+        "q_out": jnp.asarray(0.0),
+        "dose": jnp.asarray(2.0),
+        "temperature_k": jnp.asarray(298.15),
+        DRAW_INTERLOCK: jnp.asarray(0),
+    }
     params = HoldupParams(v_min_m3=jnp.asarray(1e-3))
 
-    derivatives = tuple(
-        holdup.derivatives(
-            HoldupState(jnp.asarray(volume), jnp.zeros((2,))),
-            {"in": feed},
-            inputs,
-            params, {}
-        )
-        for volume in (2.0, 4.0)
-    )
+    derivatives = []
+    for volume in (2.0, 4.0):
+        state = HoldupState(jnp.asarray(volume), jnp.zeros((2,)))
+        inlets = {"in": feed}
+        outlets = unit_outlets(holdup, state, inlets, inputs, params)
+        derivatives.append(holdup.derivatives(state, inlets, inputs, params, outlets))
 
     assert jnp.allclose(derivatives[0].amount_coordinates, derivatives[1].amount_coordinates)
     assert jnp.allclose(derivatives[0].amount_coordinates, jnp.asarray((2.0, 0.0)))
