@@ -46,6 +46,12 @@ class TransferRoute:
 
 @dataclass(frozen=True, slots=True)
 class ExternalTransferRoute:
+    """Route an exogenous rate integrated as a zero-order hold over one control interval.
+
+    Use this only when the benchmark defines the source as held for the full interval; equalization's
+    inlet flow uses that convention. For time-varying sources, record the flow in an SDK ledger instead.
+    """
+
     key: str
     exogenous_factors: tuple[tuple[str, ...], ...]
     sign: float
