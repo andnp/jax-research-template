@@ -77,6 +77,7 @@ class DisturbanceSpec:
     mean_magnitude: float
     mean_duration_steps: float
     time_weighted: bool = False
+    first_arrival_window_steps: int | None = None
 
     def __post_init__(self) -> None:
         if isinstance(self.type_id, bool) or not isinstance(self.type_id, Integral):
@@ -96,6 +97,9 @@ class DisturbanceSpec:
             raise ValueError("pulse means must be positive and duration must be at least one step")
         if not isinstance(self.time_weighted, bool):
             raise ValueError("time_weighted must be a bool")
+        window = self.first_arrival_window_steps
+        if window is not None and (isinstance(window, bool) or not isinstance(window, Integral) or window < 1):
+            raise ValueError("first_arrival_window_steps must be a positive integer or None")
 
 
 @jax_dataclass

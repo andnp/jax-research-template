@@ -158,3 +158,16 @@ def test_expiring_last_mark_clears_its_carried_total() -> None:
 
     assert jnp.all(next_state.active_magnitudes == 0.0)
     assert arrivals.counts.shape == (0,)
+
+
+@pytest.mark.parametrize("window", [0, -3, True, 2.5])
+def test_first_arrival_window_must_be_a_positive_integer(window: object) -> None:
+    """Only unset or positive integer windows define a first-arrival guarantee."""
+    with pytest.raises(ValueError, match="first_arrival_window_steps"):
+        DisturbanceSpec(DISTURBANCE_RAIN_STORM, 0.1, 1.0, 2.0, first_arrival_window_steps=window)  # type: ignore[arg-type]
+
+
+def test_unset_or_positive_first_arrival_window_is_accepted() -> None:
+    """Specs default to no window and accept any positive integer window."""
+    assert DisturbanceSpec(DISTURBANCE_RAIN_STORM, 0.1, 1.0, 2.0).first_arrival_window_steps is None
+    assert DisturbanceSpec(DISTURBANCE_RAIN_STORM, 0.1, 1.0, 2.0, first_arrival_window_steps=1).first_arrival_window_steps == 1
