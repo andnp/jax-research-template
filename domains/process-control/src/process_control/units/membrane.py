@@ -109,8 +109,8 @@ def membrane_ledger() -> LedgerSpec[Mapping[str, object], RhsEvaluation]:
     return LedgerSpec(
         "membrane",
         {
-            "backwash_time": "h/h",
-            "cip_time": "h/h",
+            "backwash_time": "dimensionless",
+            "cip_time": "dimensionless",
             "permeate_volume": "m3/h",
             "pumping_energy": "kWh/h",
         },
