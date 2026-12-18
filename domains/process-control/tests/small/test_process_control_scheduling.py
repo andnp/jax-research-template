@@ -1,7 +1,14 @@
 import jax
 import jax.numpy as jnp
 import pytest
-from process_control.scheduling import held_sample, periodic_event, sample_and_hold
+from process_control.scheduling import Schedule, held_sample, periodic_event, sample_and_hold
+
+
+def test_schedule_evaluates_its_function_at_time_with_context() -> None:
+    """A schedule passes the step time and context to its function unchanged."""
+    schedule = Schedule(lambda time, context: time + context["shift"])
+
+    assert schedule.function(jnp.asarray(4.0), {"shift": jnp.asarray(2.0)}) == 6.0
 
 
 def test_periodic_event_respects_period_and_phase() -> None:

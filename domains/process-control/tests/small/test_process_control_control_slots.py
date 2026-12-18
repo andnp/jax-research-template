@@ -7,11 +7,12 @@ from process_control.control_slots.action_space import ActionSpace
 from process_control.control_slots.evaluation import ControlSlotsState, initial_state, latch_open_actions, step_controls
 from process_control.control_slots.loop import Loop, PIControllerAdapter, PIDControllerAdapter
 from process_control.control_slots.modulator import DutyCycle, Modulator, apply_modulator
-from process_control.control_slots.sources import Fixed, Offset, Open, Schedule, evaluate_setpoint, evaluate_source
+from process_control.control_slots.sources import Fixed, Offset, Open, evaluate_setpoint, evaluate_source
 from process_control.controllers.loop_mode import LoopModeCodes
 from process_control.controllers.pi_controller import PIControllerParams, PIControllerState, step_with_diagnostics
 from process_control.controllers.pid_controller import PIDControllerParams, PIDControllerState
 from process_control.controllers.pid_controller import step_with_diagnostics as pid_step_with_diagnostics
+from process_control.scheduling import Schedule
 
 
 def _pi_state(state: ControlSlotsState, name: str = "kla") -> PIControllerState:

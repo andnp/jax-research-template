@@ -6,7 +6,7 @@ from math import isfinite
 import jax
 import jax.numpy as jnp
 
-from process_control.control_slots.sources import Schedule
+from process_control.scheduling import Schedule
 
 SAFETY_FACTOR = 1.6
 MAXIMUM_GROWTH_RATE_AT_15_C_PER_DAY = 0.47

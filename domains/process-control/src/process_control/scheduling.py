@@ -1,7 +1,17 @@
 """Pure scheduling primitives for sampled process signals."""
 
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+
 import jax
 import jax.numpy as jnp
+
+
+@dataclass(frozen=True)
+class Schedule:
+    """A time- and context-dependent scalar, traced inside JIT."""
+
+    function: Callable[[jax.Array, Mapping[str, jax.Array]], float | jax.Array]
 
 
 def periodic_event(step: jax.Array, period_steps: int, phase_steps: int = 0) -> jax.Array:

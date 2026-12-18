@@ -10,6 +10,7 @@ import jax
 import jax.numpy as jnp
 
 from process_control.control_slots.sources import SourceDeclaration, collect_open_sources
+from process_control.scheduling import Schedule
 
 
 @dataclass(frozen=True)
@@ -26,7 +27,7 @@ class ActionSpace:
     env_step_period: int
 
     @classmethod
-    def collect(cls, declarations: Sequence[SourceDeclaration], default_period: int) -> ActionSpace:
+    def collect(cls, declarations: Sequence[SourceDeclaration | Schedule], default_period: int) -> ActionSpace:
         if default_period <= 0:
             raise ValueError("default decision period must be positive")
 

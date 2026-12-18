@@ -2,25 +2,19 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
 import jax
 import jax.numpy as jnp
 
+from process_control.scheduling import Schedule
+
 
 @dataclass(frozen=True)
 class Fixed:
     value: float | jax.Array
-
-    def open_sources(self) -> tuple[Open, ...]:
-        return ()
-
-
-@dataclass(frozen=True)
-class Schedule:
-    function: Callable[[jax.Array, Mapping[str, jax.Array]], float | jax.Array]
 
     def open_sources(self) -> tuple[Open, ...]:
         return ()
@@ -55,15 +49,19 @@ class Offset:
     delta: Open
 
     def open_sources(self) -> tuple[Open, ...]:
-        return (*self.base.open_sources(), self.delta)
+        return (*_open_sources_of(self.base), self.delta)
 
 
 type Source = Fixed | Schedule | Open
 type Setpoint = Source | Offset
 
 
-def collect_open_sources(sources: Sequence[SourceDeclaration]) -> tuple[Open, ...]:
-    return tuple(open_source for source in sources for open_source in source.open_sources())
+def _open_sources_of(source: SourceDeclaration | Schedule) -> tuple[Open, ...]:
+    return () if isinstance(source, Schedule) else source.open_sources()
+
+
+def collect_open_sources(sources: Sequence[SourceDeclaration | Schedule]) -> tuple[Open, ...]:
+    return tuple(open_source for source in sources for open_source in _open_sources_of(source))
 
 
 def evaluate_source(
