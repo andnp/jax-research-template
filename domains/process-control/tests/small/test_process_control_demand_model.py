@@ -1,8 +1,6 @@
 import jax.numpy as jnp
-from process_control.chemistry.demand_model import (
-    BREAKPOINT_CL2_TO_NH3_N_MASS_RATIO,
-    compute_demand,
-)
+from process_control.chemistry.demand_model import BREAKPOINT_CL2_TO_NH3_N_MASS_RATIO
+from process_control_benchmarks.chlorine.composition import compute_demand
 
 
 def test_chlorine_demand_uses_breakpoint_mass_ratio() -> None:

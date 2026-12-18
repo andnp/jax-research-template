@@ -6,7 +6,7 @@ import jax.numpy as jnp
 from process_control._jax_dataclass import jax_dataclass
 from process_control.model import BoundModel, Handle, Params, StepStatus
 from process_control.scenarios.diurnal_phase import diurnal_phase
-from process_control.scenarios.diurnal_source import DiurnalSourceState
+from process_control.scenarios.diurnal_source import DiurnalFlowState
 from process_control.scenarios.diurnal_source import reset as reset_source
 
 from process_control_benchmarks.environment import EnvParams, EnvState
@@ -44,7 +44,7 @@ class RejectWaterMetrics:
 @jax_dataclass
 class RejectWaterScenarioState:
     step_count: jax.Array
-    source_state: DiurnalSourceState
+    source_state: DiurnalFlowState
     initial_status: StepStatus
     last_observation: jax.Array
     last_metrics: RejectWaterMetrics

@@ -6,8 +6,7 @@ import jax.numpy as jnp
 from process_control._jax_dataclass import jax_dataclass
 from process_control.disturbances.generator import DisturbanceState
 from process_control.model import BoundModel, Handle, Params, StepStatus
-from process_control.scenarios.diurnal_source import DiurnalSourceState
-from process_control.scenarios.diurnal_source import reset as reset_source
+from process_control_benchmarks.chlorine.composition import ChlorineInfluentState, reset_influent
 from process_control_benchmarks.chlorine.config import ChlorineBenchmarkConfig
 from process_control_benchmarks.chlorine.model import build_chlorine_model, flow_ceiling
 from process_control_benchmarks.chlorine.scenario import (
@@ -48,7 +47,7 @@ class ChlorineMetrics:
 @jax_dataclass
 class ChlorineScenarioState:
     step_count: jax.Array
-    source_state: DiurnalSourceState
+    source_state: ChlorineInfluentState
     disturbance_state: DisturbanceState
     initial_status: StepStatus
     last_observation: jax.Array
@@ -84,7 +83,7 @@ class ChlorineEnvironment:
         scenario_key, model_key = split_step_keys(key)
         scenario_state = ChlorineScenarioState(
             step_count=jnp.asarray(0, dtype=jnp.int32),
-            source_state=reset_source(scenario_key),
+            source_state=reset_influent(scenario_key),
             disturbance_state=DisturbanceState.create(
                 self.config.disturbance_specs,
                 jax.random.fold_in(key, 2),

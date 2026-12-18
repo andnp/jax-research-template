@@ -24,12 +24,12 @@ from process_control.inventory import HoldupState, IdentityChart
 from process_control.kinetics import ZERO_CELSIUS
 from process_control.ledger import LedgerSpec
 from process_control.model import ActionSpec, BoundModel, ExogenousSpec, FieldSpec, Interface, Params, SensorSpec, bind
-from process_control.scenarios.diurnal_source import DIURNAL_TEMPERATURE_C
 from process_control.streams import Stream
 from process_control.units.holdup import DRAW_INTERLOCK, HoldupParams, OverflowLaw, VariableHoldup, holdup_policy
 from process_control.units.monod_uptake import MonodUptakeSource
 from process_control.units.reactive_cstr import ReactiveCSTR, ReactiveCSTRParams, nonnegative
 
+from process_control_benchmarks.chlorine.composition import DIURNAL_TEMPERATURE_C
 from process_control_benchmarks.reject_water.config import RejectWaterConfig
 
 NITRIFICATION_MAX_RATE = "nitrification_max_rate_mg_n_per_l_h"

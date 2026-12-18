@@ -10,6 +10,7 @@ durations are the one-parameter positive-valued assumptions of the Poisson recta
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from math import exp, fsum, isfinite
 from numbers import Integral, Real
@@ -19,12 +20,7 @@ import jax
 import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
-from process_control.disturbances.types import (
-    DISTURBANCE_DEMAND_SLUG,
-    DISTURBANCE_RAIN_STORM,
-    apply_disturbance_type,
-    rain_storm_flow,
-)
+from process_control.disturbances.types import DISTURBANCE_DEMAND_SLUG, DISTURBANCE_RAIN_STORM, rain_storm_flow
 from process_control.streams import Stream
 
 DEFAULT_DISTURBANCE_SLOTS = 16
@@ -240,19 +236,18 @@ def advance_disturbances(
     return next_state, DisturbanceArrivals(jnp.stack(counts), jnp.stack(magnitudes), jnp.stack(durations))
 
 
-def apply_disturbances(state: DisturbanceState, stream: Stream) -> Stream:
+class DisturbanceEffects(NamedTuple):
+    """A benchmark's composition change for one magnitude of each disturbance type."""
+
+    demand_slug: Callable[[Stream, jax.Array], Stream]
+    rain_storm: Callable[[Stream, jax.Array], Stream]
+
+
+def apply_disturbances(state: DisturbanceState, stream: Stream, effects: DisturbanceEffects) -> Stream:
     """Apply carried sums of active marks, once per disturbance type."""
     demand_total, rain_total = state.active_magnitudes
-    stream = apply_disturbance_type(
-        stream,
-        jnp.asarray(DISTURBANCE_DEMAND_SLUG, dtype=jnp.int32),
-        demand_total,
-    )
-    return apply_disturbance_type(
-        stream,
-        jnp.asarray(DISTURBANCE_RAIN_STORM, dtype=jnp.int32),
-        rain_total,
-    )
+    stream = effects.demand_slug(stream, demand_total)
+    return effects.rain_storm(stream, rain_total)
 
 
 def disturbed_flow(state: DisturbanceState, flow: jax.Array) -> jax.Array:

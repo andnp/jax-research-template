@@ -4,12 +4,11 @@ import jax
 import jax.numpy as jnp
 from process_control._jax_dataclass import jax_dataclass
 from process_control.scenarios.diurnal_phase import diurnal_phase
-from process_control.scenarios.diurnal_source import DiurnalSourceParams, DiurnalSourceState
+from process_control.scenarios.diurnal_source import DiurnalFlowParams, DiurnalFlowState
 from process_control.scenarios.diurnal_source import reset as source_reset
 from process_control.scenarios.diurnal_source import step as source_step
 from process_control.scenarios.sinusoidal_channel import ChannelParams, channel_step
 
-from process_control_benchmarks.chlorine.schema import chlorine_schema
 from process_control_benchmarks.drinking_water_train.config import DrinkingWaterTrainConfig
 from process_control_benchmarks.drinking_water_train.model import PRESSURE_PA, TEMPERATURE_K
 
@@ -31,7 +30,7 @@ class DrinkingWaterScenarioParams:
 @jax_dataclass
 class DrinkingWaterScenarioState:
     step_count: jax.Array
-    source: DiurnalSourceState
+    source: DiurnalFlowState
     turbidity_drift: jax.Array
 
 
@@ -77,19 +76,16 @@ def advance_scenario(
     state: DrinkingWaterScenarioState,
     key: jax.Array,
 ) -> ScenarioAdvance:
-    source_params = DiurnalSourceParams(
+    source_params = DiurnalFlowParams(
         mean_flow=params.mean_flow,
         diurnal_amplitude=params.diurnal_amplitude,
         min_flow=params.min_flow,
         max_flow=params.max_flow,
-        demand_offset=0.0,
-        flow_demand_coefficient=0.0,
-        demand_noise_std=0.0,
         drift_scale=params.flow_drift_scale,
         steps_per_day=config.steps_per_day,
     )
     source_key, turbidity_key = jax.random.split(key)
-    new_source, _, inflow, _ = source_step(state.source, state.step_count, source_params, source_key, chlorine_schema())
+    new_source, inflow = source_step(state.source, state.step_count, source_params, source_key)
     phase = diurnal_phase(state.step_count, config.steps_per_day, config.steps_per_day)
     turbidity_params = ChannelParams(
         mean=params.turbidity_mean,

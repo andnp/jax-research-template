@@ -5,8 +5,14 @@ import jax.numpy as jnp
 from process_control._jax_dataclass import jax_dataclass
 from process_control.disturbances.generator import DisturbanceState, advance_disturbances, apply_disturbances
 from process_control.kinetics import ZERO_CELSIUS
-from process_control.scenarios.diurnal_source import DIURNAL_TEMPERATURE_C, DiurnalSourceParams, DiurnalSourceState
-from process_control.scenarios.diurnal_source import step as source_step
+from process_control.scenarios.diurnal_source import DiurnalFlowParams
+from process_control_benchmarks.chlorine.composition import (
+    CHLORINE_DISTURBANCE_EFFECTS,
+    DIURNAL_TEMPERATURE_C,
+    ChlorineInfluentState,
+    DemandCompositionParams,
+    influent_step,
+)
 from process_control_benchmarks.chlorine.config import ChlorineBenchmarkConfig
 from process_control_benchmarks.chlorine.schema import chlorine_schema
 
@@ -24,7 +30,7 @@ class ChlorineScenarioParams:
 
 
 class ScenarioAdvance(NamedTuple):
-    source_state: DiurnalSourceState
+    source_state: ChlorineInfluentState
     disturbance_state: DisturbanceState
     exogenous: dict[str, dict[str, jax.Array]]
 
@@ -44,23 +50,25 @@ def initial_exogenous(params: ChlorineScenarioParams) -> dict[str, dict[str, jax
 def advance_scenario(
     config: ChlorineBenchmarkConfig,
     params: ChlorineScenarioParams,
-    source_state: DiurnalSourceState,
+    source_state: ChlorineInfluentState,
     disturbance_state: DisturbanceState,
     step_count: jax.Array,
     key: jax.Array,
 ) -> ScenarioAdvance:
-    source_params = DiurnalSourceParams(
+    flow_params = DiurnalFlowParams(
         mean_flow=params.mean_flow,
         diurnal_amplitude=params.diurnal_amplitude,
         min_flow=params.min_flow,
         max_flow=params.max_flow,
-        demand_offset=params.demand_offset,
-        flow_demand_coefficient=params.flow_demand_coefficient,
-        demand_noise_std=params.demand_noise_std,
         drift_scale=params.drift_scale,
         steps_per_day=config.steps_per_day,
     )
-    next_source_state, stream, _, _ = source_step(source_state, step_count, source_params, key, chlorine_schema())
+    composition = DemandCompositionParams(
+        demand_offset=params.demand_offset,
+        flow_demand_coefficient=params.flow_demand_coefficient,
+        demand_noise_std=params.demand_noise_std,
+    )
+    next_source_state, stream = influent_step(source_state, step_count, flow_params, composition, key)
     next_disturbance_state, _ = advance_disturbances(
         disturbance_state,
         config.disturbance_specs,
@@ -68,7 +76,7 @@ def advance_scenario(
         arrival_weight=stream.flow / params.mean_flow,
         max_arrival_weight=max(config.max_flow / config.mean_flow, 1e-6),
     )
-    stream = apply_disturbances(next_disturbance_state, stream)
+    stream = apply_disturbances(next_disturbance_state, stream, CHLORINE_DISTURBANCE_EFFECTS)
     exogenous: dict[str, dict[str, jax.Array]] = {
         "influent": {
             "flow": stream.flow,

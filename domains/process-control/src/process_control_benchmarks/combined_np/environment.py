@@ -7,7 +7,7 @@ import jax
 import jax.numpy as jnp
 from process_control._jax_dataclass import jax_dataclass
 from process_control.model import BoundModel, Handle, Params, StepStatus
-from process_control.scenarios.diurnal_source import DiurnalSourceState
+from process_control.scenarios.diurnal_source import DiurnalFlowState
 from process_control.scenarios.diurnal_source import reset as reset_source
 from process_control_benchmarks.combined_np.config import CombinedNPConfig
 from process_control_benchmarks.combined_np.model import build_combined_np_model
@@ -52,7 +52,7 @@ class CombinedNPMetrics:
 @jax_dataclass
 class CombinedNPScenarioState:
     step_count: jax.Array
-    source_state: DiurnalSourceState
+    source_state: DiurnalFlowState
     initial_status: StepStatus
     last_observation: jax.Array
     last_metrics: CombinedNPMetrics

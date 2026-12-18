@@ -3,9 +3,9 @@ from dataclasses import replace
 import jax
 import jax.numpy as jnp
 import pytest
-from process_control.chemistry.demand_model import compute_demand
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.disturbances.generator import (
+    DisturbanceEffects,
     DisturbanceSpec,
     DisturbanceState,
     advance_disturbances,
@@ -14,30 +14,25 @@ from process_control.disturbances.generator import (
     required_disturbance_slots,
 )
 from process_control.disturbances.types import (
-    AMMONIA_N,
-    DEMAND,
-    DISTURBANCE_COMPONENTS,
     DISTURBANCE_DEMAND_SLUG,
     DISTURBANCE_RAIN_STORM,
-    FREE_CHLORINE,
-    ORGANICS,
-    TURBIDITY,
+    RAIN_STORM_FLOW_PER_MAGNITUDE,
 )
 from process_control.fields import Phase
 from process_control.streams import Stream
 
 SCHEMA = ComponentSchema(
-    names=DISTURBANCE_COMPONENTS,
-    particulate=(False,) * len(DISTURBANCE_COMPONENTS),
-    tss_factor=(0.0,) * len(DISTURBANCE_COMPONENTS),
-    bases=tuple(ComponentBasis("mg/L", Quantity.PROXY, name) for name in DISTURBANCE_COMPONENTS),
+    names=("tracer",),
+    particulate=(False,),
+    tss_factor=(0.0,),
+    bases=(ComponentBasis("mg/L", Quantity.PROXY, "tracer"),),
 )
 
 
-def _stream(flow: float, values: dict[str, jax.typing.ArrayLike]) -> Stream:
+def _stream(flow: float, tracer: float) -> Stream:
     return Stream(
         flow=jnp.asarray(flow),
-        components=jnp.stack([jnp.asarray(values.get(name, 0.0)) for name in SCHEMA.names]),
+        components=jnp.asarray([tracer]),
         temperature_k=jnp.asarray(293.15),
         pressure_pa=jnp.asarray(101_325.0),
         schema=SCHEMA,
@@ -45,8 +40,16 @@ def _stream(flow: float, values: dict[str, jax.typing.ArrayLike]) -> Stream:
     )
 
 
-def _value(stream: Stream, name: str) -> jax.Array:
-    return stream.components[SCHEMA.index(name)]
+def _adding_effects() -> DisturbanceEffects:
+    """Each type adds a distinct multiple of its carried total to the tracer."""
+
+    def adding(scale: float):
+        def effect(stream: Stream, magnitude: jax.Array) -> Stream:
+            return replace(stream, components=stream.components + scale * magnitude)
+
+        return effect
+
+    return DisturbanceEffects(demand_slug=adding(1.0), rain_storm=adding(10.0))
 
 
 def test_generator_has_fixed_shape_and_lane_specific_sequences_under_jit_vmap() -> None:
@@ -86,29 +89,7 @@ def test_generator_has_fixed_shape_and_lane_specific_sequences_under_jit_vmap() 
 
 
 def test_overlapping_marks_are_combined_once_per_disturbance_type() -> None:
-    """Overlapping pulses combine their magnitudes before changing the transport."""
-    state = DisturbanceState.create((), jax.random.key(0), 2)
-    state = replace(
-        state,
-        remaining_steps=state.remaining_steps.at[:2].set(jnp.asarray((2, 2))),
-        magnitudes=state.magnitudes.at[:2].set(jnp.asarray((2.0, 3.0))),
-        type_ids=state.type_ids.at[:2].set(
-            jnp.asarray((DISTURBANCE_DEMAND_SLUG, DISTURBANCE_RAIN_STORM))
-        ),
-        active_magnitudes=jnp.asarray((2.0, 3.0)),
-    )
-    stream = _stream(100.0, {FREE_CHLORINE: 1.0})
-
-    result = jax.jit(apply_disturbances)(state, stream)
-
-    assert result.flow == pytest.approx(130.0)
-    assert _value(result, AMMONIA_N) == pytest.approx(0.2 * (100.0 / 130.0) + 0.6)
-    assert _value(result, TURBIDITY) == pytest.approx(49.0)
-    assert _value(result, ORGANICS) == pytest.approx(1.0 * (100.0 / 130.0) + 0.9)
-
-
-def test_flow_only_path_matches_the_full_stream_flow() -> None:
-    """Scenarios that drop disturbed composition get the same flow as the full stream path."""
+    """Overlapping pulses combine their magnitudes before changing the stream."""
     state = DisturbanceState.create((), jax.random.key(0), 2)
     state = replace(
         state,
@@ -117,27 +98,29 @@ def test_flow_only_path_matches_the_full_stream_flow() -> None:
         type_ids=state.type_ids.at[:2].set(jnp.asarray((DISTURBANCE_DEMAND_SLUG, DISTURBANCE_RAIN_STORM))),
         active_magnitudes=jnp.asarray((2.0, 3.0)),
     )
-    stream = _stream(100.0, {FREE_CHLORINE: 1.0})
 
-    flow = jax.jit(disturbed_flow)(state, stream.flow)
+    result = jax.jit(apply_disturbances, static_argnums=2)(state, _stream(100.0, 1.0), _adding_effects())
 
-    assert jnp.array_equal(flow, apply_disturbances(state, stream).flow)
+    assert result.components[0] == pytest.approx(1.0 + 2.0 + 10.0 * 3.0)
+
+
+def test_disturbed_flow_carries_only_the_rain_storm_total() -> None:
+    """Flow-only scenarios see the rain total and ignore demand pulses."""
+    state = DisturbanceState.create((), jax.random.key(0), 2)
+    state = replace(state, active_magnitudes=jnp.asarray((2.0, 3.0)))
+
+    flow = jax.jit(disturbed_flow)(state, jnp.asarray(100.0))
+
+    assert flow == pytest.approx(100.0 + 3.0 * RAIN_STORM_FLOW_PER_MAGNITUDE)
 
 
 def test_applying_no_active_marks_preserves_stream_exactly() -> None:
     """Unconditional zero-magnitude application is an exact identity."""
-    stream = _stream(
-        0.0,
-        {
-            FREE_CHLORINE: 1.0,
-            DEMAND: compute_demand(jnp.asarray(3.0), jnp.asarray(5.0), jnp.asarray(4.0)),
-            AMMONIA_N: 3.0,
-            TURBIDITY: 4.0,
-            ORGANICS: 5.0,
-        },
-    )
+    stream = _stream(0.0, 3.0)
 
-    result = jax.jit(apply_disturbances)(DisturbanceState.create((), jax.random.key(0), 2), stream)
+    result = jax.jit(apply_disturbances, static_argnums=2)(
+        DisturbanceState.create((), jax.random.key(0), 2), stream, _adding_effects()
+    )
 
     for actual, expected in zip(jax.tree.leaves(result), jax.tree.leaves(stream), strict=True):
         assert jnp.array_equal(actual, expected)

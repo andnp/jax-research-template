@@ -1,7 +1,7 @@
 import jax
 import jax.numpy as jnp
 from process_control.disturbances.generator import DisturbanceState
-from process_control.scenarios.diurnal_source import DIURNAL_TEMPERATURE_C, DiurnalSourceState
+from process_control_benchmarks.chlorine.composition import DIURNAL_TEMPERATURE_C, ChlorineInfluentState
 from process_control_benchmarks.chlorine.config import ChlorineBenchmarkConfig
 from process_control_benchmarks.chlorine.scenario import advance_scenario, default_scenario_params, initial_exogenous
 from process_control_benchmarks.chlorine.schema import chlorine_schema
@@ -18,7 +18,7 @@ def test_chlorine_scenario_emits_one_influent_stream_truth() -> None:
     result = advance_scenario(
         config,
         params,
-        DiurnalSourceState.create(),
+        ChlorineInfluentState.create(),
         DisturbanceState.create(config.disturbance_specs, jax.random.key(0), config.disturbance_slot_count),
         jnp.asarray(0, dtype=jnp.int32),
         jax.random.PRNGKey(17),
