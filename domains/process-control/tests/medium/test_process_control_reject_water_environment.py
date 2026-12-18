@@ -12,9 +12,9 @@ from process_control_benchmarks.reject_water.environment import RejectWaterScena
 type RejectWaterState = EnvState[Handle, RejectWaterScenarioState]
 
 
-def test_reject_water_matches_the_noise_free_legacy_trace() -> None:
-    """Match flows, tank volume, analyzer sampling and timing; the bound plant moves NH4, and the reward on it, by under 0.01."""
-    fixture = json.loads((Path(__file__).parents[1] / "fixtures/reject_water_legacy_noise_free.json").read_text())
+def test_reject_water_matches_the_noise_free_continuous_reference_trace() -> None:
+    """Match continuous pump flows, tank volume, analyzer sampling and timing."""
+    fixture = json.loads((Path(__file__).parents[1] / "fixtures/reject_water_continuous_noise_free.json").read_text())
     columns = {name: index for index, name in enumerate(fixture["columns"])}
     trace = jnp.asarray(fixture["trace"])
     config = RejectWaterConfig(nh4_noise_std=0.0, drift_scale=0.0)

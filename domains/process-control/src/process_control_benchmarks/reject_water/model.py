@@ -44,7 +44,7 @@ def reject_water_schema() -> ComponentSchema:
         names=("ammonia_n",),
         particulate=(False,),
         tss_factor=(0.0,),
-        bases=(ComponentBasis("mg/L as N", Quantity.PROXY, "N"),),
+        bases=(ComponentBasis("mg N/L", Quantity.PROXY, "N"),),
     )
 
 
@@ -104,6 +104,7 @@ def build_reject_water_model(config: RejectWaterConfig) -> BoundModel:
     )
     nh4_high = config.nh4_range_high
     main_flow_high = config.max_flow
+    reject_pump = RampLimitedPump()
     instrumentation = Instrumentation(
         sensors={
             "nh4": SensorBinding(
@@ -111,10 +112,10 @@ def build_reject_water_model(config: RejectWaterConfig) -> BoundModel:
                 "effluent.ammonia_n",
                 "nh4_analyzer",
                 (),
-                "mg/L as N",
+                "mg N/L",
                 _effluent_ammonia,
             ),
-            "nh4_ideal": SensorBinding(PassthroughInstrument(), "effluent.ammonia_n", "nh4_ideal", (), "mg/L as N", _effluent_ammonia),
+            "nh4_ideal": SensorBinding(PassthroughInstrument(), "effluent.ammonia_n", "nh4_ideal", (), "mg N/L", _effluent_ammonia),
             "tank_volume": SensorBinding(PassthroughInstrument(), "reject_tank.volume", "tank_volume", (), "m3", _tank_volume),
             "main_flow": SensorBinding(PassthroughInstrument(), "main.flow", "main_flow", (), "m3/h", inlet_flow_read("main")),
             "reject_flow": SensorBinding(PassthroughInstrument(), "reject_tank.return.flow", "reject_flow", (), "m3/h", _return_flow),
@@ -124,7 +125,15 @@ def build_reject_water_model(config: RejectWaterConfig) -> BoundModel:
             "overflow_flow": SensorBinding(PassthroughInstrument(), "overflow.flow", "overflow_flow", (), "m3/h", _overflow_flow),
         },
         actuators={
-            "reject": ActuatorBinding(RampLimitedPump(), RETURN_FLOW_SIGNAL, "reject_pump", (), "m3/h", _realized_return),
+            "reject": ActuatorBinding(
+                reject_pump,
+                RETURN_FLOW_SIGNAL,
+                "reject_pump",
+                (),
+                "m3/h",
+                _realized_return,
+                continuous=reject_pump.continuous_input,
+            ),
         },
         loops={},
         signals={
@@ -156,7 +165,7 @@ def build_reject_water_model(config: RejectWaterConfig) -> BoundModel:
     def stream(flow_low: float, flow_high: float, concentration: float) -> dict[str, FieldSpec]:
         return {
             "flow": FieldSpec((), "m3/h", flow_low, flow_high),
-            "components": FieldSpec((1,), ("mg/L as N",), (concentration,), (concentration,)),
+            "components": FieldSpec((1,), ("mg N/L",), (concentration,), (concentration,)),
             "temperature_k": FieldSpec((), "K", TEMPERATURE_K, TEMPERATURE_K),
             "pressure_pa": FieldSpec((), "Pa", PRESSURE_PA, PRESSURE_PA),
         }
@@ -173,8 +182,8 @@ def build_reject_water_model(config: RejectWaterConfig) -> BoundModel:
             ExogenousSpec("temperature", "temperature", (), "K", TEMPERATURE_K, TEMPERATURE_K),
         ),
         sensors=(
-            SensorSpec("nh4", (), "mg/L as N", 0.0, nh4_high, "nh4"),
-            SensorSpec("nh4_ideal", (), "mg/L as N", 0.0, nh4_high, "nh4_ideal"),
+            SensorSpec("nh4", (), "mg N/L", 0.0, nh4_high, "nh4"),
+            SensorSpec("nh4_ideal", (), "mg N/L", 0.0, nh4_high, "nh4_ideal"),
             SensorSpec("tank_volume", (), "m3", 0.0, config.reject_tank_max, "tank_volume"),
             SensorSpec("main_flow", (), "m3/h", config.min_flow, main_flow_high, "main_flow"),
             SensorSpec("reject_flow", (), "m3/h", 0.0, config.q_reject_max, "reject_flow"),
