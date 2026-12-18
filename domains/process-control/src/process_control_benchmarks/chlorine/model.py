@@ -125,6 +125,7 @@ def build_chlorine_model(config: ChlorineBenchmarkConfig) -> BoundModel:
     )
     residual_high = config.residual_range_high
     flow_high = flow_ceiling(config)
+    dose_pump = RampLimitedPump()
     instrumentation = Instrumentation(
         sensors={
             "residual": SensorBinding(
@@ -142,7 +143,16 @@ def build_chlorine_model(config: ChlorineBenchmarkConfig) -> BoundModel:
                 input_signal_read(actuator_output_signal("dose")),
             ),
         },
-        actuators={"dose": ActuatorBinding(RampLimitedPump(), "dose", "dose_pump", (), "mg/L as Cl2")},
+        actuators={
+            "dose": ActuatorBinding(
+                dose_pump,
+                "dose",
+                "dose_pump",
+                (),
+                "mg/L as Cl2",
+                continuous=dose_pump.continuous_input,
+            )
+        },
         loops=loops,
         signals={"dose": InputSignalSpec((), "mg/L as Cl2")},
         default_params={
