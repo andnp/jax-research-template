@@ -7,9 +7,8 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 from process_control._jax_dataclass import jax_dataclass
-from process_control.actuators.lagged import BSM1_KLA_ACTUATOR, LaggedActuatorState
+from process_control.actuators.lagged import BSM1_KLA_ACTUATOR
 from process_control.actuators.lagged import reset as reset_lagged_actuator
-from process_control.actuators.lagged import step as step_lagged_actuator
 from process_control.components import ComponentSchema
 from process_control.flowsheet import ContinuousInput, Node, Port, build_flowsheet
 from process_control.instrumentation import (
@@ -64,11 +63,8 @@ class BSM1AvNActuator:
         self, state: BSM1AvNActuatorState, command: jax.Array, params: KLAParams, dt: jax.Array
     ) -> tuple[BSM1AvNActuatorState, jax.Array]:
         if self.lagged:
-            lagged = LaggedActuatorState(state.stages)
-            next_state, output = step_lagged_actuator(
-                lagged, jnp.where(params.active, command, 0.0), BSM1_KLA_ACTUATOR, dt
-            )
-            return BSM1AvNActuatorState(next_state.stages), output
+            del state, command, params, dt
+            raise RuntimeError("BSM1-AvN KLA actuators must be bound through continuous_input")
         return BSM1AvNActuatorState(command[None]), command
 
     def commit(self, state: BSM1AvNActuatorState, realized: jax.Array, params: KLAParams) -> BSM1AvNActuatorState:

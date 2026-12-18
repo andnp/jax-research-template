@@ -118,7 +118,7 @@ def test_unit_registry_keeps_basis_qualifiers_in_the_dimension() -> None:
     assert unit_definition("kg N").dimension != unit_definition("kg").dimension
 
 
-@pytest.mark.parametrize(("label", "offset"), [("degC", 273.15), ("°C", 273.15), ("K", 0.0)])
+@pytest.mark.parametrize(("label", "offset"), [("degC", 273.15), ("K", 0.0)])
 def test_unit_registry_records_temperature_offsets(label: str, offset: float) -> None:
     """Keep Celsius affine so that it cannot be converted to kelvin by scale alone."""
     assert unit_definition(label).offset == offset

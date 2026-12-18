@@ -1,6 +1,6 @@
 """Known unit labels with their physical dimension and SI scale.
 
-A label converts as `value_SI = scale * value + offset`; only affine temperatures (`degC`, `°C`) carry a nonzero
+A label converts as `value_SI = scale * value + offset`; only affine temperatures (`degC`) carry a nonzero
 offset, so a converter cannot treat them as kelvin by scale alone. A basis qualifier is part of the dimension,
 written `dimension[basis]` (`kg N` is `mass[N]`), so `mg N/L` and `mg/L` are not interchangeable.
 """
@@ -52,11 +52,9 @@ UNIT_REGISTRY: Mapping[str, UnitDefinition] = MappingProxyType(
         "mg N/L": UnitDefinition("mass_concentration[N]", 1e-3),
         "mg O2/L": UnitDefinition("mass_concentration[O2]", 1e-3),
         "mg P/L": UnitDefinition("mass_concentration[P]", 1e-3),
-        "mg-COD/L": UnitDefinition("mass_concentration[COD]", 1e-3),
         "mg-CaCO3/L": UnitDefinition("mass_concentration[CaCO3]", 1e-3),
         "mg/L": UnitDefinition("mass_concentration", 1e-3),
         "mg/L as Cl2": UnitDefinition("mass_concentration[Cl2]", 1e-3),
-        "mg/L as N": UnitDefinition("mass_concentration[N]", 1e-3),
         "min": UnitDefinition("time", 60.0),
         "mol/h": UnitDefinition("molar_flow", 1.0 / 3600.0),
         "mol/m3": UnitDefinition("molar_concentration", 1.0),
@@ -66,7 +64,6 @@ UNIT_REGISTRY: Mapping[str, UnitDefinition] = MappingProxyType(
         "ppmv": UnitDefinition("dimensionless", 1e-6),
         "rpm": UnitDefinition("frequency", 2.0 * pi / 60.0),
         "s": UnitDefinition("time", 1.0),
-        "°C": UnitDefinition("temperature", 1.0, 273.15),
         "°C·h": UnitDefinition("temperature_time", 3600.0),
     }
 )

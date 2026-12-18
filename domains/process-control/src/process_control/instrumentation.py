@@ -6,8 +6,7 @@ import jax
 import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
-from process_control.actuators.ramp_limited import RampLimitedActuatorParams, RampLimitedActuatorState
-from process_control.actuators.ramp_limited import step as ramp_limited_step
+from process_control.actuators.ramp_limited import RampLimitedActuatorState
 from process_control.controllers.loop_mode import LoopModeCodes
 from process_control.controllers.pi_controller import PIControllerParams, PIControllerState, track_output
 from process_control.controllers.pi_controller import reset as pi_reset
@@ -344,17 +343,8 @@ class RampLimitedPump:
     def apply(
         self, state: RampLimitedActuatorState, command: jax.Array, params: RampPumpParams, dt: jax.Array
     ) -> tuple[RampLimitedActuatorState, jax.Array]:
-        actuator_params = RampLimitedActuatorParams(
-            max_output=params.maximum,
-            min_output=params.minimum,
-            max_ramp_rate=params.ramp_rate,
-        )
-        _, realized = ramp_limited_step(state, command, actuator_params, dt)
-        starting = (state.current_output <= params.stop_output) & (command > params.stop_output)
-        realized = jnp.where(starting, jnp.maximum(realized, params.stop_output), realized)
-        stopped = (params.minimum > 0.0) & (command <= params.stop_output)
-        realized = jnp.where(jnp.logical_not(params.active) | stopped | (realized < params.stop_output), 0.0, realized)
-        return RampLimitedActuatorState(current_output=realized), realized
+        del state, command, params, dt
+        raise RuntimeError("RampLimitedPump must be bound through continuous_input")
 
     def commit(
         self, state: RampLimitedActuatorState, realized: jax.Array, params: RampPumpParams

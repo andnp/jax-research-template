@@ -1,5 +1,6 @@
 import jax
 import jax.numpy as jnp
+import pytest
 from process_control.controllers.pid_instrument import PIDLoopInstrument, PIDLoopParams
 from process_control.instrumentation import (
     FlowMeterInstrument,
@@ -43,68 +44,14 @@ def test_chlorine_flow_sensor_clips_the_measured_range() -> None:
     assert next_state.held_value == measured
 
 
-def test_ramp_pump_starts_from_its_configured_output() -> None:
-    """The configured initial output participates in the first ramp-limited move."""
+def test_ramp_pump_rejects_interval_held_output() -> None:
+    """Require ramp-limited flow to enter the plant as integrated state."""
     instrument = RampLimitedPump()
-    params = RampPumpParams(
-        jnp.asarray(0.0), jnp.asarray(8.0), jnp.asarray(10.0), jnp.asarray(3.0)
-    )
+    params = RampPumpParams(jnp.asarray(0.0), jnp.asarray(8.0), jnp.asarray(10.0))
     state = instrument.reset(params)
 
-    _, realized = instrument.apply(state, jnp.asarray(8.0), params, jnp.asarray(0.25))
-
-    assert realized == 5.5
-
-
-def test_ramp_pump_can_be_off_below_its_minimum_running_output() -> None:
-    """Keep zero as an off state while positive commands run at the minimum."""
-    instrument = RampLimitedPump()
-    params = RampPumpParams(
-        jnp.asarray(2.0),
-        jnp.asarray(10.0),
-        jnp.asarray(100.0),
-    )
-    state = instrument.reset(params)
-
-    state, stopped = instrument.apply(state, jnp.asarray(0.0), params, jnp.asarray(1.0))
-    _, running = instrument.apply(state, jnp.asarray(1.0), params, jnp.asarray(1.0))
-
-    assert stopped == 0.0
-    assert running == 2.0
-
-
-def test_ramp_pump_restarts_when_one_ramp_step_is_below_stop_threshold() -> None:
-    """Cross the stop threshold on startup instead of remaining off forever."""
-    instrument = RampLimitedPump()
-    params = RampPumpParams(
-        jnp.asarray(0.0),
-        jnp.asarray(100.0),
-        jnp.asarray(10.0),
-        stop_output=jnp.asarray(5.0),
-    )
-    state = instrument.reset(params)
-
-    state, output = instrument.apply(state, jnp.asarray(50.0), params, jnp.asarray(0.25))
-
-    assert output == 5.0
-    assert state.current_output == 5.0
-
-
-def test_zero_minimum_pump_ramps_down_on_a_zero_command() -> None:
-    """Preserve the configured ramp-down path when zero is a reachable output."""
-    instrument = RampLimitedPump()
-    params = RampPumpParams(
-        jnp.asarray(0.0),
-        jnp.asarray(100.0),
-        jnp.asarray(10.0),
-        initial_output=jnp.asarray(20.0),
-    )
-    state = instrument.reset(params)
-
-    state, output = instrument.apply(state, jnp.asarray(0.0), params, jnp.asarray(0.25))
-
-    assert output == 17.5
-    assert state.current_output == 17.5
+    with pytest.raises(RuntimeError, match="must be bound through continuous_input"):
+        instrument.apply(state, jnp.asarray(8.0), params, jnp.asarray(0.25))
 
 
 def test_chlorine_controller_supports_remote_setpoint_and_manual_hold() -> None:

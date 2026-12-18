@@ -6,7 +6,6 @@ import jax
 import jax.numpy as jnp
 from process_control.actuators.lagged import BSM1_KLA_ACTUATOR, LaggedActuatorState
 from process_control.actuators.lagged import reset as lagged_actuator_reset
-from process_control.actuators.lagged import step as lagged_actuator_step
 from process_control.components import ComponentSchema
 from process_control.controllers.derivative import DerivativeParams, DerivativeState
 from process_control.controllers.derivative import step as derivative_step
@@ -93,8 +92,8 @@ class BSM1KLAActuator:
     def apply(
         self, state: LaggedActuatorState, command: jax.Array, params: None, dt: jax.Array
     ) -> tuple[LaggedActuatorState, jax.Array]:
-        del params
-        return lagged_actuator_step(state, command, BSM1_KLA_ACTUATOR, dt)
+        del state, command, params, dt
+        raise RuntimeError("BSM1 KLA actuators must be bound through continuous_input")
 
     def commit(self, state: LaggedActuatorState, realized: jax.Array, params: None) -> LaggedActuatorState:
         del realized, params

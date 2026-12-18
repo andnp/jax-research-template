@@ -10,7 +10,7 @@ import jax
 import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
-from process_control.lag_chain import advance_lag_chain, time_constant_for_t90
+from process_control.lag_chain import time_constant_for_t90
 
 
 @dataclass(frozen=True)
@@ -38,10 +38,3 @@ class LaggedActuatorState:
 def reset(output: jax.Array, params: LaggedActuatorParams) -> LaggedActuatorState:
     """An actuator at rest at `output`."""
     return LaggedActuatorState(stages=jnp.full(params.order, jnp.asarray(output)))
-
-
-def step(state: LaggedActuatorState, command: jax.Array, params: LaggedActuatorParams, dt: jax.Array) -> tuple[LaggedActuatorState, jax.Array]:
-    """Advance over dt with the command held, returning the realised output."""
-    target = jnp.clip(command, params.low, params.high)
-    stages = advance_lag_chain(state.stages, target, params.time_constant, dt)
-    return LaggedActuatorState(stages=stages), stages[-1]

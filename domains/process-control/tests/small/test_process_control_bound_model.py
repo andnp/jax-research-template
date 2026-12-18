@@ -103,6 +103,7 @@ def _equalization_model(
             raise TypeError("flowsheet report is required")
         return report.outlets["outlet"].flow
 
+    outlet_pump = RampLimitedPump()
     sensor_params = LevelSensorParams(jnp.asarray(0.25), jnp.asarray(0.0), jnp.asarray(5.0), jnp.asarray(0.0))
     flow_sensor_params = LevelSensorParams(jnp.asarray(0.0), jnp.asarray(0.0), jnp.asarray(150.0), jnp.asarray(0.0))
     instrumentation = Instrumentation(
@@ -113,7 +114,13 @@ def _equalization_model(
         },
         actuators={
             "outlet": ActuatorBinding(
-                RampLimitedPump(), "q_outlet", "pump", (), "m3/h", outlet_feedback
+                outlet_pump,
+                "q_outlet",
+                "pump",
+                (),
+                "m3/h",
+                outlet_feedback,
+                continuous=outlet_pump.continuous_input,
             )
         },
         loops={},
@@ -269,6 +276,7 @@ def _dynamic_loop_model(unit: _LoopProbeUnit | None = None, substeps: int = 1):
         "temperature": InputSignalSpec((), "K"),
     }
     loop_modes = LoopModeCodes(remote=1, local=2, manual=(3,))
+    outlet_pump = RampLimitedPump()
 
     def output_sensor(
         plant: Mapping[str, object], inlets: Mapping[str, object],
@@ -285,7 +293,16 @@ def _dynamic_loop_model(unit: _LoopProbeUnit | None = None, substeps: int = 1):
                 PassthroughInstrument(), "q_outlet", "output", (), "m3/h", input_signal_read("q_outlet")
             ),
         },
-        actuators={"outlet": ActuatorBinding(RampLimitedPump(), "q_outlet", "pump", (), "m3/h")},
+        actuators={
+            "outlet": ActuatorBinding(
+                outlet_pump,
+                "q_outlet",
+                "pump",
+                (),
+                "m3/h",
+                continuous=outlet_pump.continuous_input,
+            )
+        },
         loops={
             "control": LoopBinding(
                 PILevelLoop(loop_modes), "pv", "outlet", "setpoint", "loop", (), "m3/h",

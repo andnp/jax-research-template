@@ -9,8 +9,6 @@ from process_control.instrumentation import (
     PassthroughActuator,
     PILevelLoop,
     PILevelLoopParams,
-    RampLimitedPump,
-    RampPumpParams,
 )
 
 
@@ -25,18 +23,6 @@ def test_level_sensor_applies_lag_and_declared_range():
     assert jnp.isfinite(reading)
     assert reading <= params.high
     assert adapter.reading(next_state) == reading
-
-
-def test_ramp_pump_limits_manipulated_flow():
-    """The equalization outlet pump applies its configured rate limit to a direct command."""
-    adapter = RampLimitedPump()
-    params = RampPumpParams(jnp.array(0.0), jnp.array(100.0), jnp.array(10.0))
-    state = adapter.reset(params)
-
-    next_state, realized = adapter.apply(state, jnp.array(50.0), params, jnp.array(1.0))
-
-    assert realized == 10.0
-    assert next_state.current_output == realized
 
 
 def test_passthrough_actuator_applies_discrete_command_at_the_boundary():
