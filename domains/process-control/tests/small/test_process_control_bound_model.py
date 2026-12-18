@@ -1098,7 +1098,7 @@ def test_interval_integral_sensor_resets_per_step_and_differentiates() -> None:
     assert float(sensors["volume_integral"]) == 0.0
 
     capture_step = jax.jit(model.step, static_argnames=("capture_substeps",))
-    _, _, captured_status = capture_step(
+    _, captured, captured_status = capture_step(
         handle,
         {"outlet": jnp.asarray(0.0)},
         inlet,
@@ -1107,6 +1107,7 @@ def test_interval_integral_sensor_resets_per_step_and_differentiates() -> None:
         capture_substeps=True,
     )
     captured_integrals = captured_status.substep_sensors["volume_integral"]
+    assert float(captured["volume_integral"]) == pytest.approx(39.375, abs=1e-6)
     assert captured_integrals.shape == (4,)
     assert float(jnp.sum(captured_integrals)) == pytest.approx(39.375, abs=1e-6)
 

@@ -428,15 +428,18 @@ class BoundModel:
                 ),
             )
             proposed_sensors = {name: readings[-1] for name, readings in substep_sensors.items()}
-        else:
-            for index, (name, binding) in enumerate(self.instrumentation.sensors.items()):
-                truth = _sensor_truth(binding, report_state, inlets, sensor_inputs, report, advanced.quadratures)
-                new_sensor_state, reading = binding.adapter.sample(
-                    sensor_states[name], truth, params.instruments[binding.params_name], self.control_period,
-                    jax.random.fold_in(key, index),
-                )
-                sensor_states[name] = new_sensor_state
-                proposed_sensors[name] = reading
+        for index, (name, binding) in enumerate(self.instrumentation.sensors.items()):
+            if capture_substeps and not isinstance(binding.read, IntervalIntegral):
+                continue
+            # A captured delta covers only one substep. Sample the full integral
+            # from the pre-step instrument state so capture preserves the interval reading.
+            truth = _sensor_truth(binding, report_state, inlets, sensor_inputs, report, advanced.quadratures)
+            new_sensor_state, reading = binding.adapter.sample(
+                handle._state.sensor_states[name], truth, params.instruments[binding.params_name], self.control_period,
+                jax.random.fold_in(key, index),
+            )
+            sensor_states[name] = new_sensor_state
+            proposed_sensors[name] = reading
         sensors_valid = jnp.all(jnp.stack([jnp.all(jnp.isfinite(value)) for value in proposed_sensors.values()])) if proposed_sensors else jnp.asarray(True)
         success = (advanced.status == AdvanceStatus.SUCCESS) & sensors_valid & exogenous_valid
         proposed = _RuntimeState(
