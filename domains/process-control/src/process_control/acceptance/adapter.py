@@ -66,7 +66,7 @@ class Step(NamedTuple):
     status: Mapping[str, jax.Array]
 
 
-class Build(Protocol):
+class Build[ExogenousT](Protocol):
     """Adapter that exposes an initial state and one compiled transition."""
 
     @property
@@ -78,7 +78,7 @@ class Build(Protocol):
     def initial_state(self, params: jax.Array, initial: Mapping[str, jax.Array]) -> PyTree: ...
 
     def compile(self, params: jax.Array) -> Callable[
-        [PyTree, Mapping[str, jax.Array], Exogenous, jax.Array], Step
+        [PyTree, Mapping[str, jax.Array], ExogenousT, jax.Array], Step
     ]:
         """Return transition(state, action, exogenous, key) -> Step, safe under jax.jit and jax.vmap."""
 

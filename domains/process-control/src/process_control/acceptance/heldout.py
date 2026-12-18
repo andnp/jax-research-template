@@ -44,12 +44,12 @@ def _trajectory(boundary: Mapping[str, jax.Array], sensors: Mapping[str, jax.Arr
     return jnp.concatenate((jnp.expand_dims(jnp.asarray(boundary[name]), 0), sensors[name]))
 
 
-def _replay(
-    build: Build,
+def _replay[ExogenousT](
+    build: Build[ExogenousT],
     values: jax.Array,
     initial: Mapping[str, jax.Array],
     actions: Mapping[str, jax.Array],
-    exogenous: Mapping[str, jax.Array],
+    exogenous: ExogenousT,
     keys: jax.Array,
 ) -> tuple[Mapping[str, jax.Array], Mapping[str, jax.Array], Mapping[str, jax.Array]]:
     """Boundary-0 sensors, per-interval sensors and per-interval status for one parameter vector."""
@@ -57,7 +57,7 @@ def _replay(
     state0 = build.initial_state(values, initial)
 
     def advance(
-        state: PyTree, inputs: tuple[Mapping[str, jax.Array], Mapping[str, jax.Array], jax.Array]
+        state: PyTree, inputs: tuple[Mapping[str, jax.Array], ExogenousT, jax.Array]
     ) -> tuple[PyTree, tuple[Mapping[str, jax.Array], Mapping[str, jax.Array]]]:
         action, exogenous_step, step_key = inputs
         step = transition(state, action, exogenous_step, step_key)
@@ -67,13 +67,13 @@ def _replay(
     return build.sensors(state0), sensors, status
 
 
-def heldout_error(
-    build: Build,
+def heldout_error[ExogenousT](
+    build: Build[ExogenousT],
     params: ParameterVector,
     *,
     initial: Mapping[str, jax.Array],
     actions: Mapping[str, jax.Array],
-    exogenous: Mapping[str, jax.Array],
+    exogenous: ExogenousT,
     rows: Mapping[str, jax.Array],
     thresholds: Mapping[str, SensorThreshold],
     key: jax.Array,

@@ -23,13 +23,13 @@ def _lane_deviation(base: PyTree, changed: PyTree, lanes: int) -> jax.Array:
     return jnp.max(jnp.stack(per_leaf), axis=0)
 
 
-def batched_transition(
-    build: Build,
+def batched_transition[ExogenousT](
+    build: Build[ExogenousT],
     params: ParameterVector,
     *,
     initial: Mapping[str, jax.Array],
     actions: Mapping[str, jax.Array],
-    exogenous: Mapping[str, jax.Array],
+    exogenous: ExogenousT,
     key: jax.Array,
     lanes: int,
     changed_lane: int,
@@ -55,7 +55,7 @@ def batched_transition(
     keys = jax.random.split(key, horizon)
 
     def advance(
-        state: PyTree, inputs: tuple[Mapping[str, jax.Array], Mapping[str, jax.Array], jax.Array]
+        state: PyTree, inputs: tuple[Mapping[str, jax.Array], ExogenousT, jax.Array]
     ) -> tuple[PyTree, tuple[Mapping[str, jax.Array], Mapping[str, jax.Array]]]:
         action, exogenous_step, step_key = inputs
         step = transition(state, action, exogenous_step, step_key)

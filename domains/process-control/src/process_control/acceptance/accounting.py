@@ -17,7 +17,7 @@ GATE = "G8 interval accounting"
 FLAG_ORDER = ("exogenous_valid", "sensors_valid", "plant_valid", "held")
 
 
-def _nonfinite_rows(tree: Mapping[str, jax.Array] | Sequence[jax.Array], intervals: int) -> jax.Array:
+def _nonfinite_rows(tree: PyTree, intervals: int) -> jax.Array:
     bad = jnp.zeros(intervals, dtype=bool)
     for leaf in jax.tree.leaves(tree):
         flat = jnp.reshape(jnp.asarray(leaf), (intervals, -1))
@@ -41,13 +41,13 @@ def _repeated_rows(boundaries: jax.Array) -> jax.Array:
     return jnp.all(jnp.reshape(same, (same.shape[0], -1)), axis=1)
 
 
-def interval_accounting(
-    build: Build,
+def interval_accounting[ExogenousT](
+    build: Build[ExogenousT],
     params: ParameterVector,
     *,
     initial: Mapping[str, jax.Array],
     actions: Mapping[str, jax.Array],
-    exogenous: Mapping[str, jax.Array],
+    exogenous: ExogenousT,
     key: jax.Array,
     always_changing: Sequence[str],
 ) -> GateResult:
@@ -73,7 +73,7 @@ def interval_accounting(
     keys = jax.random.split(key, intervals)
 
     def advance(
-        state: PyTree, inputs: tuple[Mapping[str, jax.Array], Mapping[str, jax.Array], jax.Array]
+        state: PyTree, inputs: tuple[Mapping[str, jax.Array], ExogenousT, jax.Array]
     ) -> tuple[PyTree, tuple[Mapping[str, jax.Array], Mapping[str, jax.Array], jax.Array]]:
         action, exogenous_step, step_key = inputs
         step = transition(state, action, exogenous_step, step_key)

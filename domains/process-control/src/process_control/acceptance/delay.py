@@ -9,7 +9,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from process_control.acceptance.adapter import Build, Exogenous, ParameterVector, PyTree
+from process_control.acceptance.adapter import Build, ParameterVector, PyTree
 from process_control.acceptance.report import GateResult, Verdict, unavailable
 from process_control.acceptance.status import interval_counts, interval_failure, missing_status_flags
 
@@ -21,12 +21,12 @@ def _layout(params: ParameterVector) -> tuple[tuple[str, str, float, float, str]
     return tuple((c.path, c.unit, c.low, c.high, c.source) for c in params.coordinates)
 
 
-def _rollout(
-    build: Build,
+def _rollout[ExogenousT](
+    build: Build[ExogenousT],
     values: jax.Array,
     initial: Mapping[str, jax.Array],
     actions: Mapping[str, jax.Array],
-    exogenous: Exogenous,
+    exogenous: ExogenousT,
     keys: jax.Array,
 ) -> tuple[Mapping[str, jax.Array], ...]:
     """Return inventories and sensors at boundaries 0..N, then transfers and status per interval."""
@@ -34,7 +34,7 @@ def _rollout(
     state0 = build.initial_state(values, initial)
 
     def advance(
-        state: PyTree, inputs: tuple[Mapping[str, jax.Array], Exogenous, jax.Array]
+        state: PyTree, inputs: tuple[Mapping[str, jax.Array], ExogenousT, jax.Array]
     ) -> tuple[PyTree, tuple[Mapping[str, jax.Array], ...]]:
         action, exogenous_step, step_key = inputs
         step = transition(state, action, exogenous_step, step_key)
@@ -55,8 +55,8 @@ def _rollout(
     return boundary_inventories, boundary_sensors, transfers, status
 
 
-def delay_isolation(
-    build: Build,
+def delay_isolation[ExogenousT](
+    build: Build[ExogenousT],
     params: ParameterVector,
     *,
     delayed: ParameterVector,
@@ -64,7 +64,7 @@ def delay_isolation(
     measurement_sensors: Sequence[str],
     initial: Mapping[str, jax.Array],
     actions: Mapping[str, jax.Array],
-    exogenous: Exogenous,
+    exogenous: ExogenousT,
     key: jax.Array,
     tolerance: float = TOLERANCE,
 ) -> GateResult:

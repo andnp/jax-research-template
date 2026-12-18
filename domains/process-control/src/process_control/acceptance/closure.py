@@ -9,7 +9,7 @@ from collections.abc import Mapping, Sequence
 import jax
 import jax.numpy as jnp
 
-from process_control.acceptance.adapter import Build, Exogenous, ParameterVector, PyTree
+from process_control.acceptance.adapter import Build, ParameterVector, PyTree
 from process_control.acceptance.report import GateResult, Verdict, unavailable
 from process_control.acceptance.status import interval_counts, interval_failure, missing_status_flags
 from process_control.conservation.balance import check_conservation
@@ -21,13 +21,13 @@ def _basis(scope: str) -> str:
     return scope.rsplit(".", 1)[-1]
 
 
-def inventory_closure(
-    build: Build,
+def inventory_closure[ExogenousT](
+    build: Build[ExogenousT],
     params: ParameterVector,
     *,
     initial: Mapping[str, jax.Array],
     actions: Mapping[str, jax.Array],
-    exogenous: Exogenous,
+    exogenous: ExogenousT,
     key: jax.Array,
     scopes: Mapping[str, Sequence[str]],
     thresholds: Mapping[str, float],
@@ -56,7 +56,7 @@ def inventory_closure(
     keys = jax.random.split(key, intervals)
 
     def advance(
-        state: PyTree, inputs: tuple[Mapping[str, jax.Array], Exogenous, jax.Array]
+        state: PyTree, inputs: tuple[Mapping[str, jax.Array], ExogenousT, jax.Array]
     ) -> tuple[PyTree, tuple[Mapping[str, jax.Array], Mapping[str, jax.Array], Mapping[str, jax.Array]]]:
         action, exogenous_step, step_key = inputs
         step = transition(state, action, exogenous_step, step_key)

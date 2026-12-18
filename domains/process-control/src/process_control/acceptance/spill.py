@@ -15,13 +15,13 @@ from process_control.acceptance.status import interval_counts, interval_failure,
 GATE = "G5 mid-interval spill"
 
 
-def spill_across_crossing(
-    build: Build,
+def spill_across_crossing[ExogenousT](
+    build: Build[ExogenousT],
     params: ParameterVector,
     *,
     initial: Mapping[str, jax.Array],
     action: Mapping[str, jax.Array],
-    exogenous: Mapping[str, jax.Array],
+    exogenous: ExogenousT,
     key: jax.Array,
     inventory: str,
     transfer_keys: Sequence[str],
