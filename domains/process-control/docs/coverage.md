@@ -29,3 +29,22 @@ The final column proposes missing evidence. Absence here means unverified in thi
 | Catalog, bindings and historian | Structural named membership in `catalog`, units, gaps and mappings in `historian_loading` and `historian_mapping`. `getting_started` exercises point and bucket replay. | Trace one independently computed row from engineering tag to delivered transfer. Reject ambiguous units and missing terminal samples. |
 | Identification, uncertainty and estimation | `sysid_fidelity` checks alignment. `estimation` covers filter behavior. A replay score alone cannot demonstrate observability. | Freeze ordered fit coordinates, perturb one leaf, evaluate on unseen excitation and test empirical coverage against synthetic truth. |
 | Compliance, economics, screening | Sampling windows in `composite_sample` and `rolling_average`, energy in `bsm1_energy`, paired outcomes in `policy_screening`. | Recompute costs and permit exceedances independently across boundaries. Preserve unsafe outcomes even when aggregate return improves. |
+
+## Benchmark evidence
+
+`benchmark_contracts` checks registry interfaces. `benchmark_validation` checks synthetic entries at reset and one midpoint action. Neither establishes physical closure over time. Execution evidence below is the strongest inspected example per family, not a claim that other execution modes fail.
+
+| Family | Physical or behavioral evidence | Execution example (test stem) | Next independent check |
+|---|---|---|---|
+| Equalization | Interval inventory | Matched starts in `synthetic_conservation` | Cross crest, starve pump, refill and verify delivered draw |
+| pH neutralization | Carbon and strong charge with dosing off | Matched starts in `synthetic_conservation` | Repeat with realized acid/base doses and sensor lag |
+| Chlorine | Supervisory residual response, trace parity | JIT, vmap, scan in `chlorine_environment` | Close dose, demand, decay and effluent chlorine |
+| Drinking water | Chemical totals and train behavior | `benchmarks_drinking_water_train_model` | Close water, coagulant and chlorine across stages |
+| Dewatering | Overflow cost responds to policy | `benchmarks_dewatering` step | Close cake, filtrate, polymer, storage and spill |
+| Reject water | Surge violates limit | JIT, vmap, scan in `reject_water_environment` | Close water and ammonium during surge and recovery |
+| Membrane fouling | Flux, backwash, cleaning | `benchmarks_membrane_fouling_model` | Close water recovery and solids across a cleaning cycle |
+| Anaerobic digester | Realized feed and analyzer noise | Bound step in `benchmarks_anaerobic_digester` | Reconcile liquid COD, gas, solids and accumulation |
+| Combined N/P | Recycle routing and tradeoff | Compiled rollout in `benchmarks_combined_np` | Close external N/P and isolate each internal recycle |
+| BSM1 | Published target checks | `bsm1_benchmark_rollouts` | Verify component balances across weather transitions |
+| BSM1 AvN | Reference and controller checks | Batched weather in `benchmarks_bsm1_avn` | Verify actuator authority and carbon/N balances |
+| H₂S scrubber | Below-crest water, sulfur, chlorine, sodium and pump response | JIT in `benchmarks_h2s_scrubber` | Combine overflow, evaporation and gas/liquid transfers |
