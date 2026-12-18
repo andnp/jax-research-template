@@ -56,7 +56,6 @@ BLEACH_MODE = "bleach_mode"
 BLEACH_LOCAL_SETPOINT = "bleach_local_setpoint"
 BLEACH_MANUAL_OUTPUT = "bleach_manual_output"
 STEP_COLUMN = "scrubber_step_column"
-STEP_FEEDS = "scrubber_step_feeds"
 
 
 @jax_dataclass
@@ -162,7 +161,6 @@ class ScrubberPlantUnit(ContinuousUnit[ScrubberPlantState, ScrubberPlantParams])
             MAKEUP_LOCAL_SETPOINT,
             MAKEUP_MANUAL_OUTPUT,
             STEP_COLUMN,
-            STEP_FEEDS,
         )
 
     @property
@@ -214,7 +212,8 @@ class ScrubberPlantUnit(ContinuousUnit[ScrubberPlantState, ScrubberPlantParams])
         del inlets
         temperature_k = state.temperature_c + 273.15
         column = inputs[STEP_COLUMN]
-        streams = self._floor_limited_feeds(state.sump, self._held_feeds(inputs[STEP_FEEDS]), params.sump)
+        feeds = self._feed_streams(state, inputs, params, temperature_k)
+        streams = self._floor_limited_feeds(state.sump, feeds, params.sump)
         sump_inputs = {
             "temperature_k": temperature_k,
             "n_absorbed": column[4 : 4 + len(LIQUID_SCHEMA.names)],
@@ -254,9 +253,9 @@ class ScrubberPlantUnit(ContinuousUnit[ScrubberPlantState, ScrubberPlantParams])
         inputs: Mapping[str, jax.Array],
         params: ScrubberPlantParams,
     ) -> Mapping[str, jax.Array]:
-        """Sample column loads and feeds for a first-order Lie split over the next plant step.
+        """Sample column loads for a first-order Lie split over the next plant step.
 
-        The split error scales with the 5-minute plant step, not the sump integrator's RK substeps.
+        Column split error scales with the plant step while feed flows stay live at each RHS stage.
         """
         del inlets
         liquor = sump_concentrations(state.sump, self.sulfate_fraction)
@@ -268,16 +267,7 @@ class ScrubberPlantUnit(ContinuousUnit[ScrubberPlantState, ScrubberPlantParams])
                 jnp.stack((absorbed.co2_mol_per_h, converged.astype(jnp.float32))),
             )
         )
-        feeds = self._feed_streams(state, inputs, params, state.temperature_c + 273.15)
-        feed_signal = jnp.stack(
-            tuple(
-                jnp.concatenate(
-                    (feeds[name].flow[None], feeds[name].components, feeds[name].temperature_k[None], feeds[name].pressure_pa[None])
-                )
-                for name in self._feed_names
-            )
-        )
-        return {STEP_COLUMN: column_signal, STEP_FEEDS: feed_signal}
+        return {STEP_COLUMN: column_signal}
 
     @staticmethod
     def _level_m(volume_m3: jax.Array, params: ScrubberPlantParams) -> jax.Array:
@@ -354,20 +344,6 @@ class ScrubberPlantUnit(ContinuousUnit[ScrubberPlantState, ScrubberPlantParams])
     def _feed_names(self) -> tuple[str, ...]:
         return ("makeup", "caustic", "bleach", "evaporation")
 
-    def _held_feeds(self, values: jax.Array) -> dict[str, Stream]:
-        width = len(LIQUID_SCHEMA.names)
-        return {
-            name: Stream(
-                values[index, 0],
-                values[index, 1 : width + 1],
-                values[index, width + 1],
-                values[index, width + 2],
-                LIQUID_SCHEMA,
-                Phase.LIQUID,
-            )
-            for index, name in enumerate(self._feed_names)
-        }
-
     def _floor_limited_feeds(self, sump: HoldupState, feeds: Mapping[str, Stream], params: HoldupParams) -> dict[str, Stream]:
         evaporation = feeds["evaporation"]
         delta = 0.01 * params.v_min_m3
@@ -383,8 +359,12 @@ class ScrubberPlantUnit(ContinuousUnit[ScrubberPlantState, ScrubberPlantParams])
         return dict(feeds) | {"evaporation": limited_evaporation}
 
     def _overflow_flow(self, state: ScrubberPlantState, inputs: Mapping[str, jax.Array], params: ScrubberPlantParams) -> jax.Array:
-        flows = self._held_feeds(inputs[STEP_FEEDS])
-        inlet_flows = jnp.stack(tuple(flows[name].flow for name in self._sump.inlets))
+        feeds = self._floor_limited_feeds(
+            state.sump,
+            self._feed_streams(state, inputs, params, state.temperature_c + 273.15),
+            params.sump,
+        )
+        inlet_flows = jnp.stack(tuple(feeds[name].flow for name in self._sump.inlets))
         return self._sump.hydraulics(state.sump, inlet_flows, {}, params.sump).overflow
 
 

@@ -54,7 +54,6 @@ from process_control.units.h2s_scrubber.plant import (
     MAKEUP_VALVE_OPEN,
     RECIRC_FLOW,
     STEP_COLUMN,
-    STEP_FEEDS,
     STEP_HOURS,
     TIME_FRACTION,
     ScrubberPlantParams,
@@ -97,7 +96,6 @@ def build_h2s_scrubber_model(config: H2SScrubberConfig) -> BoundModel:
         CONTACTOR_SCALE: CONTACTOR_SCALE,
         STEP_HOURS: STEP_HOURS,
         STEP_COLUMN: STEP_COLUMN,
-        STEP_FEEDS: STEP_FEEDS,
         TIME_FRACTION: TIME_FRACTION,
         CAUSTIC_MODE: CAUSTIC_MODE,
         CAUSTIC_SETPOINT_WEIGHT: CAUSTIC_SETPOINT_WEIGHT,
@@ -117,7 +115,7 @@ def build_h2s_scrubber_model(config: H2SScrubberConfig) -> BoundModel:
                 node_params,
                 routes,
                 step_sampler=unit,
-                sampled_inputs=(STEP_COLUMN, STEP_FEEDS),
+                sampled_inputs=(STEP_COLUMN,),
             )
         },
         (),
@@ -252,14 +250,36 @@ def _instrumentation(config: H2SScrubberConfig) -> Instrumentation:
             input_signal_read(TIME_FRACTION),
         ),
     }
+    caustic_pump = RampLimitedPump()
+    bleach_pump = RampLimitedPump()
+    makeup_pump = RampLimitedPump()
     actuators = {
         "caustic": ActuatorBinding(
-            RampLimitedPump(), CAUSTIC_FLOW, "caustic_actuator", (), "rpm", active_signal=CAUSTIC_ACTIVE,
+            caustic_pump,
+            CAUSTIC_FLOW,
+            "caustic_actuator",
+            (),
+            "rpm",
+            active_signal=CAUSTIC_ACTIVE,
+            continuous=caustic_pump.continuous_input,
         ),
         "bleach": ActuatorBinding(
-            RampLimitedPump(), BLEACH_FLOW, "bleach_actuator", (), "rpm", active_signal=BLEACH_ACTIVE,
+            bleach_pump,
+            BLEACH_FLOW,
+            "bleach_actuator",
+            (),
+            "rpm",
+            active_signal=BLEACH_ACTIVE,
+            continuous=bleach_pump.continuous_input,
         ),
-        "makeup": ActuatorBinding(RampLimitedPump(), MAKEUP_FLOW, "makeup_actuator", (), "%"),
+        "makeup": ActuatorBinding(
+            makeup_pump,
+            MAKEUP_FLOW,
+            "makeup_actuator",
+            (),
+            "%",
+            continuous=makeup_pump.continuous_input,
+        ),
         "makeup_valve": ActuatorBinding(
             MakeupValveActuator(), MAKEUP_VALVE_OPEN, "makeup_valve", (), "fraction",
         ),
@@ -323,10 +343,6 @@ def _instrumentation(config: H2SScrubberConfig) -> Instrumentation:
         STEP_COLUMN: InputSignalSpec(
             (len(LIQUID_SCHEMA.names) + 6,),
             ("pH", "mV", "ppmv", "fraction", *("mol/h",) * len(LIQUID_SCHEMA.names), "mol/h", "dimensionless"),
-        ),
-        STEP_FEEDS: InputSignalSpec(
-            (4, len(LIQUID_SCHEMA.names) + 3),
-            ("m3/h", *(basis.unit for basis in LIQUID_SCHEMA.bases), "K", "Pa"),
         ),
         **{binding.signal: InputSignalSpec(binding.shape, binding.command_unit) for binding in actuators.values()},
     }
