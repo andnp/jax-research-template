@@ -6,7 +6,7 @@ No published source: implements ADR 008.
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from hashlib import sha256
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 
 import jax
 import numpy as np
@@ -56,8 +56,7 @@ class ParameterVector:
         return hasher.hexdigest()
 
 
-@dataclass(frozen=True, slots=True)
-class Step:
+class Step(NamedTuple):
     """One interval's outcome: state, boundary sensors, integrated transfers and validity flags."""
 
     state: PyTree

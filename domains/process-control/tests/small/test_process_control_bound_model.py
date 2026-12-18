@@ -5,6 +5,7 @@ from typing import override
 import jax
 import jax.numpy as jnp
 import pytest
+from process_control.acceptance.adapter import Step
 from process_control.acceptance.bound_model import (
     BoundModelBuild,
     ExternalTransferRoute,
@@ -1007,6 +1008,16 @@ def test_continuous_ramp_delivers_the_ramped_interval_volume() -> None:
     assert result.quadratures["delivered"]["volume"] == pytest.approx(15.625, abs=1e-8)
     assert _ramp_state(result.state).current_output == pytest.approx(75.0, abs=1e-8)
     assert result.checks.location_iterations == 0
+
+
+def test_acceptance_step_is_a_jax_pytree() -> None:
+    """Keep acceptance transition results compatible with jit and vmap."""
+    values = jax.jit(
+        jax.vmap(lambda value: Step(value, {"sensor": value}, {"flow": value}, {"ok": value > 0}))
+    )(jnp.asarray((1.0, 2.0)))
+
+    assert jnp.array_equal(values.sensors["sensor"], jnp.asarray((1.0, 2.0)))
+    assert jnp.array_equal(values.transfers["flow"], jnp.asarray((1.0, 2.0)))
 
 
 def test_bound_model_status_exposes_accepted_ledger_quadratures() -> None:
