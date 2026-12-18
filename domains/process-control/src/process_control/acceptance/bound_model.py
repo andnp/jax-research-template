@@ -156,7 +156,7 @@ class BoundModelBuild:
         )
         if not bool(initialized):
             raise ValueError("explicit initial state or configured initial exogenous values are invalid")
-        return BoundModelState(_legacy_random_keys(handle), sensors)
+        return BoundModelState(handle, sensors)
 
     def compile(
         self, params: jax.Array
@@ -186,7 +186,7 @@ class BoundModelBuild:
                 }
             )
             return Step(
-                state=BoundModelState(_legacy_random_keys(handle), sensors),
+                state=BoundModelState(handle, sensors),
                 sensors=sensors,
                 transfers=transfers,
                 status=_status_flags(status),
@@ -276,15 +276,6 @@ def _status_flags(status: StepStatus) -> Mapping[str, jax.Array]:
         "exogenous_valid": status.exogenous_valid,
         "plant_valid": status.plant_valid,
     }
-
-
-def _legacy_random_keys(handle: Handle) -> Handle:
-    def normalize(value: jax.Array) -> jax.Array:
-        if jax.dtypes.issubdtype(value.dtype, jax.dtypes.prng_key):
-            return jax.random.key_data(value)
-        return value
-
-    return jax.tree.map(normalize, handle)
 
 
 def _exogenous_product(

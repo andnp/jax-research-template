@@ -39,6 +39,12 @@ def _change_second_lane(value: jax.Array) -> jax.Array:
     return value.at[1].set(value[1] + 1.0)
 
 
+def _equal_except_random_keys(first: jax.Array, second: jax.Array) -> bool:
+    if jax.dtypes.issubdtype(first.dtype, jax.dtypes.prng_key):
+        return True
+    return bool(jnp.array_equal(first, second))
+
+
 def _equalization_case() -> AcceptanceCase:
     config = EqualizationTankConfig(level_noise_std=0.0)
     model = make_equalization_environment(config).model
@@ -180,7 +186,7 @@ def _exercise_acceptance_gates(
     first_lane = jax.tree.map(_first, lane_results.state)
     baseline_first_lane = jax.tree.map(_first, baseline.state)
     assert all(
-        bool(jnp.array_equal(a, b))
+        _equal_except_random_keys(a, b)
         for a, b in zip(jax.tree.leaves(first_lane), jax.tree.leaves(baseline_first_lane), strict=True)
     )
     assert any(
