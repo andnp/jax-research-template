@@ -97,6 +97,24 @@ Show required ports, quantities, direction and configuration-dependent arity bef
 On invalid wiring, name both tags, the offending field and a corrective action. Allow a project-defined
 pure JAX law with declared dependencies, units and evidence through the same assembly checks.
 
+### Give every transfer one owner and one clock
+
+```python
+plant.transfer("P21", source=b, destination=a, rate=recycle_law,
+               reads=(b.volume, command), timing="interval_start")
+plant.transfer("product", source=b, destination=sink, rate=product_law,
+               reads=(b.head,), timing="integration_stage")
+```
+
+A transfer supplies equal and opposite amounts to the connected inventories. At each integration
+stage use the same realized flow for water and advected tracer. A held flow still transports the
+current upstream concentration. Declare reaction sources, sinks and conserved bases separately.
+Reject algebraic cycles without a state break. Identify the participating ports in the error.
+
+T-101 drainage follows true head at each stage. R-2 samples B volume and pump command once per
+minute, clips recycle to its physical limit and holds that rate. Only declared feedback can route a
+sensor into actuation. Changing sensor delay in open loop must leave transfers and inventories unchanged.
+
 ## Benchmarks
 
 Identified plants published as RL research benchmarks live in this library, in a separate package (for example
