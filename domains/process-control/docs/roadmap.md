@@ -97,6 +97,22 @@ Numerical correctness:
 
 **Exit check** — every item has a regression test that failed before its fix; process-control small and medium tiers, the RL bridge tests and the validation suites pass at unchanged tolerances; NUMERIC CHANGE commits list the affected benchmarks with before/after values.
 
+## M5e — Author-facing layer for the trial plants
+
+Build only what the T-101 and R-2 plants need, on the existing kernel (`BoundModel`, flowsheet, events, ledgers), as the one authoring path. Delete or hide the paths it replaces in the same change; do not keep old and new side by side.
+
+1. **Equipment an engineer reads off a P&ID:** tank (geometry, overflow and dry interlock built in), pump with a curve and a command, orifice or gravity drain, control valve, pipe transfer between vessels, and boundary reservoirs. Head-driven laws are evaluated at integration stages, not sampled once per interval. Each piece owns its policy, modes and parameter defaults.
+2. **One flow law per unit.** Today a custom `ContinuousUnit` writes its outflow law twice, in `evaluate_group` and in `derivatives`, because `derivatives` does not receive the unit's resolved outlets (`units/contract.py`). Derive state rates from declared transfers so a unit cannot be inconsistent with itself.
+3. **Measurements reference typed state,** for example `measure("LT101", tank.level, unit="cm", lag=…)`, with dimensions checked, instead of free-form read callbacks. A generic passthrough readout covers anything else.
+4. **Explicit time and engineering units.** Seconds at the authoring boundary, quantities converted once at construction, no hard-coded m³/h in hydraulic laws (`units/hydraulics.py`), and `inspect()` reporting units.
+5. **Signals scoped to equipment instances,** with actions bound to an actuator port (see M5d item 3). One declaration replaces the overlap of `Interface`, `Instrumentation` and routed signals.
+6. **Integrated transfers by default:** every outlet and overflow reports interval volume and component mass; instantaneous rates are labelled as such.
+7. **Fitted parameters declared on the equipment** (for example `cd=Fitted(0.6, bounds=(0.3, 0.9))`), collected into the parameter space automatically.
+8. **One front door:** populate the package exports; replace the [guide](getting-started.md) example with an actuated T-101 tank, including fit and batched rollout, in at most 60 lines; add the R-2 recycle example; make the SPEC example real or remove it.
+9. **Delete the parallel paths** once callers move: `units/tank.py`, `units/cstr.py`, `control_slots/` (ADR 001 calls it transitional), `signal_bus.py`, the `legacy_policy` default name, the `Transport`-based disturbance path (rebase onto `Stream`), one of `ParameterSpace`/`CalibrationParameterSpace`, one of `ConstantContext`/`PrescribedContext`, one controller-binding path and one sensor/actuator adapter layer. Move generic benchmark adapters (feed source, passthrough pump, lagged actuator) into the SDK.
+
+**Exit check** — the T-101 and R-2 reference builds use only the new layer, pass the acceptance suite, and contain no handwritten integrator or sensor callback. A fresh agent, given only the public docs, reproduces the T-101 quickstart and passes the suite. The benchmarks still pass their validation suites.
+
 ## M5c — Continuing control follow-up
 
 Verify the [continuing-control contract](../SPEC.md) on the core revision used by project callers.
