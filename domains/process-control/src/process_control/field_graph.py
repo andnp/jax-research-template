@@ -146,4 +146,10 @@ def _cycle_message(
         walk.append(producer)
 
     steps = " -> ".join(f"{consumer} reads {source} (owned by {owners[source]})" for consumer, source in cycle)
-    return f"flowsheet field dependencies form a cycle: {steps}"
+    recycle_hints = [
+        f"if {source.node}.{source.port} returns to {consumer.node}, add {source.port!r} to {source.node}'s recycle_draws"
+        for consumer, source in cycle
+        if consumer.group == "draw_flows" and owners[source].group == "draw_flows" and consumer.node != source.node
+    ]
+    hint = f"; {('; '.join(recycle_hints))}" if recycle_hints else ""
+    return f"flowsheet field dependencies form a cycle: {steps}{hint}"

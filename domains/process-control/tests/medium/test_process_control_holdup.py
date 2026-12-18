@@ -82,6 +82,25 @@ def _holdup(
 
 
 class TestFieldGraph:
+    def test_recycle_interlock_cycle_names_the_returned_draw(self):
+        """A two-holdup recycle cycle points to the draw to declare as returned.
+
+        The R-2 layout returns B.recycle to A and feeds A.p12 to B.
+        """
+        tank_a = _holdup(inlets=("fresh", "recycle"), draws=("p12",))
+        tank_b = _holdup(inlets=("p12_in",), draws=("product", "recycle"))
+
+        with pytest.raises(ValueError) as error:
+            build_flowsheet(
+                {"A": Node(tank_a, PLAIN_PARAMS), "B": Node(tank_b, PLAIN_PARAMS)},
+                [(Port("A", "p12"), Port("B", "p12_in")), (Port("B", "recycle"), Port("A", "recycle"))],
+                {"fresh": Port("A", "fresh")},
+                {"product": Port("B", "product")},
+            )
+
+        assert "B.recycle" in str(error.value)
+        assert "if B.recycle returns to A, add 'recycle' to B's recycle_draws" in str(error.value)
+
     def _recycle(self):
         sump = _holdup(inlets=("makeup", "return"), draws=("recirc", "blowdown"), overflow="overflow", recycle_draws=("recirc",))
         passthrough = Mixer(PortSpec(SCHEMA, Phase.LIQUID), ("in",), CONTEXT)
