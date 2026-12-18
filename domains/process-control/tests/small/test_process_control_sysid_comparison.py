@@ -14,7 +14,7 @@ def _trace(
     values: list[float],
     valid: list[bool] | None = None,
     time_offset: float = 0.0,
-    unit: str = "unit",
+    unit: str = "dimensionless",
 ):
     time = jnp.arange(len(values), dtype=jnp.float32) + time_offset
     return canonicalize(
@@ -37,7 +37,7 @@ def _spec(
     normalization_scale: float | None = None,
 ) -> TraceComparisonSpec:
     return TraceComparisonSpec(
-        pairs=(TraceSignalPair("y", candidate, "unit", normalization_scale),),
+        pairs=(TraceSignalPair("y", candidate, "dimensionless", normalization_scale),),
         warmup_steps=warmup_steps,
     )
 

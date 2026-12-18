@@ -23,7 +23,7 @@ def _signal(
     return SignalSeries(
         time=jnp.asarray(time),
         values=jnp.asarray(values),
-        spec=SignalSpec(name, role, "unit"),
+        spec=SignalSpec(name, role, "dimensionless"),
         valid=None if valid is None else jnp.asarray(valid),
     )
 
@@ -230,7 +230,7 @@ def test_uniform_trace_exposes_named_channels_and_mode_codes() -> None:
     mode = SignalSeries(
         time=jnp.arange(3.0),
         values=jnp.array([4.0, 2.0, 0.0]),
-        spec=SignalSpec("loop_mode", SignalRole.CONTROL, "code", mode=True),
+        spec=SignalSpec("loop_mode", SignalRole.CONTROL, "dimensionless", mode=True),
     )
     trace = canonicalize((mode,), jnp.arange(3.0), 1.0)
 

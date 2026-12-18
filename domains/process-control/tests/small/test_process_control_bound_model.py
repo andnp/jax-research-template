@@ -243,7 +243,7 @@ def _dynamic_loop_model():
     unit = _LoopProbeUnit()
     signals = {
         "q_outlet": InputSignalSpec((), "m3/h"),
-        "mode": InputSignalSpec((), "code"),
+        "mode": InputSignalSpec((), "dimensionless"),
         "local_setpoint": InputSignalSpec((), "m3/h"),
         "manual_output": InputSignalSpec((), "m3/h"),
         "setpoint_weight": InputSignalSpec((), "dimensionless"),
@@ -298,7 +298,7 @@ def _dynamic_loop_model():
     specs = Interface(
         actions=(ActionSpec("setpoint", (), "m3/h", 0.0, 100.0, "loop.control"),),
         exogenous=(
-            ExogenousSpec("mode", "mode", (), "code", 1.0, 3.0),
+            ExogenousSpec("mode", "mode", (), "dimensionless", 1.0, 3.0),
             ExogenousSpec("local_setpoint", "local_setpoint", (), "m3/h", 0.0, 100.0),
             ExogenousSpec("manual_output", "manual_output", (), "m3/h", 0.0, 100.0),
             ExogenousSpec("setpoint_weight", "setpoint_weight", (), "dimensionless", 0.0, 1.0),

@@ -18,9 +18,9 @@ def _trace():
     time = jnp.arange(3.0)
     trace = canonicalize(
         (
-            SignalSeries(time, jnp.array([10.0, 20.0, 30.0]), SignalSpec("setpoint", SignalRole.CONTROL, "unit")),
-            SignalSeries(time, jnp.array([0.0, 1.0, 0.0]), SignalSpec("mode", SignalRole.CONTROL, "code", mode=True)),
-            SignalSeries(time, jnp.array([7.0, 8.0, 9.0]), SignalSpec("manual", SignalRole.ACTUATOR, "unit")),
+            SignalSeries(time, jnp.array([10.0, 20.0, 30.0]), SignalSpec("setpoint", SignalRole.CONTROL, "dimensionless")),
+            SignalSeries(time, jnp.array([0.0, 1.0, 0.0]), SignalSpec("mode", SignalRole.CONTROL, "dimensionless", mode=True)),
+            SignalSeries(time, jnp.array([7.0, 8.0, 9.0]), SignalSpec("manual", SignalRole.ACTUATOR, "dimensionless")),
         ),
         time,
         1.0,

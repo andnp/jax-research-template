@@ -14,7 +14,7 @@ def test_select_windows_respects_validity_masks_and_coverage() -> None:
             SignalSeries(
                 time,
                 jnp.arange(5.0),
-                SignalSpec("y", SignalRole.MEASUREMENT, "unit"),
+                SignalSpec("y", SignalRole.MEASUREMENT, "dimensionless"),
                 valid=jnp.array([True, True, False, True, True]),
             ),
         ),

@@ -1,7 +1,18 @@
 import jax
 import jax.numpy as jnp
 import pytest
+from process_control.controllers.loop_mode import LoopModeCodes
+from process_control.instrumentation import (
+    ActuatorBinding,
+    InputSignalSpec,
+    LoopBinding,
+    PassthroughInstrument,
+    PILevelLoop,
+    RampLimitedPump,
+    SensorBinding,
+)
 from process_control.model import ActionSpec, ExogenousSpec, FieldSpec, Interface, Params, SensorSpec
+from process_control.unit_registry import unit_definition
 
 
 def test_interface_accepts_named_signal_and_stream_specs():
@@ -54,3 +65,52 @@ def test_params_are_one_named_jax_pytree():
     assert len(leaves) == 2
     assert jnp.array_equal(leaves[0], 60.0)
     assert jnp.array_equal(leaves[1], 0.02)
+
+
+def test_instrumentation_rejects_unknown_units_with_nearest_known_label() -> None:
+    """Reject unknown unit labels at every instrumentation declaration boundary.
+
+    The error should identify a nearby registered unit label.
+    """
+    with pytest.raises(ValueError, match=r"unknown unit 'm3h'; nearest known unit is 'm3/h'"):
+        FieldSpec((), "m3h", 0.0, 1.0)
+
+    with pytest.raises(ValueError, match="unknown unit.*nearest known unit"):
+        SensorBinding(
+            PassthroughInstrument(),
+            "tank.level",
+            "level",
+            (),
+            "furlongs",
+            lambda _plant, _inlets, _inputs, _report: jnp.asarray(0.0),
+        )
+
+    with pytest.raises(ValueError, match="unknown unit.*nearest known unit"):
+        ActuatorBinding(RampLimitedPump(), "pump.command", "pump", (), "furlongs")
+
+    with pytest.raises(ValueError, match="unknown unit.*nearest known unit"):
+        LoopBinding(PILevelLoop(LoopModeCodes(0, 1)), "level", "pump", None, "loop", (), "furlongs")
+
+    with pytest.raises(ValueError, match="unknown unit.*nearest known unit"):
+        InputSignalSpec((), "furlongs")
+
+
+def test_unit_registry_stores_dimension_and_si_scale() -> None:
+    """Keep representative labels mapped to dimensions and SI scale factors."""
+    assert unit_definition("m3/h") == ("volume_flow", 1.0 / 3600.0)
+    assert unit_definition("L/min") == ("volume_flow", 1e-3 / 60.0)
+    assert unit_definition("mg/L") == ("mass_concentration", 1e-3)
+    assert unit_definition("g") == ("mass", 1e-3)
+    assert unit_definition("°C·h") == ("temperature_time", 3600.0)
+
+
+def test_input_signal_can_declare_units_per_array_column() -> None:
+    """Describe packed array columns with their own physical units.
+
+    Reject a unit tuple whose length differs from the array's final dimension.
+    """
+    signal = InputSignalSpec((3,), ("m3/h", "mol/m3", "K"))
+
+    assert signal.unit == ("m3/h", "mol/m3", "K")
+    with pytest.raises(ValueError, match="unit labels must match the final signal dimension"):
+        InputSignalSpec((3,), ("m3/h", "K"))

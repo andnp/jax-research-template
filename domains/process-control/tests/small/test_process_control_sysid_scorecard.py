@@ -18,7 +18,7 @@ def test_setpoint_move_response_averages_valid_transitions() -> None:
         0.5,
         2,
         2,
-        "unit",
+        "dimensionless",
     )
     assert result.valid_count == 2
     assert result.value == 1.75
@@ -32,7 +32,7 @@ def test_cost_and_loop_metrics_preserve_their_declared_denominators() -> None:
         np.array([0.0, 2.0]),
         np.array([True, False]),
         np.ones(2, dtype=bool),
-        "unit",
+        "dimensionless",
     )
     assert np.isclose(cost.value, np.log(2.0))
     assert cost.valid_count == 1
@@ -47,7 +47,7 @@ def test_dynamics_curve_aligns_response_offsets() -> None:
         (0, 2),
         2,
         np.ones(4, dtype=bool),
-        "unit",
+        "dimensionless",
     )
     assert [item.value for item in curve] == [2.0, 3.0]
     assert [item.valid_count for item in curve] == [2, 2]

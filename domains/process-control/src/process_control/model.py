@@ -22,6 +22,7 @@ from process_control.instrumentation import (
 from process_control.integration import DEFAULT_BUDGET, AdvanceBudget, Integrator
 from process_control.integration_records import AdvanceStatus, IntegrationContext
 from process_control.streams import Stream
+from process_control.unit_registry import validate_unit
 
 
 @dataclass(frozen=True)
@@ -32,6 +33,7 @@ class FieldSpec:
     high: float | tuple[float, ...]
 
     def __post_init__(self) -> None:
+        validate_unit(self.unit)
         low = np.broadcast_to(np.asarray(self.low), self.shape)
         high = np.broadcast_to(np.asarray(self.high), self.shape)
         if np.any(~np.isfinite(low)) or np.any(~np.isfinite(high)) or np.any(low > high):
@@ -670,7 +672,7 @@ def bind(
         exogenous_by_target = {spec.target: spec for spec in specs.exogenous if spec.fields is None}
         parameter_fields = {parameter.name for parameter in fields(PILevelLoopParams)}
         parameter_units = {
-            "mode": "code",
+            "mode": "dimensionless",
             "local_setpoint": binding.setpoint_unit,
             "manual_output": instrumentation.actuators[binding.actuator].command_unit,
             "setpoint_weight": "dimensionless",

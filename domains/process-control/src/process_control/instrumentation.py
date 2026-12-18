@@ -19,6 +19,7 @@ from process_control.sensors.response_time import SensorClass, SensorParams, Sen
 from process_control.sensors.response_time import reset as sensor_reset
 from process_control.sensors.response_time import step as sensor_step
 from process_control.streams import Stream
+from process_control.unit_registry import validate_unit
 
 
 class SensorInstrument[S, P](Protocol):
@@ -207,6 +208,9 @@ class SensorBinding[S, P]:
     unit: str
     read: Callable[[Mapping[str, object], Mapping[str, object], Mapping[str, jax.Array], FlowsheetReport], jax.Array] | IntervalIntegral
 
+    def __post_init__(self) -> None:
+        validate_unit(self.unit)
+
 
 def actuator_output_signal(name: str) -> str:
     return f"actuator.{name}.output"
@@ -222,6 +226,9 @@ class ActuatorBinding[S, P]:
     feedback: Callable[[object], jax.Array] | None = None
     active_signal: str | None = None
 
+    def __post_init__(self) -> None:
+        validate_unit(self.command_unit)
+
 
 @dataclass(frozen=True)
 class LoopBinding[S, P]:
@@ -234,11 +241,19 @@ class LoopBinding[S, P]:
     setpoint_unit: str
     param_signals: Mapping[str, str] = field(default_factory=dict)
 
+    def __post_init__(self) -> None:
+        validate_unit(self.setpoint_unit)
+
 
 @dataclass(frozen=True)
 class InputSignalSpec:
     shape: tuple[int, ...]
-    unit: str
+    unit: str | tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        validate_unit(self.unit)
+        if isinstance(self.unit, tuple) and (not self.shape or len(self.unit) != self.shape[-1]):
+            raise ValueError("unit labels must match the final signal dimension")
 
 
 @dataclass(frozen=True)

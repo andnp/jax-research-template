@@ -425,25 +425,25 @@ def _sensors(schema: ComponentSchema, config: BSM1AvNConfig) -> tuple[dict[str, 
             read_handle,
         )
     add("carbon_flow", "carbon_flow", "m3/h", lambda _plant, _inlets, inputs, _report: inputs[actuator_output_signal("carbon_flow")])
-    performance_readers: dict[str, Callable[[BSM1TotalizerState], jax.Array]] = {
-        "effluent_flow_m3": lambda totalizer: totalizer.effluent_flow_m3,
-        "effluent_load_g": lambda totalizer: totalizer.effluent_load_g,
-        "effluent_quality_kg": lambda totalizer: totalizer.effluent_quality_kg,
-        "aeration_kwh": lambda totalizer: totalizer.aeration_kwh,
-        "pumping_kwh": lambda totalizer: totalizer.pumping_kwh,
-        "mixing_kwh": lambda totalizer: totalizer.mixing_kwh,
-        "waste_solids_kg": lambda totalizer: totalizer.waste_solids_kg,
-        "limit_violation_h": lambda totalizer: totalizer.limit_violation_h,
-        "kla_h": lambda totalizer: totalizer.kla_h,
-        "q_a_m3": lambda totalizer: totalizer.q_a_m3,
-        "q_r_m3": lambda totalizer: totalizer.q_r_m3,
-        "q_w_m3": lambda totalizer: totalizer.q_w_m3,
-        "influent_flow_m3": lambda totalizer: totalizer.influent_flow_m3,
-        "temperature_h": lambda totalizer: totalizer.temperature_h,
+    performance_readers: dict[str, tuple[str, Callable[[BSM1TotalizerState], jax.Array]]] = {
+        "effluent_flow_m3": ("m3", lambda totalizer: totalizer.effluent_flow_m3),
+        "effluent_load_g": ("g", lambda totalizer: totalizer.effluent_load_g),
+        "effluent_quality_kg": ("kg", lambda totalizer: totalizer.effluent_quality_kg),
+        "aeration_kwh": ("kWh", lambda totalizer: totalizer.aeration_kwh),
+        "pumping_kwh": ("kWh", lambda totalizer: totalizer.pumping_kwh),
+        "mixing_kwh": ("kWh", lambda totalizer: totalizer.mixing_kwh),
+        "waste_solids_kg": ("kg", lambda totalizer: totalizer.waste_solids_kg),
+        "limit_violation_h": ("h", lambda totalizer: totalizer.limit_violation_h),
+        "kla_h": ("dimensionless", lambda totalizer: totalizer.kla_h),
+        "q_a_m3": ("m3", lambda totalizer: totalizer.q_a_m3),
+        "q_r_m3": ("m3", lambda totalizer: totalizer.q_r_m3),
+        "q_w_m3": ("m3", lambda totalizer: totalizer.q_w_m3),
+        "influent_flow_m3": ("m3", lambda totalizer: totalizer.influent_flow_m3),
+        "temperature_h": ("°C·h", lambda totalizer: totalizer.temperature_h),
     }
-    for field, read_totalizer in performance_readers.items():
+    for field, (unit, read_totalizer) in performance_readers.items():
         add(
-            field, field, "integrated",
+            field, field, unit,
             lambda plant, _inlets, _inputs, _report, reader=read_totalizer: reader(_totalizer_state(plant)),
         )
     add(

@@ -16,7 +16,7 @@ def _signal(
     return SignalSeries(
         time=jnp.arange(len(values), dtype=jnp.float32),
         values=jnp.asarray(values, dtype=jnp.float32),
-        spec=SignalSpec(name, role, "unit"),
+        spec=SignalSpec(name, role, "dimensionless"),
         valid=None if valid is None else jnp.asarray(valid),
     )
 

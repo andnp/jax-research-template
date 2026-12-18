@@ -130,7 +130,7 @@ def test_mode_membership_uses_rounded_integer_mode_after_bucket_mean() -> None:
             "mode": [3.2, 4.0],
         }
     )
-    mapping = HistorianMap("time", 60.0, (TagBinding("mode", "code", mode=True),))
+    mapping = HistorianMap("time", 60.0, (TagBinding("mode", "dimensionless", mode=True),))
 
     trace = load_historian(
         frame,
@@ -181,7 +181,7 @@ def test_historian_bins_use_integer_nanoseconds_across_long_float32_grids() -> N
             "value": [1.0, 9.0],
         }
     )
-    mapping = HistorianMap("time", 300.0, (TagBinding("value", "unit"),))
+    mapping = HistorianMap("time", 300.0, (TagBinding("value", "dimensionless"),))
 
     with jax.enable_x64(False):
         trace = load_historian(frame, mapping, Interface((), (), ()))
@@ -207,7 +207,7 @@ def test_historian_bins_one_nanosecond_before_a_two_year_edge_under_x64() -> Non
             "value": [1.0, 9.0],
         }
     )
-    mapping = HistorianMap("time", 300.0, (TagBinding("value", "unit"),))
+    mapping = HistorianMap("time", 300.0, (TagBinding("value", "dimensionless"),))
 
     with jax.enable_x64(True):
         trace = load_historian(frame, mapping, Interface((), (), ()))
@@ -234,7 +234,7 @@ def test_historian_supports_exact_tenth_second_bucket_last() -> None:
     mapping = HistorianMap(
         "time",
         0.1,
-        (TagBinding("mode", "code", aggregation=ResamplingMethod.BUCKET_LAST),),
+        (TagBinding("mode", "dimensionless", aggregation=ResamplingMethod.BUCKET_LAST),),
     )
 
     trace = load_historian(frame, mapping, Interface((), (), ()))

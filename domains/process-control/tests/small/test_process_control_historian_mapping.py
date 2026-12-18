@@ -181,12 +181,12 @@ def test_mapping_rejects_incomplete_recorded_sensor_vectors() -> None:
     interface = Interface(
         actions=(),
         exogenous=(),
-        sensors=(SensorSpec("vector", (2,), "unit", (0.0, 0.0), (1.0, 1.0), "source"),),
+        sensors=(SensorSpec("vector", (2,), "dimensionless", (0.0, 0.0), (1.0, 1.0), "source"),),
     )
     historian = HistorianMap(
         "time",
         300.0,
-        (TagBinding("component", "unit", "sensor.vector", "unit", element_index=(0,)),),
+        (TagBinding("component", "unit", "sensor.vector", "dimensionless", element_index=(0,)),),
     )
 
     with pytest.raises(ValueError, match=r"vector\[1\]"):
@@ -197,7 +197,7 @@ def test_mapping_requires_element_index_for_singleton_array_targets() -> None:
     """Treat every non-scalar shape as an indexed target, including shape one."""
     interface = Interface(
         actions=(),
-        exogenous=(ExogenousSpec("vector", "signal.vector", shape=(1,), unit="unit", low=(0.0,), high=(1.0,)),),
+        exogenous=(ExogenousSpec("vector", "signal.vector", shape=(1,), unit="dimensionless", low=(0.0,), high=(1.0,)),),
         sensors=(),
     )
 
@@ -205,13 +205,13 @@ def test_mapping_requires_element_index_for_singleton_array_targets() -> None:
         HistorianMap(
             "time",
             1.0,
-            (TagBinding("value", "unit", "exogenous.vector", "unit"),),
+            (TagBinding("value", "unit", "exogenous.vector", "dimensionless"),),
         ).validate(interface)
 
     HistorianMap(
         "time",
         1.0,
-        (TagBinding("value", "unit", "exogenous.vector", "unit", element_index=(0,)),),
+        (TagBinding("value", "unit", "exogenous.vector", "dimensionless", element_index=(0,)),),
     ).validate(interface)
 
 

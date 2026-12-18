@@ -22,7 +22,7 @@ def _trace(name: str, values: list[float], valid: list[bool] | None = None):
             SignalSeries(
                 time=time,
                 values=jnp.asarray(values, dtype=jnp.float32),
-                spec=SignalSpec(name, SignalRole.MEASUREMENT, "unit"),
+                spec=SignalSpec(name, SignalRole.MEASUREMENT, "dimensionless"),
                 valid=None if valid is None else jnp.asarray(valid),
             ),
         ),
@@ -34,7 +34,7 @@ def _trace(name: str, values: list[float], valid: list[bool] | None = None):
 def _spec(warmup_steps: int = 0) -> TraceResidualSpec:
     return TraceResidualSpec(
         comparison=TraceComparisonSpec(
-            pairs=(TraceSignalPair("y", "y", "unit", normalization_scale=2.0),),
+            pairs=(TraceSignalPair("y", "y", "dimensionless", normalization_scale=2.0),),
             warmup_steps=warmup_steps,
         ),
         weights=(4.0,),
@@ -73,7 +73,7 @@ def test_trace_residuals_preserve_warmup_validity_and_segments() -> None:
 def test_trace_residual_spec_rejects_mismatched_or_nonpositive_weights() -> None:
     """Reject objective metadata that silently drops or reverses a signal."""
     comparison = TraceComparisonSpec(
-        pairs=(TraceSignalPair("y", "y", "unit"),),
+        pairs=(TraceSignalPair("y", "y", "dimensionless"),),
     )
 
     with pytest.raises(ValueError, match="one residual weight"):

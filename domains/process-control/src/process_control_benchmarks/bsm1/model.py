@@ -221,7 +221,7 @@ def build_bsm1_model(config: BSM1Config | None = None) -> BoundModel:
                 f"reactor_{index}.state",
                 f"reactor_{index}_state",
                 (len(schema.names),),
-                "ASM1 component concentrations",
+                "g/m3",
                 lambda plant, _inlets, _inputs, _report, name=f"reactor_{index}": _plant_array(plant, name),
             )
             for index in range(1, 6)
@@ -315,10 +315,11 @@ def build_bsm1_model(config: BSM1Config | None = None) -> BoundModel:
             lambda plant, _inlets, _inputs, _report: _plant_array(plant, "reactor_5")[schema.index("s_o")],
         )
     for name in HANDLES:
+        unit = _scalar_signal_unit(signals[name])
         is_actuated = name in actuated_handles
         sensor_source = f"actuator.{name}.output" if is_actuated else name
         sensors[name] = SensorBinding(
-            PassthroughInstrument(), name, name, (), signals[name].unit,
+            PassthroughInstrument(), name, name, (), unit,
             lambda _plant, _inlets, inputs, _report, source=sensor_source: inputs[source],
         )
     actuators: dict[str, ActuatorBinding] = {}
@@ -344,6 +345,7 @@ def build_bsm1_model(config: BSM1Config | None = None) -> BoundModel:
     action_names: set[str] = set()
     actuator_initial: dict[str, jax.Array] = {}
     for index, name in enumerate(HANDLES):
+        unit = _scalar_signal_unit(signals[name])
         drive = selected.drives[name]
         initial_output = OPEN_LOOP_HANDLES[index]
         if isinstance(drive, Fixed):
@@ -355,13 +357,13 @@ def build_bsm1_model(config: BSM1Config | None = None) -> BoundModel:
             else:
                 action_names.add(drive.action)
                 adapter = BSM1KLAActuator(initial_output) if name.startswith("kla_") else BSM1Pump()
-                actuators[name] = ActuatorBinding(adapter, name, f"{name}_pump", (), signals[name].unit)
+                actuators[name] = ActuatorBinding(adapter, name, f"{name}_pump", (), unit)
                 actuator_initial[name] = jnp.asarray(initial_output)
-                action_specs.append(ActionSpec(drive.action, (), signals[name].unit, *HANDLE_LIMITS[name], f"actuator.{name}"))
+                action_specs.append(ActionSpec(drive.action, (), unit, *HANDLE_LIMITS[name], f"actuator.{name}"))
         else:
             initial_output = drive.initial_output
             adapter = BSM1KLAActuator(initial_output) if name.startswith("kla_") else BSM1Pump()
-            actuators[name] = ActuatorBinding(adapter, name, f"{name}_pump", (), signals[name].unit)
+            actuators[name] = ActuatorBinding(adapter, name, f"{name}_pump", (), unit)
             actuator_initial[name] = jnp.asarray(initial_output)
             setpoint_action = drive.setpoint.action if isinstance(drive.setpoint, Open) else None
             setpoint_drive = drive.setpoint if isinstance(drive.setpoint, Open) else None
@@ -519,6 +521,13 @@ def _drive_signal_spec(name: str) -> ExogenousSpec:
     low, high = HANDLE_LIMITS[name]
     unit = "h-1" if name.startswith("kla_") else "m3/h"
     return ExogenousSpec(f"drive_{name}", name, (), unit, low, high)
+
+
+def _scalar_signal_unit(signal: InputSignalSpec) -> str:
+    unit = signal.unit
+    if not isinstance(unit, str):
+        raise ValueError("BSM1 handle signals must declare one scalar unit")
+    return unit
 
 
 def _plant_array(plant: Mapping[str, object], name: str) -> jax.Array:
