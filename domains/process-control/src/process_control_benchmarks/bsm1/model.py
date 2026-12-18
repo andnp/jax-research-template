@@ -14,7 +14,7 @@ from process_control.controllers.loop_mode import LoopModeCodes
 from process_control.controllers.pi_controller import PIControllerParams, track_output
 from process_control.controllers.pi_controller import step as pi_step
 from process_control.controllers.pid_instrument import PIDLoopInstrument, PIDLoopParams, PIDLoopState
-from process_control.flowsheet import FlowsheetReport, Node, Port, build_flowsheet
+from process_control.flowsheet import ContinuousInput, FlowsheetReport, Node, Port, build_flowsheet
 from process_control.instrumentation import (
     ActuatorBinding,
     InputSignalSpec,
@@ -25,6 +25,8 @@ from process_control.instrumentation import (
     ResponseAnalyzerParams,
     SensorBinding,
 )
+from process_control.integration_policy import IntegrationPolicy
+from process_control.integration_records import CheckResult, check_result
 from process_control.model import ActionSpec, BoundModel, ExogenousSpec, FieldSpec, Interface, Params, SensorSpec, bind
 from process_control.plants.activated_sludge import BSM1_LAYOUT, activated_sludge_flowsheet, settled_state
 from process_control.plants.bsm1_totalizer import BSM1Totalizer, BSM1TotalizerState
@@ -115,6 +117,46 @@ class BSM1KLAActuator:
 
     def output(self, state: LaggedActuatorState) -> jax.Array:
         return state.stages[-1]
+
+    def continuous_input(
+        self,
+        state_name: str,
+        signal: str,
+        state: LaggedActuatorState,
+        command: jax.Array,
+        params: None,
+    ) -> ContinuousInput[LaggedActuatorState, None]:
+        def no_checks(
+            current: LaggedActuatorState,
+            inputs: Mapping[str, jax.Array],
+            actuator_params: None,
+            modes: Mapping[str, jax.Array],
+        ) -> CheckResult:
+            del current, inputs, actuator_params, modes
+            return check_result(())
+
+        def derivative(
+            current: LaggedActuatorState,
+            actuator_command: jax.Array,
+            actuator_params: None,
+            modes: Mapping[str, jax.Array],
+        ) -> LaggedActuatorState:
+            del actuator_params, modes
+            target = jnp.clip(actuator_command, BSM1_KLA_ACTUATOR.low, BSM1_KLA_ACTUATOR.high)
+            inputs = jnp.concatenate((target[None], current.stages[:-1]))
+            time_constant = jnp.asarray(BSM1_KLA_ACTUATOR.time_constant, dtype=current.stages.dtype)
+            return LaggedActuatorState(stages=(inputs - current.stages) / time_constant)
+
+        return ContinuousInput(
+            state_name=state_name,
+            signal=signal,
+            state=state,
+            command=command,
+            params=params,
+            output=self.output,
+            derivative=derivative,
+            policy=IntegrationPolicy((), no_checks, finite_state=True),
+        )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -357,13 +399,27 @@ def build_bsm1_model(config: BSM1Config | None = None) -> BoundModel:
             else:
                 action_names.add(drive.action)
                 adapter = BSM1KLAActuator(initial_output) if name.startswith("kla_") else BSM1Pump()
-                actuators[name] = ActuatorBinding(adapter, name, f"{name}_pump", (), unit)
+                actuators[name] = ActuatorBinding(
+                    adapter,
+                    name,
+                    f"{name}_pump",
+                    (),
+                    unit,
+                    continuous=adapter.continuous_input if isinstance(adapter, BSM1KLAActuator) else None,
+                )
                 actuator_initial[name] = jnp.asarray(initial_output)
                 action_specs.append(ActionSpec(drive.action, (), unit, *HANDLE_LIMITS[name], f"actuator.{name}"))
         else:
             initial_output = drive.initial_output
             adapter = BSM1KLAActuator(initial_output) if name.startswith("kla_") else BSM1Pump()
-            actuators[name] = ActuatorBinding(adapter, name, f"{name}_pump", (), unit)
+            actuators[name] = ActuatorBinding(
+                adapter,
+                name,
+                f"{name}_pump",
+                (),
+                unit,
+                continuous=adapter.continuous_input if isinstance(adapter, BSM1KLAActuator) else None,
+            )
             actuator_initial[name] = jnp.asarray(initial_output)
             setpoint_action = drive.setpoint.action if isinstance(drive.setpoint, Open) else None
             setpoint_drive = drive.setpoint if isinstance(drive.setpoint, Open) else None
