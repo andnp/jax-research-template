@@ -9,14 +9,10 @@ import jax
 import jax.numpy as jnp
 
 from process_control.acceptance.adapter import Build, ParameterVector, PyTree
-from process_control.acceptance.report import GateResult, Verdict
+from process_control.acceptance.report import GateResult, Verdict, unavailable
+from process_control.acceptance.status import interval_counts, interval_failure, missing_status_flags
 
 GATE = "G1 boundary alignment"
-STATUS_FLAGS = ("held", "sensors_valid", "exogenous_valid", "plant_valid")
-
-
-def _unavailable(reason: str) -> GateResult:
-    return GateResult(GATE, Verdict.UNAVAILABLE, reason, 0, 0, 0, 0, None, None)
 
 
 def boundary_alignment(
@@ -32,16 +28,16 @@ def boundary_alignment(
 ) -> GateResult:
     """Run N intervals under lax.scan and compare boundaries 0..N with recorded rows 0..N."""
     if not rows:
-        return _unavailable("no recorded rows were provided")
+        return unavailable(GATE, "no recorded rows were provided")
     undeclared = sorted(name for name in rows if name not in build.sensor_units)
     if undeclared:
-        return _unavailable(f"build declares no unit for sensors {undeclared}")
+        return unavailable(GATE, f"build declares no unit for sensors {undeclared}")
     transition = build.compile(params.values)
     state0 = build.initial_state(params.values, initial)
     boundary0 = build.sensors(state0)
     unread = sorted(name for name in rows if name not in boundary0)
     if unread:
-        return _unavailable(f"build reads no initial boundary sensors {unread}")
+        return unavailable(GATE, f"build reads no initial boundary sensors {unread}")
     intervals = jax.tree.leaves(actions)[0].shape[0]
     keys = jax.random.split(key, intervals)
 
@@ -56,16 +52,14 @@ def boundary_alignment(
 
     absent = sorted(name for name in rows if name not in sensors)
     if absent:
-        return _unavailable(f"step output has no sensors {absent}")
-    missing_flags = sorted(flag for flag in STATUS_FLAGS if flag not in status)
+        return unavailable(GATE, f"step output has no sensors {absent}")
+    missing_flags = missing_status_flags(status)
     if missing_flags:
-        return _unavailable(f"step status has no flags {missing_flags}")
+        return unavailable(GATE, f"step status has no flags {missing_flags}")
 
     boundaries = intervals + 1
     row_counts = sorted({jnp.shape(rows[name])[0] for name in rows})
-    held = int(jnp.sum(status["held"]))
-    invalid = int(jnp.sum(~(status["sensors_valid"] & status["exogenous_valid"])))
-    failed = int(jnp.sum(~status["plant_valid"]))
+    held, invalid, failed = interval_counts(status)
 
     if row_counts != [boundaries]:
         worst_case = None
@@ -79,9 +73,10 @@ def boundary_alignment(
         worst_case = float(
             jnp.max(jnp.stack([jnp.max(jnp.abs(predicted[name] - rows[name])) for name in rows]))
         )
-        if held or invalid or failed:
+        integrity = interval_failure(held, invalid, failed)
+        if integrity is not None:
             verdict = Verdict.FAIL
-            reason = f"{held} held, {invalid} invalid and {failed} failed intervals"
+            reason = integrity
         elif not worst_case <= tolerance:
             verdict = Verdict.FAIL
             reason = f"worst boundary error {worst_case:.3g} exceeds {tolerance:.3g}"

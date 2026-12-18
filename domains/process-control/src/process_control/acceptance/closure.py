@@ -10,8 +10,8 @@ import jax
 import jax.numpy as jnp
 
 from process_control.acceptance.adapter import Build, ParameterVector, PyTree
-from process_control.acceptance.boundary import STATUS_FLAGS
 from process_control.acceptance.report import GateResult, Verdict
+from process_control.acceptance.status import STATUS_FLAGS
 from process_control.conservation.balance import check_conservation
 
 GATE = "G4 inventory closure"

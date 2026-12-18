@@ -28,3 +28,8 @@ class GateResult:
     failed: int
     threshold: float | None
     worst_case: float | None
+
+
+def unavailable(gate: str, reason: str) -> GateResult:
+    """Result for a gate that could not run; it never counts as a pass."""
+    return GateResult(gate, Verdict.UNAVAILABLE, reason, 0, 0, 0, 0, None, None)

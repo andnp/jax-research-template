@@ -9,8 +9,8 @@ import jax
 import jax.numpy as jnp
 
 from process_control.acceptance.adapter import Build, ParameterVector, PyTree
-from process_control.acceptance.boundary import STATUS_FLAGS
 from process_control.acceptance.report import GateResult, Verdict
+from process_control.acceptance.status import STATUS_FLAGS
 
 GATE = "G3 batched transition"
 TOLERANCE = 1e-12
