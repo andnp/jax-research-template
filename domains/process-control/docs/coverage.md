@@ -1,6 +1,6 @@
 # Process-control invariant coverage
 
-Audit of core `6448cbb1` on 2026-12-17. Read alongside the [product contract](../SPEC.md).
+Initial audit of core `6448cbb1` on 2026-12-17, updated for the three-family acceptance checks. Read alongside the [product contract](../SPEC.md).
 The strongest evidence is local. Require separate evidence for a coupled plant, a controller intervention and a site claim.
 Test stems below expand to `tests/{small,medium,large}/test_process_control_<stem>.py`.
 **Independent** means an analytic result, external reference or separately computed invariant.
@@ -36,11 +36,11 @@ The final column proposes missing evidence. Absence here means unverified in thi
 
 | Family | Physical or behavioral evidence | Execution example (test stem) | Next independent check |
 |---|---|---|---|
-| Equalization | Interval inventory | Matched starts in `synthetic_conservation` | Cross crest, starve pump, refill and verify delivered draw |
-| pH neutralization | Carbon and strong charge with dosing off | Matched starts in `synthetic_conservation` | Repeat with realized acid/base doses and sensor lag |
+| Equalization | Delivered decision volumes across starvation, refill and spill | `equalization_balance` | Force a hold after partial progress |
+| pH neutralization | Carbon and strong charge with zero and active NaOH dosing | Matched starts in `synthetic_conservation` | Perturb sensor lag at fixed realized dose |
 | Chlorine | Supervisory residual response, trace parity | JIT, vmap, scan in `chlorine_environment` | Close dose, demand, decay and effluent chlorine |
 | Drinking water | Chemical totals and train behavior | `benchmarks_drinking_water_train_model` | Close water, coagulant and chlorine across stages |
-| Dewatering | Overflow cost responds to policy | `benchmarks_dewatering` step | Close cake, filtrate, polymer, storage and spill |
+| Dewatering | Water, TSS and polymer use during spill at constant feed | `dewatering_balance` | Integrate cake and filtrate under changing TSS |
 | Reject water | Surge violates limit | JIT, vmap, scan in `reject_water_environment` | Close water and ammonium during surge and recovery |
 | Membrane fouling | Flux, backwash, cleaning | `benchmarks_membrane_fouling_model` | Close water recovery and solids across a cleaning cycle |
 | Anaerobic digester | Realized feed and analyzer noise | Bound step in `benchmarks_anaerobic_digester` | Reconcile liquid COD, gas, solids and accumulation |
@@ -51,9 +51,9 @@ The final column proposes missing evidence. Absence here means unverified in thi
 
 ## Recommended shared work
 
-1. Define one registry-driven test protocol with family-specific quantities, signed boundaries, reaction terms, tolerances and independently calculated expectations. Report missing evidence explicitly. Start with equalization, active-dose pH and dewatering to cover storage, chemistry and separation.
-2. Reuse [accepted transfer integration](../src/process_control/ledger.py). The [liquid helper](../src/process_control/conservation/transfers.py) requires kg/m³ and [balance check](../src/process_control/conservation/balance.py) takes scalar traces. Neither is called directly by benchmark source at this revision. Existing bespoke ledgers remain useful. Extend to declared molar, elemental and proxy bases before broad adoption. Never sum unlike bases.
-3. Apply one executable control check per family. Compile a batched scan with identical initial states and disturbance keys. Perturb a command in one lane. Check realized action, physical response and first changed observation. Repeat open loop with sensor delay only. Force one failing lane, verify hold and recovery, and ensure its neighbor is unchanged.
+1. Define one registry-driven test protocol with family-specific quantities, signed boundaries, reaction terms, tolerances and independently calculated expectations. Report missing evidence explicitly. Extend the first three cases to other families with independent physical expectations.
+2. Reuse [accepted transfer integration](../src/process_control/ledger.py). The [liquid helper](../src/process_control/conservation/transfers.py) requires kg/m³ and [balance check](../src/process_control/conservation/balance.py) takes scalar traces. Equalization now integrates outlet and overflow volumes with the liquid helper. The acceptance tests apply the balance check to explicit boundaries. Existing bespoke ledgers remain useful. Extend to declared molar, elemental and proxy bases before broad adoption. Never sum unlike bases.
+3. Extend the [paired command test](../tests/medium/test_process_control_action_authority.py) beyond equalization, pH and dewatering. Compile a batched scan with identical initial states and disturbance keys. Perturb a command in one lane. Check realized action, physical response and first changed observation. Repeat open loop with sensor delay only. Force one failing lane, verify hold and recovery, and ensure its neighbor is unchanged.
 4. Require a negative control for each independent balance. Omit spill, reverse a source, or shift a command by one row. A suite that accepts the corrupted case cannot qualify a model. Report numerical health, physical closure and site fidelity separately.
 
 Only after these checks work across different families should the next blind authoring comparison use them as common gates.
