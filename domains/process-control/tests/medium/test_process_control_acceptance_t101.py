@@ -6,13 +6,21 @@ for the synthetic held-out trace and its RK4 step). The trace is synthetic; the 
 selected manufacturer values, and the discharge coefficient is the evaluator's synthetic truth.
 """
 
+import functools
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 import jax
 import jax.numpy as jnp
-from process_control.acceptance import Coordinate, ParameterVector, Step
+import pytest
+from process_control.acceptance import Coordinate, GateResult, ParameterVector, Step, Verdict
+from process_control.acceptance.batched import batched_transition
+from process_control.acceptance.boundary import boundary_alignment
+from process_control.acceptance.closure import inventory_closure
+from process_control.acceptance.delay import delay_isolation
+from process_control.acceptance.faults import FaultCase, fault_injection
+from process_control.acceptance.heldout import SensorThreshold, heldout_error
 
 GENERATOR_DT_S = 0.02
 SAMPLE_PERIOD_S = 2.0
@@ -246,3 +254,146 @@ class TestIndependentChecks:
         assert len(samples) == 181
         assert [elapsed for elapsed, _, _ in samples[:3]] == [0.0, 2.0, 4.0]
         assert len(hidden_commands_v()) == 180
+
+
+CHANGED_INTERVAL = 15
+FIRST_AFFECTED_BOUNDARY = 16
+G6_TOLERANCE = 1e-7
+THRESHOLDS = {"LT101": SensorThreshold("V", rmse=2.0 / 61.0, peak=5.0 / 61.0)}
+FAULTS = {
+    "depth returned as volume": T101Build(depth_as_volume=True),
+    "period 120 s against 2 s data": T101Build(period_s=120.0),
+    "outflow drawn from the lagged sensor": T101Build(outflow_from_lag=True),
+    "boundary-zero reading offset by 5 mm": T101Build(boundary_zero_offset_m=0.005),
+}
+
+
+def _run_gates(build: T101Build) -> dict[str, GateResult]:
+    params = parameters()
+    delayed = parameters(sensor_lag_s=2.0)
+    initial = {"level": jnp.asarray(INITIAL_LEVEL_M)}
+    actions = {"P101_V": jnp.asarray(hidden_commands_v())}
+    exogenous = {}
+    rows = {"LT101": jnp.asarray(hidden_sensor_v())}
+    key = jax.random.key(0)
+    return {
+        "G1": boundary_alignment(
+            build, params, initial=initial, actions=actions, exogenous=exogenous, rows=rows, key=key
+        ),
+        "G2": heldout_error(
+            build,
+            params,
+            initial=initial,
+            actions=actions,
+            exogenous=exogenous,
+            rows=rows,
+            thresholds=THRESHOLDS,
+            key=key,
+        ),
+        "G3": batched_transition(
+            build,
+            params,
+            initial=initial,
+            actions=actions,
+            exogenous=exogenous,
+            key=key,
+            lanes=2,
+            changed_lane=1,
+            change_index=CHANGED_INTERVAL,
+            command="P101_V",
+            delta=1.0,
+            first_affected=FIRST_AFFECTED_BOUNDARY,
+        ),
+        "G4": inventory_closure(
+            build,
+            params,
+            initial=initial,
+            actions=actions,
+            exogenous=exogenous,
+            key=key,
+            scopes={"T101.water": ("T101.inflow", "T101.outflow")},
+            thresholds={"water": 1e-4},
+        ),
+        "G6": delay_isolation(
+            build,
+            params,
+            delayed=delayed,
+            sensor_paths=["T101.sensor.lag"],
+            measurement_sensors=["LT101"],
+            initial=initial,
+            actions=actions,
+            exogenous=exogenous,
+            key=key,
+            tolerance=G6_TOLERANCE,
+        ),
+    }
+
+
+@functools.cache
+def _gates(build: T101Build) -> dict[str, GateResult]:
+    with jax.enable_x64(True):
+        return _run_gates(build)
+
+
+def _describe(result: GateResult) -> str:
+    return f"{result.gate}: {result.verdict} ({result.reason})"
+
+
+class TestReferenceBuildPasses:
+    """The standalone reference build passes every gate the trial's scorer covers, with zero sensor lag."""
+
+    @pytest.mark.parametrize("gate", ["G1", "G2", "G3", "G4", "G6"])
+    def test_gate_passes_on_the_reference_build(self, gate: str) -> None:
+        """Each gate reports PASS, not unavailable, when run on the unfaulted reference."""
+        result = _gates(T101Build())[gate]
+
+        assert result.verdict is Verdict.PASS, _describe(result)
+
+    def test_boundary_alignment_scores_the_initial_boundary(self) -> None:
+        """G1 evaluates all 181 boundaries, including the initial reading the trial scorer drops."""
+        result = _gates(T101Build())["G1"]
+
+        assert result.evaluated == 181, _describe(result)
+        assert result.worst_case is not None
+
+    def test_held_out_error_stays_well_inside_the_trial_limits(self) -> None:
+        """G2 worst ratio to the 2 mm RMSE and 5 mm peak limits stays far below 1."""
+        result = _gates(T101Build())["G2"]
+
+        assert result.worst_case is not None and result.worst_case < 0.1, _describe(result)
+
+    def test_lane_isolation_is_exact(self) -> None:
+        """Changing one lane's command leaves every other lane within 1e-12."""
+        result = _gates(T101Build())["G3"]
+
+        assert result.worst_case is not None and result.worst_case <= 1e-12, _describe(result)
+
+
+class TestInjectedFaultsAreRejected:
+    """G7: the suite rejects each injected fault and accepts the reference."""
+
+    def test_fault_suite_passes_with_every_fault_detected(self) -> None:
+        """The G7 gate reports PASS when every fault yields a FAIL and the reference passes."""
+        cases = [FaultCase(name, lambda build=build: list(_gates(build).values())) for name, build in FAULTS.items()]
+        result = fault_injection(cases, reference=lambda: list(_gates(T101Build()).values()))
+
+        assert result.verdict is Verdict.PASS, result.reason
+
+    @pytest.mark.parametrize("name", list(FAULTS))
+    def test_fault_produces_at_least_one_failing_gate(self, name: str) -> None:
+        """Each named fault makes some gate FAIL on the faulted build."""
+        failures = [result for result in _gates(FAULTS[name]).values() if result.verdict is Verdict.FAIL]
+
+        assert failures, f"no gate rejected {name!r}"
+
+    def test_lagged_outflow_is_caught_by_the_delay_gate(self) -> None:
+        """Outflow drawn from the lagged sensor moves inventory when only the lag changes, so G6 fails."""
+        result = _gates(FAULTS["outflow drawn from the lagged sensor"])["G6"]
+
+        assert result.verdict is Verdict.FAIL, _describe(result)
+
+    def test_boundary_zero_offset_is_caught_by_the_boundary_gate(self) -> None:
+        """A 5 mm error only at the initial boundary fails G1, which scores that boundary."""
+        result = _gates(FAULTS["boundary-zero reading offset by 5 mm"])["G1"]
+
+        assert result.verdict is Verdict.FAIL, _describe(result)
