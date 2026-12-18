@@ -10,15 +10,11 @@ import jax
 import jax.numpy as jnp
 
 from process_control.acceptance.adapter import Build, ParameterVector, PyTree
-from process_control.acceptance.report import GateResult, Verdict
-from process_control.acceptance.status import STATUS_FLAGS
+from process_control.acceptance.report import GateResult, Verdict, unavailable
+from process_control.acceptance.status import interval_counts, interval_failure, missing_status_flags
 from process_control.conservation.balance import check_conservation
 
 GATE = "G4 inventory closure"
-
-
-def _unavailable(reason: str) -> GateResult:
-    return GateResult(GATE, Verdict.UNAVAILABLE, reason, 0, 0, 0, 0, None, None)
 
 
 def _basis(scope: str) -> str:
@@ -44,10 +40,10 @@ def inventory_closure(
     furthest above its own threshold.
     """
     if not scopes or any(not names for names in scopes.values()):
-        return _unavailable("every inventory scope needs at least one transfer key")
+        return unavailable(GATE, "every inventory scope needs at least one transfer key")
     unthresholded = sorted(scope for scope in scopes if _basis(scope) not in thresholds)
     if unthresholded:
-        return _unavailable(f"no threshold for the bases of scopes {unthresholded}")
+        return unavailable(GATE, f"no threshold for the bases of scopes {unthresholded}")
     if not all(thresholds[_basis(scope)] > 0.0 for scope in scopes):
         raise ValueError("closure thresholds must be positive")
     transition = build.compile(params.values)
@@ -55,7 +51,7 @@ def inventory_closure(
     start = build.inventories(state0)
     missing_scopes = sorted(scope for scope in scopes if scope not in start)
     if missing_scopes:
-        return _unavailable(f"build reports no inventory for scopes {missing_scopes}")
+        return unavailable(GATE, f"build reports no inventory for scopes {missing_scopes}")
     intervals = jax.tree.leaves(actions)[0].shape[0]
     keys = jax.random.split(key, intervals)
 
@@ -71,14 +67,12 @@ def inventory_closure(
     wanted = sorted({name for names in scopes.values() for name in names})
     missing_transfers = [name for name in wanted if name not in transfers]
     if missing_transfers:
-        return _unavailable(f"step reports no transfers {missing_transfers}")
-    missing_flags = sorted(flag for flag in STATUS_FLAGS if flag not in status)
+        return unavailable(GATE, f"step reports no transfers {missing_transfers}")
+    missing_flags = missing_status_flags(status)
     if missing_flags:
-        return _unavailable(f"step status has no flags {missing_flags}")
+        return unavailable(GATE, f"step status has no flags {missing_flags}")
 
-    held = int(jnp.sum(status["held"]))
-    invalid = int(jnp.sum(~(status["sensors_valid"] & status["exogenous_valid"])))
-    failed = int(jnp.sum(~status["plant_valid"]))
+    held, invalid, failed = interval_counts(status)
     valid = ~status["held"] & status["sensors_valid"] & status["exogenous_valid"] & status["plant_valid"]
 
     checks = {}
@@ -100,9 +94,10 @@ def inventory_closure(
     threshold = thresholds[_basis(worst_scope)]
     evaluated = intervals * len(scopes)
 
-    if held or invalid or failed:
+    integrity = interval_failure(held, invalid, failed)
+    if integrity is not None:
         verdict = Verdict.FAIL
-        reason = f"{held} held, {invalid} invalid and {failed} failed intervals"
+        reason = integrity
     elif not all(bool(jnp.all(check.passed)) for check in checks.values()):
         verdict = Verdict.FAIL
         residual = "non-finite residual" if not math.isfinite(worst_case) else f"residual {worst_case:.3g}"
