@@ -64,6 +64,9 @@ class Build(Protocol):
 
     def inventories(self, state: PyTree) -> Mapping[str, jax.Array]:
         """Inventory per declared scope and basis, e.g. "T101.water" in m3, "plant.tracer" in kg."""
+
+    def sensors(self, state: PyTree) -> Mapping[str, jax.Array]:
+        """Read every declared sensor at a boundary without advancing."""
 ```
 
 Rules the suite enforces on the protocol:
@@ -72,6 +75,7 @@ Rules the suite enforces on the protocol:
 - `transfers` are integrated over the interval (accepted quadratures, never endpoint rate times `dt`). Any build that cannot produce them reports the closure gate as unavailable, not pass.
 - `status` must report held, invalid and failed intervals explicitly. The suite also recomputes held counts from the raw readings and fails G8 when a repeated reading is not flagged held.
 - `initial` covers every state variable the transition needs. No hidden defaults read from recorded data.
+- Boundary 0 sensor readings come from `Build.sensors(initial_state)`; the caller never supplies them (amended 2026-12-18).
 
 **SDK wrapper.** `BoundModel` ([model.py](../../src/process_control/model.py), `init` at line 209, `step` at line 273) satisfies the protocol through a thin class, roughly 30 lines:
 
@@ -96,7 +100,7 @@ Every gate reports `pass`, `fail` or `unavailable`, plus counts of evaluated, he
 
 Thresholds are inherited from the trials as proposals (level RMSE 2 mm, peak 5 mm, volume and spill 0.002 m³, tracer 0.01 kg, water 1e-4 m³, delay isolation 1e-5). They are not re-derived here.
 
-**G1 N+1 boundary alignment.** Checks that the build returns one state and one sensor set per boundary, N+1 boundaries for N intervals, and that point prediction i aligns with recorded row i+1 (287 comparisons for 288 rows). Bucket readings include the initial sample and use substep trapezoids (288 buckets). Oracle: `sysid/fidelity.py::align_predictions` (line 174) applied to a ramp fixture whose correct alignment is analytic. Negative control: shift predictions by one row; it must fail. The trial scorer's exclusion of row 0 is not accepted: the initial boundary is scored.
+**G1 N+1 boundary alignment.** Checks that the build returns one state and one sensor set per boundary, N+1 boundaries for N intervals, and that point prediction i aligns with recorded row i+1 (N+1 comparisons for N+1 rows, including the initial boundary read from `Build.sensors`; amended 2026-12-18 from 287 comparisons for 288 rows, which left the initial boundary unscored). Bucket readings include the initial sample and use substep trapezoids (288 buckets). Oracle: `sysid/fidelity.py::align_predictions` (line 174) applied to a ramp fixture whose correct alignment is analytic. Negative control: shift predictions by one row; it must fail. The trial scorer's exclusion of row 0 is not accepted: the initial boundary is scored.
 
 **G2 Frozen-fit held-out error.** Replays held-out inputs with the frozen vector and reports RMSE and peak error per sensor in its declared unit, with zero held or invalid steps required. Oracle: an independent reference trajectory from the trial generator (`evaluator/generate.py`, scipy `solve_ivp` for the recycle case), not the build. Also checks that every fitted coordinate moves at least one sensor in a probe run; a fit path that matches nothing fails here. Scoring uses `sysid/calibration_residuals.py::replay_rmse_sum` with validity masks and failure counts (roadmap, milestone 2). Negative controls: a coordinate perturbed by 5 percent must fail; a fit path that is ignored must fail the probe.
 
