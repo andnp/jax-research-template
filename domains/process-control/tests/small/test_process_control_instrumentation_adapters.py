@@ -90,6 +90,23 @@ def test_ramp_pump_restarts_when_one_ramp_step_is_below_stop_threshold() -> None
     assert state.current_output == 5.0
 
 
+def test_zero_minimum_pump_ramps_down_on_a_zero_command() -> None:
+    """Preserve the configured ramp-down path when zero is a reachable output."""
+    instrument = RampLimitedPump()
+    params = RampPumpParams(
+        jnp.asarray(0.0),
+        jnp.asarray(100.0),
+        jnp.asarray(10.0),
+        initial_output=jnp.asarray(20.0),
+    )
+    state = instrument.reset(params)
+
+    state, output = instrument.apply(state, jnp.asarray(0.0), params, jnp.asarray(0.25))
+
+    assert output == 17.5
+    assert state.current_output == 17.5
+
+
 def test_chlorine_controller_supports_remote_setpoint_and_manual_hold() -> None:
     """
     Drive the remote setpoint through PI control and hold output in manual mode.
