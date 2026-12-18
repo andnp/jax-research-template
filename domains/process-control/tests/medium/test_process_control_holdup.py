@@ -340,6 +340,23 @@ class TestCapacityLaw:
 
 
 class TestWetInterlock:
+    def test_recycle_return_does_not_supply_interlocked_service_draws(self):
+        """Recycle flow cannot be counted twice as fresh supply at the wet floor.
+
+        Makeup of 1 and a returned recycle of 6 must leave only 1 for blowdown.
+        """
+        unit = _holdup(inlets=("makeup", "return"), draws=("recirc", "blowdown"), recycle_draws=("recirc",))
+        state = HoldupState(jnp.asarray(0.6), jnp.ones(2))
+        feeds = {"makeup": _stream(1.0, 0.0, 0.0), "return": _stream(6.0, 0.0, 0.0)}
+        signals = _inputs(q_recirc=6.0, q_blowdown=3.0) | {DRAW_INTERLOCK: jnp.asarray(1)}
+
+        outlets = unit_outlets(unit, state, feeds, signals, PLAIN_PARAMS)
+        derivative = unit.derivatives(state, feeds, signals, PLAIN_PARAMS)
+
+        assert float(outlets["recirc"].flow) == pytest.approx(6.0)
+        assert float(outlets["blowdown"].flow) == pytest.approx(1.0)
+        assert float(derivative.volume_m3) == pytest.approx(0.0)
+
     def test_interlock_scales_every_draw_proportionally(self):
         """With the wet interlock set, all commanded draws share the remaining supply proportionally."""
         unit = VariableHoldup(SCHEMA, ("feed",), ("recirc", "blowdown"), context=CONTEXT)

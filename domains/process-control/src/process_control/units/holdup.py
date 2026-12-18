@@ -279,7 +279,8 @@ class VariableHoldup:
         commanded = jnp.stack([inputs[draw_signal(draw)] for draw in self.draws])
         interlocked = jnp.asarray([draw not in self.recycle_draws for draw in self.draws])
         demand = jnp.sum(jnp.where(interlocked, jnp.maximum(commanded, 0.0), 0.0))
-        supply = jnp.maximum(jnp.sum(inlet_flows), 0.0)
+        recycle_return = jnp.sum(jnp.where(interlocked, 0.0, jnp.maximum(commanded, 0.0)))
+        supply = jnp.maximum(jnp.sum(inlet_flows) - recycle_return, 0.0)
         scale = jnp.where(demand > supply, supply / jnp.where(demand > 0.0, demand, 1.0), 1.0)
         starved = jnp.where(interlocked, commanded * scale, commanded)
         active = inputs.get(DRAW_INTERLOCK, jnp.asarray(0)) != 0
@@ -331,8 +332,9 @@ def holdup_policy(
     Volume and coordinates must be finite, the volume positive and the chart reconstructable within its
     roundoff tolerance; those are hard limits evaluated before any division. `V >= V_min` (admissible at
     equality) bounds the wet domain: it is a continuation check, located by the wet-level event, which
-    proportionally caps draws and negative inlet flows to positive inflow until the commanded net inflow
-    turns positive again. A
+    proportionally caps service draws to positive inlet flow excluding returned recycle until the commanded
+    net inflow turns positive again. Negative inlet flows are not capped; their source must enforce any wet-floor
+    limit it requires. A
     capacity law enters its boundary mode when `V_c - V` falls through zero and leaves it when the net
     inflow turns negative. Named nonnegative channels are hard stage checks, so a crossing trial is retried
     at a shorter interval. A fast chart segments trials where its signed invariant `I` changes sign.
