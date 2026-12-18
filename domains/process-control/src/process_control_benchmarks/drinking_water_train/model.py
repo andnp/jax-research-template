@@ -111,11 +111,12 @@ def build_drinking_water_model(config: DrinkingWaterTrainConfig) -> BoundModel:
             "chlorine_dose": Node(
                 chlorine_treatment,
                 chlorine_treatment_params,
-                {CHLORINE_DOSE_INPUT: CHLORINE_DOSE_INPUT},
+                {CHLORINE_DOSE_INPUT: CHLORINE_DOSE_INPUT, "temperature_k": "temperature_k"},
             ),
             "chlorine": Node(
                 chlorine,
                 chlorine_params,
+                {"temperature_k": "temperature_k"},
             ),
         },
         (

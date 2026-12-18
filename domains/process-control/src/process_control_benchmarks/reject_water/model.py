@@ -25,7 +25,7 @@ from process_control.ledger import LedgerSpec
 from process_control.model import ActionSpec, BoundModel, ExogenousSpec, FieldSpec, Interface, Params, SensorSpec, bind
 from process_control.scenarios.diurnal_source import DIURNAL_TEMPERATURE_C
 from process_control.streams import Stream
-from process_control.units.holdup import DRAW_INTERLOCK, HoldupParams, OverflowLaw, VariableHoldup, draw_signal, holdup_policy
+from process_control.units.holdup import DRAW_INTERLOCK, HoldupParams, OverflowLaw, VariableHoldup, holdup_policy
 from process_control.units.monod_uptake import MonodUptakeSource
 from process_control.units.reactive_cstr import ReactiveCSTR, ReactiveCSTRParams, nonnegative
 
@@ -36,6 +36,7 @@ AMMONIA_HALF_SATURATION = "ammonia_half_saturation_mg_n_per_l"
 TEMPERATURE_K = DIURNAL_TEMPERATURE_C + ZERO_CELSIUS
 PRESSURE_PA = 101_325.0
 RETURN_DRAW = "return"
+RETURN_FLOW_SIGNAL = "reject_tank.q_return"
 
 
 def reject_water_schema() -> ComponentSchema:
@@ -93,7 +94,13 @@ def build_reject_water_model(config: RejectWaterConfig) -> BoundModel:
         ],
         {"main": Port("mixer", "main"), "production": Port("reject_tank", "production")},
         {"effluent": Port("plant", "out"), "overflow": Port("reject_tank", "overflow")},
-        ledgers=(LedgerSpec("draw_shortfall", {"shortfall": "m3/h"}, draw_shortfall_read("reject_tank", RETURN_DRAW)),),
+        ledgers=(
+            LedgerSpec(
+                "draw_shortfall",
+                {"shortfall": "m3/h"},
+                draw_shortfall_read("reject_tank", RETURN_DRAW, RETURN_FLOW_SIGNAL),
+            ),
+        ),
     )
     nh4_high = config.nh4_range_high
     main_flow_high = config.max_flow
@@ -117,11 +124,11 @@ def build_reject_water_model(config: RejectWaterConfig) -> BoundModel:
             "overflow_flow": SensorBinding(PassthroughInstrument(), "overflow.flow", "overflow_flow", (), "m3/h", _overflow_flow),
         },
         actuators={
-            "reject": ActuatorBinding(RampLimitedPump(), draw_signal(RETURN_DRAW), "reject_pump", (), "m3/h", _realized_return),
+            "reject": ActuatorBinding(RampLimitedPump(), RETURN_FLOW_SIGNAL, "reject_pump", (), "m3/h", _realized_return),
         },
         loops={},
         signals={
-            draw_signal(RETURN_DRAW): InputSignalSpec((), "m3/h"),
+            RETURN_FLOW_SIGNAL: InputSignalSpec((), "m3/h"),
             "temperature": InputSignalSpec((), "K"),
         },
         default_params={

@@ -59,9 +59,9 @@ def _advance_membrane(
     scour: float = 0.0,
 ) -> tuple[MembraneUnitState, IntegrationContext, FlowsheetReport, AdvanceResult[Mapping[str, object]]]:
     inputs = {
-        FLUX_INPUT: jnp.asarray(flux),
-        SCOUR_INPUT: jnp.asarray(scour),
-        BACKWASH_INPUT: jnp.asarray(trigger),
+        f"filter.{FLUX_INPUT}": jnp.asarray(flux),
+        f"filter.{SCOUR_INPUT}": jnp.asarray(scour),
+        f"filter.{BACKWASH_INPUT}": jnp.asarray(trigger),
     }
     inlets = {"feed": _feed()}
     result = flowsheet.advance(

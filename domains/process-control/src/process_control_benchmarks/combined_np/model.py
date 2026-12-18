@@ -57,9 +57,13 @@ def build_combined_np_model(config: CombinedNPConfig) -> BoundModel:
         ASM2D_SCHEMA, (kinetics, oxygen, iron_phosphate), temperature_input=False, projection=nonnegative, context=context
     )
     nodes = {
-        "anaerobic_mixer": Node(Mixer(port, ("influent", "return_sludge"), context), None),
+        "anaerobic_mixer": Node(
+            Mixer(port, ("influent", "return_sludge"), context), None, {"temperature_k": "temperature_k"}
+        ),
         "anaerobic": Node(reactor, ReactiveCSTRParams(config.v_anaerobic), {"temperature_k": "temperature_k"}),
-        "anoxic_mixer": Node(Mixer(port, ("anaerobic", "internal_recycle"), context), None),
+        "anoxic_mixer": Node(
+            Mixer(port, ("anaerobic", "internal_recycle"), context), None, {"temperature_k": "temperature_k"}
+        ),
         "anoxic": Node(reactor, ReactiveCSTRParams(config.v_anoxic), {"temperature_k": "temperature_k"}),
         "aerobic": Node(
             aerobic_reactor,

@@ -343,11 +343,14 @@ def test_accepted_path_replay_matches_m1b_retry_primal() -> None:
         )
         inlets = {name: zero_stream for name in unit.inlet_ports}
         inputs = {
-            "temperature_k": jnp.asarray(298.15),
-            load_signal("absorbed"): jnp.zeros(len(LIQUID_SCHEMA.names)),
-            **BulkChlorineDecayParams().signals(),
-            **FreeChlorineDemandParams().signals(),
-            **ThiosulfateOxidationParams(jnp.asarray(0.8868774175643921)).signals(),
+            f"sump.{name}": value
+            for name, value in {
+                "temperature_k": jnp.asarray(298.15),
+                load_signal("absorbed"): jnp.zeros(len(LIQUID_SCHEMA.names)),
+                **BulkChlorineDecayParams().signals(),
+                **FreeChlorineDemandParams().signals(),
+                **ThiosulfateOxidationParams(jnp.asarray(0.8868774175643921)).signals(),
+            }.items()
         }
         context = plant.initial_context({})
         system = plant._guarded_system(inlets, inputs)

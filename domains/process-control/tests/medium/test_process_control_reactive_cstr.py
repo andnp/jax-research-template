@@ -395,8 +395,8 @@ class TestFlowsheet:
         """Two reactors wired in series pass flow through and read their own routed kLa signals."""
         plant = build_flowsheet(
             nodes={
-                "r1": Node(INERT, INERT_PARAMS, inputs={"kla": "kla_1"}),
-                "r2": Node(INERT, INERT_PARAMS, inputs={"kla": "kla_2"}),
+                "r1": Node(INERT, INERT_PARAMS, inputs={"kla": "kla_1", "temperature": "temperature", "temperature_k": "temperature_k"}),
+                "r2": Node(INERT, INERT_PARAMS, inputs={"kla": "kla_2", "temperature": "temperature", "temperature_k": "temperature_k"}),
             },
             connections=[(Port("r1", "out"), Port("r2", "in"))],
             inlets={"influent": Port("r1", "in")},

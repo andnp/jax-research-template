@@ -69,7 +69,7 @@ def _equalization_model(
         capacity_m3=jnp.asarray(300.0) if capacity_overflow else None,
     )
     flowsheet = build_flowsheet(
-        {"tank": Node(unit, node_params, inputs={"temperature_k": "temperature"}, policy=holdup_policy(unit))},
+        {"tank": Node(unit, node_params, inputs={"q_outlet": "q_outlet", "temperature_k": "temperature"}, policy=holdup_policy(unit))},
         [],
         {"inlet": Port("tank", "inlet")},
         {

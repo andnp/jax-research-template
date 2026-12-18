@@ -473,7 +473,7 @@ def _build_model(config: EqualizationTankConfig) -> BoundModel:
         {"inlet": Port("tank", "inlet")},
         {"outlet": Port("tank", "outlet"), "overflow": Port("tank", "overflow")},
         ledgers=(
-            LedgerSpec("draw_shortfall", {"shortfall": "m3/h"}, draw_shortfall_read("tank", "outlet")),
+            LedgerSpec("draw_shortfall", {"shortfall": "m3/h"}, draw_shortfall_read("tank", "outlet", "tank.q_outlet")),
             liquid_transfer_ledger("outlet", Port("tank", "outlet"), schema),
             liquid_transfer_ledger("overflow", Port("tank", "overflow"), schema),
         ),
@@ -533,7 +533,7 @@ def _build_model(config: EqualizationTankConfig) -> BoundModel:
         report: FlowsheetReport,
     ) -> jax.Array:
         del plant, inlets, report
-        return inputs["q_outlet"]
+        return inputs["tank.q_outlet"]
 
     sensor_defaults = LevelSensorParams(
         jnp.asarray(config.level_t90),
@@ -557,8 +557,8 @@ def _build_model(config: EqualizationTankConfig) -> BoundModel:
         sensors={
             "level": SensorBinding(LevelSensor(config.dt), "tank.level", "level", (), "m", level),
             "inlet_flow": SensorBinding(LevelSensor(config.dt), "inlet.flow", "inlet_sensor", (), "m3/h", inlet_flow),
-            "outlet_flow": SensorBinding(LevelSensor(config.dt), "q_outlet", "outlet_sensor", (), "m3/h", outlet_flow),
-            "outlet_command": SensorBinding(LevelSensor(config.dt), "q_outlet", "outlet_command_sensor", (), "m3/h", outlet_command),
+            "outlet_flow": SensorBinding(LevelSensor(config.dt), "tank.q_outlet", "outlet_sensor", (), "m3/h", outlet_flow),
+            "outlet_command": SensorBinding(LevelSensor(config.dt), "tank.q_outlet", "outlet_command_sensor", (), "m3/h", outlet_command),
             "overflow_flow": SensorBinding(LevelSensor(config.dt), "overflow.flow", "overflow_sensor", (), "m3/h", overflow_flow),
             "outlet_volume": SensorBinding(
                 PassthroughInstrument(), "ledger.outlet.volume", "outlet_volume", (), "m3", IntervalIntegral("outlet", "volume")
@@ -572,12 +572,12 @@ def _build_model(config: EqualizationTankConfig) -> BoundModel:
         },
         actuators={
             "outlet": ActuatorBinding(
-                RampLimitedPump(), "q_outlet", "pump", (), "m3/h", outlet_feedback
+                RampLimitedPump(), "tank.q_outlet", "pump", (), "m3/h", outlet_feedback
             )
         },
         loops={},
         signals={
-            "q_outlet": InputSignalSpec((), "m3/h"),
+            "tank.q_outlet": InputSignalSpec((), "m3/h"),
             "temperature": InputSignalSpec((), "K"),
         },
         default_params={

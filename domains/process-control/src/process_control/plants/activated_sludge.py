@@ -115,12 +115,24 @@ def activated_sludge_flowsheet[P](layout: ActivatedSludgeLayout[P]) -> Flowsheet
     first_reactor = layout.reactors[0]
     first_feeds = tuple(feed.name for feed in layout.additional_inlets if feed.reactor == first_reactor)
     nodes: dict[str, Node] = {
-        "inlet": Node(Mixer(port, ("influent", "internal_recycle", "return_sludge", *first_feeds), layout.context), None)
+        "inlet": Node(
+            Mixer(port, ("influent", "internal_recycle", "return_sludge", *first_feeds), layout.context),
+            None,
+            {"temperature_k": "temperature_k"},
+        )
     }
     for name, signal, volume in zip(layout.reactors, layout.kla_signals, layout.volumes, strict=True):
-        nodes[name] = Node(reactor, ReactiveCSTRParams(volume=volume), {"kla": signal})
+        nodes[name] = Node(
+            reactor,
+            ReactiveCSTRParams(volume=volume),
+            {"kla": signal, "temperature": "temperature", "temperature_k": "temperature_k"},
+        )
     nodes["recycle_split"] = Node(Splitter(port, ("internal_recycle",), "settler_feed"), None, {"internal_recycle": "q_a"})
-    nodes["settler"] = Node(LayeredSettler(schema, layout.particulates, context=layout.context), layout.settler)
+    nodes["settler"] = Node(
+        LayeredSettler(schema, layout.particulates, context=layout.context),
+        layout.settler,
+        {"q_underflow": "q_underflow", "temperature_k": "temperature_k"},
+    )
     nodes["sludge_split"] = Node(Splitter(port, ("return_sludge",), "waste"), None, {"return_sludge": "q_r"})
 
     external_inlets = {"influent": Port("inlet", "influent")}
@@ -137,7 +149,7 @@ def activated_sludge_flowsheet[P](layout: ActivatedSludgeLayout[P]) -> Flowsheet
         if index and feeds:
             mixer_name = f"{reactor_name}_feed_mixer"
             mixer_inlets = ("upstream", *(feed.name for feed in feeds))
-            nodes[mixer_name] = Node(Mixer(port, mixer_inlets, layout.context), None)
+            nodes[mixer_name] = Node(Mixer(port, mixer_inlets, layout.context), None, {"temperature_k": "temperature_k"})
             connections.append((upstream, Port(mixer_name, "upstream")))
             for feed in feeds:
                 external_inlets[feed.name] = Port(mixer_name, feed.name)

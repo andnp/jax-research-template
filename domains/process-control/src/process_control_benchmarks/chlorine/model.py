@@ -81,6 +81,7 @@ def build_chlorine_model(config: ChlorineBenchmarkConfig) -> BoundModel:
                     CHLORINE_BULK_DECAY_RATE: jnp.asarray(config.bulk_decay_rate_per_h),
                 },
             ),
+            {"dose": "dose"} if index == 0 else {},
         )
     edges = tuple(
         (Port(f"segment_{index}", "out"), Port(f"segment_{index + 1}", "in"))

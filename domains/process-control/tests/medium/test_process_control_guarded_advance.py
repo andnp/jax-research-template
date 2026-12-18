@@ -89,7 +89,7 @@ class TestFixedCapacity:
         unit = VariableHoldup(SCHEMA, ("feed",), ("pump",), "spill", overflow_law=OverflowLaw.CAPACITY, context=CONTEXT)
         plant = _sump_plant(unit, HoldupParams(v_min_m3=V_MIN, capacity_m3=10.0))
         state = {"sump": HoldupState(jnp.asarray(9.0), jnp.array([9.0 * self.START_A, 0.0]))}
-        inputs = {"temperature_k": TEMPERATURE, "q_pump": jnp.asarray(1.0)}
+        inputs = {"sump.temperature_k": TEMPERATURE, "sump.q_pump": jnp.asarray(1.0)}
         context = plant.initial_context({f"sump.{CAPACITY_ACTIVE}": 0, f"sump.{DRAW_INTERLOCK}": 0})
         return plant, plant.advance(state, {"feed": _stream(2.0, [self.FEED_A, 0.0])}, inputs, 2.0, 8, context)
 
@@ -132,7 +132,7 @@ class TestWetBoundary:
         plant = _sump_plant(unit, HoldupParams(v_min_m3=V_MIN))
         state = {"sump": HoldupState(jnp.asarray(volume), jnp.array([2.0 * volume, volume]))}
         modes = {f"sump.{DRAW_INTERLOCK}": 0}
-        inputs = {"temperature_k": TEMPERATURE, "q_pump": jnp.asarray(draw)}
+        inputs = {"sump.temperature_k": TEMPERATURE, "sump.q_pump": jnp.asarray(draw)}
         return plant.advance(state, {"feed": _stream(0.0, [0.0, 0.0])}, inputs, 1.0, 1, plant.initial_context(modes))
 
     def test_oversized_step_interlocks_at_the_wet_floor_and_continues(self):
@@ -235,7 +235,7 @@ class TestFastChartCrossing:
         )
         start = closure.initialize(jnp.array([0.0, 1.0, 0.0, 0.0, 0.5, 3.0]))
         state = {"sump": HoldupState(jnp.asarray(5.0), start.coordinates)}
-        inputs = {"temperature_k": TEMPERATURE, "q_pump": jnp.asarray(1.0)}
+        inputs = {"sump.temperature_k": TEMPERATURE, "sump.q_pump": jnp.asarray(1.0)}
 
         result = plant.advance(state, {"feed": feed}, inputs, 2.0, 4, plant.initial_context({f"sump.{DRAW_INTERLOCK}": 0}))
 

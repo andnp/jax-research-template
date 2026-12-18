@@ -92,7 +92,10 @@ class TestFieldGraph:
 
         with pytest.raises(ValueError) as error:
             build_flowsheet(
-                {"A": Node(tank_a, PLAIN_PARAMS), "B": Node(tank_b, PLAIN_PARAMS)},
+                {
+                    "A": Node(tank_a, PLAIN_PARAMS, inputs={DRAW_INTERLOCK: "A.draw_interlock", "temperature_k": "A.temperature_k"}),
+                    "B": Node(tank_b, PLAIN_PARAMS, inputs={DRAW_INTERLOCK: "B.draw_interlock", "temperature_k": "B.temperature_k"}),
+                },
                 [(Port("A", "p12"), Port("B", "p12_in")), (Port("B", "recycle"), Port("A", "recycle"))],
                 {"fresh": Port("A", "fresh")},
                 {"product": Port("B", "product")},
@@ -106,11 +109,98 @@ class TestFieldGraph:
         assert "a pump between two interlocked holdups is not supported yet" in message
         assert "add 'recycle' to B's recycle_draws" not in message
 
+    def test_duplicate_unrouted_draw_names_are_instance_scoped(self):
+        """Two default-routed holdup draws named outlet read separate instance signals."""
+        tank_a = _holdup(draws=("outlet",))
+        tank_b = _holdup(draws=("outlet",))
+        plant = build_flowsheet(
+            {"A": Node(tank_a, PLAIN_PARAMS), "B": Node(tank_b, PLAIN_PARAMS)},
+            [],
+            {"feed_a": Port("A", "feed"), "feed_b": Port("B", "feed")},
+            {"outlet_a": Port("A", "outlet"), "outlet_b": Port("B", "outlet")},
+        )
+
+        report = plant.report(
+            {
+                "A": HoldupState(jnp.asarray(2.0), jnp.asarray([1.0, 0.0])),
+                "B": HoldupState(jnp.asarray(2.0), jnp.asarray([1.0, 0.0])),
+            },
+            {"feed_a": _stream(1.0, 1.0, 0.0), "feed_b": _stream(1.0, 1.0, 0.0)},
+            {
+                "A.q_outlet": jnp.asarray(0.25),
+                "B.q_outlet": jnp.asarray(0.75),
+                "A.draw_interlock": jnp.asarray(0),
+                "B.draw_interlock": jnp.asarray(0),
+                "A.temperature_k": TEMPERATURE,
+                "B.temperature_k": TEMPERATURE,
+            },
+        )
+
+        assert float(report.outlets["outlet_a"].flow) == pytest.approx(0.25)
+        assert float(report.outlets["outlet_b"].flow) == pytest.approx(0.75)
+
+    def test_explicit_routes_allow_a_shared_signal(self):
+        """Both nodes may consume one plant-wide signal when both routes declare it."""
+        plant = build_flowsheet(
+            {
+                "A": Node(
+                    _holdup(draws=("outlet",)),
+                    PLAIN_PARAMS,
+                    inputs={"q_outlet": "shared_pump", DRAW_INTERLOCK: "draw_interlock", "temperature_k": "temperature_k"},
+                ),
+                "B": Node(
+                    _holdup(draws=("outlet",)),
+                    PLAIN_PARAMS,
+                    inputs={"q_outlet": "shared_pump", DRAW_INTERLOCK: "draw_interlock", "temperature_k": "temperature_k"},
+                ),
+            },
+            [],
+            {"feed_a": Port("A", "feed"), "feed_b": Port("B", "feed")},
+            {"outlet_a": Port("A", "outlet"), "outlet_b": Port("B", "outlet")},
+        )
+
+        report = plant.report(
+            {
+                "A": HoldupState(jnp.asarray(2.0), jnp.asarray([1.0, 0.0])),
+                "B": HoldupState(jnp.asarray(2.0), jnp.asarray([1.0, 0.0])),
+            },
+            {"feed_a": _stream(1.0, 1.0, 0.0), "feed_b": _stream(1.0, 1.0, 0.0)},
+            {"shared_pump": jnp.asarray(0.5), "draw_interlock": jnp.asarray(0), "temperature_k": TEMPERATURE},
+        )
+
+        assert float(report.outlets["outlet_a"].flow) == pytest.approx(0.5)
+        assert float(report.outlets["outlet_b"].flow) == pytest.approx(0.5)
+
+    def test_shared_signal_requires_explicit_routes_from_every_node(self):
+        """A shared plant signal cannot be inferred from one explicit route and another default route."""
+        with pytest.raises(ValueError, match="is read by multiple nodes and must be explicitly routed by each node"):
+            build_flowsheet(
+                {
+                    "A": Node(_holdup(draws=("outlet",)), PLAIN_PARAMS, inputs={"q_outlet": "B.q_outlet"}),
+                    "B": Node(_holdup(draws=("outlet",)), PLAIN_PARAMS),
+                },
+                [],
+                {"feed_a": Port("A", "feed"), "feed_b": Port("B", "feed")},
+                {"outlet_a": Port("A", "outlet"), "outlet_b": Port("B", "outlet")},
+            )
+
     def _recycle(self):
         sump = _holdup(inlets=("makeup", "return"), draws=("recirc", "blowdown"), overflow="overflow", recycle_draws=("recirc",))
         passthrough = Mixer(PortSpec(SCHEMA, Phase.LIQUID), ("in",), CONTEXT)
         return build_flowsheet(
-            {"sump": Node(sump, PARAMS), "column": Node(passthrough, None)},
+            {
+                "sump": Node(
+                    sump,
+                    PARAMS,
+                    inputs={
+                        "q_recirc": "q_recirc",
+                        "q_blowdown": "q_blowdown",
+                        "temperature_k": "temperature_k",
+                        DRAW_INTERLOCK: DRAW_INTERLOCK,
+                    },
+                ),
+                "column": Node(passthrough, None, inputs={"temperature_k": "temperature_k"}),
+            },
             [(Port("sump", "recirc"), Port("column", "in")), (Port("column", "out"), Port("sump", "return"))],
             {"makeup": Port("sump", "makeup")},
             {"blowdown": Port("sump", "blowdown"), "overflow": Port("sump", "overflow")},

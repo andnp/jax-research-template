@@ -167,7 +167,7 @@ def _recycle_plant() -> Flowsheet:
     tank = DecayTank()
     return build_flowsheet(
         nodes={
-            "mix": Node(Mixer(LIQUID, ("feed", "recycle"), CONTEXT), None),
+            "mix": Node(Mixer(LIQUID, ("feed", "recycle"), CONTEXT), None, inputs={"temperature_k": "temperature_k"}),
             "t1": Node(tank, TANK_PARAMS),
             "t2": Node(tank, TANK_PARAMS),
             "split": Node(Splitter(LIQUID, draws=("recycle",), remainder="effluent"), None, inputs={"recycle": "q_recycle"}),
@@ -368,7 +368,7 @@ class TestFlowConservation:
     def test_infeasible_draw_reports_a_deficit(self) -> None:
         """A draw larger than the inflow is honoured, the remainder clamps at zero and the shortfall is reported."""
         plant = build_flowsheet(
-            nodes={"split": Node(Splitter(LIQUID, draws=("waste",), remainder="rest"), None)},
+            nodes={"split": Node(Splitter(LIQUID, draws=("waste",), remainder="rest"), None, inputs={"waste": "waste"})},
             connections=[],
             inlets={"influent": Port("split", "in")},
             outlets={"waste": Port("split", "waste"), "rest": Port("split", "rest")},
@@ -383,7 +383,7 @@ class TestFlowConservation:
     def test_negative_draw_is_refused(self) -> None:
         """A negative draw cannot push flow back into the splitter; it is clamped and reported as a deficit."""
         plant = build_flowsheet(
-            nodes={"split": Node(Splitter(LIQUID, draws=("waste",), remainder="rest"), None)},
+            nodes={"split": Node(Splitter(LIQUID, draws=("waste",), remainder="rest"), None, inputs={"waste": "waste"})},
             connections=[],
             inlets={"influent": Port("split", "in")},
             outlets={"waste": Port("split", "waste"), "rest": Port("split", "rest")},
@@ -438,7 +438,7 @@ class TestBuildValidation:
         plant = build_flowsheet(
             nodes={
                 "tank": Node(SampledTank(), None),
-                "split": Node(Splitter(LIQUID, draws=("effluent",), remainder="sample"), None),
+                "split": Node(Splitter(LIQUID, draws=("effluent",), remainder="sample"), None, inputs={"effluent": "effluent"}),
             },
             connections=[
                 (Port("tank", "out"), Port("split", "in")),
@@ -693,7 +693,7 @@ class Separator:
 
 def _separator_plant(separator: Separator) -> Flowsheet:
     return build_flowsheet(
-        nodes={"separator": Node(separator, None), "tank": Node(DecayTank(), TANK_PARAMS)},
+        nodes={"separator": Node(separator, None, inputs={"cut": "cut"}), "tank": Node(DecayTank(), TANK_PARAMS)},
         connections=[(Port("separator", "light"), Port("tank", "in"))],
         inlets={"influent": Port("separator", "in")},
         outlets={"heavy": Port("separator", "heavy"), "effluent": Port("tank", "out")},
@@ -735,7 +735,7 @@ class TestPhaseAndContext:
     def test_splitter_forwards_each_inlet_field(self) -> None:
         """Every splitter outlet carries its inlet's composition, temperature and pressure; only flow is divided."""
         plant = build_flowsheet(
-            nodes={"split": Node(Splitter(LIQUID, draws=("waste",), remainder="rest"), None)},
+            nodes={"split": Node(Splitter(LIQUID, draws=("waste",), remainder="rest"), None, inputs={"waste": "waste"})},
             connections=[],
             inlets={"influent": Port("split", "in")},
             outlets={"waste": Port("split", "waste"), "rest": Port("split", "rest")},

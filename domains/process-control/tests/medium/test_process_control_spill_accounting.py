@@ -55,7 +55,7 @@ def _advance(flow: jax.Array) -> AdvanceResult[Mapping[str, object]]:
     return plant.advance(
         state,
         {"feed": _feed(flow)},
-        {"temperature_k": jnp.asarray(293.15), "q_outlet": jnp.asarray(48.0)},
+        {"tank.temperature_k": jnp.asarray(293.15), "tank.q_outlet": jnp.asarray(48.0)},
         jnp.asarray(1.0 / 60.0),
         16,
         plant.initial_context({"tank.capacity_active": 0, "tank.draw_interlock": 0}),

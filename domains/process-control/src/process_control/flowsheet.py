@@ -259,7 +259,8 @@ def _unit_local_diagonal[S, P](
 class Node[S, P]:
     """A unit placed in a flowsheet, with its parameters and the plant signals routed to its input ports.
 
-    Input ports missing from `inputs` read the plant signal of the same name. `policy` declares the node's
+    Input ports missing from `inputs` read the instance-scoped plant signal `node.port`. Explicit routes
+    may share a signal when every consuming node declares that route. `policy` declares the node's
     numerical domain. A step sampler computes `sampled_inputs` once from the boundary state and holds them
     through the next advance.
     """
@@ -660,7 +661,12 @@ def advance_unit[S, P](
     The unit runs as a one-node plant whose inlets and outlets are all external, so it is the same
     algorithm as a flowsheet advance. A policy declaring modes needs a flowsheet to carry them.
     """
-    node = Node(unit, params, policy=policy if policy is not None else legacy_policy())
+    node = Node(
+        unit,
+        params,
+        inputs={port: port for port in unit.input_ports},
+        policy=policy if policy is not None else legacy_policy(),
+    )
     plant = build_flowsheet(
         {UNIT: node}, [], {port: Port(UNIT, port) for port in unit.inlet_ports}, {port: Port(UNIT, port) for port in unit.outlet_ports}
     )
@@ -705,6 +711,14 @@ def build_flowsheet(
     for name, source in outlets.items():
         _claim(consumers, _outlet(nodes, source), f"external outlet {name!r}")
 
+    route_owners: dict[str, list[tuple[str, str]]] = {}
+    for node_name, node_routes in routes.items():
+        for port, signal in node_routes.items():
+            route_owners.setdefault(signal, []).append((node_name, port))
+    for signal, owners in route_owners.items():
+        if len({node for node, _ in owners}) > 1 and any(port not in nodes[node].inputs for node, port in owners):
+            raise ValueError(f"signal {signal!r} is read by multiple nodes and must be explicitly routed by each node: {owners}")
+
     unfed = [str(Port(name, port)) for name, node in nodes.items() for port in node.unit.inlet_ports if Port(name, port) not in sources]
     if unfed:
         raise ValueError(f"unconnected inlets: {', '.join(unfed)}; connect each with connections or declare it in inlets")
@@ -735,7 +749,7 @@ def _route(name: str, node: Node) -> dict[str, str]:
     if unknown:
         raise ValueError(f"node {name!r} has no input ports {sorted(unknown)}; it has {list(node.unit.input_ports)}")
     modes = {port: f"{name}.{mode}" for mode, port in node.policy.modes.items()}
-    return {port: modes.get(port, node.inputs.get(port, port)) for port in node.unit.input_ports}
+    return {port: modes.get(port, node.inputs.get(port, f"{name}.{port}")) for port in node.unit.input_ports}
 
 
 def _check_groups(name: str, node: Node) -> None:

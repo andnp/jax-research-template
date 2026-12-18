@@ -110,15 +110,17 @@ def build_membrane_model(config: MembraneFoulingConfig) -> BoundModel:
             ),
         },
         actuators={
-            FLUX_INPUT: ActuatorBinding(RampLimitedPump(), FLUX_INPUT, "flux", (), "m/h"),
-            SCOUR_INPUT: ActuatorBinding(RampLimitedPump(), SCOUR_INPUT, "air_scour", (), "dimensionless"),
-            BACKWASH_INPUT: ActuatorBinding(RampLimitedPump(), BACKWASH_INPUT, "backwash", (), "dimensionless"),
+            FLUX_INPUT: ActuatorBinding(RampLimitedPump(), f"membrane.{FLUX_INPUT}", "flux", (), "m/h"),
+            SCOUR_INPUT: ActuatorBinding(RampLimitedPump(), f"membrane.{SCOUR_INPUT}", "air_scour", (), "dimensionless"),
+            BACKWASH_INPUT: ActuatorBinding(
+                RampLimitedPump(), f"membrane.{BACKWASH_INPUT}", "backwash", (), "dimensionless"
+            ),
         },
         loops={},
         signals={
-            FLUX_INPUT: InputSignalSpec((), "m/h"),
-            SCOUR_INPUT: InputSignalSpec((), "dimensionless"),
-            BACKWASH_INPUT: InputSignalSpec((), "dimensionless"),
+            f"membrane.{FLUX_INPUT}": InputSignalSpec((), "m/h"),
+            f"membrane.{SCOUR_INPUT}": InputSignalSpec((), "dimensionless"),
+            f"membrane.{BACKWASH_INPUT}": InputSignalSpec((), "dimensionless"),
         },
         default_params={
             "tmp_sensor": ResponseAnalyzerParams(
