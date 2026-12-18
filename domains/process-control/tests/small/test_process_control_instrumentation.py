@@ -6,6 +6,7 @@ from process_control.controllers.pi_controller import step as pi_step
 from process_control.instrumentation import (
     LevelSensor,
     LevelSensorParams,
+    PassthroughActuator,
     PILevelLoop,
     PILevelLoopParams,
     RampLimitedPump,
@@ -36,6 +37,21 @@ def test_ramp_pump_limits_manipulated_flow():
 
     assert realized == 10.0
     assert next_state.current_output == realized
+
+
+def test_passthrough_actuator_applies_discrete_command_at_the_boundary():
+    """A discrete command has no ramp dynamics and is carried as the next output."""
+    adapter = PassthroughActuator()
+    initial = jnp.asarray(0.0)
+    command = jnp.asarray(1.0)
+    state = adapter.reset(initial)
+
+    next_state, realized = jax.jit(adapter.apply)(state, command, initial, jnp.asarray(0.01))
+    committed = adapter.commit(next_state, realized, initial)
+
+    assert state == initial
+    assert realized == command
+    assert adapter.output(committed) == command
 
 
 def test_pi_level_loop_uses_traced_mode_and_holds_manual_integral():

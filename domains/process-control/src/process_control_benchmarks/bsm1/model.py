@@ -20,6 +20,7 @@ from process_control.instrumentation import (
     InputSignalSpec,
     Instrumentation,
     LoopBinding,
+    PassthroughActuator,
     PassthroughInstrument,
     ResponseAnalyzerInstrument,
     ResponseAnalyzerParams,
@@ -79,22 +80,6 @@ _OBSERVATION_SOURCE_NAMES = {
     "settler.underflow.tss": "underflow_tss",
     "settler.blanket_height": "blanket_height",
 }
-
-
-class BSM1Pump:
-    def reset(self, params: jax.Array) -> jax.Array:
-        return params
-
-    def apply(self, state: jax.Array, command: jax.Array, params: jax.Array, dt: jax.Array) -> tuple[jax.Array, jax.Array]:
-        del state, params, dt
-        return command, command
-
-    def commit(self, state: jax.Array, realized: jax.Array, params: jax.Array) -> jax.Array:
-        del state, params
-        return realized
-
-    def output(self, state: jax.Array) -> jax.Array:
-        return state
 
 
 @dataclass(frozen=True)
@@ -398,7 +383,7 @@ def build_bsm1_model(config: BSM1Config | None = None) -> BoundModel:
                 exogenous_drives.append(_drive_signal_spec(name))
             else:
                 action_names.add(drive.action)
-                adapter = BSM1KLAActuator(initial_output) if name.startswith("kla_") else BSM1Pump()
+                adapter = BSM1KLAActuator(initial_output) if name.startswith("kla_") else PassthroughActuator()
                 actuators[name] = ActuatorBinding(
                     adapter,
                     name,
@@ -411,7 +396,7 @@ def build_bsm1_model(config: BSM1Config | None = None) -> BoundModel:
                 action_specs.append(ActionSpec(drive.action, (), unit, *HANDLE_LIMITS[name], f"actuator.{name}"))
         else:
             initial_output = drive.initial_output
-            adapter = BSM1KLAActuator(initial_output) if name.startswith("kla_") else BSM1Pump()
+            adapter = BSM1KLAActuator(initial_output) if name.startswith("kla_") else PassthroughActuator()
             actuators[name] = ActuatorBinding(
                 adapter,
                 name,

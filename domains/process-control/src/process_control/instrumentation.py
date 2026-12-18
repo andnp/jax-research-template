@@ -143,6 +143,25 @@ class PassthroughInstrument:
         return value, value
 
 
+@dataclass(frozen=True)
+class PassthroughActuator:
+    def reset(self, params: jax.Array) -> jax.Array:
+        return params
+
+    def apply(
+        self, state: jax.Array, command: jax.Array, params: jax.Array, dt: jax.Array
+    ) -> tuple[jax.Array, jax.Array]:
+        del state, params, dt
+        return command, command
+
+    def commit(self, state: jax.Array, realized: jax.Array, params: jax.Array) -> jax.Array:
+        del state, params
+        return realized
+
+    def output(self, state: jax.Array) -> jax.Array:
+        return state
+
+
 def inlet_flow_read(
     name: str = "influent",
 ) -> Callable[[Mapping[str, object], Mapping[str, object], Mapping[str, jax.Array], FlowsheetReport], jax.Array]:
