@@ -117,10 +117,13 @@ Build only what the T-101 and R-2 plants need, on the existing kernel (`BoundMod
 
 Verify the [continuing-control contract](../SPEC.md) on the core revision used by project callers.
 
-1. Verify dry-tank behavior in benchmark rollouts. At minimum volume, limit withdrawals to available supply, charge the physical cost and verify recovery on refill without a solver failure. Force a separate numerical failure and check that the lane holds its last good state, reports it in `info` and retries next step.
-2. Replace fixed disturbance lists with recurring random events. Match each benchmark's schedule in the default rates, magnitudes and durations. Use [chlorine](../src/process_control_benchmarks/chlorine/scenario.py) and [pH neutralization](../src/process_control_benchmarks/ph_neutralization/scenario.py) as fixed-event references. Test reproducibility with a fixed key and recurrence beyond the original schedule.
-3. Migrate project callers with the corresponding core pointer. Check that `done` stays false across former horizons and that only the training loop reports truncation via `episode_cutoff`.
-4. Run the validation suites and compare historian replay at unchanged tolerances. Report numerical changes separately from throughput regressions.
+Done on core main (2026-12-17): dry-tank behaviour (every draw interlocked at the wet floor, shortfall priced, depletion status removed: `8d60bbb1`, `796cf665`) and recurring random disturbances (generator `9732d859`/`49576caf`, chlorine `6bfd8614` as a NUMERIC CHANGE, pH `6448cbb1` and equalization `d629e02e` bitwise, fixed schedule removed `65a9ff4e`). Chlorine throughput at 256 lanes fell from 992k to 767k env-steps/s with recurring events on; its regression tests and synthetic validation pass.
+
+3. Migrate project callers with the corresponding core pointer. Check that `done` stays false across former horizons and that only the training loop reports truncation via `episode_cutoff`. Known breakage in `projects/process-control-baselines/` at the time of writing:
+   - removed info keys `terminal_cause`, `done`, `terminal_observation`: `tests/small/_fixtures.py:20-22`; `tests/small/test_batched_evaluation_characterization.py:75,155,167`;
+   - loops that stopped on `done`/`truncated`, which now stay false: `process_control_baselines/rl_comparison.py:137`, `evaluation.py:112,129`, `online_budget.py:96,116,320,378`, `avn_rl.py:124-125`;
+   - the removed `disturbance_events` config field (replace with `disturbance_specs`, a tuple of `DisturbanceSpec`): `compare_rl.py:46,51,62`; `process_control_baselines/envs.py:19,61,64`, `rl_comparison.py:74,160,182,218,228,311,335,355,363,375,381,391`, `rl_evaluation.py:50,55,61,64,124,127`, `validation.py:71,75,80`; `tests/small/test_evaluation_scenarios.py:43,56`; `tests/small/test_reporting.py:200`.
+4. Run the validation suites and compare historian replay at unchanged tolerances. Report numerical changes separately from throughput regressions. pH throughput at 256 lanes measured between 538k and 876k env-steps/s on a loaded machine against 940k before step 4; re-measure on an idle machine before attributing a regression.
 
 **Exit check** — canonical rollouts record zero held failures and the project pointer is tested against that core revision. Use the [throughput harness](../scripts/benchmark_env_throughput.py) at 4 and 256 lanes against the pre-migration revision. The 3× target in [ADR 006](adrs/006-step-performance.md) is advisory.
 
