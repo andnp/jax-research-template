@@ -25,6 +25,22 @@ All passed 180 intervals at 2 mm RMSE and 5 mm peak limits. Independent batched 
 
 Both SDK builds used empty action interfaces and held discharge from the predicted sensor for 2 s. That approximation reproduces their predictions within 0.00011 mm. C matched the generator’s 20 ms integration scheme and effectively its coefficient. The gap depends on modelling choices. Sensor lag could now change simulated drainage.
 
+## Evidence from R-2 · two vessels with recycle
+
+Four new Luna authors had explicit JIT and batching requirements from the outset. **The session restarted during SDK authoring.** Iris and Elm are recovered snapshots without confirmed handoff. Elm lacks a fit script and report. Both standalone submissions were complete. See project `results/recycle-blind-32692e50/` for the packet, evaluator, scores and source.
+
+| Build | Level RMSE (mm) | Peak cumulative spill error (L) | Independent review |
+|---|---:|---:|---|
+| SDK Iris | 734.14 | 3,311 | Wrong pump scaling, depth returned as volume, LT-11 derived from tracer mass. Fit compares different time boundaries and never reaches rollout. |
+| SDK Elm | 0.00254 | 88.97 | Accurate inventories. Endpoint spill rate applied to the entire crossing interval. |
+| Standalone Moss | 0.0510 | 2.83 | Clips excess without fully accounting for spill. Worst minute loses 2.78 L from the water balance. |
+| Standalone Pine | 0.00211 | 0.00043 | Only numerical pass. Tracer substeps recompute recycle while water uses the specified minute hold. |
+
+All compiled and isolated the one-sample delay across three 24-minute scenarios. None flagged a nominal failure. The evaluator checked tracer inventories against an independent adaptive solver. An integrated tracer ledger remains open.
+Reconstructing spill from Elm’s starting inventories and held rates reduced peak error to 0.00244 L in a diagnostic calculation. The original score stands. This shortcut depends on constant rates.
+
+These small synthetic trials establish neither an SDK advantage nor a general standalone advantage. They tested authoring and replay. Controller ranking, development time and site fidelity remain unmeasured.
+
 ## M5c — Continuing control follow-up
 
 Verify the [continuing-control contract](../SPEC.md) on the core revision used by project callers.
