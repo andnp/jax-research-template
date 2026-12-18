@@ -23,8 +23,9 @@ Dynamics:
 4. Gas transfer: dissolved CH4 / CO2(aq) moves to gas only when its
    concentration exceeds Henry equilibrium.
 5. Biomass decay: X_bio -> X_sub (first-order)
-6. Alkalinity: consumed by net VFA (acid) accumulation, replenished by
-   NH4+ release (AM2-style reduced charge balance)
+6. Alkalinity: consumed by acid production, bounded by the alkalinity
+   available (excess acid stays as VFA), replenished by methanogenic VFA
+   removal and NH4+ release (AM2-style reduced charge balance)
 7. pH derived from the HCO3-/CO2(aq) ratio (Henderson-Hasselbalch)
 
 References:
@@ -80,6 +81,11 @@ from process_control.units.contract import ContinuousUnit
 # (64 g COD/eq); inorganic-N is tracked as mg-N (14 g N/eq for NH4+).
 _ALK_PER_COD = 50.0 / 64.0
 _ALK_PER_N = 50.0 / 14.0
+# Half-saturation alkalinity (mg CaCO3/L) for acid neutralization. Modelling choice, not
+# from a published source: about 0.5% of nominal alkalinity, and small enough that
+# neutralization is near-complete at the nominal rate. It is also large enough that the
+# explicit neutralization step stays inside the RK4 stability region at 16 substeps per hour.
+_ALK_NEUTRALIZATION_K = 10.0
 
 @jax_dataclass
 class DigesterParams:
@@ -206,7 +212,7 @@ def inorganic_carbon_state(s_ic: jax.Array, alkalinity: jax.Array, temperature_c
     dilutes with the effluent there (`alkalinity`'s own, separate dilution
     term tracks net charge, not this carbon mass a second time).
     """
-    hco3_as_co2 = (alkalinity / 50.0) * 44.0
+    hco3_as_co2 = (jnp.maximum(alkalinity, 0.0) / 50.0) * 44.0
     co2aq = jnp.maximum(s_ic - hco3_as_co2, 1e-3)
     ratio = hco3_as_co2 / co2aq
     temperature_k = temperature_c + 273.15
@@ -263,7 +269,9 @@ def digester_rates(
     methane_production = vfa_consumption * (1.0 - params.y_bio)
     carbon_production = methane_production * params.co2_ch4_molar_ratio * (44.0 / 64.0)
     decay = k_dec * state.x_biomass
-    alk_reaction = -(vfa_hydrolysis - vfa_consumption) * _ALK_PER_COD + nitrogen_release * _ALK_PER_N
+    available_alkalinity = jnp.maximum(state.alkalinity, 0.0)
+    neutralization = available_alkalinity / (available_alkalinity + _ALK_NEUTRALIZATION_K)
+    alk_reaction = -(vfa_hydrolysis - vfa_consumption) * _ALK_PER_COD * neutralization + nitrogen_release * _ALK_PER_N
 
     methane_equilibrium, carbon_equilibrium = _gas_equilibrium(state.alkalinity, temperature, params)
     methane_transfer = jnp.maximum(params.kla_ch4 * (state.s_ch4 - methane_equilibrium), 0.0)
