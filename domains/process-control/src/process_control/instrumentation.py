@@ -324,6 +324,8 @@ class RampLimitedPump:
             max_ramp_rate=params.ramp_rate,
         )
         _, realized = ramp_limited_step(state, command, actuator_params, dt)
+        starting = (state.current_output <= params.stop_output) & (command > params.stop_output)
+        realized = jnp.where(starting, jnp.maximum(realized, params.stop_output), realized)
         stopped = command <= params.stop_output
         realized = jnp.where(jnp.logical_not(params.active) | stopped | (realized < params.stop_output), 0.0, realized)
         return RampLimitedActuatorState(current_output=realized), realized
