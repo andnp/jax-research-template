@@ -858,6 +858,66 @@ def test_continuous_ramp_treats_infinite_rate_as_a_boundary_jump() -> None:
     assert finite.derivative(finite.state, command, finite_params, finite_modes).current_output == 2.0
 
 
+def test_continuous_pump_turns_off_below_positive_minimum_stop() -> None:
+    """A positive minimum pump is off when its boundary command is at or below stop output."""
+    pump = RampLimitedPump()
+    params = RampPumpParams(
+        jnp.asarray(2.0), jnp.asarray(10.0), jnp.asarray(5.0), stop_output=jnp.asarray(3.0)
+    )
+    continuous = pump.continuous_input(
+        "actuator.pump", "q_pump", RampLimitedActuatorState(jnp.asarray(5.0)), jnp.asarray(3.0), params
+    )
+
+    assert continuous.state.current_output == 0.0
+    assert not continuous.initial_modes["ramping_up"]
+    assert not continuous.initial_modes["ramping_down"]
+
+
+def test_continuous_pump_starts_at_stop_output_before_ramping() -> None:
+    """A pump starting from off jumps to its stop output before a finite ramp."""
+    pump = RampLimitedPump()
+    params = RampPumpParams(
+        jnp.asarray(2.0), jnp.asarray(10.0), jnp.asarray(5.0), stop_output=jnp.asarray(3.0)
+    )
+    continuous = pump.continuous_input(
+        "actuator.pump", "q_pump", RampLimitedActuatorState(jnp.asarray(0.0)), jnp.asarray(5.0), params
+    )
+
+    assert continuous.state.current_output == 3.0
+    assert continuous.initial_modes["ramping_up"]
+
+
+def test_continuous_pump_turns_off_when_realized_output_is_below_stop() -> None:
+    """An infinite-rate command below stop output is realized as off at the boundary."""
+    pump = RampLimitedPump()
+    params = RampPumpParams(
+        jnp.asarray(0.0), jnp.asarray(10.0), jnp.asarray(jnp.inf), stop_output=jnp.asarray(1.0)
+    )
+    continuous = pump.continuous_input(
+        "actuator.pump", "q_pump", RampLimitedActuatorState(jnp.asarray(4.0)), jnp.asarray(0.8), params
+    )
+
+    assert continuous.state.current_output == 0.0
+    assert not continuous.initial_modes["ramping_up"]
+    assert not continuous.initial_modes["ramping_down"]
+
+
+def test_continuous_zero_minimum_pump_ramps_down_on_zero_command() -> None:
+    """A zero command keeps ramping down when zero is the stop output and minimum."""
+    pump = RampLimitedPump()
+    params = RampPumpParams(
+        jnp.asarray(0.0), jnp.asarray(100.0), jnp.asarray(10.0), initial_output=jnp.asarray(20.0)
+    )
+    continuous = pump.continuous_input(
+        "actuator.pump", "q_pump", RampLimitedActuatorState(jnp.asarray(20.0)), jnp.asarray(0.0), params
+    )
+    modes = {name: jnp.asarray(value) for name, value in continuous.initial_modes.items()}
+
+    assert continuous.state.current_output == 20.0
+    assert continuous.initial_modes["ramping_down"]
+    assert continuous.derivative(continuous.state, jnp.asarray(0.0), params, modes).current_output == -10.0
+
+
 def test_continuous_first_order_lag_integrates_delivered_flow() -> None:
     """RK4 integrates a first-order actuator's delivered volume against its closed form."""
     model = _continuous_flow_model(period=1.0, initial_volume=1.0)

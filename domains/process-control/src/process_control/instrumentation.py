@@ -374,19 +374,18 @@ class RampLimitedPump:
         params: RampPumpParams,
     ) -> ContinuousInput[RampLimitedActuatorState, RampPumpParams]:
         """Prepare a pump's boundary jump and expose its ramp as integrated state."""
-        stopped = ~params.active | ((params.minimum > 0.0) & (command <= params.stop_output))
+        stopped_below_minimum = (params.minimum > 0.0) & (command <= params.stop_output)
         starting = (state.current_output <= params.stop_output) & (command > params.stop_output)
         target = jnp.clip(command, params.minimum, params.maximum)
         instantaneous = jnp.isposinf(params.ramp_rate)
-        output = jnp.where(
-            stopped,
-            0.0,
-            jnp.where(
-                instantaneous,
-                target,
-                jnp.where(starting, jnp.maximum(state.current_output, jnp.maximum(params.minimum, params.stop_output)), state.current_output),
-            ),
+        start_output = jnp.where(
+            starting,
+            jnp.maximum(state.current_output, jnp.maximum(params.minimum, params.stop_output)),
+            state.current_output,
         )
+        realized = jnp.where(instantaneous, target, start_output)
+        stopped = ~params.active | stopped_below_minimum | (realized < params.stop_output)
+        output = jnp.where(stopped, 0.0, realized)
         modes = {
             "ramping_up": ~stopped & ~instantaneous & (target > output),
             "ramping_down": ~stopped & ~instantaneous & (target < output),
