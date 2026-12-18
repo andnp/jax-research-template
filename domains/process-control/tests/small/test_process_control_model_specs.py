@@ -103,6 +103,7 @@ def test_unit_registry_stores_dimension_and_si_scale() -> None:
     assert unit_definition("mg/L") == UnitDefinition("mass_concentration", 1e-3)
     assert unit_definition("g") == UnitDefinition("mass", 1e-3)
     assert unit_definition("°C·h") == UnitDefinition("temperature_time", 3600.0)
+    assert unit_definition("kW") == UnitDefinition("power", 1000.0)
 
 
 def test_unit_registry_accepts_second_and_minute_as_time_units() -> None:

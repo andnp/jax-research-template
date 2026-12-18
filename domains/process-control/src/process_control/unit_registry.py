@@ -38,6 +38,7 @@ UNIT_REGISTRY: Mapping[str, UnitDefinition] = MappingProxyType(
         "h": UnitDefinition("time", 3600.0),
         "h-1": UnitDefinition("frequency", 1.0 / 3600.0),
         "kWh": UnitDefinition("energy", 3.6e6),
+        "kW": UnitDefinition("power", 3.6e6 / 3600.0),
         "kg": UnitDefinition("mass", 1.0),
         "kg N": UnitDefinition("mass[N]", 1.0),
         "kg/h": UnitDefinition("mass_flow", 1.0 / 3600.0),
