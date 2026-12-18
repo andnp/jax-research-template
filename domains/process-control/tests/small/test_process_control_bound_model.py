@@ -1084,49 +1084,63 @@ def test_bound_model_holds_last_good_state_for_out_of_bounds_signal():
 
 
 def test_held_failed_capacity_step_has_finite_gradients_through_previous_state():
-    """A non-finite inlet after capacity activation holds both level and concentration gradients."""
-    model = _equalization_model(initial_volume=299.9, initial_concentration=2.0, substeps=1)
-    params = model.default_params()
-    key = jax.random.key(107)
-    inlet = _inlet()
-    handle, _, _ = model.init(key, params, inlet)
+    """Held failures preserve the prior gradients.
 
-    def previous_outputs(action: jax.Array) -> tuple[jax.Array, jax.Array]:
-        previous, sensors, _ = model.step(handle, {"outlet": action}, inlet, key, params)
-        tank = model.inspect(previous)["plant.tank"].value
-        if not isinstance(tank, HoldupState):
-            raise TypeError("inspected tank must be a HoldupState")
-        concentration = tank.amount_coordinates[0] / tank.volume_m3
-        return sensors["level"], concentration
+    At capacity, level stays pinned while concentration remains differentiable.
+    """
+    with jax.enable_x64(True):
+        model = _equalization_model(initial_volume=299.9, initial_concentration=2.0, substeps=1)
+        params = model.default_params()
+        key = jax.random.key(107)
+        inlet = _inlet()
+        handle, _, _ = model.init(key, params, inlet)
 
-    def held_outputs(action: jax.Array) -> tuple[jax.Array, jax.Array]:
+        def previous_outputs(action: jax.Array) -> tuple[jax.Array, jax.Array]:
+            previous, sensors, _ = model.step(handle, {"outlet": action}, inlet, key, params)
+            tank = model.inspect(previous)["plant.tank"].value
+            if not isinstance(tank, HoldupState):
+                raise TypeError("inspected tank must be a HoldupState")
+            concentration = tank.amount_coordinates[0] / tank.volume_m3
+            return sensors["level"], concentration
+
+        def held_outputs(action: jax.Array) -> tuple[jax.Array, jax.Array]:
+            advanced, _, _ = model.step(handle, {"outlet": action}, inlet, key, params)
+            held, sensors, _ = model.step(
+                advanced, {"outlet": jnp.asarray(50.0)}, _inlet(jnp.nan), key, params
+            )
+            tank = model.inspect(held)["plant.tank"].value
+            if not isinstance(tank, HoldupState):
+                raise TypeError("inspected tank must be a HoldupState")
+            concentration = tank.amount_coordinates[0] / tank.volume_m3
+            return sensors["level"], concentration
+
+        action = jnp.asarray(10.0, dtype=jnp.float64)
         advanced, _, _ = model.step(handle, {"outlet": action}, inlet, key, params)
-        held, sensors, _ = model.step(
+        assert model.inspect(advanced)[f"context.tank.{CAPACITY_ACTIVE}"].value == 1
+        tank = model.inspect(advanced)["plant.tank"].value
+        assert isinstance(tank, HoldupState)
+        assert jnp.isclose(tank.volume_m3, 300.0, rtol=0.0, atol=1e-8)
+        _, _, failed_status = model.step(
             advanced, {"outlet": jnp.asarray(50.0)}, _inlet(jnp.nan), key, params
         )
-        tank = model.inspect(held)["plant.tank"].value
-        if not isinstance(tank, HoldupState):
-            raise TypeError("inspected tank must be a HoldupState")
-        concentration = tank.amount_coordinates[0] / tank.volume_m3
-        return sensors["level"], concentration
+        assert failed_status.held_last_good
+        assert not bool(failed_status.exogenous_valid)
+        previous_gradients = jax.jacrev(previous_outputs)(action)
+        held_gradients = jax.jacrev(held_outputs)(action)
+        finite_difference_step = jnp.asarray(1e-2, dtype=jnp.float64)
+        concentration_plus = held_outputs(action + finite_difference_step)[1]
+        concentration_minus = held_outputs(action - finite_difference_step)[1]
+        concentration_finite_difference = (concentration_plus - concentration_minus) / (2.0 * finite_difference_step)
 
-    action = jnp.asarray(10.0)
-    advanced, _, _ = model.step(handle, {"outlet": action}, inlet, key, params)
-    assert model.inspect(advanced)[f"context.tank.{CAPACITY_ACTIVE}"].value == 1
-    _, _, failed_status = model.step(
-        advanced, {"outlet": jnp.asarray(50.0)}, _inlet(jnp.nan), key, params
-    )
-    assert failed_status.held_last_good
-    assert not bool(failed_status.exogenous_valid)
-    previous_gradients = jax.jacrev(previous_outputs)(action)
-    held_gradients = jax.jacrev(held_outputs)(action)
-
-    assert all(bool(jnp.isfinite(gradient)) for gradient in held_gradients)
-    assert all(bool(jnp.abs(gradient) > 0.0) for gradient in held_gradients)
-    assert all(
-        bool(jnp.allclose(held, previous, rtol=1e-5, atol=1e-7))
-        for held, previous in zip(held_gradients, previous_gradients, strict=True)
-    )
+        assert all(bool(jnp.isfinite(gradient)) for gradient in held_gradients)
+        assert bool(jnp.abs(held_gradients[0]) <= 1e-12)
+        assert bool(
+            jnp.allclose(held_gradients[1], concentration_finite_difference, rtol=1e-3, atol=1e-13)
+        )
+        assert all(
+            bool(jnp.allclose(held, previous, rtol=1e-5, atol=1e-12))
+            for held, previous in zip(held_gradients, previous_gradients, strict=True)
+        )
 
 
 def test_bound_model_holds_the_wet_floor_without_failing():
