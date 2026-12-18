@@ -20,6 +20,7 @@ from process_control.instrumentation import (
     SensorBinding,
     draw_shortfall_read,
 )
+from process_control.integration_policy import finite_only_policy
 from process_control.integration_records import IntegrationContext
 from process_control.inventory import HoldupState, IdentityChart, reconstruct
 from process_control.kinetics import ZERO_CELSIUS
@@ -121,6 +122,7 @@ def build_dewatering_model(config: DewateringConfig) -> BoundModel:
                     "polymer_demand": "polymer_demand",
                     "temperature_k": "temperature",
                 },
+                policy=finite_only_policy(),
             ),
         },
         [

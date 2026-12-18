@@ -19,6 +19,7 @@ from process_control.instrumentation import (
     inlet_flow_read,
     input_signal_read,
 )
+from process_control.integration_policy import finite_only_policy
 from process_control.kinetics import KineticSource
 from process_control.model import ActionSpec, BoundModel, ExogenousSpec, FieldSpec, Interface, Params, SensorSpec, bind
 from process_control.streams import Stream
@@ -58,13 +59,15 @@ def build_combined_np_model(config: CombinedNPConfig) -> BoundModel:
     )
     nodes = {
         "anaerobic_mixer": Node(
-            Mixer(port, ("influent", "return_sludge"), context), None, {"temperature_k": "temperature_k"}
+            Mixer(port, ("influent", "return_sludge"), context), None, {"temperature_k": "temperature_k"},
+            policy=finite_only_policy()
         ),
-        "anaerobic": Node(reactor, ReactiveCSTRParams(config.v_anaerobic), {"temperature_k": "temperature_k"}),
+        "anaerobic": Node(reactor, ReactiveCSTRParams(config.v_anaerobic), {"temperature_k": "temperature_k"}, policy=finite_only_policy()),
         "anoxic_mixer": Node(
-            Mixer(port, ("anaerobic", "internal_recycle"), context), None, {"temperature_k": "temperature_k"}
+            Mixer(port, ("anaerobic", "internal_recycle"), context), None, {"temperature_k": "temperature_k"},
+            policy=finite_only_policy()
         ),
-        "anoxic": Node(reactor, ReactiveCSTRParams(config.v_anoxic), {"temperature_k": "temperature_k"}),
+        "anoxic": Node(reactor, ReactiveCSTRParams(config.v_anoxic), {"temperature_k": "temperature_k"}, policy=finite_only_policy()),
         "aerobic": Node(
             aerobic_reactor,
             ReactiveCSTRParams(config.v_aerobic),
@@ -74,17 +77,21 @@ def build_combined_np_model(config: CombinedNPConfig) -> BoundModel:
                 INFLUENT_FLOW: INFLUENT_FLOW,
                 "temperature_k": "temperature_k",
             },
+            policy=finite_only_policy(),
         ),
         "recycle_split": Node(
-            Splitter(port, ("internal_recycle",), "clarifier_feed"), None, {"internal_recycle": Q_RECYCLE}
+            Splitter(port, ("internal_recycle",), "clarifier_feed"), None, {"internal_recycle": Q_RECYCLE},
+            policy=finite_only_policy()
         ),
         "clarifier": Node(
             IdealClarifier(ASM2D_SCHEMA, context),
             None,
             {"q_ras": Q_UNDERFLOW, "q_waste": Q_NO_CLARIFIER_WASTE, "temperature_k": "temperature_k"},
+            policy=finite_only_policy(),
         ),
         "sludge_split": Node(
-            Splitter(port, ("return_sludge",), "waste"), None, {"return_sludge": Q_RETURN}
+            Splitter(port, ("return_sludge",), "waste"), None, {"return_sludge": Q_RETURN},
+            policy=finite_only_policy()
         ),
     }
     connections = (

@@ -16,6 +16,7 @@ from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.fields import LocalField, Phase, PortSpec, PrescribedContext, StreamField
 from process_control.flowsheet import Mixer, Node, Port, advance_unit, build_flowsheet
 from process_control.instrumentation import RampLimitedPump, RampPumpParams
+from process_control.integration_policy import finite_only_policy
 from process_control.integration_records import AdvanceStatus
 from process_control.inventory import HoldupState
 from process_control.kinetics import KineticSource
@@ -125,8 +126,8 @@ class TestFieldGraph:
         with pytest.raises(ValueError) as error:
             build_flowsheet(
                 {
-                    "A": Node(tank_a, PLAIN_PARAMS, inputs={DRAW_INTERLOCK: "A.draw_interlock", "temperature_k": "A.temperature_k"}),
-                    "B": Node(tank_b, PLAIN_PARAMS, inputs={DRAW_INTERLOCK: "B.draw_interlock", "temperature_k": "B.temperature_k"}),
+                    "A": Node(tank_a, PLAIN_PARAMS, inputs={DRAW_INTERLOCK: "A.draw_interlock", "temperature_k": "A.temperature_k"}, policy=finite_only_policy()),
+                    "B": Node(tank_b, PLAIN_PARAMS, inputs={DRAW_INTERLOCK: "B.draw_interlock", "temperature_k": "B.temperature_k"}, policy=finite_only_policy()),
                 },
                 [(Port("A", "p12"), Port("B", "p12_in")), (Port("B", "recycle"), Port("A", "recycle"))],
                 {"fresh": Port("A", "fresh")},
@@ -146,7 +147,7 @@ class TestFieldGraph:
         tank_a = _holdup(draws=("outlet",))
         tank_b = _holdup(draws=("outlet",))
         plant = build_flowsheet(
-            {"A": Node(tank_a, PLAIN_PARAMS), "B": Node(tank_b, PLAIN_PARAMS)},
+            {"A": Node(tank_a, PLAIN_PARAMS, policy=finite_only_policy()), "B": Node(tank_b, PLAIN_PARAMS, policy=finite_only_policy())},
             [],
             {"feed_a": Port("A", "feed"), "feed_b": Port("B", "feed")},
             {"outlet_a": Port("A", "outlet"), "outlet_b": Port("B", "outlet")},
@@ -179,11 +180,13 @@ class TestFieldGraph:
                     _holdup(draws=("outlet",)),
                     PLAIN_PARAMS,
                     inputs={"q_outlet": "shared_pump", DRAW_INTERLOCK: "draw_interlock", "temperature_k": "temperature_k"},
+                    policy=finite_only_policy(),
                 ),
                 "B": Node(
                     _holdup(draws=("outlet",)),
                     PLAIN_PARAMS,
                     inputs={"q_outlet": "shared_pump", DRAW_INTERLOCK: "draw_interlock", "temperature_k": "temperature_k"},
+                    policy=finite_only_policy(),
                 ),
             },
             [],
@@ -208,8 +211,8 @@ class TestFieldGraph:
         with pytest.raises(ValueError, match="is read by multiple nodes and must be explicitly routed by each node"):
             build_flowsheet(
                 {
-                    "A": Node(_holdup(draws=("outlet",)), PLAIN_PARAMS, inputs={"q_outlet": "B.q_outlet"}),
-                    "B": Node(_holdup(draws=("outlet",)), PLAIN_PARAMS),
+                    "A": Node(_holdup(draws=("outlet",)), PLAIN_PARAMS, inputs={"q_outlet": "B.q_outlet"}, policy=finite_only_policy()),
+                    "B": Node(_holdup(draws=("outlet",)), PLAIN_PARAMS, policy=finite_only_policy()),
                 },
                 [],
                 {"feed_a": Port("A", "feed"), "feed_b": Port("B", "feed")},
@@ -230,8 +233,9 @@ class TestFieldGraph:
                         "temperature_k": "temperature_k",
                         DRAW_INTERLOCK: DRAW_INTERLOCK,
                     },
+                    policy=finite_only_policy(),
                 ),
-                "column": Node(passthrough, None, inputs={"temperature_k": "temperature_k"}),
+                "column": Node(passthrough, None, inputs={"temperature_k": "temperature_k"}, policy=finite_only_policy()),
             },
             [(Port("sump", "recirc"), Port("column", "in")), (Port("column", "out"), Port("sump", "return"))],
             {"makeup": Port("sump", "makeup")},

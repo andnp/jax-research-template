@@ -15,6 +15,7 @@ from process_control.estimation.types import Ensemble, EstimatorConfig, UpdateTr
 from process_control.fields import ConstantContext
 from process_control.flowsheet import FlowsheetReport, Node, Port, build_flowsheet
 from process_control.instrumentation import Instrumentation, SensorBinding
+from process_control.integration_policy import finite_only_policy
 from process_control.model import (
     BoundModel,
     ExogenousSpec,
@@ -57,7 +58,7 @@ def _model(initial_concentration: float = 1.0) -> BoundModel:
     )
     unit = ReactiveCSTR(schema, temperature_input=False, context=ConstantContext(293.15, 101_325.0))
     flowsheet = build_flowsheet(
-        {"reactor": Node(unit, ReactiveCSTRParams(1.0))},
+        {"reactor": Node(unit, ReactiveCSTRParams(1.0), policy=finite_only_policy())},
         [],
         {"feed": Port("reactor", "in")},
         {"product": Port("reactor", "out")},

@@ -23,7 +23,7 @@ from process_control.instrumentation import (
     SensorBinding,
     actuator_output_signal,
 )
-from process_control.integration_policy import IntegrationPolicy
+from process_control.integration_policy import IntegrationPolicy, finite_only_policy
 from process_control.integration_records import CheckResult, check_result
 from process_control.model import ActionSpec, ExogenousSpec, FieldSpec, Interface, Params, SensorSpec, bind
 from process_control.plants.activated_sludge import activated_sludge_flowsheet, settled_state
@@ -154,13 +154,15 @@ def build_bsm1_avn_model(
             GasFluxCounter(schema, gas_exchange, gas_params, gas_index, volume),
             None,
             {"kla": f"kla_{index}", "temperature_k": "temperature_k"},
+            policy=finite_only_policy(),
         )
         connections.append((Port(reactor, "out"), Port(f"gas_counter_{index}", "in")))
-    nodes["performance"] = Node(performance, None, {name: name for name in performance.input_ports})
+    nodes["performance"] = Node(performance, None, {name: name for name in performance.input_ports}, policy=finite_only_policy())
     nodes["avn_accounting"] = Node(
         accounting,
         None,
         {"carbon_flow": "carbon_flow", "influent_n_rate": "influent_n_rate"},
+        policy=finite_only_policy(),
     )
     connections.extend(
         (

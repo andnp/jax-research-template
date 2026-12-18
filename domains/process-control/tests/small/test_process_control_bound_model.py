@@ -39,7 +39,7 @@ from process_control.instrumentation import (
     input_signal_read,
 )
 from process_control.integration import Integrator, _advance_impl, _replay_accepted_path, advance_ode
-from process_control.integration_policy import legacy_policy
+from process_control.integration_policy import finite_only_policy, legacy_policy
 from process_control.integration_records import AdvanceResult, AdvanceStatus, IntegrationContext
 from process_control.inventory import HoldupState, IdentityChart
 from process_control.ledger import LedgerSpec
@@ -338,7 +338,7 @@ def _dynamic_loop_model(unit: _LoopProbeUnit | None = None, substeps: int = 1):
         },
     )
     flowsheet = build_flowsheet(
-        {"probe": Node(unit, None, {name: name for name in signals})},
+        {"probe": Node(unit, None, {name: name for name in signals}, policy=finite_only_policy())},
         (),
         {},
         {"out": Port("probe", "out")},

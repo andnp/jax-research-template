@@ -23,6 +23,7 @@ from process_control.instrumentation import (
     actuator_output_signal,
     input_signal_read,
 )
+from process_control.integration_policy import finite_only_policy
 from process_control.model import ActionSpec, BoundModel, ExogenousSpec, Interface, Params, SensorSpec, bind
 from process_control.streams import Stream
 from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA
@@ -116,6 +117,7 @@ def build_h2s_scrubber_model(config: H2SScrubberConfig) -> BoundModel:
                 routes,
                 step_sampler=unit,
                 sampled_inputs=(STEP_COLUMN,),
+                policy=finite_only_policy(),
             )
         },
         (),

@@ -19,6 +19,7 @@ import jax.numpy as jnp
 
 from process_control.fields import Phase, PortSpec, PrescribedContext
 from process_control.flowsheet import Flowsheet, Mixer, Node, Port, Splitter, build_flowsheet
+from process_control.integration_policy import finite_only_policy
 from process_control.kinetics import KineticSource
 from process_control.plants.biology import ActivatedSludgeBiology
 from process_control.units.asm1 import ASM1_SCHEMA
@@ -119,6 +120,7 @@ def activated_sludge_flowsheet[P](layout: ActivatedSludgeLayout[P]) -> Flowsheet
             Mixer(port, ("influent", "internal_recycle", "return_sludge", *first_feeds), layout.context),
             None,
             {"temperature_k": "temperature_k"},
+            policy=finite_only_policy(),
         )
     }
     for name, signal, volume in zip(layout.reactors, layout.kla_signals, layout.volumes, strict=True):
@@ -126,14 +128,16 @@ def activated_sludge_flowsheet[P](layout: ActivatedSludgeLayout[P]) -> Flowsheet
             reactor,
             ReactiveCSTRParams(volume=volume),
             {"kla": signal, "temperature": "temperature", "temperature_k": "temperature_k"},
+            policy=finite_only_policy(),
         )
-    nodes["recycle_split"] = Node(Splitter(port, ("internal_recycle",), "settler_feed"), None, {"internal_recycle": "q_a"})
+    nodes["recycle_split"] = Node(Splitter(port, ("internal_recycle",), "settler_feed"), None, {"internal_recycle": "q_a"}, policy=finite_only_policy())
     nodes["settler"] = Node(
         LayeredSettler(schema, layout.particulates, context=layout.context),
         layout.settler,
         {"q_underflow": "q_underflow", "temperature_k": "temperature_k"},
+        policy=finite_only_policy(),
     )
-    nodes["sludge_split"] = Node(Splitter(port, ("return_sludge",), "waste"), None, {"return_sludge": "q_r"})
+    nodes["sludge_split"] = Node(Splitter(port, ("return_sludge",), "waste"), None, {"return_sludge": "q_r"}, policy=finite_only_policy())
 
     external_inlets = {"influent": Port("inlet", "influent")}
     feeds_by_reactor = {
@@ -149,7 +153,7 @@ def activated_sludge_flowsheet[P](layout: ActivatedSludgeLayout[P]) -> Flowsheet
         if index and feeds:
             mixer_name = f"{reactor_name}_feed_mixer"
             mixer_inlets = ("upstream", *(feed.name for feed in feeds))
-            nodes[mixer_name] = Node(Mixer(port, mixer_inlets, layout.context), None, {"temperature_k": "temperature_k"})
+            nodes[mixer_name] = Node(Mixer(port, mixer_inlets, layout.context), None, {"temperature_k": "temperature_k"}, policy=finite_only_policy())
             connections.append((upstream, Port(mixer_name, "upstream")))
             for feed in feeds:
                 external_inlets[feed.name] = Port(mixer_name, feed.name)

@@ -176,10 +176,10 @@ def _recycle_plant() -> Flowsheet:
     tank = DecayTank()
     return build_flowsheet(
         nodes={
-            "mix": Node(Mixer(LIQUID, ("feed", "recycle"), CONTEXT), None, inputs={"temperature_k": "temperature_k"}),
-            "t1": Node(tank, TANK_PARAMS),
-            "t2": Node(tank, TANK_PARAMS),
-            "split": Node(Splitter(LIQUID, draws=("recycle",), remainder="effluent"), None, inputs={"recycle": "q_recycle"}),
+            "mix": Node(Mixer(LIQUID, ("feed", "recycle"), CONTEXT), None, inputs={"temperature_k": "temperature_k"}, policy=finite_only_policy()),
+            "t1": Node(tank, TANK_PARAMS, policy=finite_only_policy()),
+            "t2": Node(tank, TANK_PARAMS, policy=finite_only_policy()),
+            "split": Node(Splitter(LIQUID, draws=("recycle",), remainder="effluent"), None, inputs={"recycle": "q_recycle"}, policy=finite_only_policy()),
         },
         connections=[
             (Port("mix", "out"), Port("t1", "in")),
@@ -377,7 +377,7 @@ class TestFlowConservation:
     def test_infeasible_draw_reports_a_deficit(self) -> None:
         """A draw larger than the inflow is honoured, the remainder clamps at zero and the shortfall is reported."""
         plant = build_flowsheet(
-            nodes={"split": Node(Splitter(LIQUID, draws=("waste",), remainder="rest"), None, inputs={"waste": "waste"})},
+            nodes={"split": Node(Splitter(LIQUID, draws=("waste",), remainder="rest"), None, inputs={"waste": "waste"}, policy=finite_only_policy())},
             connections=[],
             inlets={"influent": Port("split", "in")},
             outlets={"waste": Port("split", "waste"), "rest": Port("split", "rest")},
@@ -392,7 +392,7 @@ class TestFlowConservation:
     def test_negative_draw_is_refused(self) -> None:
         """A negative draw cannot push flow back into the splitter; it is clamped and reported as a deficit."""
         plant = build_flowsheet(
-            nodes={"split": Node(Splitter(LIQUID, draws=("waste",), remainder="rest"), None, inputs={"waste": "waste"})},
+            nodes={"split": Node(Splitter(LIQUID, draws=("waste",), remainder="rest"), None, inputs={"waste": "waste"}, policy=finite_only_policy())},
             connections=[],
             inlets={"influent": Port("split", "in")},
             outlets={"waste": Port("split", "waste"), "rest": Port("split", "rest")},
@@ -423,7 +423,7 @@ class TestStepSampler:
         """A sampler reads the boundary state once and its value stays fixed through all RK stages."""
         tank = SampledRateTank(input_ports=("held",))
         plant = build_flowsheet(
-            {"tank": Node(tank, TANK_PARAMS, step_sampler=BoundarySampler(), sampled_inputs=("held",))},
+            {"tank": Node(tank, TANK_PARAMS, step_sampler=BoundarySampler(), sampled_inputs=("held",), policy=finite_only_policy())},
             [],
             {"influent": Port("tank", "in")},
             {"effluent": Port("tank", "out")},
@@ -485,8 +485,8 @@ class TestBuildValidation:
         """Only the inlets an outlet declares count: recycling into an inlet the outlet never reads is no loop."""
         plant = build_flowsheet(
             nodes={
-                "tank": Node(SampledTank(), None),
-                "split": Node(Splitter(LIQUID, draws=("effluent",), remainder="sample"), None, inputs={"effluent": "effluent"}),
+                "tank": Node(SampledTank(), None, policy=finite_only_policy()),
+                "split": Node(Splitter(LIQUID, draws=("effluent",), remainder="sample"), None, inputs={"effluent": "effluent"}, policy=finite_only_policy()),
             },
             connections=[
                 (Port("tank", "out"), Port("split", "in")),
@@ -509,8 +509,8 @@ class TestBuildValidation:
         with pytest.raises(ValueError, match=r"schema mismatch: first\.out carries \('a', 'b'\) but second\.x expects \('b', 'a'\)"):
             build_flowsheet(
                 nodes={
-                    "first": Node(Mixer(PortSpec(forward, Phase.LIQUID), ("x",), CONTEXT), None),
-                    "second": Node(Mixer(PortSpec(backward, Phase.LIQUID), ("x",), CONTEXT), None),
+                    "first": Node(Mixer(PortSpec(forward, Phase.LIQUID), ("x",), CONTEXT), None, policy=finite_only_policy()),
+                    "second": Node(Mixer(PortSpec(backward, Phase.LIQUID), ("x",), CONTEXT), None, policy=finite_only_policy()),
                 },
                 connections=[(Port("first", "out"), Port("second", "x"))],
                 inlets={"influent": Port("first", "x")},
@@ -531,9 +531,9 @@ class TestBuildValidation:
         with pytest.raises(ValueError, match=loop):
             build_flowsheet(
                 nodes={
-                    "mix": Node(Mixer(LIQUID, ("feed", "back"), CONTEXT), None),
-                    "t1": Node(DecayTank(), TANK_PARAMS),
-                    "split": Node(Splitter(LIQUID, draws=("out",), remainder="back"), None),
+                    "mix": Node(Mixer(LIQUID, ("feed", "back"), CONTEXT), None, policy=finite_only_policy()),
+                    "t1": Node(DecayTank(), TANK_PARAMS, policy=finite_only_policy()),
+                    "split": Node(Splitter(LIQUID, draws=("out",), remainder="back"), None, policy=finite_only_policy()),
                 },
                 connections=[
                     (Port("mix", "out"), Port("t1", "in")),
@@ -548,7 +548,7 @@ class TestBuildValidation:
         """An inlet nothing feeds would be evaluated from nothing."""
         with pytest.raises(ValueError, match=r"unconnected inlets: t1\.in"):
             build_flowsheet(
-                nodes={"t1": Node(DecayTank(), TANK_PARAMS)},
+                nodes={"t1": Node(DecayTank(), TANK_PARAMS, policy=finite_only_policy())},
                 connections=[],
                 inlets={},
                 outlets={"effluent": Port("t1", "out")},
@@ -558,7 +558,7 @@ class TestBuildValidation:
         """An outlet that goes nowhere would silently drop its flow."""
         with pytest.raises(ValueError, match=r"unconnected outlets: t1\.out"):
             build_flowsheet(
-                nodes={"t1": Node(DecayTank(), TANK_PARAMS)},
+                nodes={"t1": Node(DecayTank(), TANK_PARAMS, policy=finite_only_policy())},
                 connections=[],
                 inlets={"influent": Port("t1", "in")},
                 outlets={},
@@ -568,7 +568,7 @@ class TestBuildValidation:
         """A misspelt port names the ports that do exist."""
         with pytest.raises(ValueError, match="has no outlet 'outlet'"):
             build_flowsheet(
-                nodes={"t1": Node(DecayTank(), TANK_PARAMS)},
+                nodes={"t1": Node(DecayTank(), TANK_PARAMS, policy=finite_only_policy())},
                 connections=[],
                 inlets={"influent": Port("t1", "in")},
                 outlets={"effluent": Port("t1", "outlet")},
@@ -578,7 +578,7 @@ class TestBuildValidation:
         """Two streams into one inlet port would need an explicit mixer."""
         with pytest.raises(ValueError, match="connected twice"):
             build_flowsheet(
-                nodes={"t1": Node(DecayTank(), TANK_PARAMS)},
+                nodes={"t1": Node(DecayTank(), TANK_PARAMS, policy=finite_only_policy())},
                 connections=[],
                 inlets={"a": Port("t1", "in"), "b": Port("t1", "in")},
                 outlets={"effluent": Port("t1", "out")},
@@ -588,7 +588,7 @@ class TestBuildValidation:
         """Routing a signal to a port the unit does not read is a wiring mistake."""
         with pytest.raises(ValueError, match="no input ports"):
             build_flowsheet(
-                nodes={"t1": Node(DecayTank(), TANK_PARAMS, inputs={"kla": "kla_1"})},
+                nodes={"t1": Node(DecayTank(), TANK_PARAMS, inputs={"kla": "kla_1"}, policy=finite_only_policy())},
                 connections=[],
                 inlets={"influent": Port("t1", "in")},
                 outlets={"effluent": Port("t1", "out")},
@@ -755,7 +755,7 @@ class Separator:
 
 def _separator_plant(separator: Separator) -> Flowsheet:
     return build_flowsheet(
-        nodes={"separator": Node(separator, None, inputs={"cut": "cut"}), "tank": Node(DecayTank(), TANK_PARAMS)},
+        nodes={"separator": Node(separator, None, inputs={"cut": "cut"}, policy=finite_only_policy()), "tank": Node(DecayTank(), TANK_PARAMS, policy=finite_only_policy())},
         connections=[(Port("separator", "light"), Port("tank", "in"))],
         inlets={"influent": Port("separator", "in")},
         outlets={"heavy": Port("separator", "heavy"), "effluent": Port("tank", "out")},
@@ -768,8 +768,8 @@ class TestPhaseAndContext:
         with pytest.raises(ValueError, match=r"phase mismatch: first\.out carries gas but second\.x expects liquid"):
             build_flowsheet(
                 nodes={
-                    "first": Node(Mixer(PortSpec(GAS_SCHEMA, Phase.GAS), ("x",), CONTEXT), None),
-                    "second": Node(Mixer(PortSpec(GAS_SCHEMA, Phase.LIQUID), ("x",), CONTEXT), None),
+                    "first": Node(Mixer(PortSpec(GAS_SCHEMA, Phase.GAS), ("x",), CONTEXT), None, policy=finite_only_policy()),
+                    "second": Node(Mixer(PortSpec(GAS_SCHEMA, Phase.LIQUID), ("x",), CONTEXT), None, policy=finite_only_policy()),
                 },
                 connections=[(Port("first", "out"), Port("second", "x"))],
                 inlets={"influent": Port("first", "x")},
@@ -797,7 +797,7 @@ class TestPhaseAndContext:
     def test_splitter_forwards_each_inlet_field(self) -> None:
         """Every splitter outlet carries its inlet's composition, temperature and pressure; only flow is divided."""
         plant = build_flowsheet(
-            nodes={"split": Node(Splitter(LIQUID, draws=("waste",), remainder="rest"), None, inputs={"waste": "waste"})},
+            nodes={"split": Node(Splitter(LIQUID, draws=("waste",), remainder="rest"), None, inputs={"waste": "waste"}, policy=finite_only_policy())},
             connections=[],
             inlets={"influent": Port("split", "in")},
             outlets={"waste": Port("split", "waste"), "rest": Port("split", "rest")},

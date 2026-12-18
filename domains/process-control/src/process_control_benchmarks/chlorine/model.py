@@ -35,6 +35,7 @@ from process_control.instrumentation import (
     inlet_flow_read,
     input_signal_read,
 )
+from process_control.integration_policy import finite_only_policy
 from process_control.kinetics import ZERO_CELSIUS
 from process_control.model import ActionSpec, BoundModel, ExogenousSpec, FieldSpec, Interface, Params, SensorSpec, bind
 from process_control.scenarios.diurnal_source import (
@@ -82,6 +83,7 @@ def build_chlorine_model(config: ChlorineBenchmarkConfig) -> BoundModel:
                 },
             ),
             {"dose": "dose"} if index == 0 else {},
+            policy=finite_only_policy(),
         )
     edges = tuple(
         (Port(f"segment_{index}", "out"), Port(f"segment_{index + 1}", "in"))

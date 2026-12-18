@@ -19,6 +19,7 @@ from process_control.instrumentation import (
     actuator_output_signal,
     input_signal_read,
 )
+from process_control.integration_policy import finite_only_policy
 from process_control.model import ActionSpec, BoundModel, ExogenousSpec, Interface, Params, SensorSpec, bind
 from process_control.streams import Stream
 from process_control.units.anaerobic_digester import (
@@ -115,11 +116,13 @@ def build_anaerobic_digester_model(config: AnaerobicDigesterConfig) -> BoundMode
                 DigesterFeedSource(feed_schema, config.feed_temperature + 273.15),
                 None,
                 inputs={"feed_flow": "feed_flow", "feed_cod": "feed_cod"},
+                policy=finite_only_policy(),
             ),
             DIGESTER_NODE: Node(
                 digester,
                 config.digester,
                 inputs={"temperature": "temperature"},
+                policy=finite_only_policy(),
             ),
         },
         ((Port(FEED_NODE, "out"), Port(DIGESTER_NODE, "feed")),),

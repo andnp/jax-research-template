@@ -20,6 +20,7 @@ from process_control.instrumentation import (
     inlet_flow_read,
     input_signal_read,
 )
+from process_control.integration_policy import finite_only_policy
 from process_control.kinetics import ZERO_CELSIUS
 from process_control.model import (
     ActionSpec,
@@ -89,11 +90,13 @@ def _build_model(config: PhNeutralizationConfig) -> BoundModel:
                 stage_1,
                 ReactiveCSTRParams(config.volume_1),
                 {**temperature_inputs, pump_1_signal: pump_1_signal},
+                policy=finite_only_policy(),
             ),
             "stage_2": Node(
                 stage_2,
                 ReactiveCSTRParams(config.volume_2),
                 {**temperature_inputs, pump_2_signal: pump_2_signal},
+                policy=finite_only_policy(),
             ),
         },
         ((Port("stage_1", "out"), Port("stage_2", "in")),),

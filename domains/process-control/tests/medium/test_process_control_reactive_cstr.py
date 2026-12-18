@@ -9,6 +9,7 @@ from process_control.binding import NamedAccess, Requirement
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.fields import Phase, PrescribedContext
 from process_control.flowsheet import Node, Port, advance_unit, build_flowsheet
+from process_control.integration_policy import finite_only_policy
 from process_control.integration_records import AdvanceResult, AdvanceStatus
 from process_control.kinetics import KineticSource
 from process_control.plants.activated_sludge import BSM1_LAYOUT
@@ -197,7 +198,7 @@ class TestSources:
         """A flowsheet cannot route a kLa signal to a reactor that declares no such input."""
         with pytest.raises(ValueError):
             build_flowsheet(
-                nodes={"r": Node(ReactiveCSTR(SIGNED_SCHEMA, context=CONTEXT), INERT_PARAMS, inputs={"kla": "kla_1"})},
+                nodes={"r": Node(ReactiveCSTR(SIGNED_SCHEMA, context=CONTEXT), INERT_PARAMS, inputs={"kla": "kla_1"}, policy=finite_only_policy())},
                 connections=[],
                 inlets={"influent": Port("r", "in")},
                 outlets={"effluent": Port("r", "out")},
@@ -395,8 +396,8 @@ class TestFlowsheet:
         """Two reactors wired in series pass flow through and read their own routed kLa signals."""
         plant = build_flowsheet(
             nodes={
-                "r1": Node(INERT, INERT_PARAMS, inputs={"kla": "kla_1", "temperature": "temperature", "temperature_k": "temperature_k"}),
-                "r2": Node(INERT, INERT_PARAMS, inputs={"kla": "kla_2", "temperature": "temperature", "temperature_k": "temperature_k"}),
+                "r1": Node(INERT, INERT_PARAMS, inputs={"kla": "kla_1", "temperature": "temperature", "temperature_k": "temperature_k"}, policy=finite_only_policy()),
+                "r2": Node(INERT, INERT_PARAMS, inputs={"kla": "kla_2", "temperature": "temperature", "temperature_k": "temperature_k"}, policy=finite_only_policy()),
             },
             connections=[(Port("r1", "out"), Port("r2", "in"))],
             inlets={"influent": Port("r1", "in")},

@@ -19,6 +19,7 @@ from process_control.instrumentation import (
     draw_shortfall_read,
     inlet_flow_read,
 )
+from process_control.integration_policy import finite_only_policy
 from process_control.inventory import HoldupState, IdentityChart
 from process_control.kinetics import ZERO_CELSIUS
 from process_control.ledger import LedgerSpec
@@ -76,7 +77,7 @@ def build_reject_water_model(config: RejectWaterConfig) -> BoundModel:
                 inputs={"temperature_k": "temperature"},
                 policy=holdup_policy(tank),
             ),
-            "mixer": Node(Mixer(liquid, ("main", "reject"), context), None, inputs={"temperature_k": "temperature"}),
+            "mixer": Node(Mixer(liquid, ("main", "reject"), context), None, inputs={"temperature_k": "temperature"}, policy=finite_only_policy()),
             "plant": Node(
                 plant,
                 ReactiveCSTRParams(
@@ -86,6 +87,7 @@ def build_reject_water_model(config: RejectWaterConfig) -> BoundModel:
                         AMMONIA_HALF_SATURATION: jnp.asarray(config.k_nh),
                     },
                 ),
+                policy=finite_only_policy(),
             ),
         },
         [

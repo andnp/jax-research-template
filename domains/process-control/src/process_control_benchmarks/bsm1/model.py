@@ -25,7 +25,7 @@ from process_control.instrumentation import (
     ResponseAnalyzerParams,
     SensorBinding,
 )
-from process_control.integration_policy import IntegrationPolicy
+from process_control.integration_policy import IntegrationPolicy, finite_only_policy
 from process_control.integration_records import CheckResult, check_result
 from process_control.model import ActionSpec, BoundModel, ExogenousSpec, FieldSpec, Interface, Params, SensorSpec, bind
 from process_control.plants.activated_sludge import BSM1_LAYOUT, activated_sludge_flowsheet, settled_state
@@ -212,7 +212,7 @@ def build_bsm1_model(config: BSM1Config | None = None) -> BoundModel:
         BSM1_LAYOUT.biology.composition_matrix(BSM1_LAYOUT.biology.kinetics_params),
         BSM1_LAYOUT.volumes,
     )
-    nodes = {**base.nodes, "performance": Node(performance, None, {name: name for name in performance.input_ports})}
+    nodes = {**base.nodes, "performance": Node(performance, None, {name: name for name in performance.input_ports}, policy=finite_only_policy())}
     connections = [
         (source, inlet)
         for inlet, source in base.sources.items()

@@ -21,6 +21,7 @@ from process_control.instrumentation import (
     inlet_flow_read,
     input_signal_read,
 )
+from process_control.integration_policy import finite_only_policy
 from process_control.kinetics import ZERO_CELSIUS
 from process_control.model import ActionSpec, BoundModel, ExogenousSpec, FieldSpec, Interface, Params, SensorSpec, bind
 from process_control.streams import Stream
@@ -98,6 +99,7 @@ def build_drinking_water_model(config: DrinkingWaterTrainConfig) -> BoundModel:
                     COAGULANT_DOSE_INPUT: COAGULANT_DOSE_INPUT,
                     "temperature_k": "temperature_k",
                 },
+                policy=finite_only_policy(),
             ),
             "membrane": Node(
                 membrane,
@@ -113,11 +115,13 @@ def build_drinking_water_model(config: DrinkingWaterTrainConfig) -> BoundModel:
                 chlorine_treatment,
                 chlorine_treatment_params,
                 {CHLORINE_DOSE_INPUT: CHLORINE_DOSE_INPUT, "temperature_k": "temperature_k"},
+                policy=finite_only_policy(),
             ),
             "chlorine": Node(
                 chlorine,
                 chlorine_params,
                 {"temperature_k": "temperature_k"},
+                policy=finite_only_policy(),
             ),
         },
         (
