@@ -99,7 +99,12 @@ class TestFieldGraph:
             )
 
         assert "B.recycle" in str(error.value)
-        assert "if B.recycle returns to A, add 'recycle' to B's recycle_draws" in str(error.value)
+        message = str(error.value)
+        assert "cross-holdup loop between interlocked draws" in message
+        assert "B.recycle" in message
+        assert "recycle_draws applies only to flows returned to the same holdup" in message
+        assert "a pump between two interlocked holdups is not supported yet" in message
+        assert "add 'recycle' to B's recycle_draws" not in message
 
     def _recycle(self):
         sump = _holdup(inlets=("makeup", "return"), draws=("recirc", "blowdown"), overflow="overflow", recycle_draws=("recirc",))

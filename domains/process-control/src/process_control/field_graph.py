@@ -146,10 +146,16 @@ def _cycle_message(
         walk.append(producer)
 
     steps = " -> ".join(f"{consumer} reads {source} (owned by {owners[source]})" for consumer, source in cycle)
-    recycle_hints = [
-        f"if {source.node}.{source.port} returns to {consumer.node}, add {source.port!r} to {source.node}'s recycle_draws"
+    cross_holdup_draws = [
+        f"{source.node}.{source.port}"
         for consumer, source in cycle
         if consumer.group == "draw_flows" and owners[source].group == "draw_flows" and consumer.node != source.node
     ]
-    hint = f"; {('; '.join(recycle_hints))}" if recycle_hints else ""
+    hint = (
+        f"; cross-holdup loop between interlocked draws ({', '.join(cross_holdup_draws)}); "
+        "recycle_draws applies only to flows returned to the same holdup; "
+        "a pump between two interlocked holdups is not supported yet"
+        if cross_holdup_draws
+        else ""
+    )
     return f"flowsheet field dependencies form a cycle: {steps}{hint}"
