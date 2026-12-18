@@ -3,6 +3,8 @@ from dataclasses import replace
 import jax
 import jax.numpy as jnp
 import pytest
+from process_control.disturbances.generator import DisturbanceSpec
+from process_control.disturbances.types import DISTURBANCE_RAIN_STORM
 from process_control.integration_records import AdvanceStatus
 from process_control.model import Handle
 from process_control.units.holdup import HoldupParams
@@ -12,6 +14,23 @@ from process_control_benchmarks.equalization_tank import (
     EqualizationTankConfig,
     make_equalization_environment,
 )
+
+
+def _state_with_rain_storm(
+    state: EnvState[Handle, EqualizationScenarioState], magnitude: float, duration: int
+) -> EnvState[Handle, EqualizationScenarioState]:
+    disturbance_state = state.scenario_state.disturbance_state
+    disturbance_state = replace(
+        disturbance_state,
+        remaining_steps=disturbance_state.remaining_steps.at[0].set(duration),
+        magnitudes=disturbance_state.magnitudes.at[0].set(magnitude),
+        type_ids=disturbance_state.type_ids.at[0].set(DISTURBANCE_RAIN_STORM),
+        active_magnitudes=disturbance_state.active_magnitudes.at[1].set(magnitude),
+    )
+    return replace(
+        state,
+        scenario_state=replace(state.scenario_state, disturbance_state=disturbance_state),
+    )
 
 
 def test_equalization_environment_runs_under_jit_vmap_and_scan() -> None:
@@ -142,17 +161,16 @@ def test_equalization_held_failure_continues_mid_decision() -> None:
 
     A two-interval decision verifies the failed first interval prevents the second advance.
     """
-    from process_control.disturbances.types import DISTURBANCE_RAIN_STORM
-
     env = make_equalization_environment(
         EqualizationTankConfig(
             decision_intervals=2,
-            disturbance_events=((0, 1, 100.0, DISTURBANCE_RAIN_STORM),),
+            disturbance_specs=(DisturbanceSpec(DISTURBANCE_RAIN_STORM, 0.0, 0.001, 1.0),),
             level_noise_std=0.0,
         )
     )
     params = env.default_params()
     _, state = env.reset(jax.random.key(91), params)
+    state = _state_with_rain_storm(state, magnitude=100.0, duration=3)
 
     observation, _, reward, done, info = env.step(
         jax.random.key(92), state, jnp.asarray((75.0,)), params
@@ -213,16 +231,15 @@ def test_equalization_observations_stay_inside_space_during_rain_storm() -> None
 
     Every observation from a sustained rain-storm rollout must belong to its declared space.
     """
-    from process_control.disturbances.types import DISTURBANCE_RAIN_STORM
-
     env = make_equalization_environment(
         EqualizationTankConfig(
-            disturbance_events=((0, 8, 40.0, DISTURBANCE_RAIN_STORM),),
+            disturbance_specs=(DisturbanceSpec(DISTURBANCE_RAIN_STORM, 0.0, 10.0, 8.0),),
             level_noise_std=0.0,
         )
     )
     params = env.default_params()
     _, state = env.reset(jax.random.key(95), params)
+    state = _state_with_rain_storm(state, magnitude=10.0, duration=9)
     key = jax.random.key(96)
 
     def scan_step(carry: EnvState[Handle, EqualizationScenarioState], index: jax.Array):
@@ -328,8 +345,6 @@ def test_equalization_held_first_interval_continues_with_zero_reward() -> None:
 
 def test_equalization_held_later_interval_keeps_only_valid_reward_and_metrics() -> None:
     """A failed second interval neither duplicates reward nor replaces valid telemetry."""
-    from process_control.disturbances.types import DISTURBANCE_RAIN_STORM
-
     shared = dict(
         level_noise_std=0.0,
         diurnal_amplitude=0.0,
@@ -341,10 +356,10 @@ def test_equalization_held_later_interval_keeps_only_valid_reward_and_metrics() 
         EqualizationTankConfig(
             **shared,
             decision_intervals=2,
-            disturbance_events=((1, 2, 20.0, DISTURBANCE_RAIN_STORM),),
+            disturbance_specs=(DisturbanceSpec(DISTURBANCE_RAIN_STORM, 0.5, 20.0, 1.0),),
         )
     )
-    key = jax.random.key(105)
+    key = jax.random.PRNGKey(3)
     reference_params = reference.default_params()
     failed_params = failed.default_params()
     _, reference_state = reference.reset(key, reference_params)
@@ -384,13 +399,11 @@ def test_equalization_invalid_initial_state_reports_held_state() -> None:
 
 def test_equalization_reports_inlet_and_overflow_above_pump_range() -> None:
     """Rain-storm flow and capacity overflow retain the declared inlet range above pump capacity."""
-    from process_control.disturbances.types import DISTURBANCE_RAIN_STORM
-
     env = make_equalization_environment(
         EqualizationTankConfig(
             tank_min_level=4.99,
             tank_max_level=5.0,
-            disturbance_events=((0, 4, 10.0, DISTURBANCE_RAIN_STORM),),
+            disturbance_specs=(DisturbanceSpec(DISTURBANCE_RAIN_STORM, 0.0, 10.0, 4.0),),
             level_noise_std=0.0,
             diurnal_amplitude=0.0,
             demand_noise_std=0.0,
@@ -399,6 +412,7 @@ def test_equalization_reports_inlet_and_overflow_above_pump_range() -> None:
     )
     params = env.default_params()
     _, state = env.reset(jax.random.key(108), params)
+    state = _state_with_rain_storm(state, magnitude=10.0, duration=5)
 
     observation, _, _, _, info = env.step(jax.random.key(109), state, jnp.asarray((0.0,)), params)
 

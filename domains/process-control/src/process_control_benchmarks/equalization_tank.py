@@ -5,12 +5,12 @@ import jax
 import jax.numpy as jnp
 from process_control._jax_dataclass import jax_dataclass
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
-from process_control.disturbances.events import (
-    DisturbanceSchedule,
-    add_event,
-    apply_active,
-    create_empty,
-    validate_disturbance_events,
+from process_control.disturbances.generator import (
+    DisturbanceSpec,
+    DisturbanceState,
+    advance_disturbances,
+    apply_disturbances,
+    required_disturbance_slots,
 )
 from process_control.fields import PrescribedContext
 from process_control.flowsheet import FlowsheetReport, Node, Port, build_flowsheet
@@ -92,8 +92,14 @@ class EqualizationTankConfig:
     level_band_high: float = 0.85
     overflow_penalty: float = 10.0
     unmet_outlet_penalty: float = 10.0
-    max_disturbance_events: int = 16
-    disturbance_events: tuple[tuple[int, int, float, int], ...] = ()
+    disturbance_specs: tuple[DisturbanceSpec, ...] = ()
+
+    @property
+    def disturbance_slot_count(self) -> int:
+        return required_disturbance_slots(
+            self.disturbance_specs,
+            max_arrival_weight=max(self.max_flow / self.mean_flow, 1e-6),
+        )
 
     @property
     def wet_volume_m3(self) -> float:
@@ -138,7 +144,6 @@ class EqualizationTankConfig:
         )
         if min(weights) < 0.0:
             raise ValueError("reward weights must be non-negative")
-        validate_disturbance_events(self.max_disturbance_events, self.disturbance_events)
 
 
 @jax_dataclass
@@ -195,7 +200,7 @@ class EqualizationMetrics:
 @jax_dataclass
 class EqualizationScenarioState:
     source: DiurnalSourceState
-    disturbance_schedule: DisturbanceSchedule
+    disturbance_state: DisturbanceState
     parameter_draw: jax.Array
     parameter_drift: jax.Array
     previous_outlet_flow: jax.Array
@@ -245,13 +250,12 @@ class EqualizationTankEnvironment:
         key: jax.Array,
         params: EnvParams[Params, EqualizationScenarioParams],
     ) -> tuple[jax.Array, EnvState[Handle, EqualizationScenarioState]]:
-        schedule = _disturbance_schedule(self.config)
         draw_key, init_key = split_step_keys(key)
         parameter_draw = jax.random.normal(draw_key)
         parameter_drift = jnp.asarray(0.0)
         scenario_state = EqualizationScenarioState(
             source=source_reset(jax.random.fold_in(key, 2)),
-            disturbance_schedule=schedule,
+            disturbance_state=DisturbanceState.create(self.config.disturbance_slot_count),
             parameter_draw=parameter_draw,
             parameter_drift=parameter_drift,
             previous_outlet_flow=jnp.asarray(0.0),
@@ -619,13 +623,6 @@ def _build_model(config: EqualizationTankConfig) -> BoundModel:
     )
 
 
-def _disturbance_schedule(config: EqualizationTankConfig) -> DisturbanceSchedule:
-    schedule = create_empty(config.max_disturbance_events)
-    for start, end, magnitude, type_id in config.disturbance_events:
-        schedule = add_event(schedule, start, end, magnitude, type_id)
-    return schedule
-
-
 def _initial_exogenous(config: EqualizationTankConfig, params: EnvParams[Params, EqualizationScenarioParams]) -> dict[str, object]:
     mean_flow = params.scenario_params.mean_flow
     return {
@@ -658,7 +655,16 @@ def _scenario_step(
         steps_per_day=config.steps_per_day,
     )
     next_source, transport, _, _ = source_step(state.source, time_index, source_params, jax.random.fold_in(key, 3))
-    transport = apply_active(state.disturbance_schedule, transport, time_index)
+    disturbance_state = state.disturbance_state
+    if config.disturbance_specs:
+        disturbance_state, _ = advance_disturbances(
+            disturbance_state,
+            config.disturbance_specs,
+            jax.random.fold_in(key, 4),
+            arrival_weight=transport.hydraulics.flow / params.mean_flow,
+            max_arrival_weight=max(config.max_flow / config.mean_flow, 1e-6),
+        )
+        transport = apply_disturbances(disturbance_state, transport)
     inlet = {
         "inlet": {
             "flow": transport.hydraulics.flow,
@@ -668,7 +674,7 @@ def _scenario_step(
         },
         "temperature": jnp.asarray(293.15),
     }
-    return replace(state, source=next_source), inlet
+    return replace(state, source=next_source, disturbance_state=disturbance_state), inlet
 
 
 def _drift_step(drift: jax.Array, params: EqualizationScenarioParams, key: jax.Array) -> jax.Array:
