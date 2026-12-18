@@ -30,8 +30,10 @@ class SensorThreshold:
 
 
 def _stepped(coordinate: Coordinate, relative_step: float) -> float | None:
-    """Value one relative step away that stays in range, or None when neither direction fits."""
+    """Value one step away that stays in range; a zero value steps across its range instead."""
     magnitude = relative_step * abs(coordinate.value)
+    if magnitude == 0.0:
+        magnitude = relative_step * (coordinate.high - coordinate.low)
     for candidate in (coordinate.value + magnitude, coordinate.value - magnitude):
         if coordinate.low <= candidate <= coordinate.high and candidate != coordinate.value:
             return candidate

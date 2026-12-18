@@ -171,11 +171,20 @@ class TestUnavailable:
         assert result.evaluated == 0
         assert "units" in result.reason
 
-    def test_coordinate_at_zero_has_no_relative_step_and_is_unavailable(self) -> None:
-        """A zero coordinate cannot be perturbed by a relative step, so the probe cannot run."""
-        zero = Coordinate(OUTLET.path, 0.0, OUTLET.unit, OUTLET.low, OUTLET.high, OUTLET.source)
+    def test_zero_coordinate_is_probed_across_its_range(self) -> None:
+        """A zero-valued coordinate that the build ignores is probed, so the probe reports it as inert."""
+        zero = Coordinate("tank.sensor.zero", 0.0, "m", -1.0, 1.0, "test fixture")
 
-        result = _run(_vector(zero))
+        result = _run(_vector(OUTLET, zero))
+
+        assert result.verdict is Verdict.FAIL
+        assert "tank.sensor.zero" in result.reason
+
+    def test_coordinate_with_no_range_is_unavailable(self) -> None:
+        """A coordinate whose bounds coincide with its value has no admissible step, so the probe cannot run."""
+        pinned = Coordinate("tank.sensor.pinned", 0.0, "m", 0.0, 0.0, "test fixture")
+
+        result = _run(_vector(OUTLET, pinned))
 
         assert result.verdict is Verdict.UNAVAILABLE
-        assert OUTLET.path in result.reason
+        assert "tank.sensor.pinned" in result.reason
