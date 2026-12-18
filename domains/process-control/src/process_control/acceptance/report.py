@@ -1,0 +1,27 @@
+"""Gate verdicts in the form the SPEC requires for every acceptance check."""
+
+from dataclasses import dataclass
+from enum import StrEnum
+
+
+class Verdict(StrEnum):
+    """Outcome of one gate; unavailable never counts as a pass."""
+
+    PASS = "pass"
+    FAIL = "fail"
+    UNAVAILABLE = "unavailable"
+
+
+@dataclass(frozen=True, slots=True)
+class GateResult:
+    """Verdict with its reason, interval counts, threshold and worst case."""
+
+    gate: str
+    verdict: Verdict
+    reason: str
+    evaluated: int
+    held: int
+    invalid: int
+    failed: int
+    threshold: float | None
+    worst_case: float | None
