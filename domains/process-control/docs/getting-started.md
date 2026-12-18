@@ -16,7 +16,11 @@ limit with the acceptance limit agreed for the plant.
 
 The tank uses a variable-volume holdup and a fixed-capacity overflow. The generic inventory balance is
 documented by the `CITATION_EXCEPTION` in `process_control.units.holdup`; the installation-specific
-geometry, capacity, minimum level, and pump envelope come from the datasheet. Ports and component units
+geometry, capacity, minimum level, and pump envelope come from the datasheet.
+The spill and draw diagnostics record integrated amounts in m³. A mid-interval overflow or
+pump interlock changes the delivered volume. Use the accepted integral even when the endpoint rate looks plausible.
+The 0.002 m³ balance tolerance allows for single-precision rounding on this tank.
+Ports and component units
 are declared explicitly below so the flowsheet can validate the wiring.
 
 ```python
@@ -31,12 +35,16 @@ import jax
 import jax.numpy as jnp
 import polars as pl
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
+from process_control.conservation.balance import check_conservation
+from process_control.conservation.transfers import liquid_transfer_ledger
 from process_control.fields import PrescribedContext
 from process_control.flowsheet import FlowsheetReport, Node, Port, build_flowsheet
 from process_control.historian import HistorianMap, TagBinding, load_historian
 from process_control.instrumentation import (
     InputSignalSpec,
     Instrumentation,
+    IntervalIntegral,
+    PassthroughInstrument,
     LevelSensor,
     LevelSensorParams,
     SensorBinding,
@@ -114,6 +122,10 @@ flowsheet = build_flowsheet(
             policy=holdup_policy(tank),
         )
     },
+    ledgers=(
+        liquid_transfer_ledger("spill", Port("tank", "overflow"), schema),
+        liquid_transfer_ledger("draw", Port("tank", "outlet"), schema),
+    ),
     connections=(),
     inlets={"inlet": Port("tank", "inlet")},
     outlets={"outlet": Port("tank", "outlet"), "overflow": Port("tank", "overflow")},
@@ -131,7 +143,13 @@ def read_level(
     return state.volume_m3 / tank_area_m2
 
 instrumentation = Instrumentation(
-    sensors={"level": SensorBinding(LevelSensor(), "tank.level", "level_sensor", (), "m", read_level)},
+    sensors={
+        "level": SensorBinding(LevelSensor(), "tank.level", "level_sensor", (), "m", read_level),
+        "draw": SensorBinding(PassthroughInstrument(), "ledger.draw.volume", "draw", (), "m3",
+                              IntervalIntegral("draw", "volume")),
+        "spill": SensorBinding(PassthroughInstrument(), "ledger.spill.volume", "spill", (), "m3",
+                               IntervalIntegral("spill", "volume")),
+    },
     actuators={},
     loops={},
     signals={
@@ -139,6 +157,8 @@ instrumentation = Instrumentation(
         "temperature": InputSignalSpec((), "K"),
     },
     default_params={
+        "spill": None,
+        "draw": None,
         "level_sensor": LevelSensorParams(
             t90=jnp.asarray(0.0),
             low=jnp.asarray(minimum_level_m),
@@ -167,7 +187,11 @@ specs = Interface(
             maximum_pump_flow_m3_h,
         ),
     ),
-    sensors=(SensorSpec("level", (), "m", minimum_level_m, maximum_level_m, "level"),),
+    sensors=(
+        SensorSpec("level", (), "m", minimum_level_m, maximum_level_m, "level"),
+        SensorSpec("draw", (), "m3", 0.0, maximum_pump_flow_m3_h * control_period_h, "draw"),
+        SensorSpec("spill", (), "m3", 0.0, maximum_inlet_flow_m3_h * control_period_h, "spill"),
+    ),
 )
 
 def initial_state(params, inlets):
@@ -244,6 +268,17 @@ failed_rows = (
     | ~replay.arrays.status.sensors_valid
     | ~replay.arrays.status.exogenous_valid
 )
+# Only this ideal instantaneous level sensor can stand in for physical inventory.
+levels = jnp.append(replay.arrays.initial_sensors["level"], replay.arrays.predicted_sensors["level"])
+water = check_conservation(
+    levels * tank_area_m2,
+    {"inlet": jnp.asarray(inlet_flows_m3_h) * control_period_h,
+     "draw": -replay.arrays.predicted_sensors["draw"],
+     "spill": -replay.arrays.predicted_sensors["spill"]},
+    valid=~failed_rows & replay.arrays.status.plant_valid,
+    atol=0.002,
+)
+print("Water balance failures:", int(jnp.sum(~water.passed)))
 failed_row_indices = jnp.where(failed_rows)[0].tolist()
 print("Replay failure rows:", failed_row_indices)
 print("Held rows:", jnp.where(replay.arrays.status.held_last_good)[0].tolist())
