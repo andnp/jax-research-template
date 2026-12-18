@@ -377,14 +377,19 @@ class RampLimitedPump:
         stopped = ~params.active | ((params.minimum > 0.0) & (command <= params.stop_output))
         starting = (state.current_output <= params.stop_output) & (command > params.stop_output)
         target = jnp.clip(command, params.minimum, params.maximum)
+        instantaneous = jnp.isposinf(params.ramp_rate)
         output = jnp.where(
             stopped,
             0.0,
-            jnp.where(starting, jnp.maximum(state.current_output, jnp.maximum(params.minimum, params.stop_output)), state.current_output),
+            jnp.where(
+                instantaneous,
+                target,
+                jnp.where(starting, jnp.maximum(state.current_output, jnp.maximum(params.minimum, params.stop_output)), state.current_output),
+            ),
         )
         modes = {
-            "ramping_up": ~stopped & (target > output),
-            "ramping_down": ~stopped & (target < output),
+            "ramping_up": ~stopped & ~instantaneous & (target > output),
+            "ramping_down": ~stopped & ~instantaneous & (target < output),
         }
 
         def no_checks(
@@ -451,7 +456,7 @@ class RampLimitedPump:
             actuator_params: RampPumpParams,
             current_modes: Mapping[str, jax.Array],
         ) -> RampLimitedActuatorState:
-            rate = jnp.maximum(actuator_params.ramp_rate, 0.0)
+            rate = jnp.where(jnp.isposinf(actuator_params.ramp_rate), 0.0, jnp.maximum(actuator_params.ramp_rate, 0.0))
             return RampLimitedActuatorState(
                 jnp.where(current_modes["ramping_up"], rate, jnp.where(current_modes["ramping_down"], -rate, 0.0))
             )

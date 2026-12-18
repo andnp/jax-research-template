@@ -834,6 +834,30 @@ def test_continuous_ramp_delivers_the_ramped_interval_volume() -> None:
     assert _ramp_state(result.state).current_output == pytest.approx(75.0, abs=1e-8)
 
 
+def test_continuous_ramp_treats_infinite_rate_as_a_boundary_jump() -> None:
+    """An infinite ramp rate jumps to command at the boundary while finite rates remain continuous."""
+    pump = RampLimitedPump()
+    state = RampLimitedActuatorState(jnp.asarray(3.0))
+    command = jnp.asarray(8.0)
+    infinite_params = RampPumpParams(jnp.asarray(0.0), jnp.asarray(10.0), jnp.asarray(jnp.inf))
+    instantaneous = pump.continuous_input("actuator.pump", "q_pump", state, command, infinite_params)
+
+    assert instantaneous.state.current_output == command
+    assert jnp.isfinite(instantaneous.state.current_output)
+    assert not instantaneous.initial_modes["ramping_up"]
+    assert not instantaneous.initial_modes["ramping_down"]
+    instantaneous_modes = {name: jnp.asarray(value) for name, value in instantaneous.initial_modes.items()}
+    assert jnp.isfinite(instantaneous.derivative(instantaneous.state, command, infinite_params, instantaneous_modes).current_output)
+
+    finite_params = RampPumpParams(jnp.asarray(0.0), jnp.asarray(10.0), jnp.asarray(2.0))
+    finite = pump.continuous_input("actuator.pump", "q_pump", state, command, finite_params)
+
+    assert finite.state.current_output == state.current_output
+    assert finite.initial_modes["ramping_up"]
+    finite_modes = {name: jnp.asarray(value) for name, value in finite.initial_modes.items()}
+    assert finite.derivative(finite.state, command, finite_params, finite_modes).current_output == 2.0
+
+
 def test_continuous_first_order_lag_integrates_delivered_flow() -> None:
     """RK4 integrates a first-order actuator's delivered volume against its closed form."""
     model = _continuous_flow_model(period=1.0, initial_volume=1.0)
