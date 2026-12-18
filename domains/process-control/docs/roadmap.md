@@ -47,6 +47,22 @@ Reconstructing spill from Elm’s starting inventories and held rates reduced pe
 
 These small synthetic trials establish neither an SDK advantage nor a general standalone advantage. They tested authoring and replay. Controller ranking, development time and site fidelity remain unmeasured.
 
+## Evidence from the SDK review (2026-12-17)
+
+Four independent read-only reviews of core `c3cf79ca`: forensics of the trial builds above, an LLM author building the T-101 task from the public docs alone, a correctness audit, and an API surface audit. Their reproduction scripts were scratch files; each defect is restated in M5d with enough detail to reproduce it.
+
+**Why SDK authors did worse.** Observed in the trial sources and confirmed against current code:
+
+- **The plants could not be expressed.** `VariableHoldup` draws are prescribed signals only (`src/process_control/units/holdup.py`, class docstring and `_draw_flows`). There is no pump curve, orifice, valve or gravity-drain law; the only state-dependent outflow is a weir on the overflow. Both T-101 SDK authors therefore computed discharge from the predicted sensor and held it for 2 s, which reproduces their whole 1.5 mm error. Both first wrote handwritten RK4 beside unused SDK objects.
+- **Authors copied the only example.** All four SDK builds reproduce the [guide](getting-started.md) tank nearly line for line: `actuators={}`, `actions=()`, a prescribed `q_outlet`, flows in m³/h and time in hours. [SPEC.md](../SPEC.md) shows the intended `Plant`/`CylindricalTank`/`GravityOrifice` API, but marks it unavailable, and an author will try to import it.
+- **Rates were exposed without units or timing.** `inspect()` and flowsheet reports give instantaneous rates with unit `None`. Elm multiplied an endpoint spill rate by the whole interval (89 L error); integrated ledgers give 0.002 L. Ledgers now exist but are opt-in.
+- **State is read only through free-form sensor callbacks** (`read(plant, inlets, inputs, report)`), so authors computed levels by hand. That produced Iris's depth-for-volume error and fed sensors back into physics.
+- **Too many concepts.** The T-101 task needed about 130 lines and 45 SDK concepts against 34 lines of standalone JAX. For comparison, there are two vessel paths (`units/tank.py` and `units/cstr.py` cannot join a flowsheet and are used only by tests), two stream types (`transport.py` and `streams.py`), three control-loop mechanisms, six ways to express timing, four ways to express drift, and dead code (`signal_bus.py` has no importers).
+
+**Wrong wiring that runs** (checked by building deliberately wrong models): two tanks with a draw named `outlet` share one `q_outlet` signal; a sensor callback returning volume instead of level runs; an unknown `SensorBinding.source` is accepted; made-up unit strings are accepted; a mistyped fit path is skipped. Unknown ports, schema mismatches, input-key typos and a flow declared in L/min do fail early with useful messages.
+
+**Sound on inspection and by test:** capacity spill (exact on the SPEC case), wet-floor events without recycle, event location and arming, the lag chain, the weir law, PI anti-windup, driver accounting (rejected trials never commit quadratures; failed steps hold the whole handle) and exogenous NaN holds. Chemistry closures, sysid, the historian loader, estimation and per-unit kinetics were not reviewed in depth.
+
 ## M5c — Continuing control follow-up
 
 Verify the [continuing-control contract](../SPEC.md) on the core revision used by project callers.
