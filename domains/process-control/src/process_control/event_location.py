@@ -56,6 +56,7 @@ class ChainResult[S]:
     state: S
     context: IntegrationContext
     transitions: jax.Array
+    selected: jax.Array
     exhausted: jax.Array
     incompatible: jax.Array
 
@@ -205,19 +206,22 @@ def run_zero_time_chain[S](
     mode is incompatible and halts the chain unapplied.
     """
     if not registry.events:
-        return ChainResult(state, context, jnp.zeros((), jnp.int32), jnp.zeros((), bool), jnp.zeros((), bool))
+        return ChainResult(
+            state, context, jnp.zeros((), jnp.int32), jnp.zeros((0,), bool),
+            jnp.zeros((), bool), jnp.zeros((), bool),
+        )
 
     def firing(plant: S, current: IntegrationContext) -> jax.Array:
         return fires(plant, current) & registry.active(current)
 
-    def chaining(carry: tuple[S, IntegrationContext, jax.Array, jax.Array, jax.Array]) -> jax.Array:
-        _, _, count, _, stopped = carry
+    def chaining(carry: tuple[S, IntegrationContext, jax.Array, jax.Array, jax.Array, jax.Array]) -> jax.Array:
+        _, _, count, _, stopped, _ = carry
         return (count < max_transitions) & ~stopped
 
     def step(
-        carry: tuple[S, IntegrationContext, jax.Array, jax.Array, jax.Array]
-    ) -> tuple[S, IntegrationContext, jax.Array, jax.Array, jax.Array]:
-        plant, current, count, incompatible, _ = carry
+        carry: tuple[S, IntegrationContext, jax.Array, jax.Array, jax.Array, jax.Array]
+    ) -> tuple[S, IntegrationContext, jax.Array, jax.Array, jax.Array, jax.Array]:
+        plant, current, count, incompatible, _, selected_events = carry
         pending = firing(plant, current)
         clash = incompatible | registry.conflicts(pending)
         go = jnp.any(pending) & ~clash
@@ -229,8 +233,16 @@ def run_zero_time_chain[S](
 
         advanced = jax.lax.cond(go, apply, preserve, current)
         selected = (jnp.arange(len(registry.events)) == jnp.argmax(pending)) & go
-        return registry.reset(selected, plant), advanced, count + go.astype(jnp.int32), clash, ~go
+        return (
+            registry.reset(selected, plant), advanced, count + go.astype(jnp.int32), clash,
+            ~go, selected_events | selected,
+        )
 
-    start = (state, context, jnp.zeros((), jnp.int32), jnp.zeros((), bool), jnp.zeros((), bool))
-    plant, final, count, incompatible, _ = jax.lax.while_loop(chaining, step, start)
-    return ChainResult(plant, final, count, jnp.any(firing(plant, final)) & ~incompatible, incompatible)
+    start = (
+        state, context, jnp.zeros((), jnp.int32), jnp.zeros((), bool), jnp.zeros((), bool),
+        jnp.zeros((len(registry.events),), bool),
+    )
+    plant, final, count, incompatible, _, selected = jax.lax.while_loop(chaining, step, start)
+    return ChainResult(
+        plant, final, count, selected, jnp.any(firing(plant, final)) & ~incompatible, incompatible
+    )

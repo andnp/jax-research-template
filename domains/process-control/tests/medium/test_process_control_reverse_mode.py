@@ -187,6 +187,67 @@ def test_reverse_gradient_survives_a_mode_transition_with_inactive_tape_slots() 
         assert jnp.allclose(reverse, forward, rtol=1e-6, atol=1e-8)
 
 
+def test_reverse_mode_replays_event_state_resets() -> None:
+    """An event reset removes pre-event state from the post-event trajectory derivative."""
+    def check(state: Mapping[str, jax.Array], _: IntegrationContext):
+        return state_check(check_result((~jnp.all(jnp.isfinite(state["node"])),)), (False,))
+
+    def stage(state: Mapping[str, jax.Array], context: IntegrationContext) -> StageResult[Mapping[str, jax.Array]]:
+        node_state = state["node"]
+        return StageResult({"node": jnp.asarray((1.0, node_state[0]))}, {}, check(state, context))
+
+    def surface(
+        state: jax.Array,
+        _: None,
+        __: Mapping[str, jax.Array],
+        ___: Mapping[str, jax.Array],
+        ____: Mapping[LocalField, jax.Array],
+    ) -> jax.Array:
+        return state[0] - 1.0
+
+    def active(modes: Mapping[str, jax.Array]) -> jax.Array:
+        return modes["m"] == 0
+
+    def transition(_: Mapping[str, jax.Array]) -> Mapping[str, jax.Array]:
+        return {"m": jnp.asarray(1, dtype=jnp.int32)}
+
+    event = EventSpec(
+        "reset",
+        surface,
+        "state",
+        CrossingDirection.UP,
+        active,
+        EventTolerance(1e-10, 1e-10),
+        transition,
+        ("m",),
+        reset_state=lambda state: state.at[0].set(0.0),
+    )
+    registry = EventRegistry((RegisteredEvent("node", event, ("m",)),))
+    system = GuardedSystem(
+        stage=stage,
+        check=check,
+        project=lambda state: state,
+        diagonal=full_jvp_diagonal(stage),
+        registry=registry,
+        surfaces=lambda state, _: jnp.asarray((state["node"][0] - 1.0,)),
+    )
+    context = IntegrationContext({"node.m": jnp.asarray(0, dtype=jnp.int32)})
+
+    def final_output(initial: jax.Array) -> jax.Array:
+        return advance(system, {"node": initial}, context, 2.0, substeps=2).state["node"][1]
+
+    with jax.enable_x64(True):
+        initial = jnp.asarray((0.3, 0.0))
+        primal = advance(system, {"node": initial}, context, 2.0, substeps=2)
+        reverse = jax.grad(final_output)(initial)[0]
+        forward = jax.jacfwd(final_output)(initial)[0]
+
+        assert primal.checks.transitions == 1
+        assert primal.state["node"][1] == pytest.approx(1.3, abs=1e-8)
+        assert reverse == pytest.approx(1.0, abs=1e-8)
+        assert forward == pytest.approx(1.0, abs=1e-8)
+
+
 @pytest.mark.parametrize("integrator", ("euler", "rk4", "etdrk4"))
 def test_zero_duration_advance_has_finite_gradients(integrator: Literal["euler", "rk4", "etdrk4"]) -> None:
     """A zero-duration interval is the identity with the instantaneous rate as its time derivative."""

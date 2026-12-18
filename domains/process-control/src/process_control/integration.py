@@ -104,6 +104,8 @@ class _ReplayTape:
     durations: jax.Array
     active: jax.Array
     project_after: jax.Array
+    reset_before: jax.Array
+    reset_after: jax.Array
     status: jax.Array
 
 
@@ -396,7 +398,12 @@ def _advance_impl[S](
     nominal_coefficients = _etd_coefficients(sub_dt, nominal_diagonal) if nominal_diagonal is not None else None
     zero = jnp.zeros((), jnp.int32)
     # The primal-only call never replays, so it carries an empty tape instead of copying a full one through every loop.
-    tape = _empty_replay_tape(context, sub_dt, substeps * (budget.attempts + budget.events + 1) if record else 0)
+    tape = _empty_replay_tape(
+        context,
+        sub_dt,
+        substeps * (budget.attempts + budget.events + 1) if record else 0,
+        len(system.registry.events),
+    )
 
     initial = system.check(state, context)
     start = _Progress(
@@ -466,7 +473,7 @@ def advance[S](
     """
     duration = jnp.asarray(dt)
     capacity = substeps * (budget.attempts + budget.events + 1)
-    tape_template = _empty_replay_tape(context, duration, capacity)
+    tape_template = _empty_replay_tape(context, duration, capacity, len(system.registry.events))
     sub_dt = duration / substeps
     diagonal = system.diagonal(state, context) if integrator == "etdrk4" else None
     coefficients = _etd_coefficients(sub_dt, diagonal) if diagonal is not None else None
@@ -584,6 +591,7 @@ def _empty_replay_tape(
     context: IntegrationContext,
     duration: jax.Array,
     capacity: int,
+    event_count: int,
 ) -> _ReplayTape:
     def broadcast_context(value: jax.Array) -> jax.Array:
         return jnp.broadcast_to(value, (capacity, *value.shape))
@@ -593,6 +601,8 @@ def _empty_replay_tape(
         durations=jnp.zeros((capacity,), duration.dtype),
         active=jnp.zeros((capacity,), bool),
         project_after=jnp.zeros((capacity,), bool),
+        reset_before=jnp.zeros((capacity, event_count), bool),
+        reset_after=jnp.zeros((capacity, event_count), bool),
         status=jnp.zeros((), jnp.int32),
     )
 
@@ -624,7 +634,7 @@ def _zero_tangent_tree[T](tree: T) -> T:
 def _replay_accepted_path[S](
     system: GuardedSystem[S],
     state: S,
-    context: IntegrationContext,
+    initial_context: IntegrationContext,
     interval: jax.Array,
     tape: _ReplayTape,
     quadratures_template: Mapping[str, Mapping[str, jax.Array]],
@@ -633,16 +643,107 @@ def _replay_accepted_path[S](
     integrator: Integrator,
     diagonal: jax.Array | None,
 ) -> tuple[S, Mapping[str, Mapping[str, jax.Array]], jax.Array]:
-    del context
     initial_quadratures = jax.tree.map(jnp.zeros_like, quadratures_template)
     initial_completed = jnp.zeros_like(interval)
 
+    def endpoint(start: S, context: IntegrationContext, step: jax.Array) -> jax.Array:
+        return _surfaces(
+            system,
+            _trial(system, start, context, step, integrator, diagonal).state,
+            context,
+            step,
+        )
+
+    if system.registry.events:
+        endpoint, endpoint_values = jax.closure_convert(endpoint, state, initial_context, interval)
+    else:
+        endpoint_values = ()
+
+    if system.registry.events:
+        @jax.custom_jvp
+        def event_duration(
+            origin: S,
+            modes: IntegrationContext,
+            duration: jax.Array,
+            selected: jax.Array,
+            values: tuple[jax.Array, ...],
+        ) -> jax.Array:
+            del origin, modes, selected, values
+            return duration
+
+        @event_duration.defjvp
+        def event_duration_jvp(primals, tangents):
+            origin, modes, duration, selected, values = primals
+            origin_dot, modes_dot, duration_dot, _, values_dot = tangents
+            fixed_step = jax.lax.stop_gradient(duration)
+            _, state_surface_dot = jax.jvp(
+                lambda start, context, endpoint_values: endpoint(
+                    start, context, fixed_step, *endpoint_values
+                ),
+                (origin, modes, values),
+                (origin_dot, modes_dot, values_dot),
+            )
+            _, duration_surface_rate = jax.jvp(
+                lambda step: endpoint(
+                    jax.tree.map(jax.lax.stop_gradient, origin),
+                    jax.tree.map(jax.lax.stop_gradient, modes),
+                    step,
+                    *jax.tree.map(jax.lax.stop_gradient, values),
+                ),
+                (fixed_step,),
+                (jnp.ones_like(fixed_step),),
+            )
+            weights = selected.astype(duration.dtype)
+            denominator = jnp.sum(jnp.square(weights * duration_surface_rate))
+            numerator = jnp.sum(weights * duration_surface_rate * state_surface_dot)
+            implicit_duration_dot = -numerator / jnp.where(denominator > 0.0, denominator, 1.0)
+            duration_dot = jnp.where(jnp.any(selected), implicit_duration_dot, duration_dot)
+            return duration, duration_dot
+    else:
+        def event_duration(
+            origin: S,
+            modes: IntegrationContext,
+            duration: jax.Array,
+            selected: jax.Array,
+            values: tuple[jax.Array, ...],
+        ) -> jax.Array:
+            del origin, modes, selected, values
+            return duration
+
+    if system.registry.events:
+        @jax.custom_jvp
+        def boundary_duration(
+            duration: jax.Array,
+            event_offset: jax.Array,
+            nominal_duration: jax.Array,
+            boundary: jax.Array,
+        ) -> jax.Array:
+            del event_offset, nominal_duration, boundary
+            return duration
+
+        @boundary_duration.defjvp
+        def boundary_duration_jvp(primals, tangents):
+            duration, event_offset, nominal_duration, boundary = primals
+            duration_dot, event_offset_dot, nominal_duration_dot, _ = tangents
+            duration_dot = jnp.where(boundary, nominal_duration_dot - event_offset_dot, duration_dot)
+            return duration, duration_dot
+    else:
+        def boundary_duration(
+            duration: jax.Array,
+            event_offset: jax.Array,
+            nominal_duration: jax.Array,
+            boundary: jax.Array,
+        ) -> jax.Array:
+            del event_offset, nominal_duration, boundary
+            return duration
+
     def replay(
-        carry: tuple[S, Mapping[str, Mapping[str, jax.Array]], jax.Array],
-        item: tuple[IntegrationContext, jax.Array, jax.Array, jax.Array],
-    ) -> tuple[tuple[S, Mapping[str, Mapping[str, jax.Array]], jax.Array], None]:
-        current, quadratures, completed = carry
-        modes, duration, active, project_after = item
+        carry: tuple[S, Mapping[str, Mapping[str, jax.Array]], jax.Array, jax.Array],
+        item: tuple[IntegrationContext, jax.Array, jax.Array, jax.Array, jax.Array, jax.Array],
+    ) -> tuple[tuple[S, Mapping[str, Mapping[str, jax.Array]], jax.Array, jax.Array], None]:
+        current, quadratures, completed, event_offset = carry
+        modes, duration, active, project_after, reset_before, reset_after = item
+        current = system.registry.reset(reset_before, current)
         nominal_duration = interval / substeps
         nonzero_nominal = nominal_duration != 0.0
         safe_nominal = jnp.where(nonzero_nominal, nominal_duration, jnp.ones_like(nominal_duration))
@@ -657,8 +758,13 @@ def _replay_accepted_path[S](
         )
 
         origin = current
+        step = event_duration(origin, modes, step, reset_after, endpoint_values)
+        step = boundary_duration(
+            step, event_offset, nominal_duration, project_after & ~jnp.any(reset_after)
+        )
         trial = _trial(system, origin, modes, step, integrator, diagonal)
         advanced = _tree_where(active, trial.state, origin)
+        advanced = system.registry.reset(reset_after, advanced)
         ledgers = _commit(quadratures, trial.increments, active)
         projected = system.project(advanced)
         if system.observe_projection is not None:
@@ -667,14 +773,26 @@ def _replay_accepted_path[S](
             ledgers = {**ledgers, PROJECTION: _tree_where(active & project_after, projection, ledgers[PROJECTION])}
         advanced = _tree_where(active & project_after, projected, advanced)
         completed = completed + step
-        return (advanced, ledgers, completed), None
+        event_offset = jnp.where(
+            project_after,
+            jnp.zeros_like(event_offset),
+            event_offset + step - jax.lax.stop_gradient(step),
+        )
+        return (advanced, ledgers, completed, event_offset), None
 
     final, _ = jax.lax.scan(
         replay,
-        (state, initial_quadratures, initial_completed),
-        (tape.contexts, tape.durations, tape.active, tape.project_after),
+        (state, initial_quadratures, initial_completed, jnp.zeros_like(interval)),
+        (
+            tape.contexts,
+            tape.durations,
+            tape.active,
+            tape.project_after,
+            tape.reset_before,
+            tape.reset_after,
+        ),
     )
-    current, quadratures, completed = final
+    current, quadratures, completed, _ = final
     completed = jnp.where(status == AdvanceStatus.SUCCESS, interval, completed)
     return current, quadratures, completed
 
@@ -981,6 +1099,15 @@ def _mark_projection(tape: _ReplayTape, index: jax.Array, projected: jax.Array) 
     return replace(tape, project_after=mark)
 
 
+def _mark_event_resets(tape: _ReplayTape, index: jax.Array, selected: jax.Array, before: bool) -> _ReplayTape:
+    if not tape.durations.shape[0]:
+        return tape
+    target = tape.reset_before if before else tape.reset_after
+    slot = index if before else jnp.maximum(index - 1, 0)
+    marked = target.at[slot].set(target[slot] | selected)
+    return replace(tape, reset_before=marked) if before else replace(tape, reset_after=marked)
+
+
 def _commit(
     quadratures: Mapping[str, Mapping[str, jax.Array]], increments: Mapping[str, Mapping[str, jax.Array]], accepted: jax.Array
 ) -> dict[str, Mapping[str, jax.Array]]:
@@ -1011,6 +1138,7 @@ def _fire_past_events[S](system: GuardedSystem[S], budget: AdvanceBudget, segmen
         segment,
         state=chain.state,
         context=chain.context,
+        tape=_mark_event_resets(segment.tape, segment.tape_index, chain.selected, before=True),
         status=status.astype(jnp.int32),
         transitions=segment.transitions + chain.transitions,
     )
@@ -1074,6 +1202,12 @@ def _locate_and_split[S](
         tape_index=tape_index,
     )
     applied = _apply_events(registry, budget, split, selection.simultaneous & accepted, selection.index)
+    applied = replace(
+        applied,
+        tape=_mark_event_resets(
+            applied.tape, applied.tape_index, selection.simultaneous & accepted, before=False
+        ),
+    )
     return replace(applied, done=accepted & (remaining <= 0) & (applied.status == AdvanceStatus.SUCCESS))
 
 
