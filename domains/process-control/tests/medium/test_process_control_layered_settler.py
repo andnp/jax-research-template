@@ -5,6 +5,7 @@ import jax.numpy as jnp
 import pytest
 from process_control.fields import LocalField, Phase, PrescribedContext, StreamField
 from process_control.flowsheet import advance_unit
+from process_control.integration_policy import finite_only_policy
 from process_control.integration_records import AdvanceStatus
 from process_control.streams import Stream
 from process_control.units.asm1 import ASM1_SCHEMA
@@ -48,7 +49,7 @@ def _inputs(underflow: float = UNDERFLOW) -> dict[str, jax.Array]:
 @jax.jit
 def _settle(state: jax.Array) -> tuple[jax.Array, jax.Array]:
     def hour(_: int, carry: tuple[jax.Array, jax.Array]) -> tuple[jax.Array, jax.Array]:
-        result = advance_unit(SETTLER, carry[0], _feed(), _inputs(), BSM1_SETTLER, jnp.array(1.0), 60)
+        result = advance_unit(SETTLER, carry[0], _feed(), _inputs(), BSM1_SETTLER, jnp.array(1.0), 60, finite_only_policy())
         return result.state, carry[1] & (result.status == AdvanceStatus.SUCCESS)
 
     return jax.lax.fori_loop(0, 20 * 24, hour, (state, jnp.array(True)))

@@ -36,7 +36,7 @@ from process_control.integration import (
     state_check,
 )
 from process_control.integration import advance as advance_system
-from process_control.integration_policy import IntegrationPolicy, legacy_policy
+from process_control.integration_policy import IntegrationPolicy
 from process_control.integration_records import AdvanceResult, IntegrationContext, check_result, nonfinite_check
 from process_control.ledger import LedgerSpec
 from process_control.streams import Stream, mix_components
@@ -287,7 +287,7 @@ class Node[S, P]:
     unit: ContinuousUnit[S, P]
     params: P
     inputs: Mapping[str, str] = field(default_factory=dict)
-    policy: IntegrationPolicy[S, P] = field(default_factory=legacy_policy)
+    policy: IntegrationPolicy[S, P] = field(kw_only=True)
     step_sampler: StepInputSampler[S, P] | None = None
     sampled_inputs: tuple[str, ...] = ()
 
@@ -783,7 +783,7 @@ def advance_unit[S, P](
     params: P,
     dt: jax.Array | float,
     substeps: int,
-    policy: IntegrationPolicy[S, P] | None = None,
+    policy: IntegrationPolicy[S, P],
     budget: AdvanceBudget = DEFAULT_BUDGET,
     integrator: Integrator = "rk4",
 ) -> AdvanceResult[S]:
@@ -796,7 +796,7 @@ def advance_unit[S, P](
         unit,
         params,
         inputs={port: port for port in unit.input_ports},
-        policy=policy if policy is not None else legacy_policy(),
+        policy=policy,
     )
     plant = build_flowsheet(
         {UNIT: node}, [], {port: Port(UNIT, port) for port in unit.inlet_ports}, {port: Port(UNIT, port) for port in unit.outlet_ports}

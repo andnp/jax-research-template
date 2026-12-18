@@ -6,6 +6,7 @@ import pytest
 from process_control.feeds.bsm1_influent import BSM1_INFLUENT
 from process_control.fields import Phase
 from process_control.flowsheet import advance_unit
+from process_control.integration_policy import finite_only_policy
 from process_control.plants.activated_sludge import BSM1_LAYOUT
 from process_control.plants.bsm1_totalizer import BSM1Totalizer, BSM1TotalizerState
 from process_control.streams import Stream
@@ -70,6 +71,7 @@ def test_bsm1_totalizer_forwards_streams_and_integrates_stage_rates() -> None:
         dt=0.25,
         substeps=4,
         integrator="rk4",
+        policy=finite_only_policy(),
     )
 
     outputs = unit_outlets(totalizer, result.state, inlets, inputs, None)

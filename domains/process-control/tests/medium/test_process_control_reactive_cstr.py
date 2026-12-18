@@ -155,7 +155,7 @@ class TestTransport:
         reactor = ReactiveCSTR(SIGNED_SCHEMA, temperature_input=False, context=CONTEXT)
         feed = _feed(25.0, jnp.array([0.0, -3.0]), SIGNED_SCHEMA)
 
-        state = _advanced(advance_unit(reactor, jnp.array([1.0, -1.0]), feed, {"temperature_k": jnp.array(288.15)}, INERT_PARAMS, jnp.array(2.0), 40))
+        state = _advanced(advance_unit(reactor, jnp.array([1.0, -1.0]), feed, {"temperature_k": jnp.array(288.15)}, INERT_PARAMS, jnp.array(2.0), 40, finite_only_policy()))
 
         decay = jnp.exp(-25.0 / 100.0 * 2.0)
         assert jnp.allclose(reactor.project(jnp.array([1.0, -1.0]), INERT_PARAMS), jnp.array([1.0, -1.0]))
@@ -365,14 +365,14 @@ class TestASM1Conservation:
 class TestStandaloneIntegration:
     def test_washout_follows_the_exponential_solution(self) -> None:
         """A tracer step relaxes as c_in (1 − e^(−Qt/V)) and unaerated oxygen is washed out by oxygen-free feed."""
-        state = _advanced(advance_unit(INERT, jnp.array([0.0, 4.0]), _feed(25.0, jnp.array([8.0, 0.0])), _signals(0.0), INERT_PARAMS, jnp.array(2.0), 40))
+        state = _advanced(advance_unit(INERT, jnp.array([0.0, 4.0]), _feed(25.0, jnp.array([8.0, 0.0])), _signals(0.0), INERT_PARAMS, jnp.array(2.0), 40, finite_only_policy()))
 
         decay = jnp.exp(-25.0 / 100.0 * 2.0)
         assert jnp.allclose(state, jnp.array([8.0 * (1.0 - decay), 4.0 * decay]), rtol=1e-5)
 
     def test_aeration_without_flow_approaches_saturation(self) -> None:
         """A closed aerated tank fills with oxygen as S_O,sat (1 − e^(−kLa t))."""
-        state = _advanced(advance_unit(INERT, jnp.zeros(2), _feed(0.0, jnp.zeros(2)), _signals(1.5), INERT_PARAMS, jnp.array(1.0), 40))
+        state = _advanced(advance_unit(INERT, jnp.zeros(2), _feed(0.0, jnp.zeros(2)), _signals(1.5), INERT_PARAMS, jnp.array(1.0), 40, finite_only_policy()))
 
         assert jnp.allclose(state[1], SATURATION * (1.0 - jnp.exp(-1.5)), rtol=1e-5)
 
@@ -380,7 +380,7 @@ class TestStandaloneIntegration:
         """A batch of aeration rates integrates in one jitted call, each matching its unbatched run."""
 
         def aerate(kla: jax.Array) -> AdvanceResult[jax.Array]:
-            return advance_unit(INERT, jnp.zeros(2), _feed(0.0, jnp.zeros(2)), _signals(kla), INERT_PARAMS, jnp.array(1.0), 40)
+            return advance_unit(INERT, jnp.zeros(2), _feed(0.0, jnp.zeros(2)), _signals(kla), INERT_PARAMS, jnp.array(1.0), 40, finite_only_policy())
 
         results = jax.jit(jax.vmap(aerate))(jnp.array([0.0, 1.5, 3.0]))
         batched = results.state

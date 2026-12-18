@@ -78,15 +78,6 @@ class IntegrationPolicy[S, P]:
         return check_result((nonfinite, *domain.failed))
 
 
-def legacy_policy[S, P]() -> IntegrationPolicy[S, P]:
-    """The policy of a unit with no declared numerical domain: no state checks and no modes, only endpoint finiteness."""
-
-    def no_checks(state: S, inputs: Mapping[str, jax.Array], params: P, modes: Mapping[str, jax.Array]) -> CheckResult:
-        return check_result(())
-
-    return IntegrationPolicy((), no_checks, finite_state=False)
-
-
 def finite_only_policy[S, P]() -> IntegrationPolicy[S, P]:
     """A policy that checks only that the state stays finite: no domain checks and no modes."""
 

@@ -1,9 +1,11 @@
 from collections.abc import Mapping
+from typing import Any
 
 import jax
 import jax.numpy as jnp
 import pytest
-from process_control.integration_policy import IntegrationPolicy, finite_only_policy, legacy_policy
+from process_control.flowsheet import Node
+from process_control.integration_policy import IntegrationPolicy, finite_only_policy
 from process_control.integration_records import (
     NO_REASON,
     AdvanceChecks,
@@ -64,14 +66,11 @@ class TestNonfiniteCheck:
 
 
 class TestIntegrationPolicy:
-    def test_legacy_policy_declares_nothing(self) -> None:
-        """The default policy checks nothing and owns no modes."""
-        policy = legacy_policy()
-
-        result = policy.check_domain(None, {}, None, {})
-
-        assert result.failed.shape == (0,)
-        assert dict(policy.modes) == {}
+    def test_node_requires_an_explicit_policy(self) -> None:
+        """A node built without a policy fails at construction, so no unit can skip finiteness checks silently."""
+        kwargs: dict[str, Any] = {"unit": None, "params": None}
+        with pytest.raises(TypeError, match="policy"):
+            Node(**kwargs)
 
     def test_finite_only_policy_flags_a_nonfinite_state_and_nothing_else(self) -> None:
         """The finite-only policy declares no domain checks and owns no modes, but still rejects NaN state."""

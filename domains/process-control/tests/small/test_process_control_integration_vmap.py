@@ -6,7 +6,7 @@ from process_control.event_registry import compile_registry
 from process_control.events import CrossingDirection, EventSpec, EventTolerance
 from process_control.fields import LocalField
 from process_control.integration import GuardedSystem, StageResult, advance, full_jvp_diagonal, state_check
-from process_control.integration_policy import IntegrationPolicy, legacy_policy
+from process_control.integration_policy import IntegrationPolicy, finite_only_policy
 from process_control.integration_records import AdvanceStatus, IntegrationContext, check_result, nonfinite_check
 
 
@@ -103,7 +103,7 @@ def test_located_event_transitions_before_the_next_substep() -> None:
         transition,
         ("active",),
     )
-    policy = IntegrationPolicy((), legacy_policy().check_domain_state, modes={"active": "active"}, events=(event,))
+    policy = IntegrationPolicy((), finite_only_policy().check_domain_state, modes={"active": "active"}, events=(event,))
 
     def stage(state: jax.Array, context: IntegrationContext) -> StageResult[jax.Array]:
         direction = jnp.where(context.modes["unit.active"] == 0, -1.0, 1.0)
@@ -226,7 +226,7 @@ def test_scheduled_event_ties_with_a_located_event() -> None:
 
     policy = IntegrationPolicy(
         (),
-        legacy_policy().check_domain_state,
+        finite_only_policy().check_domain_state,
         modes={"scheduled": "scheduled", "physical": "physical"},
         events=(event("scheduled", "scheduled"), event("physical", "physical")),
     )

@@ -14,7 +14,7 @@ from process_control.event_location import (
 from process_control.event_registry import compile_registry
 from process_control.events import CrossingDirection, EventPoint, EventSpec, EventTolerance
 from process_control.fields import LocalField
-from process_control.integration_policy import IntegrationPolicy, legacy_policy
+from process_control.integration_policy import IntegrationPolicy, finite_only_policy
 from process_control.integration_records import IntegrationContext
 
 TOLERANCE = EventTolerance(time_h=1e-4, surface=1e-3)
@@ -200,7 +200,7 @@ def _event(
 
 
 def _policy(modes: Mapping[str, str], *events: EventSpec[jax.Array, float]) -> IntegrationPolicy[jax.Array, float]:
-    return IntegrationPolicy((), legacy_policy().check_domain_state, modes=modes, events=events)
+    return IntegrationPolicy((), finite_only_policy().check_domain_state, modes=modes, events=events)
 
 
 def _inactive(modes: Mapping[str, jax.Array]) -> jax.Array:

@@ -318,7 +318,7 @@ class TestBalances:
         derivative = unit.derivatives(state, feed, signals, PLAIN_PARAMS)
         assert float(derivative.amount_coordinates[0]) == pytest.approx(-0.3 * 8.0)
 
-        result = advance_unit(unit, state, feed, signals, PLAIN_PARAMS, jnp.asarray(1.0), 20)
+        result = advance_unit(unit, state, feed, signals, PLAIN_PARAMS, jnp.asarray(1.0), 20, finite_only_policy())
         assert int(result.status) == AdvanceStatus.SUCCESS
         final = result.state
         assert float(final.volume_m3) == pytest.approx(4.0 + 2.0)
@@ -350,7 +350,7 @@ class TestLoads:
         state = HoldupState(jnp.asarray(4.0), jnp.array([8.0, 2.0]))
         signals = _inputs(q_pump=0.0) | {load_signal("gas"): jnp.array([1.5, 0.0])}
 
-        result = advance_unit(unit, state, {"feed": _stream(0.0, 0.0, 0.0)}, signals, PLAIN_PARAMS, jnp.asarray(2.0), 4)
+        result = advance_unit(unit, state, {"feed": _stream(0.0, 0.0, 0.0)}, signals, PLAIN_PARAMS, jnp.asarray(2.0), 4, finite_only_policy())
 
         assert int(result.status) == AdvanceStatus.SUCCESS
         assert float(result.state.volume_m3) == 4.0

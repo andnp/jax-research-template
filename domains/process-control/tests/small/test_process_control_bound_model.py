@@ -39,7 +39,7 @@ from process_control.instrumentation import (
     input_signal_read,
 )
 from process_control.integration import Integrator, _advance_impl, _replay_accepted_path, advance_ode
-from process_control.integration_policy import finite_only_policy, legacy_policy
+from process_control.integration_policy import finite_only_policy
 from process_control.integration_records import AdvanceResult, AdvanceStatus, IntegrationContext
 from process_control.inventory import HoldupState, IdentityChart
 from process_control.ledger import LedgerSpec
@@ -1145,7 +1145,7 @@ def test_continuous_first_order_lag_integrates_delivered_flow() -> None:
         params=tau,
         output=lambda output: output,
         derivative=lambda output, command, time_constant, _: (command - output) / time_constant,
-        policy=legacy_policy(),
+        policy=finite_only_policy(),
     )
     result = replace(model.flowsheet, ledgers=(_flow_ledger(),)).advance(
         plant,
@@ -1178,7 +1178,7 @@ def test_continuous_input_ledger_matches_state_change(integrator: Integrator) ->
         params=tau,
         output=lambda output: output,
         derivative=lambda output, command, time_constant, _: (command - output) / time_constant,
-        policy=legacy_policy(),
+        policy=finite_only_policy(),
     )
     result = replace(model.flowsheet, ledgers=(_flow_ledger(),)).advance(
         plant,

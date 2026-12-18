@@ -10,7 +10,7 @@ from jax.flatten_util import ravel_pytree
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.fields import EvaluationGroup, GroupResult, LocalField, Phase, PortSpec, PrescribedContext, StreamField
 from process_control.flowsheet import Flowsheet, Mixer, Node, Port, Splitter, advance_unit, build_flowsheet
-from process_control.integration_policy import IntegrationPolicy, ValidityRequirement, finite_only_policy, legacy_policy
+from process_control.integration_policy import IntegrationPolicy, ValidityRequirement, finite_only_policy
 from process_control.integration_records import AdvanceStatus, check_result
 from process_control.streams import Stream
 
@@ -412,7 +412,7 @@ class TestStandaloneUnit:
         rate = 2.0 / TANK_PARAMS.volume + DECAY_RATE
         steady = 2.0 * 4.0 / (2.0 + DECAY_RATE * TANK_PARAMS.volume)
 
-        result = advance_unit(DecayTank(), jnp.zeros(1), feed, {}, TANK_PARAMS, jnp.array(1.0), 20)
+        result = advance_unit(DecayTank(), jnp.zeros(1), feed, {}, TANK_PARAMS, jnp.array(1.0), 20, finite_only_policy())
 
         assert int(result.status) == AdvanceStatus.SUCCESS
         assert jnp.allclose(result.state, steady * (1.0 - jnp.exp(-rate)), rtol=1e-5)
@@ -608,7 +608,7 @@ class TestIntegrationPolicies:
         """A requirement naming a diagnostic its group declares builds."""
         splitter = Splitter(LIQUID, draws=("waste",), remainder="rest")
         policy = IntegrationPolicy[None, None](
-            (), legacy_policy().check_domain_state, validity=(ValidityRequirement("remainder_flow", "split_deficit"),)
+            (), finite_only_policy().check_domain_state, validity=(ValidityRequirement("remainder_flow", "split_deficit"),)
         )
 
         plant = build_flowsheet(
@@ -629,7 +629,7 @@ class TestIntegrationPolicies:
     )
     def test_undeclared_validity_diagnostic_is_rejected(self, requirement: ValidityRequirement, message: str) -> None:
         """Validity is never inferred from diagnostic names, so a requirement must match a declaration."""
-        policy = IntegrationPolicy[None, None]((), legacy_policy().check_domain_state, validity=(requirement,))
+        policy = IntegrationPolicy[None, None]((), finite_only_policy().check_domain_state, validity=(requirement,))
 
         with pytest.raises(ValueError, match=message):
             build_flowsheet(
