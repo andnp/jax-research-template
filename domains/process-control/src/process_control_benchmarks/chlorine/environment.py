@@ -85,7 +85,11 @@ class ChlorineEnvironment:
         scenario_state = ChlorineScenarioState(
             step_count=jnp.asarray(0, dtype=jnp.int32),
             source_state=reset_source(scenario_key),
-            disturbance_state=DisturbanceState.create(self.config.disturbance_slot_count),
+            disturbance_state=DisturbanceState.create(
+                self.config.disturbance_specs,
+                jax.random.fold_in(key, 2),
+                self.config.disturbance_slot_count,
+            ),
             initial_status=initial_status(),
             last_observation=jnp.zeros(self.observation_space.shape, dtype=self.observation_space.dtype),
             last_metrics=ChlorineMetrics.zeros(self.observation_space.dtype),

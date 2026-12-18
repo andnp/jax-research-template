@@ -39,7 +39,7 @@ def test_long_rollout_matches_poisson_pulse_rates_and_mark_means() -> None:
             ), None
 
         initial = (
-            DisturbanceState.create(slot_count),
+            DisturbanceState.create(specs, lane_key, slot_count),
             jnp.zeros((len(specs),), dtype=jnp.int32),
             jnp.zeros((len(specs),), dtype=jnp.float32),
             jnp.zeros((len(specs),), dtype=jnp.float32),
@@ -96,7 +96,7 @@ def test_time_of_day_thinning_follows_flow_profile() -> None:
             counts_by_quarter = counts_by_quarter.at[quarter].add(arrivals.counts[0])
             return (next_state, counts_by_quarter), None
 
-        initial = (DisturbanceState.create(slot_count), jnp.zeros((4,), dtype=jnp.int32))
+        initial = (DisturbanceState.create(specs, jax.random.key(0), slot_count), jnp.zeros((4,), dtype=jnp.int32))
         return jax.lax.scan(step, initial, jnp.arange(steps_per_day * days))[0]
 
     lane_keys = jax.vmap(jax.random.fold_in, in_axes=(None, 0))(jax.random.key(27), jnp.arange(64))

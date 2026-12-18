@@ -19,7 +19,7 @@ def test_chlorine_scenario_emits_one_influent_stream_truth() -> None:
         config,
         params,
         DiurnalSourceState.create(),
-        DisturbanceState.create(config.disturbance_slot_count),
+        DisturbanceState.create(config.disturbance_specs, jax.random.key(0), config.disturbance_slot_count),
         jnp.asarray(0, dtype=jnp.int32),
         jax.random.PRNGKey(17),
     )

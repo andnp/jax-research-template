@@ -262,7 +262,11 @@ class EqualizationTankEnvironment:
         parameter_drift = jnp.asarray(0.0)
         scenario_state = EqualizationScenarioState(
             source=source_reset(jax.random.fold_in(key, 2)),
-            disturbance_state=DisturbanceState.create(self.config.disturbance_slot_count),
+            disturbance_state=DisturbanceState.create(
+                self.config.disturbance_specs,
+                jax.random.fold_in(key, 3),
+                self.config.disturbance_slot_count,
+            ),
             parameter_draw=parameter_draw,
             parameter_drift=parameter_drift,
             previous_outlet_flow=jnp.asarray(0.0),

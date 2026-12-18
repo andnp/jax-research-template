@@ -109,21 +109,33 @@ class DisturbanceState:
     type_ids: jax.Array
     active_magnitudes: jax.Array
     slot_overflow_count: jax.Array
+    first_arrival_step: jax.Array
 
     @staticmethod
     def create(
+        specs: tuple[DisturbanceSpec, ...],
+        key: jax.Array,
         slot_count: int = DEFAULT_DISTURBANCE_SLOTS,
         dtype: jax.typing.DTypeLike = jnp.float32,
     ) -> "DisturbanceState":
         if isinstance(slot_count, bool) or not isinstance(slot_count, Integral) or slot_count < 1:
             raise ValueError("slot_count must be a positive integer")
         slot_count = int(slot_count)
+        windows = [spec.first_arrival_window_steps for spec in specs]
+        window_lengths = jnp.asarray([1 if window is None else window for window in windows], dtype=jnp.float32)
+        guaranteed = jnp.asarray([window is not None for window in windows], dtype=jnp.bool_)
+        uniforms = jax.random.uniform(key, (len(specs),), dtype=jnp.float32)
+        drawn_steps = jnp.minimum(
+            jnp.floor(uniforms * window_lengths).astype(jnp.int32),
+            window_lengths.astype(jnp.int32) - 1,
+        )
         return DisturbanceState(
             remaining_steps=jnp.zeros((slot_count,), dtype=jnp.int32),
             magnitudes=jnp.zeros((slot_count,), dtype=dtype),
             type_ids=jnp.zeros((slot_count,), dtype=jnp.int32),
             active_magnitudes=jnp.zeros((2,), dtype=dtype),
             slot_overflow_count=jnp.zeros((), dtype=jnp.int32),
+            first_arrival_step=jnp.where(guaranteed, drawn_steps, -1).astype(jnp.int32),
         )
 
 

@@ -46,7 +46,7 @@ def test_scenario_key_reproduces_one_stream_draw_and_changes_another() -> None:
         alk_drift=jnp.asarray(0.0),
         flow_slug=pulse_train.reset(),
         acid_slug=pulse_train.reset(),
-        disturbance_state=DisturbanceState.create(config.disturbance_slot_count),
+        disturbance_state=DisturbanceState.create(config.disturbance_specs, jax.random.key(0), config.disturbance_slot_count),
         initial_status=StepStatus(
             integration_status=jnp.asarray(AdvanceStatus.SUCCESS, dtype=jnp.int32),
             reason=jnp.asarray(0, dtype=jnp.int32),

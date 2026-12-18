@@ -34,7 +34,7 @@ def test_generator_has_fixed_shape_and_lane_specific_sequences_under_jit_vmap() 
                 )
                 return next_state, arrivals.counts
 
-            return jax.lax.scan(step, DisturbanceState.create(slot_count), jnp.arange(256))
+            return jax.lax.scan(step, DisturbanceState.create(specs, lane_key, slot_count), jnp.arange(256))
 
         return jax.vmap(run_lane)(lane_keys)
 
@@ -53,7 +53,7 @@ def test_generator_has_fixed_shape_and_lane_specific_sequences_under_jit_vmap() 
 
 def test_overlapping_marks_are_combined_once_per_disturbance_type() -> None:
     """Overlapping pulses combine their magnitudes before changing the transport."""
-    state = DisturbanceState.create(2)
+    state = DisturbanceState.create((), jax.random.key(0), 2)
     state = replace(
         state,
         remaining_steps=state.remaining_steps.at[:2].set(jnp.asarray((2, 2))),
@@ -97,7 +97,7 @@ def test_applying_no_active_marks_preserves_transport_exactly() -> None:
         BulkProperties.create(20.0),
     )
 
-    result = jax.jit(apply_disturbances)(DisturbanceState.create(2), transport)
+    result = jax.jit(apply_disturbances)(DisturbanceState.create((), jax.random.key(0), 2), transport)
 
     for actual, expected in zip(jax.tree.leaves(result), jax.tree.leaves(transport), strict=True):
         assert jnp.array_equal(actual, expected)
@@ -116,7 +116,7 @@ def test_slot_count_is_the_smallest_capacity_below_the_poisson_tail_limit() -> N
 
 def test_slot_overflow_increments_when_all_slots_are_active() -> None:
     """An accepted pulse that cannot fit remains observable in the overflow counter."""
-    state = DisturbanceState.create(2)
+    state = DisturbanceState.create((), jax.random.key(0), 2)
     state = replace(
         state,
         remaining_steps=jnp.full((2,), 5, dtype=jnp.int32),
@@ -139,7 +139,7 @@ def test_slot_overflow_increments_when_all_slots_are_active() -> None:
 
 def test_expiring_last_mark_clears_its_carried_total() -> None:
     """Expiry removes the final mark without leaving a rounded residual."""
-    state = DisturbanceState.create(2)
+    state = DisturbanceState.create((), jax.random.key(0), 2)
     state = replace(
         state,
         remaining_steps=state.remaining_steps.at[0].set(1),

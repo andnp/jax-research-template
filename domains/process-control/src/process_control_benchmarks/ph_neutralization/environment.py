@@ -94,7 +94,11 @@ class PhNeutralizationEnvironment:
             alk_drift=alk_drift,
             flow_slug=pulse_train.reset(),
             acid_slug=pulse_train.reset(),
-            disturbance_state=DisturbanceState.create(self.config.disturbance_slot_count),
+            disturbance_state=DisturbanceState.create(
+                self.config.disturbance_specs,
+                jax.random.fold_in(scenario_key, 2),
+                self.config.disturbance_slot_count,
+            ),
             initial_status=initial_status(),
             last_observation=jnp.zeros(self.observation_space.shape, dtype=self.observation_space.dtype),
             last_metrics=PhMetrics.zeros(self.observation_space.dtype),
