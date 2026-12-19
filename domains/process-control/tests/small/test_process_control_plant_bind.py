@@ -329,6 +329,26 @@ def test_a_loop_shared_by_two_ports_is_one_loop() -> None:
     assert model.flowsheet.routes["M2"]["temperature_k"] == "M1.temperature_k"
 
 
+def test_an_exogenous_can_be_a_vector() -> None:
+    """A shaped exogenous keeps its shape and elementwise bounds on its signal and in the interface."""
+    plant = _plant(_level())
+    feed = plant.equipment[0]
+    components = Exogenous("feed_components", "kg/m3", (0.0,), (5.0,), shape=(1,))
+    feed = Equipment(feed.name, feed.unit, feed.params, feed.policy, {**feed.inputs, "components": components})
+    model = Plant((feed, *plant.equipment[1:]), plant.transfers, plant.inlets, plant.outlets, plant.measurements).bind(
+        (60.0, "s"), 1, _initial
+    )
+
+    spec = next(spec for spec in model.specs.exogenous if spec.name == "feed_components")
+    assert (spec.shape, spec.low, spec.high) == ((1,), (0.0,), (5.0,))
+    assert model.instrumentation.signals["F.components"].shape == (1,)
+
+
+def test_vector_bounds_need_a_shape() -> None:
+    with pytest.raises(ValueError, match="vector bounds but no shape"):
+        Exogenous("feed_components", "kg/m3", (0.0,), (5.0,))
+
+
 def test_a_shared_name_declared_differently_is_rejected() -> None:
     """Two ports naming one action must declare it identically; otherwise one declaration would be dropped."""
     plant = _mixers(Action("ambient", "K", 273.15, 323.15), Action("ambient", "K", 273.15, 300.0))

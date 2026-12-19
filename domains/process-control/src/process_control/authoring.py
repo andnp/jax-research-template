@@ -70,17 +70,23 @@ class Action:
 
 @dataclass(frozen=True)
 class Exogenous:
-    """A boundary signal supplied with each step, valid within [low, high]."""
+    """A boundary signal supplied with each step, valid within [low, high] elementwise over its shape."""
 
     name: str
     unit: str
-    low: float
-    high: float
+    low: float | tuple[float, ...]
+    high: float | tuple[float, ...]
+    shape: tuple[int, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.name:
             raise ValueError("exogenous name must not be empty")
         unit_definition(self.unit)
+        if self.shape:
+            FieldSpec(self.shape, self.unit, self.low, self.high)
+            return
+        if isinstance(self.low, tuple) or isinstance(self.high, tuple):
+            raise ValueError(f"exogenous {self.name!r} has vector bounds but no shape")
         _check_bounds(f"exogenous {self.name!r}", self.low, self.high)
 
 
@@ -323,15 +329,15 @@ class Plant:
         exogenous = [_inlet_spec(name, inlet, flowsheet) for name, inlet in self.inlets.items()]
         _, declarations = self._input_signals()
         for signal, declared in declarations.items():
-            signals[signal] = InputSignalSpec((), declared.unit)
+            signals[signal] = InputSignalSpec(declared.shape if isinstance(declared, Exogenous) else (), declared.unit)
             match declared:
                 case Action(name=name, unit=unit, low=low, high=high, actuator=actuator):
                     if low is None or high is None:
                         raise ValueError(f"action {name!r} needs low and high to bind")
                     actuators[signal] = _actuator_binding(actuator, signal, unit)
                     actions.append(ActionSpec(name, (), unit, low, high, ActuatorPort(signal)))
-                case Exogenous(name=name, unit=unit, low=low, high=high):
-                    exogenous.append(ExogenousSpec(name, signal, (), unit, low, high))
+                case Exogenous(name=name, unit=unit, low=low, high=high, shape=shape):
+                    exogenous.append(ExogenousSpec(name, signal, shape, unit, low, high))
                 case Setting(unit=unit):
                     actuators[signal] = _actuator_binding(None, signal, unit)
                 case PIDLoop(
