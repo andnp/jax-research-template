@@ -1,20 +1,15 @@
 from collections.abc import Mapping
 
 import jax.numpy as jnp
+from process_control.authoring import Action, Equipment, EquipmentPort, Exogenous, Inlet, Measurement, Plant, Transfer
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.fields import ConstantContext, Phase, PortSpec, PrescribedContext
-from process_control.flowsheet import Mixer, Node, Port, build_flowsheet
+from process_control.flowsheet import Mixer, Port
 from process_control.instrumentation import (
-    ActuatorBinding,
-    ActuatorPort,
-    InputSignalSpec,
-    Instrumentation,
-    PassthroughInstrument,
     RampLimitedPump,
     RampPumpParams,
     ResponseAnalyzerInstrument,
     ResponseAnalyzerParams,
-    SensorBinding,
     draw_shortfall_read,
 )
 from process_control.integration_policy import finite_only_policy
@@ -29,7 +24,7 @@ from process_control.measurements import (
     outlet_flow_reference,
     port_flow_reference,
 )
-from process_control.model import ActionSpec, BoundModel, ExogenousSpec, FieldSpec, Interface, Params, SensorSpec, bind
+from process_control.model import BoundModel, Params
 from process_control.streams import Stream
 from process_control.units.holdup import DRAW_INTERLOCK, HoldupParams, OverflowLaw, VariableHoldup, holdup_policy
 from process_control.units.monod_uptake import MonodUptakeSource
@@ -75,162 +70,70 @@ def build_reject_water_model(config: RejectWaterConfig) -> BoundModel:
         projection=nonnegative,
         context=ConstantContext(TEMPERATURE_K, PRESSURE_PA),
     )
-    flowsheet = build_flowsheet(
-        {
-            "reject_tank": Node(
-                tank,
-                HoldupParams(v_min_m3=jnp.asarray(config.reject_tank_min_m3), capacity_m3=jnp.asarray(config.reject_tank_max)),
-                inputs={"temperature_k": "temperature"},
-                policy=holdup_policy(tank),
+    temperature = Exogenous("temperature", "K", TEMPERATURE_K, TEMPERATURE_K)
+    pump = RampPumpParams(jnp.asarray(0.0), jnp.asarray(config.q_reject_max), jnp.asarray(config.reject_pump_max_ramp_rate))
+    equipment = (
+        Equipment(
+            "reject_tank",
+            tank,
+            HoldupParams(v_min_m3=jnp.asarray(config.reject_tank_min_m3), capacity_m3=jnp.asarray(config.reject_tank_max)),
+            holdup_policy(tank),
+            {
+                "temperature_k": temperature,
+                f"q_{RETURN_DRAW}": Action("reject_flow", "m3/h", 0.0, config.q_reject_max, RampLimitedPump(), pump),
+            },
+        ),
+        Equipment("mixer", Mixer(liquid, ("main", "reject"), context), None, finite_only_policy(), {"temperature_k": temperature}),
+        Equipment(
+            "plant",
+            plant,
+            ReactiveCSTRParams(
+                volume=config.plant_volume,
+                source_params={
+                    NITRIFICATION_MAX_RATE: jnp.asarray(config.nitrification_rate),
+                    AMMONIA_HALF_SATURATION: jnp.asarray(config.k_nh),
+                },
             ),
-            "mixer": Node(Mixer(liquid, ("main", "reject"), context), None, inputs={"temperature_k": "temperature"}, policy=finite_only_policy()),
-            "plant": Node(
-                plant,
-                ReactiveCSTRParams(
-                    volume=config.plant_volume,
-                    source_params={
-                        NITRIFICATION_MAX_RATE: jnp.asarray(config.nitrification_rate),
-                        AMMONIA_HALF_SATURATION: jnp.asarray(config.k_nh),
-                    },
-                ),
-                policy=finite_only_policy(),
-            ),
-        },
-        [
-            (Port("reject_tank", RETURN_DRAW), Port("mixer", "reject")),
-            (Port("mixer", "out"), Port("plant", "in")),
-        ],
-        {"main": Port("mixer", "main"), "production": Port("reject_tank", "production")},
-        {"effluent": Port("plant", "out"), "overflow": Port("reject_tank", "overflow")},
-        ledgers=(
-            LedgerSpec(
-                "draw_shortfall",
-                {"shortfall": "m3/h"},
-                draw_shortfall_read("reject_tank", RETURN_DRAW, RETURN_FLOW_SIGNAL),
-            ),
+            finite_only_policy(),
         ),
     )
     nh4_high = config.nh4_range_high
     main_flow_high = config.max_flow
-    reject_pump = RampLimitedPump()
-    instrumentation = Instrumentation(
-        sensors={
-            "nh4": SensorBinding(
-    ResponseAnalyzerInstrument(order=1, noise_period_h=config.dt_h, sample_interval_h=config.nh4_sample_interval_h),
-    "nh4_analyzer",
-    (),
-    "mg N/L",
-            _effluent_ammonia(),
-),
-            "nh4_ideal": SensorBinding(
-    PassthroughInstrument(),
-    "nh4_ideal",
-    (),
-    "mg N/L",
-            _effluent_ammonia(),
-),
-            "tank_volume": SensorBinding(
-    PassthroughInstrument(),
-    "tank_volume",
-    (),
-    "m3",
-            _tank_volume(),
-),
-            "main_flow": SensorBinding(
-    PassthroughInstrument(),
-    "main_flow",
-    (),
-    "m3/h",
-    inlet_flow_reference("main"),
-),
-            "reject_flow": SensorBinding(
-    PassthroughInstrument(),
-    "reject_flow",
-    (),
-    "m3/h",
-            _return_flow(),
-),
-            "reject_shortfall_volume": SensorBinding(
-    PassthroughInstrument(),
-    "reject_shortfall_volume",
-    (),
-    "m3",
-    IntervalIntegral("draw_shortfall", "shortfall"),
-),
-            "overflow_flow": SensorBinding(
-    PassthroughInstrument(),
-    "overflow_flow",
-    (),
-    "m3/h",
-            _overflow_flow(),
-),
-        },
-        actuators={
-            "reject": ActuatorBinding(
-                reject_pump,
-                RETURN_FLOW_SIGNAL,
-                "reject_pump",
-                (),
-                "m3/h",
-                port_flow_reference(Port("reject_tank", RETURN_DRAW)),
-                continuous=reject_pump.continuous_input,
-            ),
-        },
-        loops={},
-        signals={
-            RETURN_FLOW_SIGNAL: InputSignalSpec((), "m3/h"),
-            "temperature": InputSignalSpec((), "K"),
-        },
-        default_params={
-            "nh4_analyzer": ResponseAnalyzerParams(
-                jnp.asarray(config.nh4_t90_h),
-                jnp.asarray(0.0),
-                jnp.asarray(nh4_high),
-                jnp.asarray(config.nh4_noise_std),
-                jnp.asarray(0.0),
-            ),
-            "nh4_ideal": None,
-            "tank_volume": None,
-            "main_flow": None,
-            "reject_flow": None,
-            "reject_shortfall_volume": None,
-            "overflow_flow": None,
-            "reject_pump": RampPumpParams(
-                jnp.asarray(0.0),
-                jnp.asarray(config.q_reject_max),
-                jnp.asarray(config.reject_pump_max_ramp_rate),
-            ),
-        },
+    analyzer = ResponseAnalyzerInstrument(order=1, noise_period_h=config.dt_h, sample_interval_h=config.nh4_sample_interval_h)
+    analyzer_params = ResponseAnalyzerParams(
+        jnp.asarray(config.nh4_t90_h), jnp.asarray(0.0), jnp.asarray(nh4_high), jnp.asarray(config.nh4_noise_std), jnp.asarray(0.0)
+    )
+    effluent_ammonia = outlet_component_reference("effluent", 0)
+    measurements = (
+        Measurement("nh4", effluent_ammonia, "mg N/L", 0.0, nh4_high, analyzer, analyzer_params),
+        Measurement("nh4_ideal", effluent_ammonia, "mg N/L", 0.0, nh4_high),
+        Measurement("tank_volume", StateReference("reject_tank", ("volume_m3",)), "m3", 0.0, config.reject_tank_max),
+        Measurement("main_flow", inlet_flow_reference("main"), "m3/h", config.min_flow, main_flow_high),
+        Measurement("reject_flow", port_flow_reference(Port("reject_tank", RETURN_DRAW)), "m3/h", 0.0, config.q_reject_max),
+        Measurement(
+            "reject_shortfall_volume", IntervalIntegral("draw_shortfall", "shortfall"), "m3", 0.0, config.q_reject_max * config.dt_h
+        ),
+        Measurement("overflow_flow", outlet_flow_reference("overflow"), "m3/h", 0.0, config.reject_production),
     )
 
-    def stream(flow_low: float, flow_high: float, concentration: float) -> dict[str, FieldSpec]:
-        return {
-            "flow": FieldSpec((), "m3/h", flow_low, flow_high),
-            "components": FieldSpec((1,), ("mg N/L",), (concentration,), (concentration,)),
-            "temperature_k": FieldSpec((), "K", TEMPERATURE_K, TEMPERATURE_K),
-            "pressure_pa": FieldSpec((), "Pa", PRESSURE_PA, PRESSURE_PA),
-        }
+    def stream(port: EquipmentPort, flow_low: float, flow_high: float, concentration: float) -> Inlet:
+        return Inlet(port, (flow_low, flow_high), ((concentration,), (concentration,)), (TEMPERATURE_K, TEMPERATURE_K), (PRESSURE_PA, PRESSURE_PA))
 
-    specs = Interface(
-        actions=(ActionSpec("reject_flow", (), "m3/h", 0.0, config.q_reject_max, ActuatorPort('reject')),),
-        exogenous=(
-            ExogenousSpec("main", "main", fields=stream(config.min_flow, main_flow_high, config.influent_nh4)),
-            ExogenousSpec(
-                "production",
-                "production",
-                fields=stream(config.reject_production, config.reject_production, config.reject_nh4),
+    flowsheet = Plant(
+        equipment,
+        (
+            Transfer(EquipmentPort("reject_tank", RETURN_DRAW), EquipmentPort("mixer", "reject")),
+            Transfer(EquipmentPort("mixer", "out"), EquipmentPort("plant", "in")),
+        ),
+        {
+            "main": stream(EquipmentPort("mixer", "main"), config.min_flow, main_flow_high, config.influent_nh4),
+            "production": stream(
+                EquipmentPort("reject_tank", "production"), config.reject_production, config.reject_production, config.reject_nh4
             ),
-            ExogenousSpec("temperature", "temperature", (), "K", TEMPERATURE_K, TEMPERATURE_K),
-        ),
-        sensors=(
-            SensorSpec("nh4", (), "mg N/L", 0.0, nh4_high, "nh4"),
-            SensorSpec("nh4_ideal", (), "mg N/L", 0.0, nh4_high, "nh4_ideal"),
-            SensorSpec("tank_volume", (), "m3", 0.0, config.reject_tank_max, "tank_volume"),
-            SensorSpec("main_flow", (), "m3/h", config.min_flow, main_flow_high, "main_flow"),
-            SensorSpec("reject_flow", (), "m3/h", 0.0, config.q_reject_max, "reject_flow"),
-            SensorSpec("reject_shortfall_volume", (), "m3", 0.0, config.q_reject_max * config.dt_h, "reject_shortfall_volume"),
-            SensorSpec("overflow_flow", (), "m3/h", 0.0, config.reject_production, "overflow_flow"),
-        ),
+        },
+        {"effluent": EquipmentPort("plant", "out"), "overflow": EquipmentPort("reject_tank", "overflow")},
+        measurements,
+        (LedgerSpec("draw_shortfall", {"shortfall": "m3/h"}, draw_shortfall_read("reject_tank", RETURN_DRAW, RETURN_FLOW_SIGNAL)),),
     )
 
     def initial_state(model_params: Params, inlets: Mapping[str, Stream]) -> Mapping[str, object]:
@@ -241,29 +144,10 @@ def build_reject_water_model(config: RejectWaterConfig) -> BoundModel:
             "plant": jnp.asarray([config.nh4_baseline]),
         }
 
-    return bind(
-        flowsheet,
-        instrumentation,
-        specs,
-        control_period=config.dt_h,
-        substeps=1,
+    return flowsheet.bind(
+        (config.dt_h, "h"),
+        1,
+        initial_state,
+        {"reject_tank.capacity_active": 0, f"reject_tank.{DRAW_INTERLOCK}": 0},
         integrator="euler",
-        initial_state=initial_state,
-        initial_modes={"reject_tank.capacity_active": 0, f"reject_tank.{DRAW_INTERLOCK}": 0},
     )
-
-
-def _effluent_ammonia():
-    return outlet_component_reference("effluent", 0)
-
-
-def _tank_volume():
-    return StateReference("reject_tank", ("volume_m3",))
-
-
-def _overflow_flow():
-    return outlet_flow_reference("overflow")
-
-
-def _return_flow():
-    return port_flow_reference(Port("reject_tank", RETURN_DRAW))
