@@ -3,7 +3,16 @@
 import math
 
 import pytest
-from process_control.unit_registry import integrated_unit, unit_definition, validate_unit
+from process_control.unit_registry import SECONDS_PER_HOUR, integrated_unit, unit_definition, validate_unit
+
+
+class TestSecondsPerHour:
+    """The kernel's hour convention meets SI seconds through one constant."""
+
+    def test_seconds_per_hour_is_exactly_3600(self) -> None:
+        """One hour is 3600 seconds, taken from the registry's hour label so laws cannot diverge from it."""
+        assert SECONDS_PER_HOUR == 3600.0
+        assert SECONDS_PER_HOUR == unit_definition("h").scale
 
 
 class TestVoltageLabels:
