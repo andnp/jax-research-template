@@ -7,6 +7,7 @@ import jax.numpy as jnp
 import pytest
 from process_control.instrumentation import RampPumpParams
 from process_control.model import Handle
+from process_control.units.membrane import FLUX_INPUT
 from process_control_benchmarks.environment import EnvState
 from process_control_benchmarks.membrane_fouling.config import MembraneFoulingConfig
 from process_control_benchmarks.membrane_fouling.environment import (
@@ -20,6 +21,8 @@ from process_control_benchmarks.membrane_fouling.scenario import (
     initial_exogenous,
     initial_scenario_state,
 )
+
+FLUX_PUMP = f"membrane.{FLUX_INPUT}"
 
 
 def test_bound_model_exposes_membrane_stream_quality_and_cleaning_diagnostics() -> None:
@@ -72,7 +75,7 @@ def test_normalized_flux_action_meets_demand_and_reports_permeate_quality() -> N
     config = MembraneFoulingConfig(tmp_noise_std=0.0, feed_tss_drift_scale=0.0)
     environment = make_membrane_fouling_environment(config)
     params = environment.default_params()
-    flux_params = params.model_params.instruments["flux"]
+    flux_params = params.model_params.instruments[FLUX_PUMP]
     assert isinstance(flux_params, RampPumpParams)
     params = replace(
         params,
@@ -80,7 +83,7 @@ def test_normalized_flux_action_meets_demand_and_reports_permeate_quality() -> N
             params.model_params,
             instruments={
                 **params.model_params.instruments,
-                "flux": replace(flux_params, ramp_rate=jnp.asarray(jnp.inf)),
+                FLUX_PUMP: replace(flux_params, ramp_rate=jnp.asarray(jnp.inf)),
             },
         ),
     )
@@ -198,7 +201,7 @@ def test_forced_cip_takes_unit_offline_then_production_resumes_at_lower_flux() -
     )
     environment = make_membrane_fouling_environment(config)
     params = environment.default_params()
-    flux_params = params.model_params.instruments["flux"]
+    flux_params = params.model_params.instruments[FLUX_PUMP]
     assert isinstance(flux_params, RampPumpParams)
     params = replace(
         params,
@@ -206,7 +209,7 @@ def test_forced_cip_takes_unit_offline_then_production_resumes_at_lower_flux() -
             params.model_params,
             instruments={
                 **params.model_params.instruments,
-                "flux": replace(flux_params, ramp_rate=jnp.asarray(jnp.inf)),
+                FLUX_PUMP: replace(flux_params, ramp_rate=jnp.asarray(jnp.inf)),
             },
         ),
     )
