@@ -15,7 +15,6 @@ from process_control.acceptance.bound_model import (
     BoundModelState,
     InventorySpec,
     InventoryTerm,
-    ParameterMetadata,
 )
 from process_control.acceptance.boundary import boundary_alignment
 from process_control.acceptance.closure import inventory_closure
@@ -130,11 +129,17 @@ def _build(case: BenchmarkCase, model: BoundModel) -> tuple[BoundModelBuild, Map
     suffix = f"instruments['{case.lag_instrument}'].t90"
     lag_path = next(path for path in leaves if path.endswith(suffix))
     default_lag = float(leaves[lag_path])
-    parameter_space = ParameterSpace((ParameterCoordinate("sensor.lag", lag_path, 0.0, default_lag + 0.5),), params)
+    parameter_space = ParameterSpace((ParameterCoordinate(
+        "sensor.lag",
+        lag_path,
+        0.0,
+        default_lag + 0.5,
+        unit=LAG_UNIT,
+        source=f"{case.lag_instrument} response time from the benchmark configuration",
+    ),), params)
     build = BoundModelBuild(
         model,
         parameter_space,
-        {lag_path: ParameterMetadata(LAG_UNIT, f"{case.lag_instrument} response time from the benchmark configuration")},
         initial_exogenous,
         inventories,
         (),

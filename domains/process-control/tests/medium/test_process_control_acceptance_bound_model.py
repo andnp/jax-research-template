@@ -12,7 +12,6 @@ from process_control.acceptance.bound_model import (
     ExternalTransferRoute,
     InventorySpec,
     InventoryTerm,
-    ParameterMetadata,
     TransferRoute,
 )
 from process_control.acceptance.boundary import boundary_alignment
@@ -66,13 +65,12 @@ def _equalization_case() -> AcceptanceCase:
     params = model.default_params()
     path_values = {jax.tree_util.keystr(path): value for path, value in jax.tree_util.tree_leaves_with_path(params)}
     sensor_path = next(path for path in path_values if "level" in path and path.endswith(".t90"))
-    parameter_space = ParameterSpace((ParameterCoordinate("level.t90", sensor_path, 0.0, 0.5),), params)
+    parameter_space = ParameterSpace((ParameterCoordinate("level.t90", sensor_path, 0.0, 0.5, unit="h", source="equalization sensor specification"),), params)
     ledgers = {ledger.name: ledger.units for ledger in model.flowsheet.ledgers}
     assert "outlet" in ledgers and "overflow" in ledgers
     build = BoundModelBuild(
         model,
         parameter_space,
-        {sensor_path: ParameterMetadata("h", "equalization sensor specification")},
         initial_exogenous,
         {"tank.water": InventorySpec("m3", (InventoryTerm("tank.volume_m3"),))},
         (
@@ -112,11 +110,10 @@ def _chlorine_case() -> AcceptanceCase:
     params = model.default_params()
     path_values = {jax.tree_util.keystr(path): value for path, value in jax.tree_util.tree_leaves_with_path(params)}
     sensor_path = next(path for path in path_values if "residual_sensor" in path and path.endswith(".t90"))
-    parameter_space = ParameterSpace((ParameterCoordinate("residual_sensor.t90", sensor_path, 0.0, 0.5),), params)
+    parameter_space = ParameterSpace((ParameterCoordinate("residual_sensor.t90", sensor_path, 0.0, 0.5, unit="h", source="chlorine analyzer specification"),), params)
     build = BoundModelBuild(
         model,
         parameter_space,
-        {sensor_path: ParameterMetadata("h", "chlorine analyzer specification")},
         initial_exogenous,
         {
             "basin.free_chlorine": InventorySpec(

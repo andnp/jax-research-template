@@ -94,9 +94,70 @@ def test_parameter_space_rejects_non_scalar_leaves_and_duplicate_coordinates() -
     """Refuse coordinates that select arrays or repeat a name or path."""
     params = Params(nodes={"n": {"vector": jnp.zeros(2), "gain": jnp.array(1.0)}}, instruments={})
 
-    with pytest.raises(ValueError, match="scalar Params leaves"):
+    with pytest.raises(ValueError, match="scalar parameter leaves"):
         ParameterSpace((ParameterCoordinate("vector", ".nodes['n']['vector']", 0.0, 1.0),), params).encode(params)
 
     gain = ParameterCoordinate("gain", ".nodes['n']['gain']", 0.0, 4.0)
     with pytest.raises(ValueError, match="must be non-empty and unique"):
         ParameterSpace((gain, gain), params)
+
+
+def _calibration_space() -> ParameterSpace:
+    return ParameterSpace(
+        (
+            ParameterCoordinate("gain", "['gain']", 0.0, 4.0, scale=2.0, group="loop"),
+            ParameterCoordinate("lag", "['lag']", 1.0, 8.0, group="process"),
+        ),
+        {"gain": 2.0, "lag": 3.0},
+    )
+
+
+def test_space_exposes_names_initial_values_bounds_and_scales_in_order() -> None:
+    """Keep coordinate order aligned across the initial vector, bounds, scales and groups."""
+    space = _calibration_space()
+
+    assert space.names == ("gain", "lag")
+    assert space.groups == ("loop", "process")
+    assert jnp.array_equal(space.encode(space.template), jnp.array([2.0, 3.0]))
+    assert jnp.array_equal(space.bounds[0], jnp.array([0.0, 1.0]))
+    assert jnp.array_equal(space.bounds[1], jnp.array([4.0, 8.0]))
+    assert jnp.array_equal(space.scales, jnp.array([2.0, 1.0]))
+
+
+def test_space_selects_groups_without_reordering_coordinates() -> None:
+    """Select staged-fit coordinates while retaining their declaration order."""
+    indices = _calibration_space().indices_for_groups(("process",))
+
+    assert jnp.array_equal(indices, jnp.array([1], dtype=jnp.int32))
+
+
+def test_coordinate_rejects_invalid_bounds_and_scale() -> None:
+    """Reject coordinate metadata that could create an invalid optimizer domain."""
+    with pytest.raises(ValueError, match="bounds must be finite and ordered"):
+        ParameterCoordinate("gain", "['gain']", 4.0, 0.0)
+    with pytest.raises(ValueError, match="scale must be finite and positive"):
+        ParameterCoordinate("gain", "['gain']", 0.0, 4.0, scale=0.0)
+
+
+def test_space_rejects_initial_values_outside_bounds() -> None:
+    """Refuse a template whose own values lie outside the declared search box."""
+    with pytest.raises(ValueError, match="outside their declared bounds"):
+        ParameterSpace((ParameterCoordinate("gain", "['gain']", 0.0, 1.0),), {"gain": 2.0})
+
+
+def test_space_rejects_unknown_groups() -> None:
+    """Fail early when staged fit groups cannot be resolved."""
+    with pytest.raises(ValueError, match="unknown parameter groups"):
+        _calibration_space().indices_for_groups(("missing",))
+
+
+def test_space_views_work_inside_jit() -> None:
+    """Keep ordered coordinate views usable by compiled numeric consumers."""
+    space = _calibration_space()
+
+    def scale_values(values: jax.Array) -> jax.Array:
+        return values / space.scales
+
+    scaled = jax.jit(scale_values)(space.encode(space.template))
+
+    assert jnp.allclose(scaled, jnp.array([1.0, 3.0]))

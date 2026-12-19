@@ -6,7 +6,7 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 
-from process_control.sysid.calibration import CalibrationParameterSpace
+from process_control.sysid.parameter_space import ParameterSpace
 
 FloatArray = NDArray[np.float64]
 ResidualFn = Callable[[FloatArray], FloatArray]
@@ -23,7 +23,7 @@ class ParameterSensitivity:
 
 def parameter_sensitivities(
     residual_fn: ResidualFn,
-    space: CalibrationParameterSpace,
+    space: ParameterSpace,
     reference_points: tuple[FloatArray, ...],
     indices: NDArray[np.int32] | None = None,
     relative_step: float = 1e-3,
@@ -40,12 +40,13 @@ def parameter_sensitivities(
     if relative_step <= 0.0:
         raise ValueError("relative_step must be positive")
     selected = (
-        np.arange(len(space.parameters), dtype=np.int32)
+        np.arange(len(space.coordinates), dtype=np.int32)
         if indices is None
         else np.asarray(indices, dtype=np.int32)
     )
-    lower = np.asarray(space.lower_bounds, dtype=np.float64)
-    upper = np.asarray(space.upper_bounds, dtype=np.float64)
+    lower_bounds, upper_bounds = space.bounds
+    lower = np.asarray(lower_bounds, dtype=np.float64)
+    upper = np.asarray(upper_bounds, dtype=np.float64)
     names = space.names
     results = []
     for point_index, point in enumerate(reference_points):

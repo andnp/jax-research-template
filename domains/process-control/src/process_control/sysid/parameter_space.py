@@ -1,44 +1,74 @@
-"""Named bounded coordinates mapped to leaves of a ``Params`` pytree."""
+"""Named bounded coordinates mapped to scalar leaves of a parameter pytree."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from difflib import get_close_matches
 from math import isfinite
 
 import jax
 import jax.numpy as jnp
-
-from process_control.model import Params
+import numpy as np
 
 
 @dataclass(frozen=True, slots=True)
 class ParameterCoordinate:
-    """One scalar Params leaf and its search bounds."""
+    """One scalar leaf, its search bounds, and optional scale, group, unit and source."""
 
     name: str
     path: str
     lower: float
     upper: float
+    scale: float = 1.0
+    group: str | None = None
+    unit: str | None = None
+    source: str | None = None
 
     def __post_init__(self) -> None:
         if not self.name or not self.path:
             raise ValueError("parameter name and pytree path must not be empty")
         if not all(isfinite(value) for value in (self.lower, self.upper)) or self.lower > self.upper:
             raise ValueError("parameter bounds must be finite and ordered")
+        if not isfinite(self.scale) or self.scale <= 0.0:
+            raise ValueError("parameter scale must be finite and positive")
+        if self.group == "":
+            raise ValueError("parameter group must not be empty")
 
 
 @dataclass(frozen=True, slots=True, init=False)
 class ParameterSpace:
-    """Ordered calibration coordinates over selected ``Params`` leaves."""
+    """Ordered coordinates over scalar leaves of a parameter tree; its template gives the initial vector."""
 
     coordinates: tuple[ParameterCoordinate, ...]
+    template: object = field(compare=False, hash=False)
 
-    def __init__(self, coordinates: tuple[ParameterCoordinate, ...], params: Params) -> None:
+    def __init__(self, coordinates: tuple[ParameterCoordinate, ...], template: object) -> None:
+        if not coordinates:
+            raise ValueError("at least one parameter coordinate is required")
         names = tuple(item.name for item in coordinates)
         paths = tuple(item.path for item in coordinates)
-        if not names or len(set(names)) != len(names) or len(set(paths)) != len(paths):
+        if len(set(names)) != len(names) or len(set(paths)) != len(paths):
             raise ValueError("parameter names and pytree paths must be non-empty and unique")
-        _validate_paths(params, coordinates)
+        _validate_paths(template, coordinates)
         object.__setattr__(self, "coordinates", coordinates)
+        object.__setattr__(self, "template", template)
+        initial = np.asarray(self.encode(template), dtype=np.float64)
+        lower = np.asarray([item.lower for item in coordinates], dtype=np.float64)
+        upper = np.asarray([item.upper for item in coordinates], dtype=np.float64)
+        outside = [
+            item.name for item, value, low, high in zip(coordinates, initial, lower, upper, strict=True)
+            if not low <= value <= high
+        ]
+        if outside:
+            raise ValueError(f"initial values outside their declared bounds: {outside}")
+
+    @property
+    def names(self) -> tuple[str, ...]:
+        """Return coordinate names in vector order."""
+        return tuple(item.name for item in self.coordinates)
+
+    @property
+    def groups(self) -> tuple[str, ...]:
+        """Return distinct coordinate groups in declaration order."""
+        return tuple(dict.fromkeys(item.group for item in self.coordinates if item.group is not None))
 
     @property
     def bounds(self) -> tuple[jax.Array, jax.Array]:
@@ -48,17 +78,33 @@ class ParameterSpace:
             jnp.asarray([item.upper for item in self.coordinates]),
         )
 
-    def encode(self, params: Params) -> jax.Array:
-        """Extract the selected scalar leaves from a Params pytree."""
+    @property
+    def scales(self) -> jax.Array:
+        """Return normalization scales in coordinate order."""
+        return jnp.asarray([item.scale for item in self.coordinates])
+
+    def indices_for_groups(self, groups: tuple[str, ...]) -> jax.Array:
+        """Return vector indices for selected groups in declaration order."""
+        selected = set(groups)
+        unknown = selected.difference(self.groups)
+        if unknown:
+            raise ValueError(f"unknown parameter groups: {sorted(unknown)}")
+        return jnp.asarray(
+            [index for index, item in enumerate(self.coordinates) if item.group in selected],
+            dtype=jnp.int32,
+        )
+
+    def encode(self, params: object) -> jax.Array:
+        """Extract the selected scalar leaves from a parameter pytree."""
         _validate_paths(params, self.coordinates)
         leaves = {jax.tree_util.keystr(path): value for path, value in jax.tree_util.tree_leaves_with_path(params)}
         values = [jnp.asarray(leaves[item.path]) for item in self.coordinates]
         if any(value.shape != () for value in values):
-            raise ValueError("search coordinates must select scalar Params leaves")
+            raise ValueError("search coordinates must select scalar parameter leaves")
         return jnp.stack(values)
 
-    def decode(self, params: Params, values: jax.Array) -> Params:
-        """Replace selected scalar leaves while preserving the Params structure."""
+    def decode[T](self, params: T, values: jax.Array) -> T:
+        """Replace selected scalar leaves while preserving the parameter structure."""
         _validate_paths(params, self.coordinates)
         if values.shape != (len(self.coordinates),):
             raise ValueError("parameter vector must match the coordinate count")
@@ -70,11 +116,10 @@ class ParameterSpace:
                 return leaf
             return jnp.asarray(replacements[key], dtype=jnp.asarray(leaf).dtype)
 
-        result = jax.tree_util.tree_map_with_path(replace_leaf, params)
-        return result
+        return jax.tree_util.tree_map_with_path(replace_leaf, params)
 
 
-def _validate_paths(params: Params, coordinates: tuple[ParameterCoordinate, ...]) -> None:
+def _validate_paths(params: object, coordinates: tuple[ParameterCoordinate, ...]) -> None:
     valid_paths = tuple(
         jax.tree_util.keystr(path) for path, _ in jax.tree_util.tree_leaves_with_path(params)
     )
@@ -86,4 +131,4 @@ def _validate_paths(params: Params, coordinates: tuple[ParameterCoordinate, ...]
         nearest = get_close_matches(path, valid_paths, n=1, cutoff=0.0)
         suggestion = f"; nearest valid path is {nearest[0]!r}" if nearest else ""
         messages.append(f"{path!r}{suggestion}")
-    raise ValueError(f"parameter paths not found in Params: {', '.join(messages)}")
+    raise ValueError(f"parameter paths not found in template: {', '.join(messages)}")

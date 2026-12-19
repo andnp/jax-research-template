@@ -11,7 +11,6 @@ from process_control.acceptance.bound_model import (
     ExternalTransferRoute,
     InventorySpec,
     InventoryTerm,
-    ParameterMetadata,
     TransferRoute,
 )
 from process_control.acceptance.closure import inventory_closure
@@ -871,10 +870,9 @@ def _acceptance_holdup_build(
     }
     t90_path = next(path for path in leaf_paths if path.endswith(".t90"))
     parameter_space = ParameterSpace(
-        (ParameterCoordinate("level.t90", t90_path, 0.0, 0.5),),
+        (ParameterCoordinate("level.t90", t90_path, 0.0, 0.5, unit="h", source="synthetic sensor datasheet"),),
         params,
     )
-    metadata = {t90_path: ParameterMetadata("h", "synthetic sensor datasheet")}
     routes = (
         TransferRoute("outlet", "volume", "tank.water.out", -1.0, "m3"),
         *((TransferRoute("overflow", "volume", "tank.water.spill", -1.0, "m3"),) if capacity_overflow else ()),
@@ -882,7 +880,6 @@ def _acceptance_holdup_build(
     return BoundModelBuild(
         model=model,
         parameter_space=parameter_space,
-        parameter_metadata=metadata,
         initial_exogenous=_inlet(initial_flow),
         inventory_specs={
             "tank.water": InventorySpec("m3", (InventoryTerm("tank.volume_m3"),)),
@@ -943,12 +940,14 @@ def test_bound_model_acceptance_adapter_closes_a_synthetic_holdup() -> None:
     assert result.evaluated == 1
 
 
-def test_bound_model_acceptance_adapter_requires_exact_parameter_metadata() -> None:
-    """Require units and provenance for every declared ParameterSpace path."""
+def test_bound_model_acceptance_adapter_requires_unit_and_source_per_coordinate() -> None:
+    """Require a unit and provenance on every coordinate the acceptance adapter exposes."""
     build = _acceptance_holdup_build()
+    path = build.parameter_space.coordinates[0].path
+    bare = ParameterSpace((ParameterCoordinate("level.t90", path, 0.0, 0.5),), build.model.default_params())
 
-    with pytest.raises(ValueError, match="parameter metadata paths differ"):
-        replace(build, parameter_metadata={})
+    with pytest.raises(ValueError, match="needs a unit and source"):
+        replace(build, parameter_space=bare)
 
 
 def test_bound_model_acceptance_adapter_requires_complete_initial_state() -> None:

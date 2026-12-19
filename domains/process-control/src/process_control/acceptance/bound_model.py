@@ -12,14 +12,8 @@ from process_control.acceptance.adapter import Coordinate, Exogenous, ParameterV
 from process_control.integration_records import AdvanceStatus
 from process_control.model import BoundModel, Handle, Params, StepStatus
 from process_control.streams import Stream
-from process_control.sysid.parameter_space import ParameterSpace
+from process_control.sysid.parameter_space import ParameterCoordinate, ParameterSpace
 from process_control.unit_registry import validate_unit
-
-
-@dataclass(frozen=True, slots=True)
-class ParameterMetadata:
-    unit: str
-    source: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,29 +62,14 @@ class BoundModelState(NamedTuple):
 class BoundModelBuild:
     model: BoundModel
     parameter_space: ParameterSpace
-    parameter_metadata: Mapping[str, ParameterMetadata]
     initial_exogenous: Exogenous
     inventory_specs: Mapping[str, InventorySpec]
     transfer_routes: tuple[TransferRoute, ...]
     external_transfer_routes: tuple[ExternalTransferRoute, ...] = ()
 
     def __post_init__(self) -> None:
-        default_params = self.model.default_params()
-        coordinates = self.parameter_space.coordinates
-        paths = {coordinate.path for coordinate in coordinates}
-        metadata_paths = set(self.parameter_metadata)
-        if paths != metadata_paths:
-            missing = sorted(paths - metadata_paths)
-            extra = sorted(metadata_paths - paths)
-            raise ValueError(f"parameter metadata paths differ: missing={missing}, extra={extra}")
-        values = np.asarray(self.parameter_space.encode(default_params), dtype=np.float64)
-        for coordinate, value in zip(coordinates, values, strict=True):
-            metadata = self.parameter_metadata[coordinate.path]
-            validate_unit(metadata.unit)
-            if not metadata.source.strip():
-                raise ValueError(f"parameter {coordinate.path!r} needs a nonempty source")
-            if not coordinate.lower <= value <= coordinate.upper:
-                raise ValueError(f"default parameter {coordinate.path!r} is outside its declared range")
+        for coordinate in self.parameter_space.coordinates:
+            _acceptance_metadata(coordinate)
         for spec in self.inventory_specs.values():
             validate_unit(spec.unit)
         ledger_units = {ledger.name: ledger.units for ledger in self.model.flowsheet.ledgers}
@@ -126,18 +105,21 @@ class BoundModelBuild:
         }
 
     def parameter_vector(self) -> ParameterVector:
-        params = self.model.default_params()
-        values = self.parameter_space.encode(params)
+        space = self.parameter_space
+        values = space.encode(space.template)
+        metadata = [_acceptance_metadata(coordinate) for coordinate in space.coordinates]
         coordinates = tuple(
             Coordinate(
                 path=coordinate.path,
                 value=float(value),
-                unit=self.parameter_metadata[coordinate.path].unit,
+                unit=unit,
                 low=coordinate.lower,
                 high=coordinate.upper,
-                source=self.parameter_metadata[coordinate.path].source,
+                source=source,
             )
-            for coordinate, value in zip(self.parameter_space.coordinates, np.asarray(values), strict=True)
+            for coordinate, value, (unit, source) in zip(
+                space.coordinates, np.asarray(values), metadata, strict=True
+            )
         )
         return ParameterVector(values, coordinates)
 
@@ -230,6 +212,15 @@ class BoundModelBuild:
 
     def _decode(self, values: jax.Array) -> Params:
         return self.parameter_space.decode(self.model.default_params(), values)
+
+
+def _acceptance_metadata(coordinate: ParameterCoordinate) -> tuple[str, str]:
+    if coordinate.unit is None or coordinate.source is None:
+        raise ValueError(f"parameter {coordinate.path!r} needs a unit and source for acceptance")
+    validate_unit(coordinate.unit)
+    if not coordinate.source.strip():
+        raise ValueError(f"parameter {coordinate.path!r} needs a nonempty source")
+    return coordinate.unit, coordinate.source
 
 
 def _plant_values(plant: Mapping[str, object]) -> dict[str, jax.Array]:

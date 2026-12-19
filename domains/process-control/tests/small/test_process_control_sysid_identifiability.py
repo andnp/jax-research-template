@@ -2,20 +2,21 @@
 
 import numpy as np
 import pytest
-from process_control.sysid.calibration import CalibrationParameter, CalibrationParameterSpace
 from process_control.sysid.identifiability import (
     parameter_sensitivities,
     weakly_identified_parameters,
 )
+from process_control.sysid.parameter_space import ParameterCoordinate, ParameterSpace
 
 
-def _space() -> CalibrationParameterSpace:
-    return CalibrationParameterSpace(
-        parameters=(
-            CalibrationParameter("gain", 1.0, 0.0, 4.0, 1.0, "loop"),
-            CalibrationParameter("kink", 1.0, -2.0, 4.0, 1.0, "loop"),
-            CalibrationParameter("dead", 1.0, 0.0, 4.0, 1.0, "process"),
-        )
+def _space() -> ParameterSpace:
+    return ParameterSpace(
+        (
+            ParameterCoordinate("gain", "['gain']", 0.0, 4.0, group="loop"),
+            ParameterCoordinate("kink", "['kink']", -2.0, 4.0, group="loop"),
+            ParameterCoordinate("dead", "['dead']", 0.0, 4.0, group="process"),
+        ),
+        {"gain": 1.0, "kink": 1.0, "dead": 1.0},
     )
 
 
