@@ -376,6 +376,36 @@ class TestFlowConservation:
         assert jnp.allclose(report.streams[Port("mix", "out")].flow, FEED_FLOW + RECYCLE_FLOW)
         assert jnp.allclose(report.split_deficits["split"], 0.0)
 
+    def test_zero_flow_mixer_and_splitter_preserve_inventory(self) -> None:
+        """Zero-flow junctions conserve their totals and leave a sampled tank inventory unchanged."""
+        plant = build_flowsheet(
+            nodes={
+                "mix": Node(Mixer(LIQUID, ("feed", "recycle"), CONTEXT), None, inputs={"temperature_k": "temperature_k"}, policy=finite_only_policy()),
+                "tank": Node(SampledTank(), None, policy=finite_only_policy()),
+                "split": Node(Splitter(LIQUID, draws=("recycle",), remainder="effluent"), None, inputs={"recycle": "q_recycle"}, policy=finite_only_policy()),
+            },
+            connections=[
+                (Port("mix", "out"), Port("tank", "feed")),
+                (Port("tank", "out"), Port("split", "in")),
+                (Port("split", "recycle"), Port("tank", "sample")),
+            ],
+            inlets={
+                "feed": Port("mix", "feed"),
+                "recycle": Port("mix", "recycle"),
+            },
+            outlets={"effluent": Port("split", "effluent")},
+        )
+        state = {"tank": jnp.array([7.0])}
+        zero_stream = {name: _liquid(0.0, [12.0]) for name in ("feed", "recycle")}
+        report = plant.report(state, zero_stream, _inputs(recycle=0.0))
+        result = plant.advance(state, zero_stream, _inputs(recycle=0.0), jnp.array(1.0), 4, plant.initial_context({}))
+
+        assert float(report.streams[Port("mix", "out")].flow) == 0.0
+        assert float(report.outlets["effluent"].flow) == 0.0
+        assert float(report.split_deficits["split"]) == 0.0
+        assert int(result.status) == AdvanceStatus.SUCCESS
+        assert jnp.array_equal(_array(result.state["tank"]), state["tank"])
+
     @pytest.mark.parametrize(("draw", "waste", "rest"), ((0.0, 0.0, 1.0), (1.0, 1.0, 0.0)))
     def test_splitter_handles_zero_and_full_draw(self, draw: float, waste: float, rest: float) -> None:
         """The split endpoints send all influent to the remainder or selected draw."""
