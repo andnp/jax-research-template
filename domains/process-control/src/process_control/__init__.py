@@ -8,6 +8,7 @@ from process_control.authoring import Action as Action
 from process_control.authoring import Equipment as Equipment
 from process_control.authoring import EquipmentField as EquipmentField
 from process_control.authoring import EquipmentPort as EquipmentPort
+from process_control.authoring import Fitted as Fitted
 from process_control.authoring import Measurement as Measurement
 from process_control.authoring import Plant as Plant
 from process_control.authoring import Transfer as Transfer

@@ -1,9 +1,13 @@
+import jax
+import jax.numpy as jnp
 import pytest
+from process_control._jax_dataclass import jax_dataclass
 from process_control.authoring import (
     Action,
     Equipment,
     EquipmentField,
     EquipmentPort,
+    Fitted,
     Measurement,
     Plant,
     Transfer,
@@ -14,6 +18,12 @@ from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.fields import Phase, PortSpec, PrescribedContext
 from process_control.flowsheet import Mixer
 from process_control.integration_policy import finite_only_policy
+
+
+@jax_dataclass
+class FittedParams:
+    cd: float | Fitted
+    roughness: float
 
 
 def test_engineering_units_convert_to_kernel_units_once() -> None:
@@ -81,3 +91,76 @@ def test_plant_keeps_interval_start_transfer_timing_explicit() -> None:
 
     with pytest.raises(NotImplementedError, match="interval-start transfers"):
         plant.compile()
+
+
+def test_fitted_equipment_values_build_qualified_parameter_space() -> None:
+    """Collect fitted leaves by equipment instance and strip declarations when compiling."""
+    schema = ComponentSchema(
+        names=("tracer",), particulate=(False,), tss_factor=(0.0,),
+        bases=(ComponentBasis("kg/m3", Quantity.SPECIES, "tracer"),),
+    )
+    mixer = Mixer(PortSpec(schema, Phase.LIQUID), ("left", "right"), PrescribedContext(101325.0))
+    equipment = tuple(
+        Equipment(
+            name,
+            mixer,
+            FittedParams(
+                Fitted(
+                    0.6,
+                    bounds=(0.3, 0.9),
+                    scale=0.2,
+                    group="hydraulics",
+                    unit="dimensionless",
+                    source="datasheet p. 4",
+                ),
+                roughness=0.01,
+            ),
+            finite_only_policy(),
+        )
+        for name in ("drain_a", "drain_b")
+    )
+    plant = Plant(
+        equipment,
+        (Transfer(EquipmentPort("drain_a", "out"), EquipmentPort("drain_b", "left")),),
+        {
+            "feed_a": EquipmentPort("drain_a", "left"),
+            "feed_b": EquipmentPort("drain_a", "right"),
+            "feed_c": EquipmentPort("drain_b", "right"),
+        },
+        {"product": EquipmentPort("drain_b", "out")},
+    )
+
+    space = plant.parameter_space()
+    encoded = space.encode(space.template)
+    decoded = space.decode(space.template, encoded)
+
+    assert space.names == ("drain_a.cd", "drain_b.cd")
+    assert tuple(coordinate.path for coordinate in space.coordinates) == (
+        ".nodes['drain_a'].cd",
+        ".nodes['drain_b'].cd",
+    )
+    assert (space.coordinates[0].scale, space.coordinates[0].group) == (0.2, "hydraulics")
+    assert (space.coordinates[0].unit, space.coordinates[0].source) == (
+        "dimensionless",
+        "datasheet p. 4",
+    )
+    assert all(
+        bool(jnp.array_equal(left, right))
+        for left, right in zip(jax.tree_util.tree_leaves(decoded), jax.tree_util.tree_leaves(space.template), strict=True)
+    )
+    compiled = plant.compile()
+    assert compiled.nodes["drain_a"].params.cd == 0.6
+    assert compiled.nodes["drain_b"].params.cd == 0.6
+    assert compiled.nodes["drain_a"].params.roughness == 0.01
+
+
+def test_fitted_rejects_unknown_unit_labels() -> None:
+    """Reject fit metadata whose unit is absent from the engineering registry."""
+    with pytest.raises(ValueError, match="unknown unit"):
+        Fitted(0.6, bounds=(0.3, 0.9), unit="furlongs")
+
+
+def test_fitted_rejects_initial_value_outside_bounds() -> None:
+    """Require the initial value to be admissible for its fit bounds."""
+    with pytest.raises(ValueError, match="within ordered bounds"):
+        Fitted(1.0, bounds=(0.3, 0.9))
