@@ -818,6 +818,35 @@ def _separator_plant(separator: Separator) -> Flowsheet:
     )
 
 
+@dataclass(frozen=True, eq=False)
+class LedgeredSeparator(Separator):
+    """A separator that ledgers its cut as if it were a rate, per hour."""
+
+    @property
+    def ledger_rates(self) -> Mapping[str, str]:
+        return {"cut_used": "1/h"}
+
+
+class TestUnitLedgers:
+    def test_a_unit_ledgers_the_accepted_quadrature_of_its_rate_diagnostics(self) -> None:
+        """A cut of 0.25 held for 2 h accumulates 0.5 in the node's own ledger."""
+        plant = _separator_plant(LedgeredSeparator([]))
+
+        result = plant.advance({"tank": jnp.array([1.0])}, _feed(flow=4.0), {"cut": jnp.array(0.25)}, jnp.array(2.0), 4, plant.initial_context({}))
+
+        assert float(result.quadratures["separator"]["cut_used"]) == pytest.approx(0.5)
+
+    def test_a_ledgered_rate_must_be_a_diagnostic(self) -> None:
+        @dataclass(frozen=True, eq=False)
+        class Misledgered(Separator):
+            @property
+            def ledger_rates(self) -> Mapping[str, str]:
+                return {"flux": "1/h"}
+
+        with pytest.raises(ValueError, match="none of its groups reports"):
+            _separator_plant(Misledgered([]))
+
+
 class TestPhaseAndContext:
     def test_connection_between_phases_is_rejected(self) -> None:
         """A gas outlet cannot feed a liquid inlet even when both carry the same component schema."""

@@ -72,6 +72,18 @@ class StepInputSampler[S, P](Protocol):
     ) -> Mapping[str, jax.Array]: ...
 
 
+@runtime_checkable
+class DiagnosticLedgers(Protocol):
+    """A unit whose named stage diagnostics are rates, in the given units, whose accepted quadratures are ledgered.
+
+    They form one ledger named after the node, so a unit can account for flows that never leave through a port,
+    such as a feed it mixes internally.
+    """
+
+    @property
+    def ledger_rates(self) -> Mapping[str, str]: ...
+
+
 @dataclass(frozen=True)
 class SampledInputSpec:
     """The shape and units of an input port a unit samples itself, one unit per leading element when a tuple."""
@@ -936,7 +948,12 @@ def build_flowsheet(
         for name, target in inlets.items()
         if nodes[target.node].unit.inlet_ports[target.port].phase is Phase.LIQUID
     ]
-    ledgers = (*outlet_ledgers, *inlet_ledgers, *ledgers)
+    unit_ledgers = [
+        _diagnostic_ledger(name, node.unit, node.unit.ledger_rates)
+        for name, node in nodes.items()
+        if isinstance(node.unit, DiagnosticLedgers)
+    ]
+    ledgers = (*outlet_ledgers, *inlet_ledgers, *unit_ledgers, *ledgers)
     names = [ledger.name for ledger in ledgers]
     if len(set(names)) != len(names) or PROJECTION in names:
         raise ValueError(f"ledger names must be unique and not {PROJECTION!r}: {names}")
@@ -965,6 +982,22 @@ def _route(name: str, node: Node) -> dict[str, str]:
         raise ValueError(f"node {name!r} has no input ports {sorted(unknown)}; it has {list(node.unit.input_ports)}")
     modes = {port: f"{name}.{mode}" for mode, port in node.policy.modes.items()}
     return {port: modes.get(port, node.inputs.get(port, f"{name}.{port}")) for port in node.unit.input_ports}
+
+
+def _diagnostic_ledger(
+    name: str, unit: ContinuousUnit, ledger_rates: Mapping[str, str]
+) -> LedgerSpec[Mapping[str, object], RhsEvaluation]:
+    units = dict(ledger_rates)
+    diagnostics = {diagnostic for group in unit.evaluation_groups for diagnostic in group.diagnostic_names}
+    unknown = sorted(set(units) - diagnostics)
+    if unknown:
+        raise ValueError(f"node {name!r} ledgers rates {unknown} that none of its groups reports as diagnostics")
+
+    def rates(state: Mapping[str, object], evaluation: RhsEvaluation, inputs: Mapping[str, jax.Array], context: IntegrationContext):
+        del state, inputs, context
+        return {rate: evaluation.diagnostics[(name, rate)] for rate in units}
+
+    return LedgerSpec(name, units, rates)
 
 
 def _check_groups(name: str, node: Node) -> None:
