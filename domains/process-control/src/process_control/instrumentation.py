@@ -149,25 +149,6 @@ class PassthroughInstrument:
         return value, value
 
 
-@dataclass(frozen=True)
-class PassthroughActuator:
-    def reset(self, params: jax.Array) -> jax.Array:
-        return params
-
-    def apply(
-        self, state: jax.Array, command: jax.Array, params: jax.Array, dt: jax.Array
-    ) -> tuple[jax.Array, jax.Array]:
-        del state, params, dt
-        return command, command
-
-    def commit(self, state: jax.Array, realized: jax.Array, params: jax.Array) -> jax.Array:
-        del state, params
-        return realized
-
-    def output(self, state: jax.Array) -> jax.Array:
-        return state
-
-
 def draw_shortfall_read(
     node: str, draw: str, signal: str | None = None
 ) -> Callable[[Mapping[str, object], RhsEvaluation, Mapping[str, jax.Array], IntegrationContext], Mapping[str, jax.Array]]:

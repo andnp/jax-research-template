@@ -7,7 +7,7 @@ from process_control.controllers.derivative import DerivativeState
 from process_control.controllers.loop_mode import LoopModeCodes
 from process_control.controllers.pi_controller import PIControllerState
 from process_control.controllers.pid_instrument import PIDLoopInstrument, PIDLoopParams, PIDLoopState
-from process_control.instrumentation import LevelSensor, LevelSensorParams, PassthroughActuator
+from process_control.instrumentation import LevelSensor, LevelSensorParams
 
 
 def test_level_sensor_applies_lag_and_declared_range():
@@ -21,21 +21,6 @@ def test_level_sensor_applies_lag_and_declared_range():
     assert jnp.isfinite(reading)
     assert reading <= params.high
     assert adapter.reading(next_state) == reading
-
-
-def test_passthrough_actuator_applies_discrete_command_at_the_boundary():
-    """A discrete command has no ramp dynamics and is carried as the next output."""
-    adapter = PassthroughActuator()
-    initial = jnp.asarray(0.0)
-    command = jnp.asarray(1.0)
-    state = adapter.reset(initial)
-
-    next_state, realized = jax.jit(adapter.apply)(state, command, initial, jnp.asarray(0.01))
-    committed = adapter.commit(next_state, realized, initial)
-
-    assert state == initial
-    assert realized == command
-    assert adapter.output(committed) == command
 
 
 def _pid(mode: int, *, ki: float = 1.0, ff: float = 0.0, high: float = 10.0, manual_output: float | None = None) -> PIDLoopParams:

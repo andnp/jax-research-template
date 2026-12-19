@@ -196,6 +196,25 @@ class _Sensor:
 
 
 @dataclass(frozen=True)
+class _Direct:
+    """Hands each command straight to its signal; the state is the last command, starting at the initial command."""
+
+    def reset(self, params: jax.Array) -> jax.Array:
+        return params
+
+    def apply(self, state: jax.Array, command: jax.Array, params: jax.Array, dt: jax.Array) -> tuple[jax.Array, jax.Array]:
+        del state, params, dt
+        return command, command
+
+    def commit(self, state: jax.Array, realized: jax.Array, params: jax.Array) -> jax.Array:
+        del state, params
+        return realized
+
+    def output(self, state: jax.Array) -> jax.Array:
+        return state
+
+
+@dataclass(frozen=True)
 class _Actuator:
     """An actuator realizing a routed signal, commanded by an action, a loop or neither (held at its output)."""
 

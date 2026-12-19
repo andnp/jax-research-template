@@ -16,7 +16,6 @@ from process_control.instrumentation import (
     ControllerInstrument,
     IntegratedActuator,
     IntervalActuator,
-    PassthroughActuator,
     PassthroughInstrument,
     SensorInstrument,
 )
@@ -34,6 +33,7 @@ from process_control.model import (
     SensorSpec,
     _Actuator,
     _bind,
+    _Direct,
     _Loop,
     _Sensor,
 )
@@ -498,7 +498,7 @@ def _inlet_spec(name: str, inlet: Inlet, flowsheet: Flowsheet) -> ExogenousSpec:
 
 
 def _realized(actuator: IntervalActuator | IntegratedActuator | None) -> IntervalActuator | IntegratedActuator:
-    return PassthroughActuator() if actuator is None else actuator
+    return _Direct() if actuator is None else actuator
 
 
 def _signal_of(declared: Exogenous | None, shared: Mapping[str, str]) -> str | None:
