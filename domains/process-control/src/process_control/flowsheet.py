@@ -10,7 +10,7 @@ from jax.flatten_util import ravel_pytree
 
 from process_control._jax_dataclass import jax_dataclass
 from process_control.catalog_guidance import UnitGuidance
-from process_control.conservation.transfers import liquid_inlet_transfer_ledger, liquid_transfer_ledger
+from process_control.conservation.transfers import gas_transfer_ledger, liquid_inlet_transfer_ledger, liquid_transfer_ledger
 from process_control.event_registry import compile_registry
 from process_control.events import EventPoint
 from process_control.field_graph import CompiledGroups, External, GroupId, Source, compile_groups
@@ -903,11 +903,13 @@ def build_flowsheet(
         raise ValueError(f"unconnected outlets: {', '.join(unused)}; connect each or expose it in outlets")
 
     outlet_ledgers = [
-        liquid_transfer_ledger(f"{node}.{port}", Port(node, port), spec.schema)
+        (
+            liquid_transfer_ledger(f"{node}.{port}", Port(node, port), spec.schema)
+            if spec.phase is Phase.LIQUID
+            else gas_transfer_ledger(f"{node}.{port}", Port(node, port), spec.schema)
+        )
         for node, graph_node in nodes.items()
         for port, spec in graph_node.unit.outlet_ports.items()
-        # Gas outlets have no molar transfer rule yet, so they are not integrated.
-        if spec.phase is Phase.LIQUID
     ]
     inlet_ledgers = [
         liquid_inlet_transfer_ledger(

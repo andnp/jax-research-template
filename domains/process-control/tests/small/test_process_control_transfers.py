@@ -3,7 +3,7 @@ from dataclasses import replace
 import jax.numpy as jnp
 import pytest
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
-from process_control.conservation.transfers import liquid_inlet_transfer_ledger, liquid_transfer_ledger
+from process_control.conservation.transfers import gas_transfer_ledger, liquid_inlet_transfer_ledger, liquid_transfer_ledger
 from process_control.fields import Phase
 from process_control.flowsheet import Port, RhsEvaluation
 from process_control.integration_records import IntegrationContext
@@ -18,6 +18,12 @@ SCHEMA = ComponentSchema(
     (ComponentBasis("kg/m3", Quantity.SPECIES, "salt"), ComponentBasis("kg/m3", Quantity.SPECIES, "tracer")),
 )
 OUTLET = Port("tank", "out")
+GAS_SCHEMA = ComponentSchema(
+    ("methane", "carbon_dioxide"),
+    (False, False),
+    (0.0, 0.0),
+    (ComponentBasis("mol/mol", Quantity.SPECIES, "gas"),) * 2,
+)
 
 
 def _evaluation(phase: Phase = Phase.LIQUID, schema: ComponentSchema = SCHEMA) -> RhsEvaluation:
@@ -59,6 +65,27 @@ def test_liquid_inlet_transfer_ledger_reports_external_stream_rates() -> None:
 
     assert ledger.units == {"volume": "m3/h", "salt": "kg/h", "tracer": "kg/h"}
     assert jnp.allclose(jnp.asarray([rates["volume"], rates["salt"], rates["tracer"]]), jnp.asarray([2.0, 6.0, 1.0]))
+
+
+def test_gas_transfer_ledger_reports_total_and_component_molar_rates() -> None:
+    """A gas outlet integrates total molar flow and each mole-fraction-weighted species rate."""
+    outlet = Port("digester", "biogas")
+    evaluation = RhsEvaluation(
+        derivative={},
+        streams={outlet: Stream(jnp.asarray(12.0), jnp.asarray([0.7, 0.3]), jnp.asarray(293.15), jnp.asarray(101325.0), GAS_SCHEMA, Phase.GAS)},
+        diagnostics={},
+        inlets={},
+    )
+    ledger = gas_transfer_ledger("digester.biogas", outlet, GAS_SCHEMA)
+
+    rates = ledger.evaluate({}, evaluation, {}, IntegrationContext({}))
+
+    assert ledger.units == {"moles": "mol/h", "methane": "mol/h", "carbon_dioxide": "mol/h"}
+    assert all(integrated_unit(unit) == "mol" for unit in ledger.units.values())
+    assert jnp.allclose(
+        jnp.asarray([rates["moles"], rates["methane"], rates["carbon_dioxide"]]),
+        jnp.asarray([12.0, 8.4, 3.6]),
+    )
 
 
 def test_liquid_inlet_transfer_ledger_rejects_missing_external_stream() -> None:

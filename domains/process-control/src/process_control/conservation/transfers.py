@@ -1,4 +1,4 @@
-"""Ledger declarations for conserved liquid transfers."""
+"""Ledger declarations for conserved stream transfers."""
 
 from __future__ import annotations
 
@@ -60,6 +60,36 @@ def liquid_transfer_ledger(
             raise ValueError(f"ledger {name!r} cannot find liquid outlet {outlet}") from error
 
     return _liquid_transfer_ledger(name, schema, stream)
+
+
+def gas_transfer_ledger(name: str, outlet: Port, schema: ComponentSchema) -> LedgerSpec[Mapping[str, object], RhsEvaluation]:
+    """Declare total and component molar rates for one gas outlet stream."""
+    if not name:
+        raise ValueError("ledger name must be nonempty")
+    for component, basis in zip(schema.names, schema.bases, strict=True):
+        if basis.quantity is not Quantity.SPECIES or basis.unit != "mol/mol":
+            raise ValueError(f"gas transfer ledger requires {component!r} to be a mol/mol species")
+
+    def rates(
+        state: Mapping[str, object],
+        evaluation: RhsEvaluation,
+        inputs: Mapping[str, jax.Array],
+        context: IntegrationContext,
+    ) -> Mapping[str, jax.Array]:
+        del state, inputs, context
+        try:
+            stream = evaluation.streams[outlet]
+        except KeyError as error:
+            raise ValueError(f"ledger {name!r} cannot find gas outlet {outlet}") from error
+        if stream.phase is not Phase.GAS or stream.schema != schema:
+            raise ValueError(f"ledger {name!r} stream does not match its gas component schema")
+        return {"moles": stream.flow, **{component: stream.flow * stream.components[index] for index, component in enumerate(schema.names)}}
+
+    component_rate_units = {
+        component: label_for("molar_flow", unit_definition("mol/h").scale * unit_definition(basis.unit).scale)
+        for component, basis in zip(schema.names, schema.bases, strict=True)
+    }
+    return LedgerSpec(name, {"moles": "mol/h", **component_rate_units}, rates)
 
 
 def liquid_inlet_transfer_ledger(
