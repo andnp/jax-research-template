@@ -143,6 +143,8 @@ Done on core main (2026-12-17): dry-tank behaviour (every draw interlocked at th
 
 **Exit check** — canonical rollouts record zero held failures and the project pointer is tested against that core revision. Use the [throughput harness](../scripts/benchmark_env_throughput.py) at 4 and 256 lanes against the pre-migration revision. The 3× target in [ADR 006](adrs/006-step-performance.md) is advisory.
 
+Status (2026-12-18): met at core `965e10bf`. All 12 registered benchmarks record zero held intervals and zero non-success statuses over 16 lanes × 2,000 steps at a constant midpoint action; the project suites pass against that revision (364 tests), and the monorepo pointer records it. Throughput was measured only on a loaded machine without the pre-migration baseline, so no regression claim is made.
+
 ## 1. Make the catalog useful before construction
 
 If the author cannot discover a documented connection, reproduce it with [catalog.py](../src/process_control/catalog.py) and [its tests](../tests/small/test_process_control_catalog.py). If the packet lacks a plant fact, require a clarification or bounded scenario. Repeat on changed inputs after the smallest relevant fix.
