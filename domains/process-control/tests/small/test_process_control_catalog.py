@@ -12,7 +12,7 @@ from process_control.catalog import (
 )
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.fields import Phase, PortSpec, PrescribedContext
-from process_control.flowsheet import Mixer
+from process_control.flowsheet import Mixer, Splitter
 from process_control.units.feed_source import FeedSource
 from process_control_benchmarks.equalization_tank import make_equalization_environment
 from process_control_benchmarks.h2s_scrubber.environment import make_h2s_scrubber_environment
@@ -61,15 +61,23 @@ def test_catalog_discovers_unit_and_plant_model_types_from_the_package() -> None
     assert mixer.guidance is not None
     assert mixer.guidance.required_connections == "Connect a source to every configured inlet name and supply the context temperature signal."
     assert mixer.guidance.port_configuration == "One liquid inlet per name in `inlets`; the liquid outlet is always `out`."
+    splitter = query_unit_type(declarations, "Splitter")
+    assert splitter.guidance is not None
+    assert splitter.guidance.required_connections == "Connect one source to `in` and supply one draw command for every configured draw name."
+    assert splitter.guidance.port_configuration == "The liquid inlet is always `in`; liquid outlets are the names in `draws` plus the configured `remainder` name."
+    for name in ("Mixer", "Splitter", "ScrubberPlantUnit"):
+        assert query_unit_type(declarations, name).implementation.endswith(f".{name}")
 
     serialized = json.loads(render_unit_type_catalog_json(declarations))
     by_name = {item["implementation"].rsplit(".", 1)[-1]: item for item in serialized}
     assert by_name["FeedSource"]["guidance"]["example"] == feed_source.guidance.example
     assert by_name["Mixer"]["guidance"]["port_configuration"] == mixer.guidance.port_configuration
+    assert by_name["Splitter"]["guidance"]["example_outlet_ports"] == list(splitter.guidance.example_outlet_ports)
     markdown = render_unit_type_catalog_markdown(declarations)
     assert f"## {feed_source.implementation}" in markdown
     assert f"Purpose: {feed_source.purpose}" in markdown
     assert f"Valid example: `{mixer.guidance.example}`" in markdown
+    assert f"Port configuration: {splitter.guidance.port_configuration}" in markdown
     assert json.loads(render_unit_type_catalog_json(declarations))[0]["implementation"] == declarations[0].implementation
 
     schema = ComponentSchema(
@@ -79,11 +87,12 @@ def test_catalog_discovers_unit_and_plant_model_types_from_the_package() -> None
         "SCHEMA": schema,
         "FeedSource": FeedSource,
         "Mixer": Mixer,
+        "Splitter": Splitter,
         "PortSpec": PortSpec,
         "Phase": Phase,
         "PrescribedContext": PrescribedContext,
     }
-    examples = ((feed_source, FeedSource), (mixer, Mixer))
+    examples = ((feed_source, FeedSource), (mixer, Mixer), (splitter, Splitter))
     for declaration, expected_type in examples:
         assert declaration.guidance is not None
         instance = eval(declaration.guidance.example, namespace)
@@ -111,6 +120,6 @@ def test_h2s_catalog_roundtrips_nested_parameters_as_json_values() -> None:
 
 
 def _port_names(unit: object) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    if not isinstance(unit, FeedSource | Mixer):
+    if not isinstance(unit, FeedSource | Mixer | Splitter):
         raise AssertionError(f"catalog example constructed unexpected type {type(unit).__name__}")
     return tuple(unit.inlet_ports), tuple(unit.outlet_ports)

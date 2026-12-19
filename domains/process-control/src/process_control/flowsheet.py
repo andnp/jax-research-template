@@ -170,6 +170,14 @@ class Splitter:
     honour is reported as its deficit. Every outlet carries the inlet's composition, temperature and pressure.
     """
 
+    CATALOG: ClassVar[UnitGuidance] = UnitGuidance(
+        required_connections="Connect one source to `in` and supply one draw command for every configured draw name.",
+        port_configuration="The liquid inlet is always `in`; liquid outlets are the names in `draws` plus the configured `remainder` name.",
+        example="Splitter(PortSpec(SCHEMA, Phase.LIQUID), ('recycle', 'product'), 'overflow')",
+        example_inlet_ports=("in",),
+        example_outlet_ports=("recycle", "product", "overflow"),
+    )
+
     port: PortSpec
     draws: tuple[str, ...]
     remainder: str
