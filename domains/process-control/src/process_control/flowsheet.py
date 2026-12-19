@@ -341,7 +341,7 @@ class RhsEvaluation:
     derivative: Mapping[str, object]
     streams: dict[Port, Stream]
     diagnostics: dict[tuple[str, str], jax.Array]
-    inlets: Mapping[str, Stream] = field(default_factory=dict)
+    inlets: Mapping[str, Stream]
 
 
 @dataclass(frozen=True, eq=False)

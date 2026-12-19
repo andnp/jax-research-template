@@ -34,6 +34,7 @@ def _evaluation(phase: Phase = Phase.LIQUID, schema: ComponentSchema = SCHEMA) -
             )
         },
         diagnostics={},
+        inlets={},
     )
 
 
@@ -66,7 +67,9 @@ def test_liquid_inlet_transfer_ledger_rejects_missing_external_stream() -> None:
     ledger = liquid_inlet_transfer_ledger("tank.inlet@in", "feed", inlet, SCHEMA)
 
     with pytest.raises(ValueError, match="external liquid inlet 'feed'.*tank.inlet"):
-        ledger.evaluate({}, RhsEvaluation(derivative={}, streams={}, diagnostics={}), {}, IntegrationContext({}))
+        ledger.evaluate(
+            {}, RhsEvaluation(derivative={}, streams={}, diagnostics={}, inlets={}), {}, IntegrationContext({})
+        )
 
 
 def test_liquid_transfer_ledger_rejects_wrong_phase_schema_and_port() -> None:
@@ -78,7 +81,9 @@ def test_liquid_transfer_ledger_rejects_wrong_phase_schema_and_port() -> None:
         other = replace(SCHEMA, names=("other", "tracer"))
         ledger.evaluate({}, _evaluation(schema=other), {}, IntegrationContext({}))
     with pytest.raises(ValueError, match="cannot find"):
-        ledger.evaluate({}, RhsEvaluation(derivative={}, streams={}, diagnostics={}), {}, IntegrationContext({}))
+        ledger.evaluate(
+            {}, RhsEvaluation(derivative={}, streams={}, diagnostics={}, inlets={}), {}, IntegrationContext({})
+        )
 
 
 def test_liquid_transfer_ledger_rejects_ambiguous_declarations() -> None:
@@ -104,6 +109,7 @@ def test_liquid_transfer_ledger_integrates_asm_style_g_per_m3_bases() -> None:
         derivative={},
         streams={OUTLET: Stream(jnp.asarray(2.0), jnp.asarray([3.0, 0.5, 1.5]), jnp.asarray(293.15), jnp.asarray(101325.0), schema, Phase.LIQUID)},
         diagnostics={},
+        inlets={},
     )
 
     rates = ledger.evaluate({}, evaluation, {}, IntegrationContext({}))
