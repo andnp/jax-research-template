@@ -7,6 +7,7 @@ from process_control.authoring import (
     Equipment,
     EquipmentPort,
     Fitted,
+    Inlet,
     Measurement,
     Plant,
     Transfer,
@@ -72,7 +73,7 @@ def test_plant_compiles_equipment_and_explicit_shared_action_routes() -> None:
     plant = Plant(
         mixers,
         transfers,
-        {"feed_1": EquipmentPort("M1", "left"), "feed_2": EquipmentPort("M1", "right"), "feed_3": EquipmentPort("M2", "right")},
+        {"feed_1": Inlet(EquipmentPort("M1", "left")), "feed_2": Inlet(EquipmentPort("M1", "right")), "feed_3": Inlet(EquipmentPort("M2", "right"))},
         {"product": EquipmentPort("M2", "out")},
         measurements,
     )
@@ -95,7 +96,7 @@ def test_stage_outlet_cannot_be_declared_interval_start() -> None:
     plant = Plant(
         equipment,
         (Transfer(EquipmentPort("M", "out"), EquipmentPort("N", "left"), TransferTiming.INTERVAL_START),),
-        {"feed": EquipmentPort("M", "left"), "other": EquipmentPort("M", "right"), "third": EquipmentPort("N", "right")},
+        {"feed": Inlet(EquipmentPort("M", "left")), "other": Inlet(EquipmentPort("M", "right")), "third": Inlet(EquipmentPort("N", "right"))},
         {"product": EquipmentPort("N", "out")},
     )
 
@@ -127,7 +128,7 @@ def _recycle_plant(timing: TransferTiming) -> Plant:
             Transfer(EquipmentPort("V", "recycle"), EquipmentPort("M", "left"), timing),
             Transfer(EquipmentPort("M", "out"), EquipmentPort("V", "return")),
         ),
-        {"feed": EquipmentPort("V", "feed"), "makeup": EquipmentPort("M", "right")},
+        {"feed": Inlet(EquipmentPort("V", "feed")), "makeup": Inlet(EquipmentPort("M", "right"))},
         {},
     )
 
@@ -176,9 +177,9 @@ def test_fitted_equipment_values_build_qualified_parameter_space() -> None:
         equipment,
         (Transfer(EquipmentPort("drain_a", "out"), EquipmentPort("drain_b", "left")),),
         {
-            "feed_a": EquipmentPort("drain_a", "left"),
-            "feed_b": EquipmentPort("drain_a", "right"),
-            "feed_c": EquipmentPort("drain_b", "right"),
+            "feed_a": Inlet(EquipmentPort("drain_a", "left")),
+            "feed_b": Inlet(EquipmentPort("drain_a", "right")),
+            "feed_c": Inlet(EquipmentPort("drain_b", "right")),
         },
         {"product": EquipmentPort("drain_b", "out")},
     )

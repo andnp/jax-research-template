@@ -30,7 +30,7 @@ from process_control.integration import DEFAULT_BUDGET, AdvanceBudget, Integrato
 from process_control.integration_policy import IntegrationPolicy
 from process_control.ledger import LedgerSpec
 from process_control.measurements import MeasurementReference, ScaleReference, StateReference
-from process_control.model import ActionSpec, BoundModel, ExogenousSpec, Interface, Params, SensorSpec, bind
+from process_control.model import ActionSpec, BoundModel, ExogenousSpec, FieldSpec, Interface, Params, SensorSpec, bind
 from process_control.streams import Stream
 from process_control.sysid.parameter_space import ParameterCoordinate, ParameterSpace
 from process_control.unit_registry import unit_definition
@@ -145,6 +145,20 @@ class Transfer:
 
 
 @dataclass(frozen=True)
+class Inlet:
+    """A boundary stream supplied with each step at a port; binding needs (low, high) bounds on every field.
+
+    Flow is in m3/h for a liquid port and mol/h for a gas port; components follow the port's bases.
+    """
+
+    port: EquipmentPort
+    flow: tuple[float, float] | None = None
+    components: tuple[tuple[float, ...], tuple[float, ...]] | None = None
+    temperature_k: tuple[float, float] | None = None
+    pressure_pa: tuple[float, float] | None = None
+
+
+@dataclass(frozen=True)
 class Measurement:
     """A typed reading of the plant through an instrument; observed readings need [low, high] to bind."""
 
@@ -230,7 +244,7 @@ class Equipment:
 class Plant:
     equipment: tuple[Equipment, ...]
     transfers: tuple[Transfer, ...]
-    inlets: Mapping[str, EquipmentPort]
+    inlets: Mapping[str, Inlet]
     outlets: Mapping[str, EquipmentPort]
     measurements: tuple[Measurement, ...] = ()
     ledgers: tuple[LedgerSpec[Mapping[str, object], RhsEvaluation], ...] = ()
@@ -280,7 +294,7 @@ class Plant:
         return build_flowsheet(
             nodes,
             connections,
-            {name: Port(target.equipment, target.port) for name, target in self.inlets.items()},
+            {name: Port(inlet.port.equipment, inlet.port.port) for name, inlet in self.inlets.items()},
             {name: Port(source.equipment, source.port) for name, source in self.outlets.items()},
             self.ledgers,
         )
@@ -305,7 +319,7 @@ class Plant:
         loops: dict[str, LoopBinding] = {}
         measured = {measurement.name: measurement.unit for measurement in self.measurements}
         actions: list[ActionSpec] = []
-        exogenous: list[ExogenousSpec] = []
+        exogenous = [_inlet_spec(name, inlet, flowsheet) for name, inlet in self.inlets.items()]
         _, declarations = self._input_signals()
         for signal, declared in declarations.items():
             signals[signal] = InputSignalSpec((), declared.unit)
@@ -416,6 +430,20 @@ class Plant:
         if not coordinates:
             raise ValueError("plant declares no fitted equipment or instrument parameters")
         return ParameterSpace(coordinates, template)
+
+
+def _inlet_spec(name: str, inlet: Inlet, flowsheet: Flowsheet) -> ExogenousSpec:
+    if inlet.flow is None or inlet.components is None or inlet.temperature_k is None or inlet.pressure_pa is None:
+        raise ValueError(f"inlet {name!r} needs bounds on every field to bind")
+    port = flowsheet.nodes[inlet.port.equipment].unit.inlet_ports[inlet.port.port]
+    units = tuple(basis.unit for basis in port.schema.bases)
+    fields = {
+        "flow": FieldSpec((), "m3/h" if port.phase is Phase.LIQUID else "mol/h", *inlet.flow),
+        "components": FieldSpec((len(units),), units, *inlet.components),
+        "temperature_k": FieldSpec((), "K", *inlet.temperature_k),
+        "pressure_pa": FieldSpec((), "Pa", *inlet.pressure_pa),
+    }
+    return ExogenousSpec(name, name, fields=fields)
 
 
 def _actuator_binding(actuator: IntervalActuator | IntegratedActuator | None, signal: str, unit: str) -> ActuatorBinding:

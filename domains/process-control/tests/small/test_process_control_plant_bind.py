@@ -11,6 +11,7 @@ from process_control.authoring import (
     EquipmentPort,
     Exogenous,
     Fitted,
+    Inlet,
     Measurement,
     PIDLoop,
     Plant,
@@ -210,6 +211,10 @@ def _stateless(params: Params, inlets: Mapping[str, Stream]) -> Mapping[str, obj
     return {}
 
 
+def _feed(equipment: str, port: str) -> Inlet:
+    return Inlet(EquipmentPort(equipment, port), (0.0, 10.0), ((0.0,), (1.0,)), (273.15, 323.15), (101_325.0, 101_325.0))
+
+
 def _mixers(first: Action, second: Action) -> Plant:
     port = PortSpec(SCHEMA, Phase.LIQUID)
     mixers = tuple(
@@ -219,7 +224,7 @@ def _mixers(first: Action, second: Action) -> Plant:
     return Plant(
         mixers,
         (Transfer(EquipmentPort("M1", "out"), EquipmentPort("M2", "left")),),
-        {"a": EquipmentPort("M1", "left"), "b": EquipmentPort("M1", "right"), "c": EquipmentPort("M2", "right")},
+        {"a": _feed("M1", "left"), "b": _feed("M1", "right"), "c": _feed("M2", "right")},
         {"out": EquipmentPort("M2", "out")},
     )
 
@@ -238,3 +243,21 @@ def test_a_shared_name_declared_differently_is_rejected() -> None:
 
     with pytest.raises(ValueError, match="M2.temperature_k shares the signal 'M1.temperature_k' but declares it differently"):
         plant.bind((60.0, "s"), 1, _stateless)
+
+
+def test_an_inlet_is_a_stream_exogenous_in_its_port_units() -> None:
+    """A liquid inlet's flow is in m3/h and its components in the port's basis units."""
+    model = _mixers(Action("ambient", "K", 273.15, 323.15), Action("ambient", "K", 273.15, 323.15)).bind((60.0, "s"), 1, _stateless)
+    fields = model.specs.exogenous[0].fields
+
+    assert [spec.name for spec in model.specs.exogenous] == ["a", "b", "c"]
+    assert fields is not None
+    assert (fields["flow"].unit, fields["components"].unit, fields["components"].shape) == ("m3/h", ("kg/m3",), (1,))
+
+
+def test_an_inlet_needs_bounds_on_every_field_to_bind() -> None:
+    plant = _mixers(Action("ambient", "K", 273.15, 323.15), Action("ambient", "K", 273.15, 323.15))
+    unbounded = Plant(plant.equipment, plant.transfers, {**plant.inlets, "a": Inlet(EquipmentPort("M1", "left"))}, plant.outlets)
+
+    with pytest.raises(ValueError, match="inlet 'a' needs bounds on every field to bind"):
+        unbounded.bind((60.0, "s"), 1, _stateless)
