@@ -1,5 +1,4 @@
 import math
-from typing import NamedTuple
 
 import jax
 import jax.numpy as jnp
@@ -9,20 +8,15 @@ from process_control.fields import LocalField, Phase, PrescribedContext, StreamF
 from process_control.flowsheet import Node, Port, build_flowsheet
 from process_control.inventory import HoldupState, IdentityChart
 from process_control.streams import Stream
-from process_control.units.holdup import DRAW_INTERLOCK, HoldupParams, VariableHoldup, holdup_policy
-from process_control.units.hydraulics import GRAVITY_M_PER_S2, PrismaticGeometry, orifice_flow
-
-
-class OrificeDrawParams(NamedTuple):
-    cd: jax.Array
-    diameter_m: jax.Array
-
-
-class OrificeDraw:
-    def flow_m3_per_s(self, head_m: jax.Array, params: object) -> jax.Array:
-        if not isinstance(params, OrificeDrawParams):
-            raise TypeError("orifice draw requires OrificeDrawParams")
-        return orifice_flow(params.cd, params.diameter_m, head_m)
+from process_control.units.holdup import (
+    DRAW_INTERLOCK,
+    HoldupParams,
+    OrificeDraw,
+    OrificeDrawParams,
+    VariableHoldup,
+    holdup_policy,
+)
+from process_control.units.hydraulics import GRAVITY_M_PER_S2, PrismaticGeometry
 
 
 @pytest.fixture(scope="module", autouse=True)

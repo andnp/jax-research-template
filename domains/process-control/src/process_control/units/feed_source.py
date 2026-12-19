@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import jax
 import jax.numpy as jnp
 
+from process_control.actuators.calibrated_flow import CalibratedFlowActuator
 from process_control.components import ComponentSchema
 from process_control.fields import EvaluationGroup, GroupResult, LocalField, Phase, PortSpec, StreamField
 from process_control.streams import Stream
@@ -72,6 +73,85 @@ class FeedSource:
                 return GroupResult((jnp.asarray(self.temperature_k), jnp.asarray(self.pressure_pa)))
             case _:
                 raise ValueError(f"feed source has no group {group_name!r}")
+
+    def derivatives(
+        self,
+        state: None,
+        inlets: Mapping[str, Stream],
+        inputs: Mapping[str, jax.Array],
+        params: None,
+        outlets: Mapping[str, Stream],
+    ) -> None:
+        del state, inlets, inputs, params, outlets
+        return None
+
+    def project(self, state: None, params: None) -> None:
+        del params
+        return state
+
+
+@dataclass(frozen=True)
+class CalibratedPumpSource:
+    """Emit a liquid stream whose flow follows a named pump's command calibration curve."""
+
+    schema: ComponentSchema
+    curve: CalibratedFlowActuator
+    device: str
+    components: tuple[float, ...]
+    temperature_k: float
+    pressure_pa: float
+
+    def __post_init__(self) -> None:
+        if len(self.components) != len(self.schema.names):
+            raise ValueError("pump source components must match its schema")
+        self.curve.device_index(self.device)
+
+    @property
+    def inlet_ports(self) -> dict[str, PortSpec]:
+        return {}
+
+    @property
+    def outlet_ports(self) -> dict[str, PortSpec]:
+        return {"out": PortSpec(self.schema, Phase.LIQUID)}
+
+    @property
+    def evaluation_groups(self) -> tuple[EvaluationGroup, ...]:
+        return (
+            EvaluationGroup("flow", outputs=(LocalField("out", StreamField.FLOW),), reads=(), input_names=("command",)),
+            EvaluationGroup("components", outputs=(LocalField("out", StreamField.COMPONENTS),), reads=()),
+            EvaluationGroup(
+                "context",
+                outputs=(LocalField("out", StreamField.TEMPERATURE), LocalField("out", StreamField.PRESSURE)),
+                reads=(),
+            ),
+        )
+
+    @property
+    def input_ports(self) -> tuple[str, ...]:
+        return ("command",)
+
+    @property
+    def stateful(self) -> bool:
+        return False
+
+    def evaluate_group(
+        self,
+        group_name: str,
+        state: None,
+        reads: Mapping[LocalField, jax.Array],
+        inputs: Mapping[str, jax.Array],
+        params: None,
+    ) -> GroupResult:
+        del state, reads, params
+        match group_name:
+            case "flow":
+                return GroupResult((self.curve.deliver(inputs["command"], self.curve.device_index(self.device)).flow,))
+            case "components":
+                return GroupResult((jnp.asarray(self.components),))
+            case "context":
+                return GroupResult((jnp.asarray(self.temperature_k), jnp.asarray(self.pressure_pa)))
+            case _:
+                raise ValueError(f"calibrated pump source has no group {group_name!r}")
 
     def derivatives(
         self,

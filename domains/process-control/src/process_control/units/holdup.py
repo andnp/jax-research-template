@@ -7,10 +7,12 @@ the holdup's state at each integration stage. The overflow follows either a fini
 law whose boundary mode is a declared input, never a state leaf.
 """
 
+from __future__ import annotations
+
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import NamedTuple, Protocol
+from typing import TYPE_CHECKING, NamedTuple, Protocol
 
 import jax
 import jax.numpy as jnp
@@ -25,8 +27,11 @@ from process_control.integration_records import CheckResult, check_result
 from process_control.inventory import HoldupState, IdentityChart, InventoryChart, inventory_balance, reconstruct
 from process_control.streams import Stream
 from process_control.unit_registry import M3_PER_H_PER_M3_PER_S
-from process_control.units.hydraulics import LevelGeometry, RectangularWeir, weir_overflow_m3_per_s
+from process_control.units.hydraulics import LevelGeometry, RectangularWeir, orifice_flow, weir_overflow_m3_per_s
 from process_control.units.reactive_cstr import Source
+
+if TYPE_CHECKING:
+    from process_control.authoring import Fitted
 
 CAPACITY_ACTIVE = "capacity_active"
 DRAW_INTERLOCK = "draw_interlock"
@@ -55,6 +60,22 @@ class HeadDrivenDraw(Protocol):
     """A draw law evaluated from a holdup's stage head and its declared parameters."""
 
     def flow_m3_per_s(self, head_m: jax.Array, params: object) -> jax.Array: ...
+
+
+@jax_dataclass
+class OrificeDrawParams:
+    cd: jax.Array | float | Fitted
+    diameter_m: jax.Array | float
+
+
+@dataclass(frozen=True)
+class OrificeDraw:
+    def flow_m3_per_s(self, head_m: jax.Array, params: object) -> jax.Array:
+        if not isinstance(params, OrificeDrawParams):
+            raise TypeError("orifice draw requires OrificeDrawParams")
+        if not isinstance(params.cd, (jax.Array, float)):
+            raise TypeError("Fitted orifice parameters must be resolved by Plant.compile before evaluation")
+        return orifice_flow(params.cd, params.diameter_m, head_m)
 
 
 class Hydraulics(NamedTuple):
