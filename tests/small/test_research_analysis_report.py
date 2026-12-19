@@ -31,6 +31,7 @@ from research_analysis.plan import (
     AnalysisPlan,
     BakeoffAnalysis,
     BestHypersAnalysis,
+    CrossEnvironmentHypersAnalysis,
     HypersDifferenceAnalysis,
     SliceHypersAnalysis,
     against_baseline,
@@ -39,6 +40,7 @@ from research_analysis.report import (
     AnalysisResult,
     BakeoffResult,
     BestHypersResult,
+    CrossEnvironmentHypersResult,
     HypersDifferenceResult,
     PlanStatus,
     ReportStatus,
@@ -251,8 +253,21 @@ class TestPlanFingerprint:
         assert plan["analyses"][0]["measure"] is None
         assert plan["stats"]["alpha"] == 0.05
 
+    def test_a_cross_environment_selection_is_a_different_declaration_from_a_per_environment_one(self) -> None:
+        """Selecting across environments and selecting within each one are different analyses, so they hash differently."""
+        across = AnalysisPlan("return", (CrossEnvironmentHypersAnalysis("across", ("algorithm",)),), ExperimentDimensions())
+        per_environment = AnalysisPlan("return", (BestHypersAnalysis("across", ("algorithm",)),), ExperimentDimensions())
+
+        assert plan_fingerprint(across) != plan_fingerprint(per_environment)
+
 
 class TestRecordedPlanFingerprint:
+    def test_a_cross_environment_analysis_round_trips_in_a_recorded_plan(self) -> None:
+        """A snapshot of a cross-environment declaration reads back to the fingerprint of the plan it records."""
+        plan = AnalysisPlan("return", (CrossEnvironmentHypersAnalysis("across", ("algorithm",)),), ExperimentDimensions())
+
+        assert recorded_plan_fingerprint(to_jsonable(plan)) == plan_fingerprint(plan)
+
     def test_a_recorded_plan_matches_the_plan_it_records(self) -> None:
         """A snapshot stores the full resolved plan; reading it back yields the declared-only fingerprint."""
         plan = replace(_BARE_PLAN, stats=BakeoffSpec(alpha=0.01), measure=TailMean(0.1))
@@ -458,6 +473,24 @@ class TestReportMarkdown:
         assert [w["code"] for w in payload["analyses"][0]["report"]["warnings"]] == ["small_sample_coverage"]
 
 
+    def test_a_cross_environment_champion_is_reported_by_its_mean_percentile(self) -> None:
+        """Cross-environment scores are percentiles, so the report says so and labels the result in both formats."""
+        champion = HyperparameterConfigReport(
+            winning_config={"lr": 0.1},
+            raw_mean=0.9,
+            corrected_mean=0.8,
+            maximization_bias=0.1,
+            estimate_ci=(0.7, 0.9),
+        )
+        results: list[AnalysisResult] = [CrossEnvironmentHypersResult("across", {"algorithm": "ppo"}, champion)]
+
+        text = _markdown(_dataset(_SCORES), results)
+        payload = json.loads(report_to_json(exploratory_report(_dataset(_SCORES), Path("db"), results)))
+
+        assert "## across: champion across environments for algorithm=ppo" in text
+        assert "Scores are mean performance percentiles over environments (0 to 1)" in text
+        assert payload["analyses"][0]["kind"] == "cross_environment_hypers"
+
     def test_the_declared_plan_is_rendered_so_the_markdown_is_self_auditable(self) -> None:
         """A reader of report.md alone can see which metric, statistics, and analyses produced the numbers."""
         plan = AnalysisPlan(
@@ -465,6 +498,7 @@ class TestReportMarkdown:
             (
                 BakeoffAnalysis("headline", ("base", "new"), pairs=against_baseline(("base", "new"), "base")),
                 BestHypersAnalysis("tuned", ("algorithm",)),
+                CrossEnvironmentHypersAnalysis("across", ("algorithm",)),
                 HypersDifferenceAnalysis("gap", "algorithm", "ppo", "dqn"),
                 SliceHypersAnalysis("sensitivity", "lr"),
                 BakeoffAnalysis("whole_run", ("base", "new"), measure=ReturnRate()),
@@ -489,6 +523,7 @@ class TestReportMarkdown:
             "`headline`: bakeoff of base, new; pairs: new − base; blocked by: nothing; shared across: nothing; "
             "champion over: none; untuned: none",
             "`tuned`: champion per algorithm",
+            "`across`: one champion across environments per algorithm, by mean performance percentile",
             "`gap`: champion difference algorithm=ppo minus algorithm=dqn",
             "`sensitivity`: sensitivity to lr per whole grid",
             "`whole_run`: bakeoff of base, new; pairs: every pair; blocked by: nothing; shared across: nothing; "

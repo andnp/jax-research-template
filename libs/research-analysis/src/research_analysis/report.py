@@ -72,6 +72,15 @@ class BestHypersResult:
 
 
 @dataclass(frozen=True)
+class CrossEnvironmentHypersResult:
+    """One champion chosen for every environment at once; its scores are mean performance percentiles."""
+
+    name: str
+    group: dict[str, SweepValue]
+    report: HyperparameterConfigReport
+
+
+@dataclass(frozen=True)
 class HypersDifferenceResult:
     name: str
     report: HyperparameterDifferenceReport
@@ -84,7 +93,9 @@ class SliceHypersResult:
     report: HyperparameterSliceReport
 
 
-type AnalysisResult = BakeoffResult | BestHypersResult | HypersDifferenceResult | SliceHypersResult
+type AnalysisResult = (
+    BakeoffResult | BestHypersResult | CrossEnvironmentHypersResult | HypersDifferenceResult | SliceHypersResult
+)
 
 
 @dataclass(frozen=True)

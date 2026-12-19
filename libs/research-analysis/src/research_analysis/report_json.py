@@ -16,12 +16,14 @@ from research_analysis.performance import FinalValue, ReturnRate, StoredValue, T
 from research_analysis.plan import (
     BakeoffAnalysis,
     BestHypersAnalysis,
+    CrossEnvironmentHypersAnalysis,
     HypersDifferenceAnalysis,
     SliceHypersAnalysis,
 )
 from research_analysis.report import (
     BakeoffResult,
     BestHypersResult,
+    CrossEnvironmentHypersResult,
     HypersDifferenceResult,
     ReportDocument,
     SliceHypersResult,
@@ -37,10 +39,12 @@ KIND_TAGS: dict[type, str] = {
     StoredValue: "stored_value",
     BakeoffAnalysis: "bakeoff",
     BestHypersAnalysis: "best_hypers",
+    CrossEnvironmentHypersAnalysis: "cross_environment_hypers",
     HypersDifferenceAnalysis: "hypers_difference",
     SliceHypersAnalysis: "slice_hypers",
     BakeoffResult: "bakeoff",
     BestHypersResult: "best_hypers",
+    CrossEnvironmentHypersResult: "cross_environment_hypers",
     HypersDifferenceResult: "hypers_difference",
     SliceHypersResult: "slice_hypers",
 }

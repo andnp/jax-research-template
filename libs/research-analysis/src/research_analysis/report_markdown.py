@@ -16,6 +16,7 @@ from research_analysis.plan import (
     AnalysisPlan,
     BakeoffAnalysis,
     BestHypersAnalysis,
+    CrossEnvironmentHypersAnalysis,
     HypersDifferenceAnalysis,
     SliceHypersAnalysis,
 )
@@ -24,6 +25,7 @@ from research_analysis.report import (
     AnalysisResult,
     BakeoffResult,
     BestHypersResult,
+    CrossEnvironmentHypersResult,
     HypersDifferenceResult,
     PlanStatus,
     ReportDocument,
@@ -96,6 +98,11 @@ def _describe_analysis_kind(analysis: Analysis) -> str:
             )
         case BestHypersAnalysis(name=name, group_by=group_by):
             return f"`{name}`: champion per {', '.join(group_by) or 'whole grid'}"
+        case CrossEnvironmentHypersAnalysis(name=name, group_by=group_by):
+            return (
+                f"`{name}`: one champion across environments per {', '.join(group_by) or 'whole grid'}, "
+                "by mean performance percentile"
+            )
         case HypersDifferenceAnalysis(name=name, group_axis=axis, minuend=minuend, subtrahend=subtrahend):
             return f"`{name}`: champion difference {axis}={minuend} minus {axis}={subtrahend}"
         case SliceHypersAnalysis(name=name, vary=vary, group_by=group_by):
@@ -347,6 +354,13 @@ def _analysis_section(result: AnalysisResult) -> list[str]:
             return _bakeoff_section(name, report)
         case BestHypersResult(name=name, group=group, report=report):
             return [f"## {name}: champion for {_group_label(group)}", "", *_champion_lines(report)]
+        case CrossEnvironmentHypersResult(name=name, group=group, report=report):
+            return [
+                f"## {name}: champion across environments for {_group_label(group)}",
+                "",
+                "- Scores are mean performance percentiles over environments (0 to 1), not raw metric values",
+                *_champion_lines(report),
+            ]
         case HypersDifferenceResult(name=name, report=report):
             return [
                 f"## {name}: champion difference",
@@ -406,6 +420,12 @@ def _headline_lines(result: AnalysisResult) -> list[str]:
             return [
                 f"- `{name}` ({_group_label(group)}): {_config(report.winning_config)}, corrected mean "
                 f"{_number(report.corrected_mean)} {_interval(report.estimate_ci)} at {_percent(report.confidence_level)}"
+            ]
+        case CrossEnvironmentHypersResult(name=name, group=group, report=report):
+            return [
+                f"- `{name}` across environments ({_group_label(group)}): {_config(report.winning_config)}, "
+                f"corrected mean {_number(report.corrected_mean)} {_interval(report.estimate_ci)} at "
+                f"{_percent(report.confidence_level)}"
             ]
         case HypersDifferenceResult(name=name, report=report):
             return [

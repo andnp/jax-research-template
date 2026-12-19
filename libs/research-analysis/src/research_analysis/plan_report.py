@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from research_analysis._reporting_bakeoff import bakeoff_report
-from research_analysis._reporting_hypers import best_hypers, slice_hypers
+from research_analysis._reporting_hypers import best_hypers, cross_environment_hypers, slice_hypers
 from research_analysis.dataset.loading import load_experiment_dataset
 from research_analysis.dataset.types import ExecutionProvenance, ExperimentDataset
 from research_analysis.declared_plan import plan_fingerprint
@@ -19,6 +19,7 @@ from research_analysis.plan import (
     AnalysisPlan,
     BakeoffAnalysis,
     BestHypersAnalysis,
+    CrossEnvironmentHypersAnalysis,
     HypersDifferenceAnalysis,
     SliceHypersAnalysis,
 )
@@ -28,6 +29,7 @@ from research_analysis.report import (
     AnalysisResult,
     BakeoffResult,
     BestHypersResult,
+    CrossEnvironmentHypersResult,
     HypersDifferenceResult,
     ReportDocument,
     SliceHypersResult,
@@ -123,6 +125,22 @@ def _run_analysis(dataset: ExperimentDataset, plan: AnalysisPlan, analysis: Anal
             return [
                 BestHypersResult(analysis.name, dict(zip(group_by, key, strict=True)), report)
                 for key, report in champions.items()
+            ]
+        case CrossEnvironmentHypersAnalysis(group_by=group_by):
+            across = cross_environment_hypers(
+                dataset,
+                plan.metric,
+                group_by,
+                higher_is_better=plan.higher_is_better,
+                confidence_level=stats.confidence_level,
+                n_resamples=stats.n_resamples,
+                min_samples=stats.min_samples,
+                random_seed=stats.random_seed,
+                measure=measure,
+            )
+            return [
+                CrossEnvironmentHypersResult(analysis.name, dict(zip(group_by, key, strict=True)), report)
+                for key, report in across.items()
             ]
         case HypersDifferenceAnalysis():
             difference = best_hypers(

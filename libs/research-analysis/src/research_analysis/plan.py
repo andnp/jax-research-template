@@ -42,6 +42,19 @@ class BestHypersAnalysis:
 
 
 @dataclass(frozen=True)
+class CrossEnvironmentHypersAnalysis:
+    """Select one bias-corrected champion per ``group_by`` combination for every environment at once.
+
+    Runs are scored by performance percentile within their environment, so no environment's return scale
+    decides the pick; ``group_by`` may not name the environment.
+    """
+
+    name: str
+    group_by: tuple[str, ...] = ()
+    measure: PerformanceMeasure | None = None
+
+
+@dataclass(frozen=True)
 class HypersDifferenceAnalysis:
     """Paired difference between the champions of two values of ``group_axis``."""
 
@@ -62,7 +75,9 @@ class SliceHypersAnalysis:
     measure: PerformanceMeasure | None = None
 
 
-type Analysis = BakeoffAnalysis | BestHypersAnalysis | HypersDifferenceAnalysis | SliceHypersAnalysis
+type Analysis = (
+    BakeoffAnalysis | BestHypersAnalysis | CrossEnvironmentHypersAnalysis | HypersDifferenceAnalysis | SliceHypersAnalysis
+)
 
 
 def against_baseline(conditions: Sequence[str], baseline: str) -> tuple[tuple[str, str], ...]:
