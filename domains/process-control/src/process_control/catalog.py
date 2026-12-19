@@ -14,6 +14,7 @@ import numpy as np
 
 from process_control import flowsheet as flowsheet_module
 from process_control import plants, units
+from process_control.catalog_guidance import UnitGuidance
 from process_control.flowsheet import Flowsheet
 
 
@@ -47,9 +48,7 @@ class CatalogUnit:
 class CatalogUnitType:
     implementation: str
     purpose: str | None
-    required_connections: str | None
-    port_configuration: str | None
-    valid_example: str | None
+    guidance: UnitGuidance | None
     inlet_ports_from: str
     outlet_ports_from: str
     parameters_from: str
@@ -77,9 +76,7 @@ def catalog_unit_types() -> tuple[CatalogUnitType, ...]:
                 CatalogUnitType(
                     f"{candidate.__module__}.{candidate.__qualname__}",
                     inspect.getdoc(candidate),
-                    _type_description(candidate, "CATALOG_REQUIRED_CONNECTIONS"),
-                    _type_description(candidate, "CATALOG_PORT_CONFIGURATION"),
-                    _type_description(candidate, "CATALOG_VALID_EXAMPLE"),
+                    _unit_guidance(candidate),
                     "instance.inlet_ports",
                     "instance.outlet_ports",
                     "configured node.params",
@@ -188,9 +185,9 @@ def render_unit_type_catalog_markdown(units: tuple[CatalogUnitType, ...]) -> str
                 f"## {unit.implementation}",
                 "",
                 f"- Purpose: {unit.purpose or 'Undeclared'}",
-                f"- Required connections: {unit.required_connections or 'Undeclared'}",
-                f"- Port configuration: {unit.port_configuration or 'Undeclared'}",
-                f"- Valid example: `{unit.valid_example or 'Undeclared'}`",
+                f"- Required connections: {unit.guidance.required_connections if unit.guidance else 'Undeclared'}",
+                f"- Port configuration: {unit.guidance.port_configuration if unit.guidance else 'Undeclared'}",
+                f"- Valid example: `{unit.guidance.example if unit.guidance else 'Undeclared'}`",
                 f"- Inlet declarations: `{unit.inlet_ports_from}`",
                 f"- Outlet declarations: `{unit.outlet_ports_from}`",
                 f"- Parameters: `{unit.parameters_from}`",
@@ -206,9 +203,9 @@ def render_unit_type_catalog_markdown(units: tuple[CatalogUnitType, ...]) -> str
     return "\n".join(lines)
 
 
-def _type_description(candidate: type[object], attribute: str) -> str | None:
-    value = inspect.getattr_static(candidate, attribute, None)
-    return value if isinstance(value, str) else None
+def _unit_guidance(candidate: type[object]) -> UnitGuidance | None:
+    value = inspect.getattr_static(candidate, "CATALOG", None)
+    return value if isinstance(value, UnitGuidance) else None
 
 
 def _parameters(params: object, prefix: str = "") -> tuple[CatalogParameter, ...]:

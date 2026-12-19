@@ -10,6 +10,10 @@ from process_control.catalog import (
     render_unit_type_catalog_json,
     render_unit_type_catalog_markdown,
 )
+from process_control.components import ComponentBasis, ComponentSchema, Quantity
+from process_control.fields import Phase, PortSpec, PrescribedContext
+from process_control.flowsheet import Mixer
+from process_control.units.feed_source import FeedSource
 from process_control_benchmarks.equalization_tank import make_equalization_environment
 from process_control_benchmarks.h2s_scrubber.environment import make_h2s_scrubber_environment
 
@@ -49,25 +53,44 @@ def test_catalog_discovers_unit_and_plant_model_types_from_the_package() -> None
     assert totalizer.parameters_from == "configured node.params"
     feed_source = query_unit_type(declarations, "FeedSource")
     assert feed_source.purpose is not None
-    assert feed_source.required_connections == "Declare `flow` and `components` as equipment input signals."
-    assert feed_source.port_configuration == "No inlet ports; the fixed liquid outlet is `out`, with components and bases from `schema`."
-    assert feed_source.valid_example == "FeedSource(schema=SCHEMA, temperature_k=293.15, pressure_pa=101325.0)"
+    assert feed_source.guidance is not None
+    assert feed_source.guidance.required_connections == "Declare `flow` and `components` as equipment input signals."
+    assert feed_source.guidance.port_configuration == "No inlet ports; the fixed liquid outlet is `out`, with components and bases from `schema`."
     mixer = query_unit_type(declarations, "Mixer")
     assert mixer.purpose is not None
-    assert mixer.required_connections == "Connect a source to every configured inlet name and supply the context temperature signal."
-    assert mixer.port_configuration == "One liquid inlet per name in `inlets`; the liquid outlet is always `out`."
-    assert mixer.valid_example is not None
-    assert mixer.valid_example.startswith("Mixer(PortSpec(SCHEMA")
+    assert mixer.guidance is not None
+    assert mixer.guidance.required_connections == "Connect a source to every configured inlet name and supply the context temperature signal."
+    assert mixer.guidance.port_configuration == "One liquid inlet per name in `inlets`; the liquid outlet is always `out`."
 
     serialized = json.loads(render_unit_type_catalog_json(declarations))
     by_name = {item["implementation"].rsplit(".", 1)[-1]: item for item in serialized}
-    assert by_name["FeedSource"]["valid_example"] == feed_source.valid_example
-    assert by_name["Mixer"]["port_configuration"] == mixer.port_configuration
+    assert by_name["FeedSource"]["guidance"]["example"] == feed_source.guidance.example
+    assert by_name["Mixer"]["guidance"]["port_configuration"] == mixer.guidance.port_configuration
     markdown = render_unit_type_catalog_markdown(declarations)
     assert f"## {feed_source.implementation}" in markdown
     assert f"Purpose: {feed_source.purpose}" in markdown
-    assert f"Valid example: `{mixer.valid_example}`" in markdown
+    assert f"Valid example: `{mixer.guidance.example}`" in markdown
     assert json.loads(render_unit_type_catalog_json(declarations))[0]["implementation"] == declarations[0].implementation
+
+    schema = ComponentSchema(
+        ("tracer",), (False,), (0.0,), (ComponentBasis("kg/m3", Quantity.SPECIES, "conservative tracer"),)
+    )
+    namespace = {
+        "SCHEMA": schema,
+        "FeedSource": FeedSource,
+        "Mixer": Mixer,
+        "PortSpec": PortSpec,
+        "Phase": Phase,
+        "PrescribedContext": PrescribedContext,
+    }
+    examples = ((feed_source, FeedSource), (mixer, Mixer))
+    for declaration, expected_type in examples:
+        assert declaration.guidance is not None
+        instance = eval(declaration.guidance.example, namespace)
+        assert isinstance(instance, expected_type)
+        inlet_names, outlet_names = _port_names(instance)
+        assert inlet_names == declaration.guidance.example_inlet_ports
+        assert outlet_names == declaration.guidance.example_outlet_ports
 
 
 def test_h2s_catalog_roundtrips_nested_parameters_as_json_values() -> None:
@@ -85,3 +108,9 @@ def test_h2s_catalog_roundtrips_nested_parameters_as_json_values() -> None:
     assert parameters["sump.weir.crest_m"] == config.sump.overflow_crest_m
     assert parameters["makeup_position_knots"] == list(config.makeup.position_knots_pct)
     assert parameters["liquid.caustic_mass_fraction"] == config.liquid.caustic_mass_fraction
+
+
+def _port_names(unit: object) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    if not isinstance(unit, FeedSource | Mixer):
+        raise AssertionError(f"catalog example constructed unexpected type {type(unit).__name__}")
+    return tuple(unit.inlet_ports), tuple(unit.outlet_ports)

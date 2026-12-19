@@ -2,13 +2,14 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from math import prod
 from numbers import Number
-from typing import NamedTuple, Protocol, cast
+from typing import ClassVar, NamedTuple, Protocol, cast
 
 import jax
 import jax.numpy as jnp
 from jax.flatten_util import ravel_pytree
 
 from process_control._jax_dataclass import jax_dataclass
+from process_control.catalog_guidance import UnitGuidance
 from process_control.conservation.transfers import liquid_inlet_transfer_ledger, liquid_transfer_ledger
 from process_control.event_registry import compile_registry
 from process_control.events import EventPoint
@@ -99,9 +100,13 @@ SPLIT_DEFICIT = "split_deficit"
 class Mixer:
     """Stateless junction combining same-phase inlets into one outlet at a prescribed temperature and pressure."""
 
-    CATALOG_REQUIRED_CONNECTIONS = "Connect a source to every configured inlet name and supply the context temperature signal."
-    CATALOG_PORT_CONFIGURATION = "One liquid inlet per name in `inlets`; the liquid outlet is always `out`."
-    CATALOG_VALID_EXAMPLE = "Mixer(PortSpec(SCHEMA, Phase.LIQUID), ('feed_a', 'feed_b'), PrescribedContext(pressure_pa=101325.0))"
+    CATALOG: ClassVar[UnitGuidance] = UnitGuidance(
+        required_connections="Connect a source to every configured inlet name and supply the context temperature signal.",
+        port_configuration="One liquid inlet per name in `inlets`; the liquid outlet is always `out`.",
+        example="Mixer(PortSpec(SCHEMA, Phase.LIQUID), ('feed_a', 'feed_b'), PrescribedContext(pressure_pa=101325.0))",
+        example_inlet_ports=("feed_a", "feed_b"),
+        example_outlet_ports=("out",),
+    )
 
     port: PortSpec
     inlets: tuple[str, ...]

@@ -2,11 +2,13 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import ClassVar
 
 import jax
 import jax.numpy as jnp
 
 from process_control.actuators.calibrated_flow import CalibratedFlowActuator
+from process_control.catalog_guidance import UnitGuidance
 from process_control.components import ComponentSchema
 from process_control.fields import EvaluationGroup, GroupResult, LocalField, Phase, PortSpec, StreamField
 from process_control.streams import Stream
@@ -21,9 +23,13 @@ CITATION_EXCEPTION: str = (
 class FeedSource:
     """Emit the feed on `out` from the `flow` and `components` inputs at a fixed temperature and pressure."""
 
-    CATALOG_REQUIRED_CONNECTIONS = "Declare `flow` and `components` as equipment input signals."
-    CATALOG_PORT_CONFIGURATION = "No inlet ports; the fixed liquid outlet is `out`, with components and bases from `schema`."
-    CATALOG_VALID_EXAMPLE = "FeedSource(schema=SCHEMA, temperature_k=293.15, pressure_pa=101325.0)"
+    CATALOG: ClassVar[UnitGuidance] = UnitGuidance(
+        required_connections="Declare `flow` and `components` as equipment input signals.",
+        port_configuration="No inlet ports; the fixed liquid outlet is `out`, with components and bases from `schema`.",
+        example="FeedSource(schema=SCHEMA, temperature_k=293.15, pressure_pa=101325.0)",
+        example_inlet_ports=(),
+        example_outlet_ports=("out",),
+    )
 
     schema: ComponentSchema
     temperature_k: float
