@@ -127,21 +127,30 @@ def _stateless(params: Params, inlets: Mapping[str, Stream]) -> Mapping[str, obj
     return {}
 
 
-def test_an_action_shared_by_two_ports_is_one_action() -> None:
-    """Equipment that route one declared action to their ports share its single actuator."""
+def _mixers(first: Action, second: Action) -> Plant:
     port = PortSpec(SCHEMA, Phase.LIQUID)
-    temperature = Action("ambient", "K", 273.15, 323.15)
     mixers = tuple(
         Equipment(name, Mixer(port, ("left", "right"), PrescribedContext(101_325.0)), None, finite_only_policy(), {"temperature_k": temperature})
-        for name in ("M1", "M2")
+        for name, temperature in (("M1", first), ("M2", second))
     )
-    plant = Plant(
+    return Plant(
         mixers,
         (Transfer(EquipmentPort("M1", "out"), EquipmentPort("M2", "left")),),
         {"a": EquipmentPort("M1", "left"), "b": EquipmentPort("M1", "right"), "c": EquipmentPort("M2", "right")},
         {"out": EquipmentPort("M2", "out")},
     )
 
-    model = plant.bind((60.0, "s"), 1, _stateless)
+
+def test_an_action_shared_by_two_ports_is_one_action() -> None:
+    """Equipment that route one declared action to their ports share its single actuator."""
+    model = _mixers(Action("ambient", "K", 273.15, 323.15), Action("ambient", "K", 273.15, 323.15)).bind((60.0, "s"), 1, _stateless)
 
     assert [spec.name for spec in model.specs.actions] == ["ambient"]
+
+
+def test_a_shared_name_declared_differently_is_rejected() -> None:
+    """Two ports naming one action must declare it identically; otherwise one declaration would be dropped."""
+    plant = _mixers(Action("ambient", "K", 273.15, 323.15), Action("ambient", "K", 273.15, 300.0))
+
+    with pytest.raises(ValueError, match="M2.temperature_k shares the signal 'ambient' but declares it differently"):
+        plant.bind((60.0, "s"), 1, _stateless)

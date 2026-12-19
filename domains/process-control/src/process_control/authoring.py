@@ -217,11 +217,12 @@ class Plant:
                     f"transfer {source.equipment}.{source.port} -> {transfer.target.equipment}.{transfer.target.port} "
                     f"is declared {transfer.timing.value} but its source {clock}"
                 )
+        routes, _ = self._input_signals()
         nodes = {
             item.name: Node(
                 item.unit,
                 _initial_values(item.params),
-                inputs={port: declared.name for port, declared in item.inputs.items() if not isinstance(declared, Setting)},
+                inputs=routes[item.name],
                 policy=item.policy,
                 step_sampler=item.unit if isinstance(item.unit, HeldOutlets) and held[item.name] else None,
                 sampled_inputs=tuple(held[item.name].values()),
@@ -260,24 +261,22 @@ class Plant:
         defaults: dict[str, object] = {}
         actions: list[ActionSpec] = []
         exogenous: list[ExogenousSpec] = []
+        _, declarations = self._input_signals()
+        for signal, declared in declarations.items():
+            signals[signal] = InputSignalSpec((), declared.unit)
+            match declared:
+                case Action(name=name, unit=unit, low=low, high=high):
+                    if low is None or high is None:
+                        raise ValueError(f"action {name!r} needs low and high to bind")
+                    actuators[name] = ActuatorBinding(PassthroughActuator(), signal, name, (), unit)
+                    defaults[name] = jnp.asarray(low)
+                    actions.append(ActionSpec(name, (), unit, low, high, ActuatorPort(name)))
+                case Exogenous(name=name, unit=unit, low=low, high=high):
+                    exogenous.append(ExogenousSpec(name, signal, (), unit, low, high))
+                case Setting(value=value, unit=unit):
+                    actuators[signal] = ActuatorBinding(PassthroughActuator(), signal, signal, (), unit)
+                    defaults[signal] = jnp.asarray(value)
         for item in self.equipment:
-            for port, declared in item.inputs.items():
-                signal = flowsheet.routes[item.name][port]
-                if signal in signals:
-                    continue  # a shared action or exogenous route is declared once
-                signals[signal] = InputSignalSpec((), declared.unit)
-                match declared:
-                    case Action(name=name, unit=unit, low=low, high=high):
-                        if low is None or high is None:
-                            raise ValueError(f"action {name!r} needs low and high to bind")
-                        actuators[name] = ActuatorBinding(PassthroughActuator(), signal, name, (), unit)
-                        defaults[name] = jnp.asarray(low)
-                        actions.append(ActionSpec(name, (), unit, low, high, ActuatorPort(name)))
-                    case Exogenous(name=name, unit=unit, low=low, high=high):
-                        exogenous.append(ExogenousSpec(name, signal, (), unit, low, high))
-                    case Setting(value=value, unit=unit):
-                        actuators[signal] = ActuatorBinding(PassthroughActuator(), signal, signal, (), unit)
-                        defaults[signal] = jnp.asarray(value)
             outlets = item.unit.outlet_ports
             for outlet, port in _held_outlets(item.unit).items():
                 flow_unit = "m3/h" if outlets[outlet].phase is Phase.LIQUID else "mol/h"
@@ -307,6 +306,19 @@ class Plant:
             budget,
             integrator,
         )
+
+    def _input_signals(self) -> tuple[dict[str, dict[str, str]], dict[str, EquipmentInput]]:
+        """Route each declared port to its signal: the input's name, or `<equipment>.<port>` for a setting."""
+        routes: dict[str, dict[str, str]] = {item.name: {} for item in self.equipment}
+        declarations: dict[str, EquipmentInput] = {}
+        for item in self.equipment:
+            for port, declared in item.inputs.items():
+                signal = f"{item.name}.{port}" if isinstance(declared, Setting) else declared.name
+                first = declarations.setdefault(signal, declared)
+                if first is not declared and first != declared:
+                    raise ValueError(f"input {item.name}.{port} shares the signal {signal!r} but declares it differently")
+                routes[item.name][port] = signal
+        return routes, declarations
 
     def parameter_space(self) -> ParameterSpace:
         instruments = {measurement.name: measurement.params for measurement in self.measurements}
