@@ -7,7 +7,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 from process_control._jax_dataclass import jax_dataclass
-from process_control.actuators.lagged import BSM1_KLA_ACTUATOR
+from process_control.actuators.lagged import BSM1_KLA_ACTUATOR, lag_chain_rates
 from process_control.actuators.lagged import reset as reset_lagged_actuator
 from process_control.components import ComponentSchema
 from process_control.flowsheet import ContinuousInput, Node, Port, build_flowsheet
@@ -110,8 +110,7 @@ class BSM1AvNActuator:
                 BSM1_KLA_ACTUATOR.low,
                 BSM1_KLA_ACTUATOR.high,
             )
-            previous_stages = jnp.concatenate((target[None], current.stages[:-1]))
-            return BSM1AvNActuatorState((previous_stages - current.stages) / BSM1_KLA_ACTUATOR.time_constant)
+            return BSM1AvNActuatorState(lag_chain_rates(current.stages, target, BSM1_KLA_ACTUATOR))
 
         return ContinuousInput(
             state_name=state_name,
