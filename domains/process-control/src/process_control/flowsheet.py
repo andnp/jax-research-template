@@ -605,9 +605,17 @@ class Flowsheet:
         def dynamic_modes(name: str, context: IntegrationContext) -> dict[str, jax.Array]:
             return {mode: context.modes[f"{name}.{mode}"] for mode in dynamic[name].policy.modes}
 
+        unsampled = any(
+            self.routes[name][port] not in inputs for name, node in self.nodes.items() for port in node.sampled_inputs
+        )
+
         def signals(state: Mapping[str, object], context: IntegrationContext) -> dict[str, jax.Array]:
             outputs = {signal.signal: signal.output(state[name]) for name, signal in dynamic.items()}
-            return {**inputs, **outputs, **context.modes}
+            current = {**inputs, **outputs, **context.modes}
+            if unsampled:
+                # Checked before any advance (as at init), sample from this state so checks see what the advance will hold.
+                current = {**self._resolve_impl(plant_state(state), inlets, current, sample_step_inputs=True)[2], **current}
+            return current
 
         def dynamic_flags(
             state: Mapping[str, object], context: IntegrationContext, domain_only: bool

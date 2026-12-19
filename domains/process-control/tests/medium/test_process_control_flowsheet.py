@@ -126,7 +126,7 @@ class SampledTank:
 @dataclass(frozen=True)
 class BoundarySampler:
     def sample(
-        self, state: jax.Array, inlets: Mapping[str, Stream], inputs: Mapping[str, jax.Array], params: None
+        self, state: jax.Array, inlets: Mapping[str, Stream], inputs: Mapping[str, jax.Array], params: object
     ) -> Mapping[str, jax.Array]:
         del inlets, inputs, params
         return {"held": state[0]}
@@ -457,6 +457,27 @@ class TestStepSampler:
         result = plant.advance(state, _feed(), {}, jnp.array(1.0), 8, plant.initial_context({}))
 
         assert not bool(initial.hard)
+        assert int(result.status) == AdvanceStatus.SUCCESS
+
+    def test_checked_node_sees_the_sample_its_advance_will_hold_before_stepping(self) -> None:
+        """A node whose domain check reads its sampled input is checked on the boundary sample before any advance."""
+        seen: list[jax.Array] = []
+
+        def check(state: jax.Array, inputs: Mapping[str, jax.Array], params: DecayParams, current: Mapping[str, jax.Array]):
+            seen.append(inputs["held"])
+            return check_result((inputs["held"] < 0.0,))
+
+        tank = SampledRateTank(input_ports=("held",))
+        policy = IntegrationPolicy(("held_negative",), check)
+        node = Node(tank, TANK_PARAMS, step_sampler=BoundarySampler(), sampled_inputs=("held",), policy=policy)
+        plant = build_flowsheet({"tank": node}, [], {"influent": Port("tank", "in")}, {"effluent": Port("tank", "out")})
+        state = {"tank": jnp.array([3.0])}
+
+        initial = plant._guarded_system(_feed(), {}).check(state, plant.initial_context({}))
+        result = plant.advance(state, _feed(), {}, jnp.array(1.0), 8, plant.initial_context({}))
+
+        assert not bool(initial.hard)
+        assert float(seen[0]) == 3.0
         assert int(result.status) == AdvanceStatus.SUCCESS
 
     def test_sampler_reads_the_node_mode_from_the_context(self) -> None:
