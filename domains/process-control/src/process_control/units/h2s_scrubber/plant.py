@@ -125,6 +125,7 @@ class ScrubberPlantUnit(ContinuousUnit[ScrubberPlantState, ScrubberPlantParams])
                     "ph", "orp", "outlet_h2s", "removal_efficiency", "absorbed_co2", "speciation_converged",
                     "caustic_flow_l_h", "bleach_flow_l_h", "makeup_flow_l_min", "sump_temperature_c", "level_m",
                     "caustic_volume_l", "bleach_volume_l", "makeup_volume_l", "energy_kwh",
+                    *self.ledger_rates,
                 ),
             ),
         )
@@ -167,6 +168,11 @@ class ScrubberPlantUnit(ContinuousUnit[ScrubberPlantState, ScrubberPlantParams])
     def stateful(self) -> bool:
         return True
 
+    @property
+    def ledger_rates(self) -> Mapping[str, str]:
+        """The sump's internal feeds as signed inflows (evaporation is negative), so its volume can be closed."""
+        return {f"{name}_inflow": "m3/h" for name in self._feed_names}
+
     def evaluate_group(
         self,
         group_name: str,
@@ -182,8 +188,11 @@ class ScrubberPlantUnit(ContinuousUnit[ScrubberPlantState, ScrubberPlantParams])
         recirculation = Stream(
             inputs[RECIRC_FLOW], liquor, state.temperature_c + 273.15, jnp.asarray(STANDARD_PRESSURE_PA), LIQUID_SCHEMA, Phase.LIQUID
         )
+        feeds = self._floor_limited_feeds(
+            state.sump, self._feed_streams(state, inputs, params, state.temperature_c + 273.15), params.sump
+        )
         overflow = Stream(
-            self._overflow_flow(state, inputs, params), liquor, state.temperature_c + 273.15,
+            self._overflow_flow(state, feeds, params), liquor, state.temperature_c + 273.15,
             jnp.asarray(STANDARD_PRESSURE_PA), LIQUID_SCHEMA, Phase.LIQUID
         )
         column = inputs[STEP_COLUMN]
@@ -199,6 +208,7 @@ class ScrubberPlantUnit(ContinuousUnit[ScrubberPlantState, ScrubberPlantParams])
                 caustic_l_h, bleach_l_h, makeup_l_min,
                 state.temperature_c, self._level_m(state.sump.volume_m3, params),
                 state.caustic_volume_l, state.bleach_volume_l, state.makeup_volume_l, state.energy_kwh,
+                *(feeds[name].flow for name in self._feed_names),
             ),
         )
 
@@ -359,12 +369,7 @@ class ScrubberPlantUnit(ContinuousUnit[ScrubberPlantState, ScrubberPlantParams])
         )
         return dict(feeds) | {"evaporation": limited_evaporation}
 
-    def _overflow_flow(self, state: ScrubberPlantState, inputs: Mapping[str, jax.Array], params: ScrubberPlantParams) -> jax.Array:
-        feeds = self._floor_limited_feeds(
-            state.sump,
-            self._feed_streams(state, inputs, params, state.temperature_c + 273.15),
-            params.sump,
-        )
+    def _overflow_flow(self, state: ScrubberPlantState, feeds: Mapping[str, Stream], params: ScrubberPlantParams) -> jax.Array:
         inlet_flows = jnp.stack(tuple(feeds[name].flow for name in self._sump.inlets))
         return self._sump.hydraulics(state.sump, inlet_flows, {}, params.sump).overflow
 
