@@ -29,7 +29,7 @@ from process_control.instrumentation import (
 from process_control.integration import DEFAULT_BUDGET, AdvanceBudget, Integrator
 from process_control.integration_policy import IntegrationPolicy
 from process_control.ledger import LedgerSpec
-from process_control.measurements import MeasurementReference, ScaleReference, StateReference
+from process_control.measurements import IntervalIntegral, MeasurementReference, ScaleReference, StateReference
 from process_control.model import ActionSpec, BoundModel, ExogenousSpec, FieldSpec, Interface, Params, SensorSpec, bind
 from process_control.streams import Stream
 from process_control.sysid.parameter_space import ParameterCoordinate, ParameterSpace
@@ -163,7 +163,7 @@ class Measurement:
     """A typed reading of the plant through an instrument; observed readings need [low, high] to bind."""
 
     name: str
-    reference: MeasurementReference
+    reference: MeasurementReference | IntervalIntegral
     unit: str
     low: float | None = None
     high: float | None = None

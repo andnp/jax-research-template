@@ -25,7 +25,7 @@ from process_control.flowsheet import Mixer
 from process_control.instrumentation import RampLimitedPump, RampPumpParams
 from process_control.integration_policy import finite_only_policy
 from process_control.inventory import HoldupState
-from process_control.measurements import ScaleReference, StateReference, input_signal_reference
+from process_control.measurements import IntervalIntegral, ScaleReference, StateReference, input_signal_reference
 from process_control.model import Params
 from process_control.sensors.dead_time import DeadTimeParams, DeadTimeSensor
 from process_control.streams import Stream
@@ -184,6 +184,22 @@ def test_action_needs_bounds_to_bind() -> None:
 
     with pytest.raises(ValueError, match="action 'drain' needs low and high"):
         Plant((plant.equipment[0], unbounded), plant.transfers, plant.inlets, plant.outlets, plant.measurements).bind((60.0, "s"), 4, _initial)
+
+
+def test_a_measurement_reads_an_interval_integral() -> None:
+    """A drain clipped to 50 m3/h for one minute reports 50/60 m3 through the outlet's automatic ledger."""
+    plant = _plant(_level())
+    plant = Plant(
+        plant.equipment, plant.transfers, plant.inlets, plant.outlets,
+        (*plant.measurements, Measurement("drained", IntervalIntegral("T.out", "volume"), "m3", 0.0, 1.0)),
+    )
+    with jax.enable_x64(True):
+        model = plant.bind((60.0, "s"), 4, _initial)
+        params = model.default_params()
+        handle, _, _ = model.init(jax.random.key(0), params, {"feed_flow": jnp.asarray(30.0)})
+        _, sensors, _ = model.step(handle, {"drain": jnp.asarray(80.0)}, {"feed_flow": jnp.asarray(30.0)}, jax.random.key(1), params)
+
+    assert float(sensors["drained"]) == pytest.approx(50.0 / 60.0, rel=1e-12)
 
 
 def test_a_component_input_must_use_its_port_basis_unit() -> None:
