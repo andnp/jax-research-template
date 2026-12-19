@@ -63,7 +63,7 @@ def test_plant_compiles_equipment_and_explicit_shared_action_routes() -> None:
             Mixer(port, ("left", "right"), PrescribedContext(101325.0)),
             None,
             finite_only_policy(),
-            actions={"temperature_k": action},
+            inputs={"temperature_k": action},
         )
         for name in ("M1", "M2")
     )

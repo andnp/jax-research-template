@@ -5,7 +5,10 @@ boundary is the true value k samples earlier. A fractional k interpolates linear
 samples, so the delay can be stepped and fitted continuously. Before k samples exist the initial value is repeated.
 """
 
+from __future__ import annotations
+
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import jax
 import jax.numpy as jnp
@@ -13,12 +16,15 @@ import jax.numpy as jnp
 from process_control._jax_dataclass import jax_dataclass
 from process_control.citations import Citation
 
+if TYPE_CHECKING:
+    from process_control.authoring import Fitted
+
 
 @jax_dataclass
 class DeadTimeParams:
     """Dead time in hours, limited to the sensor's history."""
 
-    delay_h: jax.Array | float
+    delay_h: jax.Array | float | Fitted
 
 
 @jax_dataclass
@@ -51,6 +57,8 @@ class DeadTimeSensor:
         self, state: DeadTimeState, value: jax.Array, params: DeadTimeParams, dt: float | jax.Array, key: jax.Array
     ) -> tuple[DeadTimeState, jax.Array]:
         del key
+        if not isinstance(params.delay_h, (jax.Array, float)):
+            raise TypeError("a Fitted dead time must be resolved by Plant.bind before sampling")
         history = jnp.concatenate((jnp.asarray(value, dtype=state.history.dtype)[None], state.history[:-1]))
         samples = jnp.clip(params.delay_h / dt, 0.0, self.max_samples)
         whole = jnp.floor(samples).astype(jnp.int32)

@@ -1,0 +1,147 @@
+"""Plant.bind generates the interface and instruments from equipment declarations."""
+
+from collections.abc import Mapping
+
+import jax
+import jax.numpy as jnp
+import pytest
+from process_control.authoring import (
+    Action,
+    Equipment,
+    EquipmentPort,
+    Exogenous,
+    Fitted,
+    Measurement,
+    Plant,
+    Setting,
+    Transfer,
+)
+from process_control.components import ComponentBasis, ComponentSchema, Quantity
+from process_control.fields import Phase, PortSpec, PrescribedContext
+from process_control.flowsheet import Mixer
+from process_control.integration_policy import finite_only_policy
+from process_control.inventory import HoldupState
+from process_control.measurements import ScaleReference, StateReference
+from process_control.model import Params
+from process_control.sensors.dead_time import DeadTimeParams, DeadTimeSensor
+from process_control.streams import Stream
+from process_control.units.feed_source import FeedSource
+from process_control.units.holdup import HoldupParams, VariableHoldup, holdup_policy
+from process_control.units.hydraulics import PrismaticGeometry
+
+AREA_M2 = 2.0
+SCHEMA = ComponentSchema(("tracer",), (False,), (0.0,), (ComponentBasis("kg/m3", Quantity.SPECIES, "tracer"),))
+
+
+def _plant(level: Measurement) -> Plant:
+    tank = VariableHoldup(SCHEMA, inlets=("feed",), draws=("out",), context=PrescribedContext(pressure_pa=101_325.0))
+    return Plant(
+        (
+            Equipment(
+                "F", FeedSource(SCHEMA, 293.15, 101_325.0), None, finite_only_policy(),
+                {"flow": Exogenous("feed_flow", "m3/h", 0.0, 100.0), "components": Setting(1.0, "kg/m3")},
+            ),
+            Equipment(
+                "T", tank, HoldupParams(v_min_m3=0.0, geometry=PrismaticGeometry(AREA_M2)), holdup_policy(tank),
+                {"q_out": Action("drain", "m3/h", 0.0, 50.0), "temperature_k": Setting(293.15, "K")},
+            ),
+        ),
+        (Transfer(EquipmentPort("F", "out"), EquipmentPort("T", "feed")),),
+        {},
+        {"out": EquipmentPort("T", "out")},
+        (level, Measurement("volume", StateReference("T", ("volume_m3",)), "m3", observed=False)),
+    )
+
+
+def _level(
+    low: float | None = 0.0,
+    high: float | None = 10.0,
+    instrument: DeadTimeSensor | None = None,
+    params: DeadTimeParams | None = None,
+) -> Measurement:
+    depth = ScaleReference(StateReference("T", ("volume_m3",)), 1.0 / AREA_M2)
+    if instrument is None:
+        return Measurement("LT", depth, "m", low, high)
+    return Measurement("LT", depth, "m", low, high, instrument, params)
+
+
+def _initial(params: Params, inlets: Mapping[str, Stream]) -> Mapping[str, object]:
+    del params, inlets
+    return {"T": HoldupState(jnp.asarray(4.0), jnp.asarray((0.0,)))}
+
+
+def test_bind_declares_actions_exogenous_and_observed_measurements_in_order() -> None:
+    """Public names come from the declarations; an unobserved measurement stays out of the interface."""
+    model = _plant(_level()).bind((60.0, "s"), 4, _initial)
+
+    assert [spec.name for spec in model.specs.actions] == ["drain"]
+    assert [(spec.low, spec.high) for spec in model.specs.actions] == [(0.0, 50.0)]
+    assert [spec.name for spec in model.specs.exogenous] == ["feed_flow"]
+    assert [spec.name for spec in model.specs.sensors] == ["LT"]
+    assert list(model.instrumentation.sensors) == ["LT", "volume"]
+    assert model.control_period == pytest.approx(1.0 / 60.0)
+
+
+def test_bound_plant_steps_with_settings_held_and_actions_clipped() -> None:
+    """Feed 30 m3/h less a drain clipped to 50 m3/h for one minute lowers 4 m3 by 1/3 m3."""
+    with jax.enable_x64(True):
+        model = _plant(_level()).bind((60.0, "s"), 4, _initial)
+        params = model.default_params()
+        handle, _, _ = model.init(jax.random.key(0), params, {"feed_flow": jnp.asarray(30.0)})
+        _, sensors, status = model.step(handle, {"drain": jnp.asarray(80.0)}, {"feed_flow": jnp.asarray(30.0)}, jax.random.key(1), params)
+
+    assert bool(status.action_clipped["drain"])
+    assert float(sensors["LT"]) == pytest.approx((4.0 - 20.0 / 60.0) / AREA_M2, rel=1e-12)
+
+
+def test_observed_measurement_needs_bounds_to_bind() -> None:
+    plant = _plant(_level(low=None, high=None))
+
+    with pytest.raises(ValueError, match="observed measurement 'LT' needs low and high"):
+        plant.bind((60.0, "s"), 4, _initial)
+
+
+def test_action_needs_bounds_to_bind() -> None:
+    plant = _plant(_level())
+    tank = plant.equipment[1]
+    unbounded = Equipment(tank.name, tank.unit, tank.params, tank.policy, {**tank.inputs, "q_out": Action("drain", "m3/h")})
+
+    with pytest.raises(ValueError, match="action 'drain' needs low and high"):
+        Plant((plant.equipment[0], unbounded), plant.transfers, plant.inlets, plant.outlets, plant.measurements).bind((60.0, "s"), 4, _initial)
+
+
+def test_fitted_instrument_parameters_join_the_parameter_space() -> None:
+    """A measurement's Fitted instrument parameter becomes a coordinate scoped to the measurement."""
+    delay = Fitted(1.0 / 60.0, bounds=(0.0, 1.0 / 30.0), unit="h", source="datasheet")
+    plant = _plant(_level(instrument=DeadTimeSensor(2), params=DeadTimeParams(delay)))
+    model = plant.bind((60.0, "s"), 4, _initial)
+    space = plant.parameter_space()
+
+    assert space.names == ("LT.delay_h",)
+    assert float(space.encode(model.default_params())[0]) == pytest.approx(1.0 / 60.0)
+
+
+
+def _stateless(params: Params, inlets: Mapping[str, Stream]) -> Mapping[str, object]:
+    del params, inlets
+    return {}
+
+
+def test_an_action_shared_by_two_ports_is_one_action() -> None:
+    """Equipment that route one declared action to their ports share its single actuator."""
+    port = PortSpec(SCHEMA, Phase.LIQUID)
+    temperature = Action("ambient", "K", 273.15, 323.15)
+    mixers = tuple(
+        Equipment(name, Mixer(port, ("left", "right"), PrescribedContext(101_325.0)), None, finite_only_policy(), {"temperature_k": temperature})
+        for name in ("M1", "M2")
+    )
+    plant = Plant(
+        mixers,
+        (Transfer(EquipmentPort("M1", "out"), EquipmentPort("M2", "left")),),
+        {"a": EquipmentPort("M1", "left"), "b": EquipmentPort("M1", "right"), "c": EquipmentPort("M2", "right")},
+        {"out": EquipmentPort("M2", "out")},
+    )
+
+    model = plant.bind((60.0, "s"), 1, _stateless)
+
+    assert [spec.name for spec in model.specs.actions] == ["ambient"]

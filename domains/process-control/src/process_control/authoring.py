@@ -1,6 +1,6 @@
 """Declarations that compile an equipment graph into the process-control kernel."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
 from math import isfinite
@@ -9,12 +9,23 @@ from typing import Protocol, runtime_checkable
 import jax
 import jax.numpy as jnp
 
+from process_control.fields import Phase
 from process_control.flowsheet import Flowsheet, Node, Port, RhsEvaluation, build_flowsheet
-from process_control.instrumentation import PassthroughInstrument, SensorInstrument
+from process_control.instrumentation import (
+    ActuatorBinding,
+    ActuatorPort,
+    InputSignalSpec,
+    Instrumentation,
+    PassthroughActuator,
+    PassthroughInstrument,
+    SensorBinding,
+    SensorInstrument,
+)
+from process_control.integration import DEFAULT_BUDGET, AdvanceBudget, Integrator
 from process_control.integration_policy import IntegrationPolicy
 from process_control.ledger import LedgerSpec
 from process_control.measurements import MeasurementReference, ScaleReference, StateReference
-from process_control.model import Params
+from process_control.model import ActionSpec, BoundModel, ExogenousSpec, Interface, Params, SensorSpec, bind
 from process_control.streams import Stream
 from process_control.sysid.parameter_space import ParameterCoordinate, ParameterSpace
 from process_control.unit_registry import unit_definition
@@ -33,13 +44,48 @@ class EquipmentPort:
 
 @dataclass(frozen=True)
 class Action:
+    """A command the consumer sets each interval, clipped to [low, high]; it starts at low."""
+
     name: str
     unit: str
+    low: float | None = None
+    high: float | None = None
 
     def __post_init__(self) -> None:
         if not self.name:
             raise ValueError("action name must not be empty")
         unit_definition(self.unit)
+        _check_bounds(f"action {self.name!r}", self.low, self.high)
+
+
+@dataclass(frozen=True)
+class Exogenous:
+    """A boundary signal supplied with each step, valid within [low, high]."""
+
+    name: str
+    unit: str
+    low: float
+    high: float
+
+    def __post_init__(self) -> None:
+        if not self.name:
+            raise ValueError("exogenous name must not be empty")
+        unit_definition(self.unit)
+        _check_bounds(f"exogenous {self.name!r}", self.low, self.high)
+
+
+@dataclass(frozen=True)
+class Setting:
+    """A fixed input, such as a fixed-speed pump's flow or an ambient temperature."""
+
+    value: float
+    unit: str
+
+    def __post_init__(self) -> None:
+        unit_definition(self.unit)
+
+
+type EquipmentInput = Action | Exogenous | Setting
 
 
 class TransferTiming(Enum):
@@ -126,14 +172,14 @@ class Equipment:
     unit: ContinuousUnit
     params: object
     policy: IntegrationPolicy
-    actions: Mapping[str, Action] = field(default_factory=dict)
+    inputs: Mapping[str, EquipmentInput] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not self.name:
             raise ValueError("equipment name must not be empty")
-        for port, action in self.actions.items():
-            if not port or not isinstance(action, Action):
-                raise ValueError("equipment actions must map non-empty ports to Action declarations")
+        for port, declared in self.inputs.items():
+            if not port or not isinstance(declared, (Action, Exogenous, Setting)):
+                raise ValueError("equipment inputs must map non-empty ports to Action, Exogenous or Setting declarations")
 
 
 @dataclass(frozen=True)
@@ -175,7 +221,7 @@ class Plant:
             item.name: Node(
                 item.unit,
                 _initial_values(item.params),
-                inputs={port: action.name for port, action in item.actions.items()},
+                inputs={port: declared.name for port, declared in item.inputs.items() if not isinstance(declared, Setting)},
                 policy=item.policy,
                 step_sampler=item.unit if isinstance(item.unit, HeldOutlets) and held[item.name] else None,
                 sampled_inputs=tuple(held[item.name].values()),
@@ -194,16 +240,88 @@ class Plant:
             self.ledgers,
         )
 
+    def bind(
+        self,
+        control_period: tuple[float, str],
+        substeps: int,
+        initial_state: Callable[[Params, Mapping[str, Stream]], Mapping[str, object]],
+        initial_modes: Mapping[str, bool | int] | None = None,
+        integrator: Integrator = "rk4",
+        budget: AdvanceBudget = DEFAULT_BUDGET,
+    ) -> BoundModel:
+        """Bind the compiled plant with an interface and instruments generated from its declarations.
+
+        Modes start at 0 unless given. Each Action, Setting and Measurement keeps its own instrument
+        parameters, named after the declaration, so names must not collide.
+        """
+        flowsheet = self.compile()
+        signals: dict[str, InputSignalSpec] = {}
+        actuators: dict[str, ActuatorBinding] = {}
+        defaults: dict[str, object] = {}
+        actions: list[ActionSpec] = []
+        exogenous: list[ExogenousSpec] = []
+        for item in self.equipment:
+            for port, declared in item.inputs.items():
+                signal = flowsheet.routes[item.name][port]
+                if signal in signals:
+                    continue  # a shared action or exogenous route is declared once
+                signals[signal] = InputSignalSpec((), declared.unit)
+                match declared:
+                    case Action(name=name, unit=unit, low=low, high=high):
+                        if low is None or high is None:
+                            raise ValueError(f"action {name!r} needs low and high to bind")
+                        actuators[name] = ActuatorBinding(PassthroughActuator(), signal, name, (), unit)
+                        defaults[name] = jnp.asarray(low)
+                        actions.append(ActionSpec(name, (), unit, low, high, ActuatorPort(name)))
+                    case Exogenous(name=name, unit=unit, low=low, high=high):
+                        exogenous.append(ExogenousSpec(name, signal, (), unit, low, high))
+                    case Setting(value=value, unit=unit):
+                        actuators[signal] = ActuatorBinding(PassthroughActuator(), signal, signal, (), unit)
+                        defaults[signal] = jnp.asarray(value)
+            outlets = item.unit.outlet_ports
+            for outlet, port in _held_outlets(item.unit).items():
+                flow_unit = "m3/h" if outlets[outlet].phase is Phase.LIQUID else "mol/h"
+                signals[flowsheet.routes[item.name][port]] = InputSignalSpec((), flow_unit)
+        sensors: dict[str, SensorBinding] = {}
+        observations: list[SensorSpec] = []
+        for measurement in self.measurements:
+            if measurement.name in defaults:
+                raise ValueError(f"measurement {measurement.name!r} collides with an input declaration's instrument")
+            sensors[measurement.name] = SensorBinding(measurement.instrument, measurement.name, (), measurement.unit, measurement.reference)
+            defaults[measurement.name] = _initial_values(measurement.params)
+            if measurement.observed:
+                if measurement.low is None or measurement.high is None:
+                    raise ValueError(f"observed measurement {measurement.name!r} needs low and high to bind")
+                observations.append(
+                    SensorSpec(measurement.name, (), measurement.unit, measurement.low, measurement.high, measurement.name)
+                )
+        instrumentation = Instrumentation(sensors, actuators, {}, signals, defaults)
+        return bind(
+            flowsheet,
+            instrumentation,
+            Interface(tuple(actions), tuple(exogenous), tuple(observations)),
+            float(convert_unit(*control_period, "h")),
+            substeps,
+            initial_state,
+            {mode: 0 for mode in flowsheet.mode_ports} if initial_modes is None else initial_modes,
+            budget,
+            integrator,
+        )
+
     def parameter_space(self) -> ParameterSpace:
-        source = Params(nodes={item.name: item.params for item in self.equipment}, instruments={})
-        template = Params(nodes={item.name: _initial_values(item.params) for item in self.equipment}, instruments={})
+        instruments = {measurement.name: measurement.params for measurement in self.measurements}
+        source = Params(nodes={item.name: item.params for item in self.equipment}, instruments=instruments)
+        template = Params(
+            nodes={item.name: _initial_values(item.params) for item in self.equipment},
+            instruments={name: _initial_values(params) for name, params in instruments.items()},
+        )
         coordinates = tuple(
             leaf.coordinate(_parameter_name(path), jax.tree_util.keystr(path))
             for path, leaf in jax.tree_util.tree_leaves_with_path(source)
             if isinstance(leaf, Fitted)
         )
         if not coordinates:
-            raise ValueError("plant declares no fitted equipment parameters")
+            raise ValueError("plant declares no fitted equipment or instrument parameters")
         return ParameterSpace(coordinates, template)
 
 
@@ -227,8 +345,8 @@ def _initial_values(params: object) -> object:
 
 def _parameter_name(path: tuple[object, ...]) -> str:
     parts = tuple(_path_part(key) for key in path)
-    if len(parts) < 2 or parts[0] != "nodes" or not isinstance(parts[1], str):
-        raise ValueError(f"fitted parameter path is not equipment-scoped: {jax.tree_util.keystr(path)}")
+    if len(parts) < 2 or parts[0] not in ("nodes", "instruments") or not isinstance(parts[1], str):
+        raise ValueError(f"fitted parameter path is not equipment- or measurement-scoped: {jax.tree_util.keystr(path)}")
     equipment = parts[1]
     local_path = parts[2:]
     local_name = ".".join(str(part) for part in local_path)
