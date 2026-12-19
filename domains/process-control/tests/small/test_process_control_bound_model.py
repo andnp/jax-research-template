@@ -1053,6 +1053,61 @@ def test_bound_model_status_exposes_accepted_ledger_quadratures() -> None:
     assert delivered == pytest.approx(float(volume_change), abs=1e-8)
 
 
+def _leaf_signature(quadratures: Mapping[str, Mapping[str, jax.Array]]) -> list[tuple[str, tuple[int, ...], str]]:
+    leaves = jax.tree_util.tree_flatten_with_path(quadratures)[0]
+    return [(jax.tree_util.keystr(path), leaf.shape, str(leaf.dtype)) for path, leaf in leaves]
+
+
+def test_ledger_quadratures_keep_structure_shape_and_dtype_across_init_held_and_success() -> None:
+    """Automatic outlet ledgers appear with one structure at init, on a held step and on a successful step."""
+    model = _continuous_flow_model()
+    params = model.default_params()
+    inlet = _inlet(0.0)
+    handle, _, initial_status = model.init(jax.random.key(63), params, inlet)
+    _, _, success = jax.jit(model.step)(handle, {"outlet": jnp.asarray(75.0)}, inlet, jax.random.key(64), params)
+    _, _, held = jax.jit(model.step)(handle, {"outlet": jnp.asarray(jnp.nan)}, inlet, jax.random.key(65), params)
+
+    assert bool(held.held_last_good)
+    assert not bool(success.held_last_good)
+    assert set(initial_status.ledger_quadratures) == {ledger.name for ledger in model.flowsheet.ledgers}
+    assert "tank.outlet" in initial_status.ledger_quadratures
+    expected = _leaf_signature(initial_status.ledger_quadratures)
+    assert jax.tree.structure(success.ledger_quadratures) == jax.tree.structure(initial_status.ledger_quadratures)
+    assert jax.tree.structure(held.ledger_quadratures) == jax.tree.structure(initial_status.ledger_quadratures)
+    assert _leaf_signature(success.ledger_quadratures) == expected
+    assert _leaf_signature(held.ledger_quadratures) == expected
+
+
+def test_automatic_outlet_ledger_integrates_each_component_at_the_outlet_concentration() -> None:
+    """The outlet ledger is named after its port, and at a uniform 1 kg/m3 the inert integral equals the volume integral."""
+    model = _continuous_flow_model()
+    params = model.default_params()
+    inlet = _inlet(0.0)
+    handle, _, _ = model.init(jax.random.key(66), params, inlet)
+
+    _, _, status = jax.jit(model.step)(handle, {"outlet": jnp.asarray(75.0)}, inlet, jax.random.key(67), params)
+
+    ledger = next(ledger for ledger in model.flowsheet.ledgers if ledger.name == "tank.outlet")
+    assert ledger.units == {"volume": "m3/h", "inert": "kg/h"}
+    outlet = status.ledger_quadratures["tank.outlet"]
+    assert float(outlet["volume"]) > 0.0
+    assert float(outlet["inert"]) == pytest.approx(float(outlet["volume"]), rel=1e-6)
+
+
+def test_hand_ledger_named_like_an_automatic_outlet_raises() -> None:
+    """An explicit ledger may not reuse the name of an automatic outlet ledger."""
+    flowsheet = _continuous_flow_model().flowsheet
+
+    with pytest.raises(ValueError, match="ledger names must be unique"):
+        build_flowsheet(
+            flowsheet.nodes,
+            (),
+            flowsheet.external_inlets,
+            flowsheet.external_outlets,
+            ledgers=(replace(_flow_ledger(), name="tank.outlet"),),
+        )
+
+
 def test_continuous_ramp_treats_infinite_rate_as_a_boundary_jump() -> None:
     """An infinite ramp rate jumps to command at the boundary while finite rates remain continuous."""
     pump = RampLimitedPump()

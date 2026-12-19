@@ -9,6 +9,7 @@ import jax.numpy as jnp
 from jax.flatten_util import ravel_pytree
 
 from process_control._jax_dataclass import jax_dataclass
+from process_control.conservation.transfers import liquid_transfer_ledger
 from process_control.event_registry import compile_registry
 from process_control.events import EventPoint
 from process_control.field_graph import CompiledGroups, External, GroupId, Source, compile_groups
@@ -18,6 +19,7 @@ from process_control.fields import (
     FieldRef,
     GroupResult,
     LocalField,
+    Phase,
     PortSpec,
     PrescribedContext,
     StreamField,
@@ -837,6 +839,14 @@ def build_flowsheet(
     once, so the graph conserves flow. Connected ports must agree on schema and phase. `ledgers` declare
     the plant-level rates whose accepted quadratures an advance returns, keyed by ledger name.
     """
+    outlet_ledgers = [
+        liquid_transfer_ledger(f"{node}.{port}", Port(node, port), spec.schema)
+        for node, graph_node in nodes.items()
+        for port, spec in graph_node.unit.outlet_ports.items()
+        # Gas outlets have no molar transfer rule yet, so they are not integrated.
+        if spec.phase is Phase.LIQUID
+    ]
+    ledgers = (*outlet_ledgers, *ledgers)
     names = [ledger.name for ledger in ledgers]
     if len(set(names)) != len(names) or PROJECTION in names:
         raise ValueError(f"ledger names must be unique and not {PROJECTION!r}: {names}")

@@ -28,7 +28,7 @@ from process_control.units.exchange import (
 from process_control.units.reactive_cstr import ReactiveCSTR, ReactiveCSTRParams, nonnegative
 
 TRACER = ComponentBasis("g/m3", Quantity.PROXY, "tracer")
-CHARGE = ComponentBasis("mol/m3", Quantity.EQUIVALENT, "charge")
+CHARGE = ComponentBasis("eq/m3", Quantity.EQUIVALENT, "charge")
 
 SCHEMA = ComponentSchema(names=("tracer", "oxygen"), particulate=(False, False), tss_factor=(0.0, 0.0), bases=(TRACER, OXYGEN_BASIS))
 SIGNED_SCHEMA = ComponentSchema(names=("tracer", "charge"), particulate=(False, False), tss_factor=(0.0, 0.0), bases=(TRACER, CHARGE))
