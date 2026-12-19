@@ -10,8 +10,9 @@ from process_control.conservation.continuity import inventory_residual
 from process_control.controllers.loop_mode import LoopModeCodes
 from process_control.integration_records import AdvanceStatus
 from process_control.model import BoundModel, Handle, Params, StepStatus
+from process_control.units.contract import unit_outlets
 from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA
-from process_control.units.h2s_scrubber.plant import ScrubberPlantState
+from process_control.units.h2s_scrubber.plant import BLEACH_PUMP_FLOW_RATES, STEP_COLUMN, ScrubberPlantState
 from process_control.units.h2s_scrubber.sump import sump_concentrations
 from process_control_benchmarks.environment import EnvParams
 from process_control_benchmarks.h2s_scrubber.config import (
@@ -53,6 +54,34 @@ def _sump_amounts(step: BelowCrestStep, handle: Handle) -> dict[str, jax.Array]:
     assert isinstance(inspected, ScrubberPlantState)
     amounts = sump_concentrations(inspected.sump, step.config.sulfate_fraction) * inspected.sump.volume_m3
     return dict(zip(LIQUID_SCHEMA.names, amounts, strict=True))
+
+
+def test_scrubber_rates_use_resolved_recirculation_and_overflow_streams() -> None:
+    """Scrubber energy and sump balances consume the evaluated outlet streams."""
+    config = H2SScrubberConfig()
+    model = make_h2s_scrubber_environment(config).model
+    params = model.default_params()
+    exogenous = initial_exogenous(config)
+    handle, _, status = model.init(jax.random.key(7), params, exogenous)
+    assert status.integration_status == AdvanceStatus.SUCCESS
+    state = model.inspect(handle)["plant.scrubber"].value
+    node = model.flowsheet.nodes["scrubber"]
+    inputs = {name: jnp.asarray(0.0) for name in node.unit.input_ports}
+    inputs[BLEACH_PUMP_FLOW_RATES] = jnp.zeros((1,))
+    inputs[STEP_COLUMN] = jnp.zeros((len(LIQUID_SCHEMA.names) + 6,))
+    outlets = unit_outlets(node.unit, state, {}, inputs, node.params)
+    altered = dict(outlets)
+    altered["recirculation"] = replace(outlets["recirculation"], flow=outlets["recirculation"].flow + 2.0)
+    altered["overflow"] = replace(outlets["overflow"], flow=outlets["overflow"].flow + 0.01)
+
+    baseline = node.unit.derivatives(state, {}, inputs, node.params, outlets)
+    updated = node.unit.derivatives(state, {}, inputs, node.params, altered)
+
+    assert jnp.allclose(updated.sump.volume_m3 - baseline.sump.volume_m3, -0.01)
+    assert jnp.allclose(
+        updated.energy_kwh - baseline.energy_kwh,
+        2.0 * node.params.energy_kwh_per_m3,
+    )
 
 
 @pytest.fixture(scope="module")
