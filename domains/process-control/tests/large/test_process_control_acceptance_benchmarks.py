@@ -65,7 +65,7 @@ CASES = (
         pinned_exogenous={"caustic_mode": 32.0},
     ),
     BenchmarkCase("dewatering", lambda: make_dewatering_environment().model, "dryness", "dryness"),
-    BenchmarkCase("drinking_water_train", lambda: make_drinking_water_environment().model, "cl2_sensor", "cl2_residual"),
+    BenchmarkCase("drinking_water_train", lambda: make_drinking_water_environment().model, "cl2_residual", "cl2_residual"),
     BenchmarkCase("combined_np", lambda: make_combined_np_environment().model, "po4", "po4"),
     BenchmarkCase("ph_neutralization", lambda: make_ph_neutralization_environment().model, "ph_1", "ph_1"),
 )

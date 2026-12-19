@@ -2,25 +2,19 @@ from collections.abc import Mapping
 from dataclasses import replace
 
 import jax.numpy as jnp
+from process_control.authoring import Action, Equipment, EquipmentPort, Exogenous, Inlet, Measurement, Plant, Transfer
 from process_control.fields import PrescribedContext
-from process_control.flowsheet import Node, Port, build_flowsheet
+from process_control.flowsheet import Port
 from process_control.instrumentation import (
-    ActuatorBinding,
-    ActuatorPort,
-    InputSignalSpec,
-    Instrumentation,
-    PassthroughActuator,
-    PassthroughInstrument,
     RampLimitedPump,
     RampPumpParams,
     ResponseAnalyzerInstrument,
     ResponseAnalyzerParams,
-    SensorBinding,
-    actuator_output_signal,
 )
 from process_control.integration_policy import finite_only_policy
 from process_control.kinetics import ZERO_CELSIUS
 from process_control.measurements import (
+    ActuatorOutput,
     DiagnosticReference,
     IntervalIntegral,
     inlet_flow_reference,
@@ -29,7 +23,7 @@ from process_control.measurements import (
     port_component_reference,
     port_flow_reference,
 )
-from process_control.model import ActionSpec, BoundModel, ExogenousSpec, FieldSpec, Interface, Params, SensorSpec, bind
+from process_control.model import BoundModel, Params
 from process_control.streams import Stream
 from process_control.units.chlorine_demand import CHLORINE_BULK_DECAY_RATE
 from process_control.units.chlorine_treatment import (
@@ -95,290 +89,114 @@ def build_drinking_water_model(config: DrinkingWaterTrainConfig) -> BoundModel:
             CHLORINE_BULK_DECAY_RATE: jnp.asarray(config.cl2_decay_rate_per_h),
         },
     )
-    flowsheet = build_flowsheet(
-        {
-            "coagulation": Node(
-                coagulation,
-                coagulation_params,
-                {
-                    TURBIDITY_INPUT: "raw_turbidity",
-                    COAGULANT_DOSE_INPUT: COAGULANT_DOSE_INPUT,
-                    "temperature_k": "temperature_k",
-                },
-                policy=finite_only_policy(),
-            ),
-            "membrane": Node(
-                membrane,
-                config.membrane,
-                {
-                    FLUX_INPUT: "flux",
-                    SCOUR_INPUT: "air_scour",
-                    BACKWASH_INPUT: BACKWASH_INPUT,
-                },
-                policy=membrane_policy(membrane),
-            ),
-            "chlorine_dose": Node(
-                chlorine_treatment,
-                chlorine_treatment_params,
-                {CHLORINE_DOSE_INPUT: CHLORINE_DOSE_INPUT, "temperature_k": "temperature_k"},
-                policy=finite_only_policy(),
-            ),
-            "chlorine": Node(
-                chlorine,
-                chlorine_params,
-                {"temperature_k": "temperature_k"},
-                policy=finite_only_policy(),
-            ),
-        },
-        (
-            (Port("coagulation", "out"), Port("membrane", "feed")),
-            (Port("membrane", "permeate"), Port("chlorine_dose", "feed")),
-            (Port("chlorine_dose", "out"), Port("chlorine", "in")),
-        ),
-        {"feed": Port("coagulation", "feed")},
-        {
-            "finished_water": Port("chlorine", "out"),
-            "retentate": Port("membrane", "retentate"),
-        },
-        ledgers=(membrane_ledger(),),
-    )
     flow_high = config.max_flow
     tss_high = config.turbidity_max * config.coagulation.tss_per_turbidity
-    units = tuple(basis.unit for basis in schema.bases)
-    lows = (0.0, 2.0, 0.0)
-    highs = (tss_high, 10.0, 0.0)
-    coagulant_pump = RampLimitedPump()
-    chlorine_pump = RampLimitedPump()
-    backwash_pump = PassthroughActuator()
-    actuators: dict[str, ActuatorBinding] = {
-        COAGULANT_DOSE_INPUT: ActuatorBinding(
-            coagulant_pump,
-            COAGULANT_DOSE_INPUT,
-            "coagulant_pump",
-            (),
-            "mg/L",
-            continuous=coagulant_pump.continuous_input,
+    max_tmp = config.membrane.max_tmp * 2.0
+    temperature = Exogenous("temperature_k", "K", TEMPERATURE_K, TEMPERATURE_K)
+    policy = finite_only_policy()
+
+    def ramp(name: str, unit: str, high: float) -> Action:
+        return Action(name, unit, 0.0, high, RampLimitedPump(), RampPumpParams(jnp.asarray(0.0), jnp.asarray(high), jnp.asarray(1e6)))
+
+    def analyzer(t90_h: float, high: float, noise_std: float) -> tuple[ResponseAnalyzerInstrument, ResponseAnalyzerParams]:
+        instrument = ResponseAnalyzerInstrument(order=1, noise_period_h=config.dt_h, sample_interval_h=config.sensor_sample_interval_h)
+        params = ResponseAnalyzerParams(jnp.asarray(t90_h), jnp.asarray(0.0), jnp.asarray(high), jnp.asarray(noise_std), jnp.asarray(0.0))
+        return instrument, params
+
+    equipment = (
+        Equipment(
+            "coagulation",
+            coagulation,
+            coagulation_params,
+            policy,
+            {
+                TURBIDITY_INPUT: Exogenous("raw_turbidity", "NTU", config.turbidity_min, config.turbidity_max),
+                COAGULANT_DOSE_INPUT: ramp("coagulant_dose", "mg/L", config.coagulant_dose_max),
+                "temperature_k": temperature,
+            },
         ),
-        CHLORINE_DOSE_INPUT: ActuatorBinding(
-            chlorine_pump,
-            CHLORINE_DOSE_INPUT,
-            "chlorine_pump",
-            (),
-            "mg/L as Cl2",
-            continuous=chlorine_pump.continuous_input,
+        Equipment(
+            "membrane",
+            membrane,
+            config.membrane,
+            membrane_policy(membrane),
+            {
+                FLUX_INPUT: Exogenous("flux", "m/h", 0.0, config.flux_max),
+                SCOUR_INPUT: Exogenous("air_scour", "dimensionless", config.air_scour, config.air_scour),
+                BACKWASH_INPUT: Action("backwash", "dimensionless", 0.0, 1.0),
+            },
         ),
-        BACKWASH_INPUT: ActuatorBinding(
-            backwash_pump,
-            BACKWASH_INPUT,
-            "backwash_pump",
-            (),
-            "dimensionless",
+        Equipment(
+            "chlorine_dose",
+            chlorine_treatment,
+            chlorine_treatment_params,
+            policy,
+            {CHLORINE_DOSE_INPUT: ramp("chlorine_dose", "mg/L as Cl2", config.cl2_dose_max), "temperature_k": temperature},
         ),
-    }
-    instrumentation = Instrumentation(
-        sensors={
-            "raw_turbidity": SensorBinding(
-    PassthroughInstrument(),
-    "raw_turbidity_sensor",
-    (),
-    "NTU",
-    input_signal_reference("raw_turbidity"),
-),
-            "post_coag_tss": SensorBinding(
-    PassthroughInstrument(),
-    "post_coag_tss",
-    (),
-    "g/m3",
-    _stream_component(Port("coagulation", "out"), schema.index("tss")),
-),
-            "post_coag_doc": SensorBinding(
-    PassthroughInstrument(),
-    "post_coag_doc",
-    (),
-    "mg/L",
-    _stream_component(Port("coagulation", "out"), schema.index("doc")),
-),
-            "tmp": SensorBinding(
-    ResponseAnalyzerInstrument(order=1, noise_period_h=config.dt_h, sample_interval_h=config.sensor_sample_interval_h),
-    "tmp_sensor",
-    (),
-    "Pa",
-    _diagnostic_read("tmp_pa"),
-),
-            "tmp_ideal": SensorBinding(
-    PassthroughInstrument(),
-    "tmp_ideal",
-    (),
-    "Pa",
-    _diagnostic_read("tmp_pa"),
-),
-            "permeate_flow": SensorBinding(
-    PassthroughInstrument(),
-    "permeate_flow",
-    (),
-    "m3/h",
-    _stream_flow(Port("membrane", "permeate")),
-),
-            "permeate_tss": SensorBinding(
-    PassthroughInstrument(),
-    "permeate_tss",
-    (),
-    "g/m3",
-    _stream_component(Port("membrane", "permeate"), schema.index("tss")),
-),
-            "permeate_doc": SensorBinding(
-    PassthroughInstrument(),
-    "permeate_doc",
-    (),
-    "mg/L",
-    _stream_component(Port("membrane", "permeate"), schema.index("doc")),
-),
-            "cl2_residual": SensorBinding(
-    ResponseAnalyzerInstrument(order=1, noise_period_h=config.dt_h, sample_interval_h=config.sensor_sample_interval_h),
-    "cl2_sensor",
-    (),
-    "mg/L as Cl2",
-    _outlet_component("finished_water", schema.index("free_chlorine")),
-),
-            "cl2_ideal": SensorBinding(
-    PassthroughInstrument(),
-    "cl2_ideal",
-    (),
-    "mg/L as Cl2",
-    _outlet_component("finished_water", schema.index("free_chlorine")),
-),
-            "backwash_time": SensorBinding(
-    PassthroughInstrument(),
-    "backwash_time",
-    (),
-    "h",
-    IntervalIntegral("membrane", "backwash_time"),
-),
-            "permeate_volume": SensorBinding(
-    PassthroughInstrument(),
-    "permeate_volume",
-    (),
-    "m3",
-    IntervalIntegral("membrane.permeate", "volume"),
-),
-            "pumping_energy": SensorBinding(
-    PassthroughInstrument(),
-    "pumping_energy",
-    (),
-    "kWh",
-    IntervalIntegral("membrane", "pumping_energy"),
-),
-            "coagulant_dose": SensorBinding(
-    PassthroughInstrument(),
-    "coagulant_dose_sensor",
-    (),
-    "mg/L",
-    _actuator_read(COAGULANT_DOSE_INPUT),
-),
-            "chlorine_dose": SensorBinding(
-    PassthroughInstrument(),
-    "chlorine_dose_sensor",
-    (),
-    "mg/L as Cl2",
-    _actuator_read(CHLORINE_DOSE_INPUT),
-),
-            "flow": SensorBinding(
-    PassthroughInstrument(),
-    "flow_sensor",
-    (),
-    "m3/h",
-    inlet_flow_reference("feed"),
-),
-        },
-        actuators=actuators,
-        loops={},
-        signals={
-            COAGULANT_DOSE_INPUT: InputSignalSpec((), "mg/L"),
-            CHLORINE_DOSE_INPUT: InputSignalSpec((), "mg/L as Cl2"),
-            BACKWASH_INPUT: InputSignalSpec((), "dimensionless"),
-            "raw_turbidity": InputSignalSpec((), "NTU"),
-            "temperature_k": InputSignalSpec((), "K"),
-            "flux": InputSignalSpec((), "m/h"),
-            "air_scour": InputSignalSpec((), "dimensionless"),
-        },
-        default_params={
-            "raw_turbidity_sensor": None,
-            "post_coag_tss": None,
-            "post_coag_doc": None,
-            "tmp_sensor": ResponseAnalyzerParams(
-                jnp.asarray(config.tmp_t90_h), jnp.asarray(0.0), jnp.asarray(config.membrane.max_tmp * 2.0),
-                jnp.asarray(config.tmp_noise_std), jnp.asarray(0.0),
-            ),
-            "tmp_ideal": None,
-            "permeate_flow": None,
-            "permeate_tss": None,
-            "permeate_doc": None,
-            "cl2_sensor": ResponseAnalyzerParams(
-                jnp.asarray(config.cl2_t90_h), jnp.asarray(0.0), jnp.asarray(5.0),
-                jnp.asarray(config.cl2_noise_std), jnp.asarray(0.0),
-            ),
-            "cl2_ideal": None,
-            "backwash_time": None,
-            "permeate_volume": None,
-            "pumping_energy": None,
-            "coagulant_dose_sensor": None,
-            "chlorine_dose_sensor": None,
-            "flow_sensor": None,
-            "coagulant_pump": RampPumpParams(
-                jnp.asarray(0.0), jnp.asarray(config.coagulant_dose_max), jnp.asarray(1e6)
-            ),
-            "chlorine_pump": RampPumpParams(jnp.asarray(0.0), jnp.asarray(config.cl2_dose_max), jnp.asarray(1e6)),
-            "backwash_pump": jnp.asarray(0.0),
-        },
+        Equipment("chlorine", chlorine, chlorine_params, policy, {"temperature_k": temperature}),
     )
-    return bind(
-        flowsheet,
-        instrumentation,
-        Interface(
-            actions=(
-                ActionSpec("coagulant_dose", (), "mg/L", 0.0, config.coagulant_dose_max, ActuatorPort(COAGULANT_DOSE_INPUT)),
-                ActionSpec("backwash", (), "dimensionless", 0.0, 1.0, ActuatorPort(BACKWASH_INPUT)),
-                ActionSpec("chlorine_dose", (), "mg/L as Cl2", 0.0, config.cl2_dose_max, ActuatorPort(CHLORINE_DOSE_INPUT)),
-            ),
-            exogenous=(
-                ExogenousSpec(
-                    "feed",
-                    "feed",
-                    fields={
-                        "flow": FieldSpec((), "m3/h", config.min_flow, flow_high),
-                        "components": FieldSpec((len(schema.names),), units, lows, highs),
-                        "temperature_k": FieldSpec((), "K", TEMPERATURE_K, TEMPERATURE_K),
-                        "pressure_pa": FieldSpec((), "Pa", PRESSURE_PA, PRESSURE_PA),
-                    },
-                ),
-                ExogenousSpec("raw_turbidity", "raw_turbidity", (), "NTU", config.turbidity_min, config.turbidity_max),
-                ExogenousSpec("flux", "flux", (), "m/h", 0.0, config.flux_max),
-                ExogenousSpec("air_scour", "air_scour", (), "dimensionless", config.air_scour, config.air_scour),
-                ExogenousSpec("temperature_k", "temperature_k", (), "K", TEMPERATURE_K, TEMPERATURE_K),
-            ),
-            sensors=(
-                SensorSpec("raw_turbidity", (), "NTU", config.turbidity_min, config.turbidity_max, "raw_turbidity"),
-                SensorSpec("post_coag_tss", (), "g/m3", 0.0, tss_high, "post_coag_tss"),
-                SensorSpec("post_coag_doc", (), "mg/L", 0.0, 10.0, "post_coag_doc"),
-                SensorSpec("tmp", (), "Pa", 0.0, config.membrane.max_tmp * 2.0, "tmp"),
-                SensorSpec("tmp_ideal", (), "Pa", 0.0, config.membrane.max_tmp * 2.0, "tmp_ideal"),
-                SensorSpec("permeate_flow", (), "m3/h", 0.0, flow_high, "permeate_flow"),
-                SensorSpec("permeate_tss", (), "g/m3", 0.0, tss_high, "permeate_tss"),
-                SensorSpec("permeate_doc", (), "mg/L", 0.0, 10.0, "permeate_doc"),
-                SensorSpec("cl2_residual", (), "mg/L as Cl2", 0.0, 5.0, "cl2_residual"),
-                SensorSpec("cl2_ideal", (), "mg/L as Cl2", 0.0, 5.0, "cl2_ideal"),
-                SensorSpec("backwash_time", (), "h", 0.0, 1e6, "backwash_time"),
-                SensorSpec("permeate_volume", (), "m3", 0.0, 1e9, "permeate_volume"),
-                SensorSpec("pumping_energy", (), "kWh", 0.0, 1e9, "pumping_energy"),
-                SensorSpec("coagulant_dose", (), "mg/L", 0.0, config.coagulant_dose_max, "coagulant_dose"),
-                SensorSpec("chlorine_dose", (), "mg/L as Cl2", 0.0, config.cl2_dose_max, "chlorine_dose"),
-                SensorSpec("flow", (), "m3/h", config.min_flow, flow_high, "flow"),
-            ),
+    tss = schema.index("tss")
+    doc = schema.index("doc")
+    measurements = (
+        Measurement(
+            "raw_turbidity", input_signal_reference(f"coagulation.{TURBIDITY_INPUT}"), "NTU", config.turbidity_min, config.turbidity_max
         ),
-        control_period=config.dt_h,
-        substeps=1,
-        initial_state=_initial_state,
-        initial_modes={
+        Measurement("post_coag_tss", _stream_component(Port("coagulation", "out"), tss), "g/m3", 0.0, tss_high),
+        Measurement("post_coag_doc", _stream_component(Port("coagulation", "out"), doc), "mg/L", 0.0, 10.0),
+        Measurement(
+            "tmp", _diagnostic_read("tmp_pa"), "Pa", 0.0, max_tmp, *analyzer(config.tmp_t90_h, max_tmp, config.tmp_noise_std)
+        ),
+        Measurement("tmp_ideal", _diagnostic_read("tmp_pa"), "Pa", 0.0, max_tmp),
+        Measurement("permeate_flow", _stream_flow(Port("membrane", "permeate")), "m3/h", 0.0, flow_high),
+        Measurement("permeate_tss", _stream_component(Port("membrane", "permeate"), tss), "g/m3", 0.0, tss_high),
+        Measurement("permeate_doc", _stream_component(Port("membrane", "permeate"), doc), "mg/L", 0.0, 10.0),
+        Measurement(
+            "cl2_residual",
+            _outlet_component("finished_water", schema.index("free_chlorine")),
+            "mg/L as Cl2",
+            0.0,
+            5.0,
+            *analyzer(config.cl2_t90_h, 5.0, config.cl2_noise_std),
+        ),
+        Measurement("cl2_ideal", _outlet_component("finished_water", schema.index("free_chlorine")), "mg/L as Cl2", 0.0, 5.0),
+        Measurement("backwash_time", IntervalIntegral("membrane", "backwash_time"), "h", 0.0, 1e6),
+        Measurement("permeate_volume", IntervalIntegral("membrane.permeate", "volume"), "m3", 0.0, 1e9),
+        Measurement("pumping_energy", IntervalIntegral("membrane", "pumping_energy"), "kWh", 0.0, 1e9),
+        Measurement(
+            "coagulant_dose", ActuatorOutput(f"coagulation.{COAGULANT_DOSE_INPUT}"), "mg/L", 0.0, config.coagulant_dose_max
+        ),
+        Measurement(
+            "chlorine_dose", ActuatorOutput(f"chlorine_dose.{CHLORINE_DOSE_INPUT}"), "mg/L as Cl2", 0.0, config.cl2_dose_max
+        ),
+        Measurement("flow", inlet_flow_reference("feed"), "m3/h", config.min_flow, flow_high),
+    )
+    feed = Inlet(
+        EquipmentPort("coagulation", "feed"),
+        (config.min_flow, flow_high),
+        ((0.0, 2.0, 0.0), (tss_high, 10.0, 0.0)),
+        (TEMPERATURE_K, TEMPERATURE_K),
+        (PRESSURE_PA, PRESSURE_PA),
+    )
+    plant = Plant(
+        equipment,
+        (
+            Transfer(EquipmentPort("coagulation", "out"), EquipmentPort("membrane", "feed")),
+            Transfer(EquipmentPort("membrane", "permeate"), EquipmentPort("chlorine_dose", "feed")),
+            Transfer(EquipmentPort("chlorine_dose", "out"), EquipmentPort("chlorine", "in")),
+        ),
+        {"feed": feed},
+        {
+            "finished_water": EquipmentPort("chlorine", "out"),
+            "retentate": EquipmentPort("membrane", "retentate"),
+        },
+        measurements,
+        (membrane_ledger(),),
+    )
+    return plant.bind(
+        (config.dt_h, "h"),
+        1,
+        _initial_state,
+        {
             f"membrane.{BACKWASH_ACTIVE}": 0,
             f"membrane.{BACKWASH_LATCHED}": 0,
             f"membrane.{CIP_ACTIVE}": 0,
@@ -409,5 +227,3 @@ def _stream_flow(port: Port):
     return port_flow_reference(port)
 
 
-def _actuator_read(signal: str):
-    return input_signal_reference(actuator_output_signal(signal))
