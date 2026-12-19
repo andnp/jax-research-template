@@ -22,6 +22,7 @@ from process_control.gas_transfer.billet_schultes_1999 import (
     liquid_side_beta_a,
     wetted_area_ratio,
 )
+from process_control.unit_registry import SECONDS_PER_HOUR
 
 _KELVIN_OFFSET = 273.15
 _Scalar = jax.Array | float
@@ -55,9 +56,12 @@ def column_films(
     liquid_diffusivity_m2_per_s: _Scalar,
     gas_diffusivity_m2_per_s: _Scalar,
 ) -> ColumnFilms:
-    """Column film coefficients and effective interfacial area for one solute."""
-    u_v = jnp.asarray(gas_flow_m3_per_h / 3600.0 / column_area_m2)
-    u_l = liquid_flow_m3_per_h / 3600.0 / column_area_m2
+    """Column film coefficients and effective interfacial area for one solute.
+
+    Flows arrive in m3/h and become superficial velocities in m/s; the interfacial area returns in m2/m3.
+    """
+    u_v = jnp.asarray(gas_flow_m3_per_h / SECONDS_PER_HOUR / column_area_m2)
+    u_l = liquid_flow_m3_per_h / SECONDS_PER_HOUR / column_area_m2
     rho_l = water_density(liquid_temperature_c)
     nu_l = water_viscosity(liquid_temperature_c) / rho_l
     sigma_l = water_surface_tension(liquid_temperature_c)
