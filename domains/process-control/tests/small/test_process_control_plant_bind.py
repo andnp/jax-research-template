@@ -211,6 +211,11 @@ def test_an_actuator_output_is_measured_apart_from_the_signal_it_delivers() -> N
     assert (float(sensors["pump"]), float(sensors["delivered"])) == (40.0, 20.0)
 
 
+def test_control_period_keeps_double_precision_without_x64() -> None:
+    """A one-minute period is 1/60 h exactly as a Python float, not its float32 rounding."""
+    assert _plant(_level()).bind((1.0, "min"), 1, _initial).control_period == 1.0 / 60.0
+
+
 def test_observed_measurement_needs_bounds_to_bind() -> None:
     plant = _plant(_level(low=None, high=None))
 

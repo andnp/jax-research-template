@@ -367,7 +367,7 @@ class Plant:
             flowsheet,
             instrumentation,
             Interface(tuple(actions), tuple(exogenous), tuple(observations)),
-            float(convert_unit(*control_period, "h")),
+            _hours(*control_period),
             substeps,
             initial_state,
             {mode: 0 for mode in flowsheet.mode_ports} if initial_modes is None else initial_modes,
@@ -490,6 +490,14 @@ def _path_part(key: object) -> str | int:
     elif isinstance(key, jax.tree_util.SequenceKey):
         return key.idx
     raise TypeError(f"unsupported fitted parameter path key: {key!r}")
+
+
+def _hours(value: float, unit: str) -> float:
+    """Convert a period to hours in Python floats, so it keeps double precision when JAX runs in float32."""
+    source, hour = unit_definition(unit), unit_definition("h")
+    if source.dimension != hour.dimension:
+        raise ValueError(f"control period must be a time, got {unit!r} ({source.dimension})")
+    return value if unit == "h" else value * source.scale / hour.scale
 
 
 def convert_unit(value: float | jax.Array, source: str, target: str) -> jax.Array:
