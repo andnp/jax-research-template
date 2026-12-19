@@ -24,7 +24,7 @@ from process_control.acceptance import (
 )
 from process_control.acceptance.bound_model import BoundModelBuild, InventorySpec, InventoryTerm, TransferRoute
 from process_control.actuators.calibrated_flow import CalibratedFlowActuator
-from process_control.authoring import Action, Equipment, EquipmentField, EquipmentPort, Fitted, Measurement, Plant, Transfer, convert_unit
+from process_control.authoring import Action, Equipment, EquipmentPort, Fitted, Measurement, Plant, Transfer, convert_unit
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.conservation.transfers import liquid_transfer_ledger
 from process_control.fields import PrescribedContext
@@ -190,7 +190,7 @@ def _build(*, sensor_scale: float = 1.0, area_scale: float = 1.0) -> BoundModelB
         transfers=(Transfer(EquipmentPort("P101", "out"), EquipmentPort("T101", "inlet")),),
         inlets={},
         outlets={"drain": EquipmentPort("T101", "drain")},
-        measurements=(Measurement("LT101", EquipmentField("T101", "volume_m3"), "m", lag_s=0.0),),
+        measurements=(Measurement("LT101", StateReference("T101", ("volume_m3",)), "m"),),
         ledgers=(schema_ledger, drain_ledger),
     )
     flowsheet = plant.compile()
@@ -213,7 +213,7 @@ def _build(*, sensor_scale: float = 1.0, area_scale: float = 1.0) -> BoundModelB
         signals={signal: InputSignalSpec((), "V"), "T101.temperature_k": InputSignalSpec((), "K")},
         default_params={
             "lt101": LevelSensorParams(
-                t90=convert_unit(plant.measurements[0].lag_s, "s", "h"),
+                t90=convert_unit(0.0, "s", "h"),
                 low=jnp.asarray(0.0),
                 high=jnp.asarray(1.0),
                 noise_std=jnp.asarray(0.0),

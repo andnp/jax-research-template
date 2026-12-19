@@ -10,8 +10,10 @@ import jax
 import jax.numpy as jnp
 
 from process_control.flowsheet import Flowsheet, Node, Port, RhsEvaluation, build_flowsheet
+from process_control.instrumentation import PassthroughInstrument, SensorInstrument
 from process_control.integration_policy import IntegrationPolicy
 from process_control.ledger import LedgerSpec
+from process_control.measurements import MeasurementReference, ScaleReference, StateReference
 from process_control.model import Params
 from process_control.streams import Stream
 from process_control.sysid.parameter_space import ParameterCoordinate, ParameterSpace
@@ -40,16 +42,6 @@ class Action:
         unit_definition(self.unit)
 
 
-@dataclass(frozen=True)
-class EquipmentField:
-    equipment: str
-    field: str
-
-    def __post_init__(self) -> None:
-        if not self.equipment or not self.field:
-            raise ValueError("equipment and field names must not be empty")
-
-
 class TransferTiming(Enum):
     INTEGRATION_STAGE = "integration_stage"
     INTERVAL_START = "interval_start"
@@ -74,17 +66,22 @@ class Transfer:
 
 @dataclass(frozen=True)
 class Measurement:
+    """A typed reading of the plant through an instrument; observed readings need [low, high] to bind."""
+
     name: str
-    source: EquipmentField
+    reference: MeasurementReference
     unit: str
-    lag_s: float = 0.0
+    low: float | None = None
+    high: float | None = None
+    instrument: SensorInstrument = field(default_factory=PassthroughInstrument)
+    params: object = None
+    observed: bool = True
 
     def __post_init__(self) -> None:
         if not self.name:
-            raise ValueError("measurement name and source must not be empty")
+            raise ValueError("measurement name must not be empty")
         unit_definition(self.unit)
-        if self.lag_s < 0.0:
-            raise ValueError("measurement lag must be non-negative")
+        _check_bounds(f"measurement {self.name!r}", self.low, self.high)
 
 
 @dataclass(frozen=True)
@@ -157,10 +154,11 @@ class Plant:
             raise ValueError("measurement names must be unique")
         known = set(names)
         for measurement in self.measurements:
-            if measurement.source.equipment not in known:
-                raise ValueError(
-                    f"measurement {measurement.name!r} refers to unknown equipment {measurement.source.equipment!r}"
-                )
+            reference = measurement.reference
+            while isinstance(reference, ScaleReference):
+                reference = reference.source
+            if isinstance(reference, StateReference) and reference.equipment not in known:
+                raise ValueError(f"measurement {measurement.name!r} refers to unknown equipment {reference.equipment!r}")
 
     def compile(self) -> Flowsheet:
         held = {item.name: _held_outlets(item.unit) for item in self.equipment}
@@ -207,6 +205,13 @@ class Plant:
         if not coordinates:
             raise ValueError("plant declares no fitted equipment parameters")
         return ParameterSpace(coordinates, template)
+
+
+def _check_bounds(label: str, low: float | None, high: float | None) -> None:
+    if (low is None) != (high is None):
+        raise ValueError(f"{label} needs both low and high, or neither")
+    if low is not None and high is not None and not (isfinite(low) and isfinite(high) and low <= high):
+        raise ValueError(f"{label} bounds must be finite with low <= high")
 
 
 def _held_outlets(unit: ContinuousUnit) -> Mapping[str, str]:

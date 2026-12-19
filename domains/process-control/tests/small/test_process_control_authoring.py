@@ -5,7 +5,6 @@ from process_control._jax_dataclass import jax_dataclass
 from process_control.authoring import (
     Action,
     Equipment,
-    EquipmentField,
     EquipmentPort,
     Fitted,
     Measurement,
@@ -18,6 +17,7 @@ from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.fields import Phase, PortSpec, PrescribedContext
 from process_control.flowsheet import Mixer
 from process_control.integration_policy import finite_only_policy
+from process_control.measurements import ScaleReference, StateReference
 from process_control.units.holdup import HoldupParams, ThrottledDraw, ThrottledDrawParams, VariableHoldup, holdup_policy
 from process_control.units.hydraulics import PrismaticGeometry
 
@@ -59,7 +59,7 @@ def test_plant_compiles_equipment_and_explicit_shared_action_routes() -> None:
         )
         for name in ("M1", "M2")
     )
-    measurements = (Measurement("LT1", EquipmentField("M1", "out.level"), "m", lag_s=0.5),)
+    measurements = (Measurement("LT1", StateReference("M1", ("level",)), "m"),)
     transfers = (Transfer(EquipmentPort("M1", "out"), EquipmentPort("M2", "left")),)
     plant = Plant(
         mixers,
@@ -209,3 +209,21 @@ def test_fitted_rejects_initial_value_outside_bounds() -> None:
     """Require the initial value to be admissible for its fit bounds."""
     with pytest.raises(ValueError, match="within ordered bounds"):
         Fitted(1.0, bounds=(0.3, 0.9))
+
+
+def test_measurement_must_reference_declared_equipment() -> None:
+    """A state reference names equipment the plant declares."""
+    schema = ComponentSchema(
+        names=("tracer",), particulate=(False,), tss_factor=(0.0,),
+        bases=(ComponentBasis("kg/m3", Quantity.SPECIES, "tracer"),),
+    )
+    mixer = Mixer(PortSpec(schema, Phase.LIQUID), ("left", "right"), PrescribedContext(101325.0))
+    level = Measurement("LT", ScaleReference(StateReference("tank", ("volume_m3",)), 0.5), "m", 0.0, 1.0)
+
+    with pytest.raises(ValueError, match="unknown equipment 'tank'"):
+        Plant((Equipment("M", mixer, None, finite_only_policy()),), (), {}, {}, (level,))
+
+
+def test_measurement_bounds_come_in_pairs() -> None:
+    with pytest.raises(ValueError, match="both low and high"):
+        Measurement("LT", StateReference("M", ("volume_m3",)), "m", low=0.0)
