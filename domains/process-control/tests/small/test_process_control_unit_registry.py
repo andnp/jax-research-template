@@ -3,7 +3,7 @@
 import math
 
 import pytest
-from process_control.unit_registry import unit_definition, validate_unit
+from process_control.unit_registry import integrated_unit, unit_definition, validate_unit
 
 
 class TestVoltageLabels:
@@ -50,3 +50,24 @@ class TestBasisQualifiedMassLabels:
         assert rate.dimension == f"mass_flow[{basis}]"
         assert amount.scale == unit_definition(mass).scale
         assert rate.scale == unit_definition(f"{mass}/h").scale
+
+
+class TestIntegratedUnit:
+    """An hourly rate integrates over one hour to the amount label it strips down to."""
+
+    @pytest.mark.parametrize(
+        ("rate", "amount"),
+        [("m3/h", "m3"), ("g/h", "g"), ("kg/h", "kg"), ("g COD/h", "g COD"), ("kg N/h", "kg N")],
+    )
+    def test_hourly_rate_integrates_to_its_amount(self, rate: str, amount: str) -> None:
+        """Volume, plain mass and basis-qualified mass rates each name their integrated amount."""
+        assert integrated_unit(rate) == amount
+
+    @pytest.mark.parametrize(
+        ("rate", "message"),
+        [("kg/m3", "ending in '/h'"), ("m/h", "does not integrate"), ("mol/h", "unknown unit 'mol'")],
+    )
+    def test_non_flow_or_unregistered_rates_are_rejected(self, rate: str, message: str) -> None:
+        """Concentrations, velocities and rates without a registered amount fail with the reason."""
+        with pytest.raises(ValueError, match=message):
+            integrated_unit(rate)

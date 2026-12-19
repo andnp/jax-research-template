@@ -97,6 +97,17 @@ def unit_definition(label: str) -> UnitDefinition:
         raise ValueError(f"unknown unit {label!r}{suggestion}") from error
 
 
+def integrated_unit(rate: str) -> str:
+    """Return the amount label that an hourly rate label integrates to, checking the dimensions agree."""
+    if not rate.endswith("/h"):
+        raise ValueError(f"rate label {rate!r} must be an hourly rate ending in '/h'")
+    amount = rate.removesuffix("/h")
+    base, bracket, basis = unit_definition(amount).dimension.partition("[")
+    if unit_definition(rate).dimension != f"{base}_flow{bracket}{basis}":
+        raise ValueError(f"rate {rate!r} does not integrate to a {unit_definition(amount).dimension} amount")
+    return amount
+
+
 def validate_unit(unit: str | tuple[str, ...]) -> None:
     """Reject unknown labels, preserving component-unit tuples."""
     labels = (unit,) if isinstance(unit, str) else unit
