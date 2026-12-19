@@ -1,12 +1,16 @@
 """Host-side record of what each configured parameter value rests on and what would change if it were wrong."""
 
-from dataclasses import dataclass
+import json
+from collections.abc import Mapping
+from dataclasses import asdict, dataclass
 from difflib import get_close_matches
 from enum import StrEnum
+from hashlib import sha256
 from typing import Any
 
 import jax.numpy as jnp
 
+from process_control.provenance import Decision, Provenance, make_provenance
 from process_control.sysid.parameter_space import ParameterCoordinate, ParameterSpace, leaves_by_path
 from process_control.unit_registry import validate_unit
 
@@ -154,3 +158,60 @@ def _unknown_path(path: str, leaves: dict[str, Any]) -> ValueError:
     nearest = get_close_matches(path, tuple(leaves), n=1, cutoff=0.0)
     suggestion = f"; nearest valid path is {nearest[0]!r}" if nearest else ""
     return ValueError(f"parameter path {path!r} matches no leaf in the parameter tree{suggestion}")
+
+
+@dataclass(frozen=True, slots=True)
+class AssumptionEvidence:
+    """A clean assumption table bound to its input hashes, timing convention and revision."""
+
+    timing_convention: str
+    inputs: tuple[tuple[str, str], ...]
+    table: AssumptionTable
+    provenance: Provenance
+
+
+def build_assumption_evidence(
+    table: AssumptionTable,
+    *,
+    inputs: Mapping[str, bytes],
+    git_sha: str,
+    timing_convention: str,
+) -> AssumptionEvidence:
+    """Bind a table with no problem rows to input hashes, revision and named decisions."""
+    if table.problems:
+        raise ValueError(f"assumption table has unresolved rows: {', '.join(row.path for row in table.problems)}")
+    input_hashes = tuple((name, sha256(data).hexdigest()) for name, data in sorted(inputs.items()))
+    body = {
+        "inputs": dict(input_hashes),
+        "timing_convention": timing_convention,
+        "table": [_row_record(row) for row in table.rows],
+    }
+    decisions = [
+        Decision("conversion-basis", "values stay in their declared registry unit; no conversion is applied"),
+        Decision("timing-convention", timing_convention),
+        Decision("fitted-coordinate-order", ", ".join(row.path for row in table.fitted)),
+        Decision(
+            "fixed-fitted-split",
+            f"{len(table.fitted)} fitted, {len(table.rows) - len(table.fitted)} fixed",
+        ),
+    ]
+    for row in table.rows:
+        if row.assumption is not None:
+            decisions.append(Decision(f"assumption:{row.path}", row.assumption.decision_if_wrong))
+    provenance = make_provenance(_canonical_bytes(body), ("process-control",), git_sha, tuple(decisions))
+    return AssumptionEvidence(timing_convention, input_hashes, table, provenance)
+
+
+def _row_record(row: AssumptionRow) -> dict[str, Any]:
+    return {
+        "path": row.path,
+        "status": row.status.value,
+        "value": row.value,
+        "detail": row.detail,
+        "assumption": None if row.assumption is None else asdict(row.assumption),
+        "coordinate": None if row.coordinate is None else asdict(row.coordinate),
+    }
+
+
+def _canonical_bytes(body: Mapping[str, Any]) -> bytes:
+    return json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
