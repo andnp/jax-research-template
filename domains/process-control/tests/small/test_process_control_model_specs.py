@@ -1,17 +1,12 @@
 import jax
 import jax.numpy as jnp
 import pytest
-from process_control.controllers.loop_mode import LoopModeCodes
-from process_control.controllers.pid_instrument import PIDLoopInstrument
+from process_control.authoring import Action, Exogenous, Measurement, PIDLoop
 from process_control.flowsheet import FlowsheetReport
 from process_control.instrumentation import (
-    ActuatorBinding,
     ActuatorPort,
     InputSignalSpec,
-    LoopBinding,
-    PassthroughInstrument,
     RampLimitedPump,
-    SensorBinding,
 )
 from process_control.measurements import (
     SignalReference,
@@ -74,8 +69,8 @@ def test_params_are_one_named_jax_pytree():
     assert jnp.array_equal(leaves[1], 0.02)
 
 
-def test_instrumentation_rejects_unknown_units_with_nearest_known_label() -> None:
-    """Reject unknown unit labels at every instrumentation declaration boundary.
+def test_declarations_reject_unknown_units_with_nearest_known_label() -> None:
+    """Reject unknown unit labels at every plant declaration boundary.
 
     The error should identify a nearby registered unit label.
     """
@@ -83,22 +78,16 @@ def test_instrumentation_rejects_unknown_units_with_nearest_known_label() -> Non
         FieldSpec((), "m3h", 0.0, 1.0)
 
     with pytest.raises(ValueError, match="unknown unit.*nearest known unit"):
-        SensorBinding(
-    PassthroughInstrument(),
-    "level",
-    (),
-    "furlongs",
-    SignalReference("level"),
-)
+        Measurement("level", SignalReference("level"), "furlongs")
 
     with pytest.raises(ValueError, match="unknown unit.*nearest known unit"):
-        ActuatorBinding(RampLimitedPump(), "pump.command", "pump", (), "furlongs")
+        Action("pump", "furlongs")
 
     with pytest.raises(ValueError, match="unknown unit.*nearest known unit"):
-        LoopBinding(PIDLoopInstrument(LoopModeCodes(0, 1)), "level", "pump", None, "loop", (), "furlongs")
+        Exogenous("ambient", "furlongs", 0.0, 1.0)
 
     with pytest.raises(ValueError, match="unknown unit.*nearest known unit"):
-        InputSignalSpec((), "furlongs")
+        PIDLoop("loop", "level", "furlongs", None, RampLimitedPump(), None)
 
 
 def test_measurement_references_resolve_typed_state_and_signal_values() -> None:

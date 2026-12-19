@@ -5,32 +5,25 @@ from typing import override
 import jax
 import jax.numpy as jnp
 import pytest
-from process_control.acceptance.adapter import Exogenous, Step
+from process_control.acceptance.adapter import Exogenous as ExogenousValues
+from process_control.acceptance.adapter import Step
 from process_control.acceptance.bound_model import (
     BoundModelBuild,
 )
 from process_control.acceptance.closure import inventory_closure
 from process_control.acceptance.report import Verdict
 from process_control.actuators.ramp_limited import RampLimitedActuatorState
+from process_control.authoring import Action, Equipment, EquipmentPort, Exogenous, Inlet, Measurement, PIDLoop, Plant
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.controllers.loop_mode import LoopModeCodes
 from process_control.controllers.pid_instrument import PIDLoopInstrument, PIDLoopParams
 from process_control.fields import EvaluationGroup, GroupResult, LocalField, Phase, PortSpec, PrescribedContext, StreamField
-from process_control.flowsheet import ContinuousInput, Node, Port, RhsEvaluation, build_flowsheet
+from process_control.flowsheet import ContinuousInput, RhsEvaluation, build_flowsheet
 from process_control.instrumentation import (
-    ActuatorBinding,
-    ActuatorPort,
-    InputSignalSpec,
-    Instrumentation,
     LevelSensor,
     LevelSensorParams,
-    LoopBinding,
-    LoopSetpoint,
-    PassthroughInstrument,
     RampLimitedPump,
     RampPumpParams,
-    SensorBinding,
-    actuator_output_signal,
 )
 from process_control.integration import Integrator, _advance_impl, _replay_accepted_path, advance_ode
 from process_control.integration_policy import finite_only_policy
@@ -46,12 +39,21 @@ from process_control.measurements import (
     input_signal_reference,
     outlet_flow_reference,
 )
-from process_control.model import ActionSpec, BoundModel, ExogenousSpec, FieldSpec, Handle, Interface, Params, SensorSpec, StepStatus, bind
+from process_control.model import BoundModel, Handle, Params, StepStatus
 from process_control.sensors.response_time import SensorState
 from process_control.streams import Stream
 from process_control.sysid.parameter_space import ParameterCoordinate, ParameterSpace
 from process_control.units.contract import ContinuousUnit
 from process_control.units.holdup import CAPACITY_ACTIVE, HoldupParams, OverflowLaw, VariableHoldup, holdup_policy
+
+Q_OUTLET = "tank.q_outlet"
+TEMPERATURE = "tank.temperature_k"
+INERT = ComponentSchema(
+    names=("inert",),
+    particulate=(False,),
+    tss_factor=(0.0,),
+    bases=(ComponentBasis("kg/m3", Quantity.PROXY, "inert"),),
+)
 
 
 def _equalization_model(
@@ -65,15 +67,12 @@ def _equalization_model(
     noise_period: float = 0.25,
     pump_ramp_rate: float = 100.0,
     pump_stop_output: float = 0.0,
+    level_t90: float = 0.25,
+    ledgers: tuple[LedgerSpec, ...] = (),
+    measurements: tuple[Measurement, ...] = (),
 ) -> BoundModel:
-    schema = ComponentSchema(
-        names=("inert",),
-        particulate=(False,),
-        tss_factor=(0.0,),
-        bases=(ComponentBasis("kg/m3", Quantity.PROXY, "inert"),),
-    )
     unit = VariableHoldup(
-        schema,
+        INERT,
         inlets=("inlet",),
         draws=("outlet",),
         overflow="overflow" if capacity_overflow else None,
@@ -85,105 +84,51 @@ def _equalization_model(
         v_min_m3=jnp.asarray(minimum_volume),
         capacity_m3=jnp.asarray(300.0) if capacity_overflow else None,
     )
-    flowsheet = build_flowsheet(
-        {"tank": Node(unit, node_params, inputs={"q_outlet": "q_outlet", "temperature_k": "temperature"}, policy=holdup_policy(unit))},
-        [],
-        {"inlet": Port("tank", "inlet")},
+    pump = RampPumpParams(
+        jnp.asarray(0.0), jnp.asarray(pump_max), jnp.asarray(pump_ramp_rate), stop_output=jnp.asarray(pump_stop_output)
+    )
+    tank = Equipment(
+        "tank",
+        unit,
+        node_params,
+        holdup_policy(unit),
         {
-            "outlet": Port("tank", "outlet"),
-            **({"overflow": Port("tank", "overflow")} if capacity_overflow else {}),
+            "q_outlet": Action("outlet", "m3/h", 0.0, 150.0, RampLimitedPump(), pump),
+            "temperature_k": Exogenous("temperature", "K", 273.0, 330.0),
         },
     )
-
-    outlet_pump = RampLimitedPump()
-    sensor_params = LevelSensorParams(jnp.asarray(0.25), jnp.asarray(0.0), jnp.asarray(5.0), jnp.asarray(0.0))
-    flow_sensor_params = LevelSensorParams(jnp.asarray(0.0), jnp.asarray(0.0), jnp.asarray(150.0), jnp.asarray(0.0))
-    instrumentation = Instrumentation(
-        sensors={
-            "level": SensorBinding(
-    LevelSensor(noise_period),
-    "level",
-    (),
-    "m",
-    ScaleReference(StateReference("tank", ("volume_m3",)), 1.0 / 60.0),
-),
-            "inlet_flow": SensorBinding(
-    LevelSensor(noise_period),
-    "inlet_sensor",
-    (),
-    "m3/h",
-    inlet_flow_reference("inlet"),
-),
-            "outlet_flow": SensorBinding(
-    LevelSensor(noise_period),
-    "outlet_sensor",
-    (),
-    "m3/h",
-    outlet_flow_reference("outlet"),
-),
+    level_params = LevelSensorParams(jnp.asarray(level_t90), jnp.asarray(0.0), jnp.asarray(5.0), jnp.asarray(0.0))
+    flow_params = LevelSensorParams(jnp.asarray(0.0), jnp.asarray(0.0), jnp.asarray(150.0), jnp.asarray(0.0))
+    sensor = LevelSensor(noise_period)
+    plant = Plant(
+        (tank,),
+        (),
+        {"inlet": Inlet(EquipmentPort("tank", "inlet"), (0.0, 150.0), ((0.0,), (10.0,)), (273.0, 330.0), (80_000.0, 120_000.0))},
+        {
+            "outlet": EquipmentPort("tank", "outlet"),
+            **({"overflow": EquipmentPort("tank", "overflow")} if capacity_overflow else {}),
         },
-        actuators={
-            "outlet": ActuatorBinding(
-                outlet_pump,
-                "q_outlet",
-                "pump",
-                (),
-                "m3/h",
-                outlet_flow_reference("outlet"),
-                continuous=outlet_pump.continuous_input,
-            )
-        },
-        loops={},
-        signals={
-            "q_outlet": InputSignalSpec((), "m3/h"),
-            "temperature": InputSignalSpec((), "K"),
-        },
-        default_params={
-            "level": sensor_params,
-            "inlet_sensor": flow_sensor_params,
-            "outlet_sensor": flow_sensor_params,
-            "pump": RampPumpParams(
-                jnp.asarray(0.0), jnp.asarray(pump_max), jnp.asarray(pump_ramp_rate),
-                stop_output=jnp.asarray(pump_stop_output),
+        (
+            Measurement(
+                "level", ScaleReference(StateReference("tank", ("volume_m3",)), 1.0 / 60.0), "m", 0.0, 5.0, sensor, level_params
             ),
-        },
-    )
-    stream_fields = {
-        "flow": FieldSpec((), "m3/h", 0.0, 150.0),
-        "components": FieldSpec((1,), ("kg/m3",), (0.0,), (10.0,)),
-        "temperature_k": FieldSpec((), "K", 273.0, 330.0),
-        "pressure_pa": FieldSpec((), "Pa", 80_000.0, 120_000.0),
-    }
-    specs = Interface(
-        actions=(ActionSpec("outlet", (), "m3/h", 0.0, 150.0, ActuatorPort('outlet')),),
-        exogenous=(
-            ExogenousSpec("inlet", "inlet", fields=stream_fields),
-            ExogenousSpec("temperature", "temperature", (), "K", 273.0, 330.0),
+            Measurement("inlet_flow", inlet_flow_reference("inlet"), "m3/h", 0.0, 150.0, sensor, flow_params),
+            Measurement("outlet_flow", outlet_flow_reference("outlet"), "m3/h", 0.0, 150.0, sensor, flow_params),
+            *measurements,
         ),
-        sensors=(
-            SensorSpec("level", (), "m", 0.0, 5.0, "level"),
-            SensorSpec("inlet_flow", (), "m3/h", 0.0, 150.0, "inlet_flow"),
-            SensorSpec("outlet_flow", (), "m3/h", 0.0, 150.0, "outlet_flow"),
-        ),
+        ledgers,
     )
 
     def initial_state(params: Params, inlets: Mapping[str, Stream]) -> Mapping[str, object]:
         del params, inlets
-        holdup = unit
         amounts = jnp.asarray([initial_volume * initial_concentration])
-        return {"tank": holdup.initial_state(initial_volume, amounts)}
+        return {"tank": unit.initial_state(initial_volume, amounts)}
 
-    return bind(
-        flowsheet,
-        instrumentation,
-        specs,
-        control_period=control_period,
-        substeps=substeps,
-        initial_state=initial_state,
-        initial_modes={
-            **({"tank.capacity_active": 0} if capacity_overflow else {}),
-            "tank.draw_interlock": 0,
-        },
+    return plant.bind(
+        (control_period, "h"),
+        substeps,
+        initial_state,
+        {**({"tank.capacity_active": 0} if capacity_overflow else {}), "tank.draw_interlock": 0},
     )
 
 
@@ -206,7 +151,7 @@ class _LoopProbeUnit(ContinuousUnit[jax.Array, None]):
 
     @property
     def outlet_ports(self) -> Mapping[str, PortSpec]:
-        return {"out": PortSpec(_LOOP_SCHEMA, Phase.LIQUID)}
+        return {"out": PortSpec(INERT, Phase.LIQUID)}
 
     @property
     def evaluation_groups(self) -> tuple[EvaluationGroup, ...]:
@@ -251,14 +196,6 @@ class _LoopProbeUnit(ContinuousUnit[jax.Array, None]):
         return state
 
 
-_LOOP_SCHEMA = ComponentSchema(
-    names=("inert",),
-    particulate=(False,),
-    tss_factor=(0.0,),
-    bases=(ComponentBasis("kg/m3", Quantity.PROXY, "inert"),),
-)
-
-
 class _FloorProbeUnit(_LoopProbeUnit):
     """Drains at a constant rate and projects the state back to zero, so every substep's floor injects mass."""
 
@@ -279,84 +216,38 @@ class _FloorProbeUnit(_LoopProbeUnit):
 def _dynamic_loop_model(unit: _LoopProbeUnit | None = None, substeps: int = 1):
     if unit is None:
         unit = _LoopProbeUnit()
-    signals = {
-        "q_outlet": InputSignalSpec((), "m3/h"),
-        "mode": InputSignalSpec((), "dimensionless"),
-        "local_setpoint": InputSignalSpec((), "m3/h"),
-        "manual_output": InputSignalSpec((), "m3/h"),
-        "setpoint_weight": InputSignalSpec((), "dimensionless"),
-        "temperature": InputSignalSpec((), "K"),
+    operation = {
+        "mode": Exogenous("mode", "dimensionless", 1.0, 3.0),
+        "local_setpoint": Exogenous("local_setpoint", "m3/h", 0.0, 100.0),
+        "manual_output": Exogenous("manual_output", "m3/h", 0.0, 100.0),
+        "setpoint_weight": Exogenous("setpoint_weight", "dimensionless", 0.0, 1.0),
     }
-    loop_modes = LoopModeCodes(remote=1, local=2, manual=(3,))
-    outlet_pump = RampLimitedPump()
-
-    instrumentation = Instrumentation(
-        sensors={
-            "pv": SensorBinding(
-    PassthroughInstrument(),
-    "pv",
-    (),
-    "m3/h",
-    ConstantReference(0.0),
-),
-            "output": SensorBinding(
-    PassthroughInstrument(),
-    "output",
-    (),
-    "m3/h",
-    input_signal_reference("q_outlet"),
-),
-        },
-        actuators={
-            "outlet": ActuatorBinding(
-                outlet_pump,
-                "q_outlet",
-                "pump",
-                (),
-                "m3/h",
-                continuous=outlet_pump.continuous_input,
-            )
-        },
-        loops={
-            "control": LoopBinding(
-                PIDLoopInstrument(loop_modes), "pv", "outlet", "setpoint", "loop", (), "m3/h",
-                param_signals={
-                    "mode": "mode",
-                    "local_setpoint": "local_setpoint",
-                    "manual_output": "manual_output",
-                    "setpoint_weight": "setpoint_weight",
-                },
-            )
-        },
-        signals=signals,
-        default_params={
-            "pv": None,
-            "output": None,
-            "pump": RampPumpParams(jnp.asarray(0.0), jnp.asarray(100.0), jnp.asarray(1000.0)),
-            "loop": PIDLoopParams(
-                jnp.asarray(1.0), jnp.asarray(0.0), jnp.asarray(0.0), jnp.asarray(0.0), jnp.asarray(0.0), jnp.asarray(100.0),
-                jnp.asarray(1), jnp.asarray(0.0),
-            ),
-        },
+    loop = PIDLoop(
+        "control",
+        "pv",
+        "m3/h",
+        PIDLoopParams(
+            jnp.asarray(1.0), jnp.asarray(0.0), jnp.asarray(0.0), jnp.asarray(0.0), jnp.asarray(0.0), jnp.asarray(100.0),
+            jnp.asarray(1), jnp.asarray(0.0),
+        ),
+        RampLimitedPump(),
+        RampPumpParams(jnp.asarray(0.0), jnp.asarray(100.0), jnp.asarray(1000.0)),
+        Action("setpoint", "m3/h", 0.0, 100.0),
+        PIDLoopInstrument(LoopModeCodes(remote=1, local=2, manual=(3,))),
+        operation,
     )
-    flowsheet = build_flowsheet(
-        {"probe": Node(unit, None, {name: name for name in signals}, policy=finite_only_policy())},
+    probe = Equipment(
+        "probe", unit, None, finite_only_policy(),
+        {"q_outlet": loop, **operation, "temperature": Exogenous("temperature", "K", 273.0, 330.0)},
+    )
+    plant = Plant(
+        (probe,),
         (),
         {},
-        {"out": Port("probe", "out")},
-    )
-    specs = Interface(
-        actions=(ActionSpec("setpoint", (), "m3/h", 0.0, 100.0, LoopSetpoint('control')),),
-        exogenous=(
-            ExogenousSpec("mode", "mode", (), "dimensionless", 1.0, 3.0),
-            ExogenousSpec("local_setpoint", "local_setpoint", (), "m3/h", 0.0, 100.0),
-            ExogenousSpec("manual_output", "manual_output", (), "m3/h", 0.0, 100.0),
-            ExogenousSpec("setpoint_weight", "setpoint_weight", (), "dimensionless", 0.0, 1.0),
-            ExogenousSpec("temperature", "temperature", (), "K", 273.0, 330.0),
-        ),
-        sensors=(
-            SensorSpec("pv", (), "m3/h", 0.0, 100.0, "pv"),
-            SensorSpec("output", (), "m3/h", 0.0, 100.0, "output"),
+        {"out": EquipmentPort("probe", "out")},
+        (
+            Measurement("pv", ConstantReference(0.0), "m3/h", 0.0, 100.0),
+            Measurement("output", input_signal_reference("probe.q_outlet"), "m3/h", 0.0, 100.0),
         ),
     )
 
@@ -364,7 +255,7 @@ def _dynamic_loop_model(unit: _LoopProbeUnit | None = None, substeps: int = 1):
         del params, inlets
         return {"probe": jnp.asarray(0.0)}
 
-    return bind(flowsheet, instrumentation, specs, 0.25, substeps, initial_state, {})
+    return plant.bind((0.25, "h"), substeps, initial_state)
 
 
 type DynamicLoopCase = tuple[
@@ -520,7 +411,7 @@ def test_actuator_realization_updates_output_and_plant_input() -> None:
 
     next_handle, sensors, _ = model.step(handle, {"outlet": jnp.asarray(0.8)}, _inlet(), jax.random.key(18), params)
 
-    actuator_state = next_handle._state.actuator_states["outlet"]
+    actuator_state = next_handle._state.actuator_states[Q_OUTLET]
     assert isinstance(actuator_state, RampLimitedActuatorState)
     assert actuator_state.current_output == 0.0
     assert sensors["outlet_flow"] == 0.0
@@ -613,7 +504,7 @@ def test_batched_equalization_reverse_mode_matches_per_lane_gradients():
         exogenous: Mapping[str, object],
     ) -> jax.Array:
         pump = RampPumpParams(jnp.asarray(0.0), jnp.asarray(150.0), rate)
-        changed = Params(params.nodes, {**params.instruments, "pump": pump})
+        changed = Params(params.nodes, {**params.instruments, Q_OUTLET: pump})
         _, sensors, _ = model.step(handle, {"outlet": action}, exogenous, key, changed)
         return sensors["level"]
 
@@ -721,7 +612,7 @@ def test_accepted_path_replay_matches_equalization_event_primals():
             jnp.asarray(101_325.0), schema, Phase.LIQUID,
         )
         inlets = {"inlet": inlet}
-        inputs = {"q_outlet": jnp.asarray(outlet_flow), "temperature": jnp.asarray(293.15)}
+        inputs = {Q_OUTLET: jnp.asarray(outlet_flow), TEMPERATURE: jnp.asarray(293.15)}
         system = model.flowsheet._guarded_system(inlets, inputs)
         state = model.initial_state(params, inlets)
         context = model.flowsheet.initial_context(model.initial_modes)
@@ -812,7 +703,7 @@ def test_flowsheet_integrates_external_liquid_inlets_automatically() -> None:
     result = flowsheet.advance(
         state,
         inlets,
-        {"q_outlet": jnp.asarray(0.0), "temperature": jnp.asarray(293.15)},
+        {Q_OUTLET: jnp.asarray(0.0), TEMPERATURE: jnp.asarray(293.15)},
         model.control_period,
         model.substeps,
         flowsheet.initial_context(model.initial_modes),
@@ -830,7 +721,7 @@ def _tank_volume(state: Mapping[str, object]) -> jax.Array:
 
 
 def _ramp_state(state: Mapping[str, object]) -> RampLimitedActuatorState:
-    actuator = state["actuator.outlet"]
+    actuator = state[f"actuator.{Q_OUTLET}"]
     assert isinstance(actuator, RampLimitedActuatorState)
     return actuator
 
@@ -842,7 +733,7 @@ def _flow_ledger() -> LedgerSpec:
         inputs: Mapping[str, jax.Array],
         ___: IntegrationContext,
     ) -> Mapping[str, jax.Array]:
-        return {"volume": inputs["q_outlet"]}
+        return {"volume": inputs[Q_OUTLET]}
 
     return LedgerSpec("delivered", {"volume": "m3"}, rates)
 
@@ -854,23 +745,13 @@ def _acceptance_holdup_build(
     initial_flow: float = 0.0,
 ) -> BoundModelBuild:
     """Build a synthetic holdup whose acceptance scopes come from its declarations."""
-    base = _equalization_model(
+    model = _equalization_model(
         initial_volume=initial_volume,
         capacity_overflow=capacity_overflow,
         pump_ramp_rate=100.0,
         noise_period=0.25,
+        level_t90=0.0,
     )
-    level_params = base.instrumentation.default_params["level"]
-    assert isinstance(level_params, LevelSensorParams)
-    instrumentation = replace(
-        base.instrumentation,
-        default_params={
-            **base.instrumentation.default_params,
-            "level": replace(level_params, t90=jnp.asarray(0.0)),
-        },
-    )
-
-    model = replace(base, instrumentation=instrumentation)
     params = model.default_params()
     leaf_paths = {
         jax.tree_util.keystr(path): value for path, value in jax.tree_util.tree_leaves_with_path(params)
@@ -894,7 +775,7 @@ def _acceptance_initial(volume: float) -> dict[str, jax.Array]:
     }
 
 
-def _acceptance_inputs(horizon: int, flow: float = 0.0) -> Exogenous:
+def _acceptance_inputs(horizon: int, flow: float = 0.0) -> ExogenousValues:
     return {
         "inlet": {
             "flow": jnp.full((horizon,), flow),
@@ -996,11 +877,11 @@ def _advance_continuous_input(
     params = model.default_params()
     inlets, temperature = _continuous_flow_inputs(model)
     plant = model.initial_state(params, inlets)
-    pump_params = params.instruments["pump"]
+    pump_params = params.instruments[Q_OUTLET]
     assert isinstance(pump_params, RampPumpParams)
     continuous = RampLimitedPump().continuous_input(
-        "actuator.outlet",
-        "q_outlet",
+        f"actuator.{Q_OUTLET}",
+        Q_OUTLET,
         RampLimitedActuatorState(jnp.asarray(initial_output)),
         command,
         pump_params,
@@ -1009,7 +890,7 @@ def _advance_continuous_input(
     result = flowsheet.advance(
         plant,
         inlets,
-        {"q_outlet": command, "temperature": temperature},
+        {Q_OUTLET: command, TEMPERATURE: temperature},
         dt,
         substeps,
         flowsheet.initial_context(model.initial_modes),
@@ -1218,7 +1099,7 @@ def test_continuous_first_order_lag_integrates_delivered_flow() -> None:
     tau = jnp.asarray(1.0)
     continuous = ContinuousInput(
         state_name="actuator.lag",
-        signal="q_outlet",
+        signal=Q_OUTLET,
         state=jnp.asarray(0.0),
         command=jnp.asarray(1.0),
         params=tau,
@@ -1229,7 +1110,7 @@ def test_continuous_first_order_lag_integrates_delivered_flow() -> None:
     result = replace(model.flowsheet, ledgers=(_flow_ledger(),)).advance(
         plant,
         inlets,
-        {"q_outlet": jnp.asarray(1.0), "temperature": temperature},
+        {Q_OUTLET: jnp.asarray(1.0), TEMPERATURE: temperature},
         1.0,
         32,
         model.flowsheet.initial_context(model.initial_modes),
@@ -1251,7 +1132,7 @@ def test_continuous_input_ledger_matches_state_change(integrator: Integrator) ->
     tau = jnp.asarray(0.5)
     continuous = ContinuousInput(
         state_name="actuator.lag",
-        signal="q_outlet",
+        signal=Q_OUTLET,
         state=jnp.asarray(0.0),
         command=jnp.asarray(1.0),
         params=tau,
@@ -1262,7 +1143,7 @@ def test_continuous_input_ledger_matches_state_change(integrator: Integrator) ->
     result = replace(model.flowsheet, ledgers=(_flow_ledger(),)).advance(
         plant,
         inlets,
-        {"q_outlet": jnp.asarray(1.0), "temperature": temperature},
+        {Q_OUTLET: jnp.asarray(1.0), TEMPERATURE: temperature},
         1.0,
         24,
         model.flowsheet.initial_context(model.initial_modes),
@@ -1282,11 +1163,11 @@ def test_continuous_ramp_event_has_jit_vmap_stable_shape_and_gradient() -> None:
     plant = model.initial_state(model.default_params(), inlets)
 
     def run(initial_output: jax.Array, command: jax.Array) -> jax.Array:
-        pump_params = model.default_params().instruments["pump"]
+        pump_params = model.default_params().instruments[Q_OUTLET]
         assert isinstance(pump_params, RampPumpParams)
         continuous = RampLimitedPump().continuous_input(
-            "actuator.outlet",
-            "q_outlet",
+            f"actuator.{Q_OUTLET}",
+            Q_OUTLET,
             RampLimitedActuatorState(initial_output),
             command,
             pump_params,
@@ -1294,7 +1175,7 @@ def test_continuous_ramp_event_has_jit_vmap_stable_shape_and_gradient() -> None:
         result = model.flowsheet.advance(
             plant,
             inlets,
-            {"q_outlet": command, "temperature": temperature},
+            {Q_OUTLET: command, TEMPERATURE: temperature},
             0.5,
             1,
             model.flowsheet.initial_context(model.initial_modes),
@@ -1332,7 +1213,7 @@ def test_bound_model_is_deterministic_and_differentiable_in_params():
     def level_after(ramp_rate: jax.Array) -> jax.Array:
         changed = Params(
             nodes=params.nodes,
-            instruments={**params.instruments, "pump": RampPumpParams(jnp.asarray(0.0), jnp.asarray(150.0), ramp_rate)},
+            instruments={**params.instruments, Q_OUTLET: RampPumpParams(jnp.asarray(0.0), jnp.asarray(150.0), ramp_rate)},
         )
         return model.step(handle, action, _inlet(), key, changed)[1]["level"]
 
@@ -1361,7 +1242,7 @@ def test_reverse_gradients_match_forward_mode_and_finite_differences_across_capa
         level_sensor = defaults.instruments["level"]
         assert isinstance(level_sensor, LevelSensorParams)
         level_sensor = replace(level_sensor, t90=sensor_time)
-        params = Params(defaults.nodes, {**defaults.instruments, "pump": pump, "level": level_sensor})
+        params = Params(defaults.nodes, {**defaults.instruments, Q_OUTLET: pump, "level": level_sensor})
         handle, _, _ = model.init(key, params, inlet)
 
         def step(carry: Handle, action: jax.Array) -> tuple[Handle, jax.Array]:
@@ -1536,7 +1417,7 @@ def test_bound_model_holds_the_wet_floor_without_failing():
             nodes=defaults.nodes,
             instruments={
                 **defaults.instruments,
-                "pump": RampPumpParams(jnp.asarray(0.0), jnp.asarray(3.0), jnp.asarray(100.0)),
+                Q_OUTLET: RampPumpParams(jnp.asarray(0.0), jnp.asarray(3.0), jnp.asarray(100.0)),
             },
         )
         key = jax.random.key(29)
@@ -1619,98 +1500,15 @@ def test_clipped_action_is_reported_without_holding_the_step() -> None:
 
     next_handle, _, status = model.step(handle, {"outlet": jnp.asarray(50.0)}, _inlet(), key, params)
 
-    actuator = model.inspect(next_handle)["actuator.outlet.state"].value
+    actuator = model.inspect(next_handle)[f"actuator.{Q_OUTLET}.state"].value
     assert isinstance(actuator, RampLimitedActuatorState)
     assert actuator.current_output == 10.0
     assert not bool(status.held_last_good)
     assert bool(status.action_clipped["outlet"])
 
 
-def test_bind_rejects_ambiguous_or_unresolved_routes():
-    """Binding rejects undeclared routes, duplicate writers, unresolved loops, and bypass actions."""
-    model = _equalization_model()
-    base = model.instrumentation
-    loop_params = PIDLoopParams(
-        jnp.asarray(1.0), jnp.asarray(0.0), jnp.asarray(0.0), jnp.asarray(0.0), jnp.asarray(0.0), jnp.asarray(150.0),
-        jnp.asarray(0), jnp.asarray(2.0),
-    )
-
-    def attempt(instrumentation: Instrumentation, specs: Interface) -> None:
-        bind(
-            model.flowsheet, instrumentation, specs, model.control_period, model.substeps,
-            model.initial_state, model.initial_modes, model.budget,
-        )
-
-    bad_routes = replace(base, signals={"q_outlet": base.signals["q_outlet"]})
-    try:
-        attempt(bad_routes, model.specs)
-    except ValueError as error:
-        assert "exactly match routed" in str(error)
-    else:
-        raise AssertionError("undeclared routed signal was accepted")
-
-    colliding_signals = {
-        **base.signals,
-        actuator_output_signal("outlet"): InputSignalSpec((), "m3/h"),
-    }
-    try:
-        attempt(replace(base, signals=colliding_signals), model.specs)
-    except ValueError as error:
-        assert "reserved actuator output" in str(error)
-    else:
-        raise AssertionError("a declared signal collided with an actuator output")
-
-    duplicate_specs = replace(
-        model.specs,
-        exogenous=(*model.specs.exogenous, ExogenousSpec("duplicate", "q_outlet", (), "m3/h", 0.0, 150.0)),
-    )
-    try:
-        attempt(base, duplicate_specs)
-    except ValueError as error:
-        assert "only one writer" in str(error)
-    else:
-        raise AssertionError("duplicate signal writers were accepted")
-
-    adapter = PIDLoopInstrument(LoopModeCodes(remote=1, local=0))
-    for sensor, actuator, setpoint_action, phrase in (
-        ("missing", "outlet", None, "sensor"),
-        ("level", "missing", None, "actuator"),
-        ("level", "outlet", "missing", "setpoint_action"),
-    ):
-        loop = LoopBinding(adapter, sensor, actuator, setpoint_action, "loop", (), "m")
-        with_loop = replace(base, loops={"level_loop": loop}, default_params={**base.default_params, "loop": loop_params})
-        try:
-            attempt(with_loop, model.specs)
-        except ValueError as error:
-            assert phrase in str(error)
-        else:
-            raise AssertionError(f"unresolved loop {phrase} was accepted")
-
-    driven_loop = LoopBinding(adapter, "level", "outlet", None, "loop", (), "m")
-    with_loop = replace(base, loops={"level_loop": driven_loop}, default_params={**base.default_params, "loop": loop_params})
-    try:
-        attempt(with_loop, model.specs)
-    except ValueError as error:
-        assert "also driven by a loop" in str(error)
-    else:
-        raise AssertionError("loop and action were both allowed to drive an actuator")
-
-    signal_action = replace(
-        model.specs,
-        actions=(ActionSpec("direct", (), "m3/h", 0.0, 150.0, ActuatorPort("signal.q_outlet")),),
-    )
-    try:
-        attempt(base, signal_action)
-    except ValueError as error:
-        assert "unknown actuator" in str(error)
-    else:
-        raise AssertionError("direct signal action was accepted")
-
-
 def test_interval_integral_sensor_resets_per_step_and_differentiates() -> None:
     """Accepted state-dependent quadratures are zero at init and independent per interval."""
-    base = _equalization_model(control_period=0.25, substeps=4, initial_volume=150.0)
-
     def rates(
         state: Mapping[str, object],
         evaluation: RhsEvaluation,
@@ -1723,51 +1521,13 @@ def test_interval_integral_sensor_resets_per_step_and_differentiates() -> None:
             raise TypeError("tank state must be a HoldupState")
         return {"volume": tank.volume_m3}
 
-    flowsheet = replace(base.flowsheet, ledgers=(LedgerSpec("plant", {"volume": "m3/h"}, rates),))
-    binding = SensorBinding(
-    PassthroughInstrument(),
-    "volume_integral",
-    (),
-    "m3",
-    IntervalIntegral("plant", "volume"),
-)
-    instrumentation = replace(
-        base.instrumentation,
-        sensors={**base.instrumentation.sensors, "volume_integral": binding},
-        default_params={**base.instrumentation.default_params, "volume_integral": None},
-    )
-    specs = replace(
-        base.specs,
-        sensors=(*base.specs.sensors, SensorSpec("volume_integral", (), "m3", 0.0, 100.0, "volume_integral")),
-    )
-    model = bind(
-        flowsheet,
-        instrumentation,
-        specs,
-        base.control_period,
-        base.substeps,
-        base.initial_state,
-        base.initial_modes,
-        base.budget,
-        base.integrator,
-    )
-    invalid_binding = replace(binding, measurement=IntervalIntegral("missing", "volume"))
-    invalid_instrumentation = replace(
-        instrumentation,
-        sensors={**instrumentation.sensors, "volume_integral": invalid_binding},
+    ledger = LedgerSpec("plant", {"volume": "m3/h"}, rates)
+    model = _equalization_model(
+        control_period=0.25, substeps=4, initial_volume=150.0, ledgers=(ledger,),
+        measurements=(Measurement("volume_integral", IntervalIntegral("plant", "volume"), "m3", 0.0, 100.0),),
     )
     with pytest.raises(ValueError, match="unknown ledger"):
-        bind(
-            flowsheet,
-            invalid_instrumentation,
-            specs,
-            base.control_period,
-            base.substeps,
-            base.initial_state,
-            base.initial_modes,
-            base.budget,
-            base.integrator,
-        )
+        _equalization_model(measurements=(Measurement("volume_integral", IntervalIntegral("missing", "volume"), "m3", 0.0, 100.0),))
     params = model.default_params()
     inlet = _inlet(60.0)
     handle, sensors, _ = model.init(jax.random.key(51), params, inlet)

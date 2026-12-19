@@ -3,6 +3,7 @@ from collections.abc import Mapping
 import jax
 import jax.numpy as jnp
 import numpy as np
+from process_control.authoring import Equipment, EquipmentPort, Inlet, Measurement, Plant
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.estimation.filter import (
     _etkf_update,
@@ -13,24 +14,11 @@ from process_control.estimation.filter import (
 )
 from process_control.estimation.types import Ensemble, EstimatorConfig, UpdateTransform
 from process_control.fields import ConstantContext
-from process_control.flowsheet import Node, Port, build_flowsheet
-from process_control.instrumentation import (
-    Instrumentation,
-    SensorBinding,
-)
 from process_control.integration_policy import finite_only_policy
 from process_control.measurements import (
     StateReference,
 )
-from process_control.model import (
-    BoundModel,
-    ExogenousSpec,
-    FieldSpec,
-    Interface,
-    Params,
-    SensorSpec,
-    bind,
-)
+from process_control.model import BoundModel, Params
 from process_control.units.reactive_cstr import ReactiveCSTR, ReactiveCSTRParams
 
 
@@ -63,50 +51,19 @@ def _model(initial_concentration: float = 1.0) -> BoundModel:
         bases=(ComponentBasis("kg/m3", Quantity.SPECIES, "solute"),),
     )
     unit = ReactiveCSTR(schema, temperature_input=False, context=ConstantContext(293.15, 101_325.0))
-    flowsheet = build_flowsheet(
-        {"reactor": Node(unit, ReactiveCSTRParams(1.0), policy=finite_only_policy())},
-        [],
-        {"feed": Port("reactor", "in")},
-        {"product": Port("reactor", "out")},
-    )
-
-    instrumentation = Instrumentation(
-        sensors={
-            "concentration": SensorBinding(
-    _IdentitySensor(),
-    "passthrough",
-    (1,),
-    "kg/m3",
-    StateReference("reactor"),
-)
-        },
-        actuators={},
-        loops={},
-        signals={},
-        default_params={"passthrough": None},
-    )
-    interface = Interface(
-        actions=(),
-        exogenous=(
-            ExogenousSpec(
-                "feed",
-                "feed",
-                fields={
-                    "flow": FieldSpec((), "m3/h", 0.0, 10.0),
-                    "components": FieldSpec((1,), ("kg/m3",), (0.0,), (10.0,)),
-                    "temperature_k": FieldSpec((), "K", 273.0, 330.0),
-                    "pressure_pa": FieldSpec((), "Pa", 80_000.0, 120_000.0),
-                },
-            ),
-        ),
-        sensors=(SensorSpec("concentration", (1,), "kg/m3", 0.0, 10.0, "concentration"),),
+    plant = Plant(
+        (Equipment("reactor", unit, ReactiveCSTRParams(1.0), finite_only_policy()),),
+        (),
+        {"feed": Inlet(EquipmentPort("reactor", "in"), (0.0, 10.0), ((0.0,), (10.0,)), (273.0, 330.0), (80_000.0, 120_000.0))},
+        {"product": EquipmentPort("reactor", "out")},
+        (Measurement("concentration", StateReference("reactor"), "kg/m3", 0.0, 10.0, _IdentitySensor(), shape=(1,)),),
     )
 
     def initial_state(params: Params, inlets: Mapping[str, object]) -> Mapping[str, object]:
         del params, inlets
         return {"reactor": jnp.asarray([initial_concentration])}
 
-    return bind(flowsheet, instrumentation, interface, 0.1, 1, initial_state, {})
+    return plant.bind((0.1, "h"), 1, initial_state)
 
 
 def _feed(flow: float = 1.0) -> dict[str, object]:
