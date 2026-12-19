@@ -2,7 +2,6 @@ from collections.abc import Mapping
 
 import jax
 import jax.numpy as jnp
-from process_control.components import ComponentSchema
 from process_control.controllers.pid_instrument import PIDLoopInstrument, PIDLoopParams
 from process_control.disturbances.types import (
     DISTURBANCE_DEMAND_SLUG,
@@ -10,14 +9,16 @@ from process_control.disturbances.types import (
     RAIN_STORM_FLOW_PER_MAGNITUDE,
 )
 from process_control.fields import ConstantContext
-from process_control.flowsheet import FlowsheetReport, Node, Port, build_flowsheet
+from process_control.flowsheet import Node, Port, build_flowsheet
 from process_control.instrumentation import (
     ActuatorBinding,
+    ActuatorPort,
     FlowMeterInstrument,
     FlowMeterParams,
     InputSignalSpec,
     Instrumentation,
     LoopBinding,
+    LoopSetpoint,
     PassthroughInstrument,
     RampLimitedPump,
     RampPumpParams,
@@ -25,11 +26,14 @@ from process_control.instrumentation import (
     ResponseAnalyzerParams,
     SensorBinding,
     actuator_output_signal,
-    inlet_flow_read,
-    input_signal_read,
 )
 from process_control.integration_policy import finite_only_policy
 from process_control.kinetics import ZERO_CELSIUS
+from process_control.measurements import (
+    inlet_flow_reference,
+    input_signal_reference,
+    outlet_component_reference,
+)
 from process_control.model import ActionSpec, BoundModel, ExogenousSpec, FieldSpec, Interface, Params, SensorSpec, bind
 from process_control.streams import Stream
 from process_control.units.chlorine_demand import CHLORINE_BULK_DECAY_RATE, CHLORINE_DEMAND_TAU, ChlorineDemandSource
@@ -97,7 +101,7 @@ def build_chlorine_model(config: ChlorineBenchmarkConfig) -> BoundModel:
     )
     controller_config = config.controller
     actions = (
-        (ActionSpec("dose", (), "mg/L as Cl2", config.pump_min_dose, config.pump_max_dose, "actuator.dose"),)
+        (ActionSpec("dose", (), "mg/L as Cl2", config.pump_min_dose, config.pump_max_dose, ActuatorPort('dose')),)
         if config.controller_mode == "direct"
         else (
             ActionSpec(
@@ -106,7 +110,7 @@ def build_chlorine_model(config: ChlorineBenchmarkConfig) -> BoundModel:
                 "mg/L as Cl2",
                 controller_config.setpoint_min,
                 controller_config.setpoint_max,
-                "loop.chlorine_dose",
+                LoopSetpoint('chlorine_dose'),
             ),
         )
     )
@@ -131,19 +135,26 @@ def build_chlorine_model(config: ChlorineBenchmarkConfig) -> BoundModel:
     instrumentation = Instrumentation(
         sensors={
             "residual": SensorBinding(
-                ResponseAnalyzerInstrument(order=1), "effluent.free_chlorine", "residual_sensor", (), "mg/L as Cl2", _residual_read(schema)
-            ),
+    ResponseAnalyzerInstrument(order=1),
+    "residual_sensor",
+    (),
+    "mg/L as Cl2",
+    outlet_component_reference("effluent", schema.index("free_chlorine")),
+),
             "flow": SensorBinding(
-                FlowMeterInstrument(), "influent.flow", "flow_sensor", (), "m3/h", inlet_flow_read()
-            ),
+    FlowMeterInstrument(),
+    "flow_sensor",
+    (),
+    "m3/h",
+    inlet_flow_reference(),
+),
             "realized_dose": SensorBinding(
-                PassthroughInstrument(),
-                actuator_output_signal("dose"),
-                "dose_output",
-                (),
-                "mg/L as Cl2",
-                input_signal_read(actuator_output_signal("dose")),
-            ),
+    PassthroughInstrument(),
+    "dose_output",
+    (),
+    "mg/L as Cl2",
+    input_signal_reference(actuator_output_signal("dose")),
+),
         },
         actuators={
             "dose": ActuatorBinding(
@@ -235,21 +246,6 @@ def build_chlorine_model(config: ChlorineBenchmarkConfig) -> BoundModel:
         initial_state=initial_state,
         initial_modes={},
     )
-
-
-def _residual_read(schema: ComponentSchema):
-    chlorine_index = schema.index("free_chlorine")
-
-    def read(
-        plant: Mapping[str, object],
-        inlets: Mapping[str, object],
-        inputs: Mapping[str, jax.Array],
-        report: FlowsheetReport,
-    ) -> jax.Array:
-        del plant, inlets, inputs
-        return report.outlets["effluent"].components[chlorine_index]
-
-    return read
 
 
 def flow_ceiling(config: ChlorineBenchmarkConfig) -> float:

@@ -6,12 +6,13 @@ import jax
 import jax.numpy as jnp
 from process_control.controllers.loop_mode import LoopModeCodes
 from process_control.controllers.pi_controller import PIControllerParams
-from process_control.flowsheet import FlowsheetReport, Node, Port, build_flowsheet
+from process_control.flowsheet import Node, Port, build_flowsheet
 from process_control.instrumentation import (
     ActuatorBinding,
     InputSignalSpec,
     Instrumentation,
     LoopBinding,
+    LoopSetpoint,
     PassthroughInstrument,
     PILevelLoop,
     PILevelLoopParams,
@@ -21,9 +22,12 @@ from process_control.instrumentation import (
     ResponseAnalyzerParams,
     SensorBinding,
     actuator_output_signal,
-    input_signal_read,
 )
 from process_control.integration_policy import finite_only_policy
+from process_control.measurements import (
+    DiagnosticReference,
+    input_signal_reference,
+)
 from process_control.model import ActionSpec, BoundModel, ExogenousSpec, Interface, Params, SensorSpec, bind
 from process_control.streams import Stream
 from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA
@@ -176,81 +180,145 @@ def _instrumentation(config: H2SScrubberConfig) -> Instrumentation:
     makeup = config.makeup
     sensors = {
         "true_ph": SensorBinding(
-            PassthroughInstrument(), "scrubber.ph", "true_ph_sensor", (), "pH", _diagnostic_read("ph"),
-        ),
+    PassthroughInstrument(),
+    "true_ph_sensor",
+    (),
+    "pH",
+    _diagnostic_read("ph"),
+),
         "true_orp": SensorBinding(
-            PassthroughInstrument(), "scrubber.orp", "true_orp_sensor", (), "mV", _diagnostic_read("orp"),
-        ),
+    PassthroughInstrument(),
+    "true_orp_sensor",
+    (),
+    "mV",
+    _diagnostic_read("orp"),
+),
         "ph": SensorBinding(
-            ResponseAnalyzerInstrument(noise_period_h=config.dt), "scrubber.ph", "ph_sensor", (), "pH",
-            _diagnostic_read("ph"),
-        ),
+    ResponseAnalyzerInstrument(noise_period_h=config.dt),
+    "ph_sensor",
+    (),
+    "pH",
+    _diagnostic_read("ph"),
+),
         "orp": SensorBinding(
-            ResponseAnalyzerInstrument(noise_period_h=config.dt), "scrubber.orp", "orp_sensor", (), "mV",
-            _diagnostic_read("orp"),
-        ),
+    ResponseAnalyzerInstrument(noise_period_h=config.dt),
+    "orp_sensor",
+    (),
+    "mV",
+    _diagnostic_read("orp"),
+),
         "outlet_h2s": SensorBinding(
-            ResponseAnalyzerInstrument(noise_period_h=config.dt), "scrubber.outlet_h2s", "outlet_h2s_sensor", (), "ppmv",
-            _diagnostic_read("outlet_h2s"),
-        ),
+    ResponseAnalyzerInstrument(noise_period_h=config.dt),
+    "outlet_h2s_sensor",
+    (),
+    "ppmv",
+    _diagnostic_read("outlet_h2s"),
+),
         "inlet_h2s": SensorBinding(
-            ResponseAnalyzerInstrument(noise_period_h=config.dt), INLET_H2S, "inlet_h2s_sensor", (), "ppmv",
-            input_signal_read(INLET_H2S),
-        ),
+    ResponseAnalyzerInstrument(noise_period_h=config.dt),
+    "inlet_h2s_sensor",
+    (),
+    "ppmv",
+    input_signal_reference(INLET_H2S),
+),
         "gas_flow": SensorBinding(
-            PassthroughInstrument(), GAS_FLOW, "gas_flow_sensor", (), "m3/h", input_signal_read(GAS_FLOW),
-        ),
+    PassthroughInstrument(),
+    "gas_flow_sensor",
+    (),
+    "m3/h",
+    input_signal_reference(GAS_FLOW),
+),
         "removal": SensorBinding(
-            PassthroughInstrument(), "scrubber.removal_efficiency", "removal_sensor", (), "fraction",
-            _diagnostic_read("removal_efficiency"),
-        ),
+    PassthroughInstrument(),
+    "removal_sensor",
+    (),
+    "fraction",
+    _diagnostic_read("removal_efficiency"),
+),
         "level": SensorBinding(
-            PassthroughInstrument(), "scrubber.level_m", "level_sensor", (), "m", _diagnostic_read("level_m"),
-        ),
+    PassthroughInstrument(),
+    "level_sensor",
+    (),
+    "m",
+    _diagnostic_read("level_m"),
+),
         "caustic_flow": SensorBinding(
-            PassthroughInstrument(), "scrubber.caustic_flow_l_h", "caustic_flow_sensor", (), "L/h",
-            _diagnostic_read("caustic_flow_l_h"),
-        ),
+    PassthroughInstrument(),
+    "caustic_flow_sensor",
+    (),
+    "L/h",
+    _diagnostic_read("caustic_flow_l_h"),
+),
         "bleach_flow": SensorBinding(
-            PassthroughInstrument(), "scrubber.bleach_flow_l_h", "bleach_flow_sensor", (), "L/h",
-            _diagnostic_read("bleach_flow_l_h"),
-        ),
+    PassthroughInstrument(),
+    "bleach_flow_sensor",
+    (),
+    "L/h",
+    _diagnostic_read("bleach_flow_l_h"),
+),
         "makeup_flow": SensorBinding(
-            PassthroughInstrument(), "scrubber.makeup_flow_l_min", "makeup_flow_sensor", (), "L/min",
-            _diagnostic_read("makeup_flow_l_min"),
-        ),
+    PassthroughInstrument(),
+    "makeup_flow_sensor",
+    (),
+    "L/min",
+    _diagnostic_read("makeup_flow_l_min"),
+),
         "caustic_volume_total": SensorBinding(
-            PassthroughInstrument(), "scrubber.caustic_volume_l", "caustic_volume_total_sensor", (), "L",
-            _diagnostic_read("caustic_volume_l"),
-        ),
+    PassthroughInstrument(),
+    "caustic_volume_total_sensor",
+    (),
+    "L",
+    _diagnostic_read("caustic_volume_l"),
+),
         "bleach_volume_total": SensorBinding(
-            PassthroughInstrument(), "scrubber.bleach_volume_l", "bleach_volume_total_sensor", (), "L",
-            _diagnostic_read("bleach_volume_l"),
-        ),
+    PassthroughInstrument(),
+    "bleach_volume_total_sensor",
+    (),
+    "L",
+    _diagnostic_read("bleach_volume_l"),
+),
         "makeup_volume_total": SensorBinding(
-            PassthroughInstrument(), "scrubber.makeup_volume_l", "makeup_volume_total_sensor", (), "L",
-            _diagnostic_read("makeup_volume_l"),
-        ),
+    PassthroughInstrument(),
+    "makeup_volume_total_sensor",
+    (),
+    "L",
+    _diagnostic_read("makeup_volume_l"),
+),
         "energy_total": SensorBinding(
-            PassthroughInstrument(), "scrubber.energy_kwh", "energy_total_sensor", (), "kWh",
-            _diagnostic_read("energy_kwh"),
-        ),
+    PassthroughInstrument(),
+    "energy_total_sensor",
+    (),
+    "kWh",
+    _diagnostic_read("energy_kwh"),
+),
         "sump_temperature": SensorBinding(
-            PassthroughInstrument(), "scrubber.sump_temperature_c", "sump_temperature_sensor", (), "degC",
-            _diagnostic_read("sump_temperature_c"),
-        ),
+    PassthroughInstrument(),
+    "sump_temperature_sensor",
+    (),
+    "degC",
+    _diagnostic_read("sump_temperature_c"),
+),
         "caustic_pump": SensorBinding(
-            PassthroughInstrument(), actuator_output_signal("caustic"), "caustic_pump_sensor", (), "rpm",
-            _actuator_read("caustic"),
-        ),
+    PassthroughInstrument(),
+    "caustic_pump_sensor",
+    (),
+    "rpm",
+    _actuator_read("caustic"),
+),
         "bleach_pump": SensorBinding(
-            PassthroughInstrument(), actuator_output_signal("bleach"), "bleach_pump_sensor", (), "rpm",
-            _actuator_read("bleach"),
-        ),
+    PassthroughInstrument(),
+    "bleach_pump_sensor",
+    (),
+    "rpm",
+    _actuator_read("bleach"),
+),
         "time_fraction": SensorBinding(
-            PassthroughInstrument(), TIME_FRACTION, "time_fraction_sensor", (), "fraction",
-            input_signal_read(TIME_FRACTION),
-        ),
+    PassthroughInstrument(),
+    "time_fraction_sensor",
+    (),
+    "fraction",
+    input_signal_reference(TIME_FRACTION),
+),
     }
     caustic_pump = RampLimitedPump()
     bleach_pump = RampLimitedPump()
@@ -379,9 +447,9 @@ def _instrumentation(config: H2SScrubberConfig) -> Instrumentation:
 
 def _interface(config: H2SScrubberConfig) -> Interface:
     action_specs = (
-        ActionSpec("ph_setpoint", (), "pH", config.caustic.setpoint.low, config.caustic.setpoint.high, "loop.caustic"),
-        ActionSpec("orp_setpoint", (), "mV", config.bleach.setpoint.low, config.bleach.setpoint.high, "loop.bleach"),
-        ActionSpec("makeup_setpoint", (), "L/min", config.makeup.setpoint.low, config.makeup.setpoint.high, "loop.makeup"),
+        ActionSpec("ph_setpoint", (), "pH", config.caustic.setpoint.low, config.caustic.setpoint.high, LoopSetpoint('caustic')),
+        ActionSpec("orp_setpoint", (), "mV", config.bleach.setpoint.low, config.bleach.setpoint.high, LoopSetpoint('bleach')),
+        ActionSpec("makeup_setpoint", (), "L/min", config.makeup.setpoint.low, config.makeup.setpoint.high, LoopSetpoint('makeup')),
     )
     exogenous_specs = (
         ExogenousSpec("recirc_flow", RECIRC_FLOW, (), "m3/h", 0.0, max(100.0, config.recirc_flow)),
@@ -432,29 +500,11 @@ def _interface(config: H2SScrubberConfig) -> Interface:
 
 
 def _diagnostic_read(name: str):
-    def read(
-        plant: Mapping[str, object],
-        inlets: Mapping[str, object],
-        inputs: Mapping[str, jax.Array],
-        report: FlowsheetReport,
-    ) -> jax.Array:
-        del plant, inlets, inputs
-        return report.diagnostics[("scrubber", name)]
-
-    return read
+    return DiagnosticReference("scrubber", name)
 
 
 def _actuator_read(name: str):
-    def read(
-        plant: Mapping[str, object],
-        inlets: Mapping[str, object],
-        inputs: Mapping[str, jax.Array],
-        report: FlowsheetReport,
-    ) -> jax.Array:
-        del plant, inlets, report
-        return inputs[actuator_output_signal(name)]
-
-    return read
+    return input_signal_reference(actuator_output_signal(name))
 
 
 def _response_params(t90: float, noise_std: float, high: float) -> ResponseAnalyzerParams:

@@ -1,15 +1,14 @@
 from collections.abc import Mapping
 from dataclasses import replace
 
-import jax
 import jax.numpy as jnp
 from process_control.components import ComponentSchema
-from process_control.flowsheet import FlowsheetReport, Node, Port, build_flowsheet
+from process_control.flowsheet import Node, Port, build_flowsheet
 from process_control.instrumentation import (
     ActuatorBinding,
+    ActuatorPort,
     InputSignalSpec,
     Instrumentation,
-    IntervalIntegral,
     PassthroughActuator,
     PassthroughInstrument,
     RampLimitedPump,
@@ -20,6 +19,15 @@ from process_control.instrumentation import (
     actuator_output_signal,
 )
 from process_control.kinetics import ZERO_CELSIUS
+from process_control.measurements import (
+    DiagnosticReference,
+    IntervalIntegral,
+    StreamLocation,
+    input_signal_reference,
+    outlet_component_reference,
+    outlet_flow_reference,
+    total_solids_reference,
+)
 from process_control.model import ActionSpec, BoundModel, ExogenousSpec, FieldSpec, Interface, Params, SensorSpec, bind
 from process_control.streams import Stream
 from process_control.units.membrane import (
@@ -83,55 +91,82 @@ def build_membrane_model(config: MembraneFoulingConfig) -> BoundModel:
     instrumentation = Instrumentation(
         sensors={
             "tmp": SensorBinding(
-                ResponseAnalyzerInstrument(order=1, noise_period_h=config.dt_h, sample_interval_h=config.tmp_sample_interval_h),
-                "membrane.tmp_pa",
-                "tmp_sensor",
-                (),
-                "Pa",
-                _diagnostic_read("tmp_pa"),
-            ),
+    ResponseAnalyzerInstrument(order=1, noise_period_h=config.dt_h, sample_interval_h=config.tmp_sample_interval_h),
+    "tmp_sensor",
+    (),
+    "Pa",
+    _diagnostic_read("tmp_pa"),
+),
             "tmp_ideal": SensorBinding(
-                PassthroughInstrument(), "membrane.tmp_pa", "tmp_ideal", (), "Pa", _diagnostic_read("tmp_pa")
-            ),
+    PassthroughInstrument(),
+    "tmp_ideal",
+    (),
+    "Pa",
+    _diagnostic_read("tmp_pa"),
+),
             "permeate_flow": SensorBinding(
-                PassthroughInstrument(), "permeate.flow", "permeate_flow", (), "m3/h", _outlet_flow("permeate")
-            ),
+    PassthroughInstrument(),
+    "permeate_flow",
+    (),
+    "m3/h",
+    _outlet_flow("permeate"),
+),
             "feed_tss": SensorBinding(
-                PassthroughInstrument(), "feed.tss", "feed_tss", (), "g/m3", _feed_tss
-            ),
+    PassthroughInstrument(),
+    "feed_tss",
+    (),
+    "g/m3",
+    _feed_tss(schema),
+),
             "permeate_tss": SensorBinding(
-                PassthroughInstrument(), "permeate.tss", "permeate_tss", (), "g/m3", _outlet_tss(schema)
-            ),
+    PassthroughInstrument(),
+    "permeate_tss",
+    (),
+    "g/m3",
+    _outlet_tss(schema),
+),
             "backwash_time": SensorBinding(
-                PassthroughInstrument(), "ledger.membrane.backwash_time", "backwash_time", (), "h",
-                IntervalIntegral("membrane", "backwash_time"),
-            ),
+    PassthroughInstrument(),
+    "backwash_time",
+    (),
+    "h",
+    IntervalIntegral("membrane", "backwash_time"),
+),
             "cip_time": SensorBinding(
-                PassthroughInstrument(), "ledger.membrane.cip_time", "cip_time", (), "h",
-                IntervalIntegral("membrane", "cip_time"),
-            ),
+    PassthroughInstrument(),
+    "cip_time",
+    (),
+    "h",
+    IntervalIntegral("membrane", "cip_time"),
+),
             "permeate_volume": SensorBinding(
-                PassthroughInstrument(),
-                "ledger.membrane.permeate_volume",
-                "permeate_volume",
-                (),
-                "m3",
-                IntervalIntegral("membrane", "permeate_volume"),
-            ),
+    PassthroughInstrument(),
+    "permeate_volume",
+    (),
+    "m3",
+    IntervalIntegral("membrane", "permeate_volume"),
+),
             "pumping_energy": SensorBinding(
-                PassthroughInstrument(),
-                "ledger.membrane.pumping_energy",
-                "pumping_energy",
-                (),
-                "kWh",
-                IntervalIntegral("membrane", "pumping_energy"),
-            ),
+    PassthroughInstrument(),
+    "pumping_energy",
+    (),
+    "kWh",
+    IntervalIntegral("membrane", "pumping_energy"),
+),
             "flux": SensorBinding(
-                PassthroughInstrument(), actuator_output_signal(FLUX_INPUT), "flux", (), "m/h", _actuator_read(FLUX_INPUT)
-            ),
+    PassthroughInstrument(),
+    "flux",
+    (),
+    "m/h",
+    _actuator_read(FLUX_INPUT),
+),
             "air_scour": SensorBinding(
-                PassthroughInstrument(), actuator_output_signal(SCOUR_INPUT), "air_scour", (), "dimensionless", _actuator_read(SCOUR_INPUT)
-            ),
+    PassthroughInstrument(),
+    "air_scour",
+    (),
+    "dimensionless",
+    _actuator_read(SCOUR_INPUT),
+),
         },
         actuators=actuators,
         loops={},
@@ -168,9 +203,9 @@ def build_membrane_model(config: MembraneFoulingConfig) -> BoundModel:
         instrumentation,
         Interface(
             actions=(
-                ActionSpec("flux", (), "m/h", config.flux_min, config.flux_max, f"actuator.{FLUX_INPUT}"),
-                ActionSpec("air_scour", (), "dimensionless", 0.0, 1.0, f"actuator.{SCOUR_INPUT}"),
-                ActionSpec("backwash", (), "dimensionless", 0.0, 1.0, f"actuator.{BACKWASH_INPUT}"),
+                ActionSpec("flux", (), "m/h", config.flux_min, config.flux_max, ActuatorPort(FLUX_INPUT)),
+                ActionSpec("air_scour", (), "dimensionless", 0.0, 1.0, ActuatorPort(SCOUR_INPUT)),
+                ActionSpec("backwash", (), "dimensionless", 0.0, 1.0, ActuatorPort(BACKWASH_INPUT)),
             ),
             exogenous=(
                 ExogenousSpec(
@@ -215,67 +250,21 @@ def _initial_state(params: Params, inlets: Mapping[str, Stream]) -> Mapping[str,
 
 
 def _diagnostic_read(name: str):
-    def read(
-        plant: Mapping[str, object],
-        inlets: Mapping[str, object],
-        inputs: Mapping[str, jax.Array],
-        report: FlowsheetReport,
-    ) -> jax.Array:
-        del plant, inlets, inputs
-        return report.diagnostics[("membrane", name)]
-
-    return read
+    return DiagnosticReference("membrane", name)
 
 
 def _outlet_flow(name: str):
-    def read(
-        plant: Mapping[str, object],
-        inlets: Mapping[str, object],
-        inputs: Mapping[str, jax.Array],
-        report: FlowsheetReport,
-    ) -> jax.Array:
-        del plant, inlets, inputs
-        return report.outlets[name].flow
-
-    return read
+    return outlet_flow_reference(name)
 
 
-def _feed_tss(
-    plant: Mapping[str, object],
-    inlets: Mapping[str, object],
-    inputs: Mapping[str, jax.Array],
-    report: FlowsheetReport,
-) -> jax.Array:
-    del plant, inputs, report
-    stream = inlets["feed"]
-    if not isinstance(stream, Stream):
-        raise TypeError("membrane feed must be a stream")
-    return stream.schema.tss(stream.components)
+def _feed_tss(schema: ComponentSchema):
+    return total_solids_reference(StreamLocation.INLET, "feed", schema)
 
 
 def _outlet_tss(schema: ComponentSchema):
-    index = schema.index("tss")
-
-    def read(
-        plant: Mapping[str, object],
-        inlets: Mapping[str, object],
-        inputs: Mapping[str, jax.Array],
-        report: FlowsheetReport,
-    ) -> jax.Array:
-        del plant, inlets, inputs
-        return report.outlets["permeate"].components[index]
-
-    return read
+    del schema
+    return outlet_component_reference("permeate", "tss")
 
 
 def _actuator_read(signal: str):
-    def read(
-        plant: Mapping[str, object],
-        inlets: Mapping[str, object],
-        inputs: Mapping[str, jax.Array],
-        report: FlowsheetReport,
-    ) -> jax.Array:
-        del plant, inlets, report
-        return inputs[actuator_output_signal(signal)]
-
-    return read
+    return input_signal_reference(actuator_output_signal(signal))

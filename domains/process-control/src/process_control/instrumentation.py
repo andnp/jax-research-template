@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Protocol
@@ -13,14 +15,17 @@ from process_control.controllers.pi_controller import reset as pi_reset
 from process_control.controllers.pi_controller import step as pi_step
 from process_control.events import CrossingDirection, EventSpec, EventTolerance
 from process_control.fields import LocalField
-from process_control.flowsheet import ContinuousInput, FlowsheetReport, Port, RhsEvaluation
+from process_control.flowsheet import ContinuousInput, Port, RhsEvaluation
 from process_control.integration_policy import IntegrationPolicy
 from process_control.integration_records import CheckResult, IntegrationContext, check_result
+from process_control.measurements import (
+    IntervalIntegral,
+    MeasurementReference,
+)
 from process_control.sensors import flow_sensor
 from process_control.sensors.response_time import SensorClass, SensorParams, SensorState
 from process_control.sensors.response_time import reset as sensor_reset
 from process_control.sensors.response_time import step as sensor_step
-from process_control.streams import Stream
 from process_control.unit_registry import validate_unit
 
 
@@ -161,24 +166,6 @@ class PassthroughActuator:
         return state
 
 
-def inlet_flow_read(
-    name: str = "influent",
-) -> Callable[[Mapping[str, object], Mapping[str, object], Mapping[str, jax.Array], FlowsheetReport], jax.Array]:
-    def read(
-        plant: Mapping[str, object],
-        inlets: Mapping[str, object],
-        inputs: Mapping[str, jax.Array],
-        report: FlowsheetReport,
-    ) -> jax.Array:
-        del plant, inputs, report
-        stream = inlets[name]
-        if not isinstance(stream, Stream):
-            raise TypeError(f"inlet {name!r} must be a stream")
-        return stream.flow
-
-    return read
-
-
 def draw_shortfall_read(
     node: str, draw: str, signal: str | None = None
 ) -> Callable[[Mapping[str, object], RhsEvaluation, Mapping[str, jax.Array], IntegrationContext], Mapping[str, jax.Array]]:
@@ -198,42 +185,38 @@ def draw_shortfall_read(
     return rates
 
 
-def input_signal_read(
-    signal: str, scale: float = 1.0
-) -> Callable[[Mapping[str, object], Mapping[str, object], Mapping[str, jax.Array], FlowsheetReport], jax.Array]:
-    def read(
-        plant: Mapping[str, object],
-        inlets: Mapping[str, object],
-        inputs: Mapping[str, jax.Array],
-        report: FlowsheetReport,
-    ) -> jax.Array:
-        del plant, inlets, report
-        return inputs[signal] * scale
-
-    return read
-
-
-@dataclass(frozen=True)
-class IntervalIntegral:
-    """Expose one accepted flowsheet ledger quadrature as an interval sensor."""
-
-    ledger: str
-    rate: str
-
-
 @dataclass(frozen=True)
 class SensorBinding[S, P]:
-    """Read a plant value or actuator output exposed through `actuator_output_signal`."""
+    """Measure a typed model reference and pass it through an instrument."""
 
     adapter: SensorInstrument[S, P]
-    source: str
     params_name: str
     shape: tuple[int, ...]
     unit: str
-    read: Callable[[Mapping[str, object], Mapping[str, object], Mapping[str, jax.Array], FlowsheetReport], jax.Array] | IntervalIntegral
+    measurement: MeasurementReference | IntervalIntegral
 
     def __post_init__(self) -> None:
         validate_unit(self.unit)
+        if not isinstance(self.measurement, (IntervalIntegral, MeasurementReference)):
+            raise TypeError("sensor measurement must be a typed MeasurementReference or IntervalIntegral")
+
+
+@dataclass(frozen=True)
+class ActuatorPort:
+    name: str
+
+    def __post_init__(self) -> None:
+        if not self.name:
+            raise ValueError("actuator port name must not be empty")
+
+
+@dataclass(frozen=True)
+class LoopSetpoint:
+    name: str
+
+    def __post_init__(self) -> None:
+        if not self.name:
+            raise ValueError("loop setpoint name must not be empty")
 
 
 def actuator_output_signal(name: str) -> str:
@@ -247,12 +230,14 @@ class ActuatorBinding[S, P]:
     params_name: str
     shape: tuple[int, ...]
     command_unit: str
-    feedback: Callable[[object], jax.Array] | None = None
+    feedback: MeasurementReference | None = None
     active_signal: str | None = None
     continuous: ContinuousInputFactory[S, P] | None = None
 
     def __post_init__(self) -> None:
         validate_unit(self.command_unit)
+        if self.feedback is not None and not isinstance(self.feedback, MeasurementReference):
+            raise TypeError("actuator feedback must be a typed MeasurementReference")
 
 
 @dataclass(frozen=True)

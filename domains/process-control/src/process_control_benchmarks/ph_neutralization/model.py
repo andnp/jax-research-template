@@ -8,6 +8,7 @@ from process_control.fields import PrescribedContext
 from process_control.flowsheet import Node, Port, build_flowsheet
 from process_control.instrumentation import (
     ActuatorBinding,
+    ActuatorPort,
     FlowMeterInstrument,
     FlowMeterParams,
     InputSignalSpec,
@@ -17,11 +18,13 @@ from process_control.instrumentation import (
     ResponseAnalyzerParams,
     SensorBinding,
     actuator_output_signal,
-    inlet_flow_read,
-    input_signal_read,
 )
 from process_control.integration_policy import finite_only_policy
 from process_control.kinetics import ZERO_CELSIUS
+from process_control.measurements import (
+    inlet_flow_reference,
+    input_signal_reference,
+)
 from process_control.model import (
     ActionSpec,
     BoundModel,
@@ -110,38 +113,55 @@ def _build_model(config: PhNeutralizationConfig) -> BoundModel:
     pump_2 = MeteringPumpInstrument(config.dt, config.dose_line_delay)
     instrumentation = Instrumentation(
         sensors={
-            "ph_1": SensorBinding(ResponseAnalyzerInstrument(order=2), "stage_1", "ph_1", (), "pH", _ph_read(analyzer, "stage_1")),
-            "ph_2": SensorBinding(ResponseAnalyzerInstrument(order=2), "stage_2", "ph_2", (), "pH", _ph_read(analyzer, "stage_2")),
+            "ph_1": SensorBinding(
+    ResponseAnalyzerInstrument(order=2),
+    "ph_1",
+    (),
+    "pH",
+    _ph_read(analyzer, "stage_1"),
+),
+            "ph_2": SensorBinding(
+    ResponseAnalyzerInstrument(order=2),
+    "ph_2",
+    (),
+    "pH",
+    _ph_read(analyzer, "stage_2"),
+),
             "ph_1_reference": SensorBinding(
-                ResponseAnalyzerInstrument(order=0), "stage_1", "ph_1_reference", (), "pH", _ph_read(analyzer, "stage_1")
-            ),
+    ResponseAnalyzerInstrument(order=0),
+    "ph_1_reference",
+    (),
+    "pH",
+    _ph_read(analyzer, "stage_1"),
+),
             "ph_2_reference": SensorBinding(
-                ResponseAnalyzerInstrument(order=0), "stage_2", "ph_2_reference", (), "pH", _ph_read(analyzer, "stage_2")
-            ),
+    ResponseAnalyzerInstrument(order=0),
+    "ph_2_reference",
+    (),
+    "pH",
+    _ph_read(analyzer, "stage_2"),
+),
             "flow": SensorBinding(
-                FlowMeterInstrument(),
-                "influent.flow",
-                "flow",
-                (),
-                "m3/h",
-                inlet_flow_read(),
-            ),
+    FlowMeterInstrument(),
+    "flow",
+    (),
+    "m3/h",
+    inlet_flow_reference(),
+),
             "pump_1": SensorBinding(
-                PassthroughInstrument(),
-                pump_1_signal,
-                "pump_1_sensor",
-                (),
-                "mol/min",
-                input_signal_read(actuator_output_signal("pump_1"), HOURS_PER_MINUTE),
-            ),
+    PassthroughInstrument(),
+    "pump_1_sensor",
+    (),
+    "mol/min",
+    input_signal_reference(actuator_output_signal("pump_1"), HOURS_PER_MINUTE),
+),
             "pump_2": SensorBinding(
-                PassthroughInstrument(),
-                pump_2_signal,
-                "pump_2_sensor",
-                (),
-                "mol/min",
-                input_signal_read(actuator_output_signal("pump_2"), HOURS_PER_MINUTE),
-            ),
+    PassthroughInstrument(),
+    "pump_2_sensor",
+    (),
+    "mol/min",
+    input_signal_reference(actuator_output_signal("pump_2"), HOURS_PER_MINUTE),
+),
         },
         actuators={
             "pump_1": ActuatorBinding(pump_1, pump_1_signal, "pump_1", (), "mol/min"),
@@ -186,8 +206,8 @@ def _build_model(config: PhNeutralizationConfig) -> BoundModel:
     }
     specs = Interface(
         actions=(
-            ActionSpec("pump_1", (), "mol/min", 0.0, config.pump_1_max, "actuator.pump_1"),
-            ActionSpec("pump_2", (), "mol/min", 0.0, config.pump_2_max, "actuator.pump_2"),
+            ActionSpec("pump_1", (), "mol/min", 0.0, config.pump_1_max, ActuatorPort('pump_1')),
+            ActionSpec("pump_2", (), "mol/min", 0.0, config.pump_2_max, ActuatorPort('pump_2')),
         ),
         exogenous=(
             ExogenousSpec("influent", "influent", fields=stream_fields),

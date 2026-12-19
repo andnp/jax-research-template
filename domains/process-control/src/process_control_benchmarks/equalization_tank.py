@@ -14,12 +14,12 @@ from process_control.disturbances.generator import (
     required_disturbance_slots,
 )
 from process_control.fields import PrescribedContext
-from process_control.flowsheet import FlowsheetReport, Node, Port, build_flowsheet
+from process_control.flowsheet import Node, Port, build_flowsheet
 from process_control.instrumentation import (
     ActuatorBinding,
+    ActuatorPort,
     InputSignalSpec,
     Instrumentation,
-    IntervalIntegral,
     LevelSensor,
     LevelSensorParams,
     PassthroughInstrument,
@@ -30,6 +30,14 @@ from process_control.instrumentation import (
 )
 from process_control.inventory import HoldupState, IdentityChart
 from process_control.ledger import LedgerSpec
+from process_control.measurements import (
+    IntervalIntegral,
+    ScaleReference,
+    StateReference,
+    inlet_flow_reference,
+    input_signal_reference,
+    outlet_flow_reference,
+)
 from process_control.model import (
     ActionSpec,
     BoundModel,
@@ -504,62 +512,6 @@ def _build_model(config: EqualizationTankConfig) -> BoundModel:
         ),
     )
 
-    def level(
-        plant: Mapping[str, object],
-        inlets: Mapping[str, object],
-        inputs: Mapping[str, jax.Array],
-        report: FlowsheetReport,
-    ) -> jax.Array:
-        del inlets, inputs, report
-        tank_state = plant["tank"]
-        if not isinstance(tank_state, HoldupState):
-            raise TypeError("tank state must be a HoldupState")
-        return tank_state.volume_m3 / config.tank_area
-
-    def inlet_flow(
-        plant: Mapping[str, object],
-        inlets: Mapping[str, object],
-        inputs: Mapping[str, jax.Array],
-        report: FlowsheetReport,
-    ) -> jax.Array:
-        del plant, inputs, report
-        stream = inlets["inlet"]
-        if not isinstance(stream, Stream):
-            raise TypeError("inlet must be a Stream")
-        return stream.flow
-
-    def outlet_flow(
-        plant: Mapping[str, object],
-        inlets: Mapping[str, object],
-        inputs: Mapping[str, jax.Array],
-        report: FlowsheetReport,
-    ) -> jax.Array:
-        del plant, inlets, inputs
-        return report.outlets["outlet"].flow
-
-    def overflow_flow(
-        plant: Mapping[str, object],
-        inlets: Mapping[str, object],
-        inputs: Mapping[str, jax.Array],
-        report: FlowsheetReport,
-    ) -> jax.Array:
-        del plant, inlets, inputs
-        return report.outlets["overflow"].flow
-
-    def outlet_feedback(report: object) -> jax.Array:
-        if not isinstance(report, FlowsheetReport):
-            raise TypeError("flowsheet report is required")
-        return report.outlets["outlet"].flow
-
-    def outlet_command(
-        plant: Mapping[str, object],
-        inlets: Mapping[str, object],
-        inputs: Mapping[str, jax.Array],
-        report: FlowsheetReport,
-    ) -> jax.Array:
-        del plant, inlets, report
-        return inputs["tank.q_outlet"]
-
     sensor_defaults = LevelSensorParams(
         jnp.asarray(config.level_t90),
         jnp.asarray(config.tank_min_level),
@@ -581,20 +533,62 @@ def _build_model(config: EqualizationTankConfig) -> BoundModel:
     outlet_pump = RampLimitedPump()
     instrumentation = Instrumentation(
         sensors={
-            "level": SensorBinding(LevelSensor(config.dt), "tank.level", "level", (), "m", level),
-            "inlet_flow": SensorBinding(LevelSensor(config.dt), "inlet.flow", "inlet_sensor", (), "m3/h", inlet_flow),
-            "outlet_flow": SensorBinding(LevelSensor(config.dt), "tank.q_outlet", "outlet_sensor", (), "m3/h", outlet_flow),
-            "outlet_command": SensorBinding(LevelSensor(config.dt), "tank.q_outlet", "outlet_command_sensor", (), "m3/h", outlet_command),
-            "overflow_flow": SensorBinding(LevelSensor(config.dt), "overflow.flow", "overflow_sensor", (), "m3/h", overflow_flow),
+            "level": SensorBinding(
+    LevelSensor(config.dt),
+    "level",
+    (),
+    "m",
+    ScaleReference(StateReference("tank", ("volume_m3",)), 1.0 / config.tank_area),
+),
+            "inlet_flow": SensorBinding(
+    LevelSensor(config.dt),
+    "inlet_sensor",
+    (),
+    "m3/h",
+    inlet_flow_reference("inlet"),
+),
+            "outlet_flow": SensorBinding(
+    LevelSensor(config.dt),
+    "outlet_sensor",
+    (),
+    "m3/h",
+    outlet_flow_reference("outlet"),
+),
+            "outlet_command": SensorBinding(
+    LevelSensor(config.dt),
+    "outlet_command_sensor",
+    (),
+    "m3/h",
+    input_signal_reference("tank.q_outlet"),
+),
+            "overflow_flow": SensorBinding(
+    LevelSensor(config.dt),
+    "overflow_sensor",
+    (),
+    "m3/h",
+    outlet_flow_reference("overflow"),
+),
             "outlet_volume": SensorBinding(
-                PassthroughInstrument(), "ledger.outlet.volume", "outlet_volume", (), "m3", IntervalIntegral("outlet", "volume")
-            ),
+    PassthroughInstrument(),
+    "outlet_volume",
+    (),
+    "m3",
+    IntervalIntegral("outlet", "volume"),
+),
             "overflow_volume": SensorBinding(
-                PassthroughInstrument(), "ledger.overflow.volume", "overflow_volume", (), "m3", IntervalIntegral("overflow", "volume")
-            ),
+    PassthroughInstrument(),
+    "overflow_volume",
+    (),
+    "m3",
+    IntervalIntegral("overflow", "volume"),
+),
             "unmet_outlet_volume": SensorBinding(
-                PassthroughInstrument(), "ledger.draw_shortfall.shortfall", "unmet_outlet_volume", (), "m3", IntervalIntegral("draw_shortfall", "shortfall")
-            ),
+    PassthroughInstrument(),
+    "unmet_outlet_volume",
+    (),
+    "m3",
+    IntervalIntegral("draw_shortfall", "shortfall"),
+),
         },
         actuators={
             "outlet": ActuatorBinding(
@@ -603,7 +597,7 @@ def _build_model(config: EqualizationTankConfig) -> BoundModel:
                 "pump",
                 (),
                 "m3/h",
-                outlet_feedback,
+                outlet_flow_reference("outlet"),
                 continuous=outlet_pump.continuous_input,
             )
         },
@@ -635,7 +629,7 @@ def _build_model(config: EqualizationTankConfig) -> BoundModel:
         "pressure_pa": FieldSpec((), "Pa", 80_000.0, 120_000.0),
     }
     specs = Interface(
-        actions=(ActionSpec("outlet", (), "m3/h", config.pump_min_flow, config.pump_max_flow, "actuator.outlet"),),
+        actions=(ActionSpec("outlet", (), "m3/h", config.pump_min_flow, config.pump_max_flow, ActuatorPort('outlet')),),
         exogenous=(
             ExogenousSpec("inlet", "inlet", fields=stream_fields),
             ExogenousSpec("temperature", "temperature", (), "K", 273.0, 330.0),

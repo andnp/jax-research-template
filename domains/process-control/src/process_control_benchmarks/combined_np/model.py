@@ -1,12 +1,12 @@
 from collections.abc import Mapping
 
-import jax
 import jax.numpy as jnp
 from process_control.feeds.asm2d_influent import ASM2D_INFLUENT
 from process_control.fields import Phase, PortSpec, PrescribedContext
-from process_control.flowsheet import FlowsheetReport, Mixer, Node, Port, Splitter, build_flowsheet
+from process_control.flowsheet import Mixer, Node, Port, Splitter, build_flowsheet
 from process_control.instrumentation import (
     ActuatorBinding,
+    ActuatorPort,
     InputSignalSpec,
     Instrumentation,
     PassthroughInstrument,
@@ -16,11 +16,18 @@ from process_control.instrumentation import (
     ResponseAnalyzerParams,
     SensorBinding,
     actuator_output_signal,
-    inlet_flow_read,
-    input_signal_read,
 )
 from process_control.integration_policy import finite_only_policy
 from process_control.kinetics import KineticSource
+from process_control.measurements import (
+    IndexReference,
+    RatioReference,
+    ScaleReference,
+    StateReference,
+    inlet_flow_reference,
+    input_signal_reference,
+    outlet_component_reference,
+)
 from process_control.model import ActionSpec, BoundModel, ExogenousSpec, FieldSpec, Interface, Params, SensorSpec, bind
 from process_control.streams import Stream
 from process_control.units.asm2d_kinetics import ASM2D_SCHEMA, ASM2dKinetics
@@ -134,77 +141,96 @@ def build_combined_np_model(config: CombinedNPConfig) -> BoundModel:
     }
     sensors = {
         "po4": SensorBinding(
-            ResponseAnalyzerInstrument(order=1, noise_period_h=config.dt_h, sample_interval_h=config.sensor_sample_interval_h),
-            "effluent.s_po4",
-            "po4_analyzer",
-            (),
-            "mg P/L",
-            _effluent_component("s_po4"),
-        ),
+    ResponseAnalyzerInstrument(order=1, noise_period_h=config.dt_h, sample_interval_h=config.sensor_sample_interval_h),
+    "po4_analyzer",
+    (),
+    "mg P/L",
+    _effluent_component("s_po4"),
+),
         "po4_ideal": SensorBinding(
-            PassthroughInstrument(), "effluent.s_po4", "po4_ideal", (), "mg P/L", _effluent_component("s_po4")
-        ),
+    PassthroughInstrument(),
+    "po4_ideal",
+    (),
+    "mg P/L",
+    _effluent_component("s_po4"),
+),
         "nh4": SensorBinding(
-            ResponseAnalyzerInstrument(order=1, noise_period_h=config.dt_h, sample_interval_h=config.sensor_sample_interval_h),
-            "effluent.s_nh",
-            "nh4_analyzer",
-            (),
-            "mg N/L",
-            _effluent_component("s_nh"),
-        ),
+    ResponseAnalyzerInstrument(order=1, noise_period_h=config.dt_h, sample_interval_h=config.sensor_sample_interval_h),
+    "nh4_analyzer",
+    (),
+    "mg N/L",
+    _effluent_component("s_nh"),
+),
         "nh4_ideal": SensorBinding(
-            PassthroughInstrument(), "effluent.s_nh", "nh4_ideal", (), "mg N/L", _effluent_component("s_nh")
-        ),
+    PassthroughInstrument(),
+    "nh4_ideal",
+    (),
+    "mg N/L",
+    _effluent_component("s_nh"),
+),
         "no3": SensorBinding(
-            ResponseAnalyzerInstrument(order=1, noise_period_h=config.dt_h, sample_interval_h=config.sensor_sample_interval_h),
-            "effluent.s_no",
-            "no3_analyzer",
-            (),
-            "mg N/L",
-            _effluent_component("s_no"),
-        ),
+    ResponseAnalyzerInstrument(order=1, noise_period_h=config.dt_h, sample_interval_h=config.sensor_sample_interval_h),
+    "no3_analyzer",
+    (),
+    "mg N/L",
+    _effluent_component("s_no"),
+),
         "no3_ideal": SensorBinding(
-            PassthroughInstrument(), "effluent.s_no", "no3_ideal", (), "mg N/L", _effluent_component("s_no")
-        ),
+    PassthroughInstrument(),
+    "no3_ideal",
+    (),
+    "mg N/L",
+    _effluent_component("s_no"),
+),
         "anaerobic_po4": SensorBinding(
-            ResponseAnalyzerInstrument(order=1, noise_period_h=config.dt_h, sample_interval_h=config.sensor_sample_interval_h),
-            "anaerobic.s_po4",
-            "anaerobic_po4_analyzer",
-            (),
-            "mg P/L",
-            _zone_component("anaerobic", "s_po4"),
-        ),
+    ResponseAnalyzerInstrument(order=1, noise_period_h=config.dt_h, sample_interval_h=config.sensor_sample_interval_h),
+    "anaerobic_po4_analyzer",
+    (),
+    "mg P/L",
+    _zone_component("anaerobic", "s_po4"),
+),
         "aerobic_do": SensorBinding(
-            PassthroughInstrument(), "aerobic.s_o", "aerobic_do", (), "mg O2/L", _zone_component("aerobic", "s_o")
-        ),
+    PassthroughInstrument(),
+    "aerobic_do",
+    (),
+    "mg O2/L",
+    _zone_component("aerobic", "s_o"),
+),
         "anoxic_do": SensorBinding(
-            PassthroughInstrument(), "anoxic.s_o", "anoxic_do", (), "mg O2/L", _zone_component("anoxic", "s_o")
-        ),
+    PassthroughInstrument(),
+    "anoxic_do",
+    (),
+    "mg O2/L",
+    _zone_component("anoxic", "s_o"),
+),
         "anaerobic_x_bh": SensorBinding(
-            PassthroughInstrument(),
-            "anaerobic.x_bh",
-            "anaerobic_x_bh",
-            (),
-            "mg COD/L",
-            _zone_component("anaerobic", "x_bh"),
-        ),
+    PassthroughInstrument(),
+    "anaerobic_x_bh",
+    (),
+    "mg COD/L",
+    _zone_component("anaerobic", "x_bh"),
+),
         "pha_pao_ratio": SensorBinding(
-            PassthroughInstrument(),
-            "aerobic.pha_pao_ratio",
-            "pha_pao_ratio",
-            (),
-            "dimensionless",
-            _zone_ratio("aerobic", "x_pha", "x_pao"),
-        ),
-        "flow": SensorBinding(PassthroughInstrument(), "influent.flow", "flow", (), "m3/h", inlet_flow_read()),
+    PassthroughInstrument(),
+    "pha_pao_ratio",
+    (),
+    "dimensionless",
+    _zone_ratio("aerobic", "x_pha", "x_pao"),
+),
+        "flow": SensorBinding(
+    PassthroughInstrument(),
+    "flow",
+    (),
+    "m3/h",
+    inlet_flow_reference(),
+),
         "iron_dose": SensorBinding(
-            PassthroughInstrument(),
-            actuator_output_signal("iron"),
-            "iron_dose_sensor",
-            (),
-            "mg Fe/L",
-            input_signal_read(actuator_output_signal("iron")),
-        ),
+    PassthroughInstrument(),
+    "iron_dose_sensor",
+    (),
+    "mg Fe/L",
+    input_signal_reference(actuator_output_signal("iron")),
+),
     }
     actuator_params = {
         "aeration_pump": RampPumpParams(jnp.asarray(0.0), jnp.asarray(config.kla_max), jnp.asarray(1e6)),
@@ -276,9 +302,9 @@ def build_combined_np_model(config: CombinedNPConfig) -> BoundModel:
     }
     specs = Interface(
         actions=(
-            ActionSpec("aeration", (), "h-1", 0.0, config.kla_max, "actuator.aeration"),
-            ActionSpec("recycle", (), "m3/h", 0.0, config.q_recycle_max, "actuator.recycle"),
-            ActionSpec("iron_dose", (), "mg Fe/L", 0.0, config.fe_dose_max, "actuator.iron"),
+            ActionSpec("aeration", (), "h-1", 0.0, config.kla_max, ActuatorPort('aeration')),
+            ActionSpec("recycle", (), "m3/h", 0.0, config.q_recycle_max, ActuatorPort('recycle')),
+            ActionSpec("iron_dose", (), "mg Fe/L", 0.0, config.fe_dose_max, ActuatorPort('iron')),
         ),
         exogenous=(
             ExogenousSpec("influent", "influent", fields=influent_fields),
@@ -334,52 +360,15 @@ def build_combined_np_model(config: CombinedNPConfig) -> BoundModel:
 
 
 def _effluent_component(name: str):
-    index = ASM2D_SCHEMA.index(name)
-
-    def read(
-        plant: Mapping[str, object],
-        inlets: Mapping[str, object],
-        inputs: Mapping[str, jax.Array],
-        report: FlowsheetReport,
-    ) -> jax.Array:
-        del plant, inlets, inputs
-        return report.outlets["effluent"].components[index]
-
-    return read
+    return outlet_component_reference("effluent", ASM2D_SCHEMA.index(name))
 
 
 def _zone_component(zone: str, name: str):
-    index = ASM2D_SCHEMA.index(name)
-
-    def read(
-        plant: Mapping[str, object],
-        inlets: Mapping[str, object],
-        inputs: Mapping[str, jax.Array],
-        report: FlowsheetReport,
-    ) -> jax.Array:
-        del inlets, inputs, report
-        state = plant[zone]
-        if not isinstance(state, jax.Array):
-            raise TypeError(f"{zone} state must be an array")
-        return state[index]
-
-    return read
+    return IndexReference(StateReference(zone), ASM2D_SCHEMA.index(name))
 
 
 def _zone_ratio(zone: str, numerator: str, denominator: str):
-    numerator_index = ASM2D_SCHEMA.index(numerator)
-    denominator_index = ASM2D_SCHEMA.index(denominator)
-
-    def read(
-        plant: Mapping[str, object],
-        inlets: Mapping[str, object],
-        inputs: Mapping[str, jax.Array],
-        report: FlowsheetReport,
-    ) -> jax.Array:
-        del inlets, inputs, report
-        state = plant[zone]
-        if not isinstance(state, jax.Array):
-            raise TypeError(f"{zone} state must be an array")
-        return state[numerator_index] / (state[denominator_index] + 1e-10)
-
-    return read
+    return RatioReference(
+        IndexReference(StateReference(zone), ASM2D_SCHEMA.index(numerator)),
+        ScaleReference(IndexReference(StateReference(zone), ASM2D_SCHEMA.index(denominator)), 1.0, 1e-10),
+    )

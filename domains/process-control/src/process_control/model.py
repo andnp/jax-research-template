@@ -10,8 +10,9 @@ from process_control._jax_dataclass import jax_dataclass
 from process_control.fields import Phase
 from process_control.flowsheet import ContinuousInput, Flowsheet, FlowsheetReport, Port
 from process_control.instrumentation import (
+    ActuatorPort,
     Instrumentation,
-    IntervalIntegral,
+    LoopSetpoint,
     PILevelLoop,
     PILevelLoopParams,
     RampLimitedPump,
@@ -21,6 +22,7 @@ from process_control.instrumentation import (
 )
 from process_control.integration import DEFAULT_BUDGET, PROJECTION, AdvanceBudget, Integrator
 from process_control.integration_records import AdvanceStatus, IntegrationContext
+from process_control.measurements import IntervalIntegral
 from process_control.streams import Stream
 from process_control.unit_registry import validate_unit
 
@@ -49,12 +51,13 @@ class ActionSpec:
     unit: str
     low: float | tuple[float, ...]
     high: float | tuple[float, ...]
-    target: str
+    target: ActuatorPort | LoopSetpoint
 
     def __post_init__(self) -> None:
         _validate_name(self.name, "action")
         FieldSpec(self.shape, self.unit, self.low, self.high)
-        _validate_name(self.target, "action target")
+        if not isinstance(self.target, (ActuatorPort, LoopSetpoint)):
+            raise TypeError("action target must be an ActuatorPort or LoopSetpoint")
 
 
 @dataclass(frozen=True)
@@ -342,10 +345,10 @@ class BoundModel:
             controller_states[name] = new_state
             commands[binding.actuator] = command
         for spec in self.specs.actions:
-            if spec.target.startswith("actuator."):
-                actuator_name = spec.target.removeprefix("actuator.")
+            if isinstance(spec.target, ActuatorPort):
+                actuator_name = spec.target.name
                 commands[actuator_name] = action[spec.name]
-            elif spec.target.startswith("loop."):
+            elif isinstance(spec.target, LoopSetpoint):
                 continue
         actuators_valid = (
             jnp.all(jnp.stack([jnp.all(jnp.isfinite(command)) for command in commands.values()]))
@@ -421,7 +424,11 @@ class BoundModel:
         for name, binding in self.instrumentation.actuators.items():
             if name in continuous_actuators:
                 continue
-            realized = binding.feedback(report) if binding.feedback is not None else inputs[binding.signal]
+            realized = (
+                binding.feedback.resolve(report_state, inlets, inputs, report)
+                if binding.feedback is not None
+                else inputs[binding.signal]
+            )
             actuator_states[name] = binding.adapter.commit(
                 actuator_states[name], realized, params.instruments[binding.params_name]
             )
@@ -489,7 +496,7 @@ class BoundModel:
             )
             proposed_sensors = {name: readings[-1] for name, readings in substep_sensors.items()}
         for index, (name, binding) in enumerate(self.instrumentation.sensors.items()):
-            if capture_substeps and not isinstance(binding.read, IntervalIntegral):
+            if capture_substeps and not isinstance(binding.measurement, IntervalIntegral):
                 continue
             # A captured delta covers only one substep. Sample the full integral
             # from the pre-step instrument state so capture preserves the interval reading.
@@ -723,7 +730,7 @@ def bind(
             raise ValueError(f"loop {name!r} actuator {binding.actuator!r} must name a declared actuator")
         if binding.setpoint_action is not None:
             matching = [spec for spec in specs.actions if spec.name == binding.setpoint_action]
-            if len(matching) != 1 or matching[0].target != f"loop.{name}":
+            if len(matching) != 1 or matching[0].target != LoopSetpoint(name):
                 raise ValueError(
                     f"loop {name!r} setpoint_action {binding.setpoint_action!r} must resolve to an action targeting loop.{name}"
                 )
@@ -751,8 +758,8 @@ def bind(
                 raise ValueError(f"loop {name!r} parameter {parameter!r} signal {signal!r} must use unit {expected_unit!r}")
     loop_actuators = {binding.actuator for binding in instrumentation.loops.values()}
     for spec in specs.actions:
-        if spec.target.startswith("actuator."):
-            actuator_name = spec.target.removeprefix("actuator.")
+        if isinstance(spec.target, ActuatorPort):
+            actuator_name = spec.target.name
             if actuator_name not in instrumentation.actuators:
                 raise ValueError(f"action {spec.name!r} targets unknown actuator {spec.target!r}")
             binding = instrumentation.actuators[actuator_name]
@@ -762,15 +769,15 @@ def bind(
                 )
             if (spec.shape, spec.unit) != (binding.shape, binding.command_unit):
                 raise ValueError(f"action {spec.name!r} shape/unit does not match actuator {actuator_name!r}")
-        elif spec.target.startswith("loop."):
-            loop_name = spec.target.removeprefix("loop.")
+        elif isinstance(spec.target, LoopSetpoint):
+            loop_name = spec.target.name
             if loop_name not in instrumentation.loops:
                 raise ValueError(f"action {spec.name!r} targets unknown loop {spec.target!r}")
             binding = instrumentation.loops[loop_name]
             if binding.setpoint_action != spec.name or (spec.shape, spec.unit) != (binding.setpoint_shape, binding.setpoint_unit):
                 raise ValueError(f"action {spec.name!r} shape/unit or setpoint binding does not match loop {loop_name!r}")
         else:
-            raise ValueError(f"action {spec.name!r} target must name actuator.* or loop.*")
+            raise ValueError(f"action {spec.name!r} target must name an actuator port or loop setpoint")
     for spec in specs.sensors:
         if spec.source not in instrumentation.sensors:
             raise ValueError(f"sensor {spec.name!r} targets unknown instrument {spec.source!r}; add that key to Instrumentation.sensors or correct SensorSpec.source")
@@ -779,11 +786,11 @@ def bind(
             raise ValueError(f"sensor {spec.name!r} shape/unit does not match instrument {spec.source!r}")
     ledger_units = {ledger.name: ledger.units for ledger in flowsheet.ledgers}
     for name, binding in instrumentation.sensors.items():
-        if isinstance(binding.read, IntervalIntegral):
-            if binding.read.ledger not in ledger_units:
-                raise ValueError(f"sensor {name!r} targets unknown ledger {binding.read.ledger!r}")
-            if binding.read.rate not in ledger_units[binding.read.ledger]:
-                raise ValueError(f"sensor {name!r} targets unknown ledger rate {binding.read.rate!r}")
+        if isinstance(binding.measurement, IntervalIntegral):
+            if binding.measurement.ledger not in ledger_units:
+                raise ValueError(f"sensor {name!r} targets unknown ledger {binding.measurement.ledger!r}")
+            if binding.measurement.rate not in ledger_units[binding.measurement.ledger]:
+                raise ValueError(f"sensor {name!r} targets unknown ledger rate {binding.measurement.rate!r}")
     expected_params = {
         binding.params_name
         for group in (instrumentation.sensors, instrumentation.actuators, instrumentation.loops)
@@ -809,7 +816,7 @@ def _sensor_truth(
     report: FlowsheetReport,
     quadratures: Mapping[str, Mapping[str, jax.Array]] | None,
 ) -> jax.Array:
-    reader = binding.read
+    reader = binding.measurement
     if isinstance(reader, IntervalIntegral):
         if quadratures is None:
             return jnp.zeros(binding.shape)
@@ -819,7 +826,7 @@ def _sensor_truth(
             return quadratures[reader.ledger][reader.rate]
         except KeyError as error:
             raise ValueError(f"unknown sensor ledger rate {reader.rate!r}") from error
-    return reader(plant, inlets, inputs, report)
+    return reader.resolve(plant, inlets, inputs, report)
 
 
 def _estimation_tree_values(prefix: str, tree: object) -> dict[str, jax.Array]:

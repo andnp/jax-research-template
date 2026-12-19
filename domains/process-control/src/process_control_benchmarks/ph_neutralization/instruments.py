@@ -10,6 +10,9 @@ from process_control.chemistry.aqueous import DEFAULT_REGISTRY
 from process_control.chemistry.speciation import SolveControls, make_speciation_system
 from process_control.flowsheet import FlowsheetReport
 from process_control.kinetics import ZERO_CELSIUS
+from process_control.measurements import (
+    MeasurementReference,
+)
 from process_control.sensors.ph_analyzer import CarbonatePHAnalyzer
 
 from process_control_benchmarks.ph_neutralization.config import HOURS_PER_MINUTE, PhNeutralizationConfig
@@ -72,18 +75,23 @@ def _ph_analyzer(config: PhNeutralizationConfig) -> CarbonatePHAnalyzer:
     return CarbonatePHAnalyzer(make_speciation_system(DEFAULT_REGISTRY, ("carbonate",)), controls)
 
 
-def _ph_read(analyzer: CarbonatePHAnalyzer, node: str):
-    def read(
+@dataclass(frozen=True)
+class CarbonatePHReference:
+    analyzer: CarbonatePHAnalyzer
+    node: str
+
+    def resolve(
+        self,
         plant: Mapping[str, object],
         inlets: Mapping[str, object],
         inputs: Mapping[str, jax.Array],
-        report: FlowsheetReport | None,
+        report: FlowsheetReport,
     ) -> jax.Array:
         del inlets, report
-        invariants = plant[node]
+        invariants = plant[self.node]
         if not isinstance(invariants, jax.Array):
-            raise TypeError(f"reactor {node!r} state must be an array")
-        result = analyzer.analyze(invariants, inputs["temperature_c"] + ZERO_CELSIUS)
+            raise TypeError(f"reactor {self.node!r} state must be an array")
+        result = self.analyzer.analyze(invariants, inputs["temperature_c"] + ZERO_CELSIUS)
         valid = (
             result.converged
             & result.bracket_ok
@@ -94,4 +102,6 @@ def _ph_read(analyzer: CarbonatePHAnalyzer, node: str):
         )
         return jnp.where(valid, result.ph, jnp.nan)
 
-    return read
+
+def _ph_read(analyzer: CarbonatePHAnalyzer, node: str) -> MeasurementReference:
+    return CarbonatePHReference(analyzer, node)

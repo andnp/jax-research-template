@@ -13,9 +13,15 @@ from process_control.estimation.filter import (
 )
 from process_control.estimation.types import Ensemble, EstimatorConfig, UpdateTransform
 from process_control.fields import ConstantContext
-from process_control.flowsheet import FlowsheetReport, Node, Port, build_flowsheet
-from process_control.instrumentation import Instrumentation, SensorBinding
+from process_control.flowsheet import Node, Port, build_flowsheet
+from process_control.instrumentation import (
+    Instrumentation,
+    SensorBinding,
+)
 from process_control.integration_policy import finite_only_policy
+from process_control.measurements import (
+    StateReference,
+)
 from process_control.model import (
     BoundModel,
     ExogenousSpec,
@@ -64,20 +70,15 @@ def _model(initial_concentration: float = 1.0) -> BoundModel:
         {"product": Port("reactor", "out")},
     )
 
-    def read_concentration(
-        plant: Mapping[str, object],
-        inlets: Mapping[str, object],
-        inputs: Mapping[str, jax.Array],
-        report: FlowsheetReport,
-    ) -> jax.Array:
-        del inlets, inputs, report
-        return jnp.asarray(plant["reactor"])
-
     instrumentation = Instrumentation(
         sensors={
             "concentration": SensorBinding(
-                _IdentitySensor(), "reactor.state", "passthrough", (1,), "kg/m3", read_concentration
-            )
+    _IdentitySensor(),
+    "passthrough",
+    (1,),
+    "kg/m3",
+    StateReference("reactor"),
+)
         },
         actuators={},
         loops={},

@@ -2,6 +2,7 @@ from dataclasses import replace
 
 import jax
 import jax.numpy as jnp
+from process_control.flowsheet import FlowsheetReport
 from process_control.instrumentation import ResponseAnalyzerInstrument, ResponseAnalyzerParams
 from process_control_benchmarks.ph_neutralization.config import PhNeutralizationConfig
 from process_control_benchmarks.ph_neutralization.instruments import (
@@ -97,11 +98,11 @@ def test_invalid_carbonate_speciation_produces_invalid_sensor_reading() -> None:
     read = _ph_read(_ph_analyzer(PhNeutralizationConfig()), "stage_1")
     invalid_invariants = jnp.asarray((1.0, -1.0))
 
-    result = read(
+    result = read.resolve(
         {"stage_1": invalid_invariants},
         {},
         {"temperature_c": jnp.asarray(25.0)},
-        None,
+        FlowsheetReport({}, {}, {}, {}),
     )
 
     assert not jnp.isfinite(result)

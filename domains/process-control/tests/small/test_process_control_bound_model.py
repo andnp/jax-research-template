@@ -20,15 +20,16 @@ from process_control.actuators.ramp_limited import RampLimitedActuatorState
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.controllers.loop_mode import LoopModeCodes
 from process_control.fields import EvaluationGroup, GroupResult, LocalField, Phase, PortSpec, PrescribedContext, StreamField
-from process_control.flowsheet import ContinuousInput, FlowsheetReport, Node, Port, RhsEvaluation, build_flowsheet
+from process_control.flowsheet import ContinuousInput, Node, Port, RhsEvaluation, build_flowsheet
 from process_control.instrumentation import (
     ActuatorBinding,
+    ActuatorPort,
     InputSignalSpec,
     Instrumentation,
-    IntervalIntegral,
     LevelSensor,
     LevelSensorParams,
     LoopBinding,
+    LoopSetpoint,
     PassthroughInstrument,
     PILevelLoop,
     PILevelLoopParams,
@@ -36,13 +37,21 @@ from process_control.instrumentation import (
     RampPumpParams,
     SensorBinding,
     actuator_output_signal,
-    input_signal_read,
 )
 from process_control.integration import Integrator, _advance_impl, _replay_accepted_path, advance_ode
 from process_control.integration_policy import finite_only_policy
 from process_control.integration_records import AdvanceResult, AdvanceStatus, IntegrationContext
 from process_control.inventory import HoldupState, IdentityChart
 from process_control.ledger import LedgerSpec
+from process_control.measurements import (
+    ConstantReference,
+    IntervalIntegral,
+    ScaleReference,
+    StateReference,
+    inlet_flow_reference,
+    input_signal_reference,
+    outlet_flow_reference,
+)
 from process_control.model import ActionSpec, BoundModel, ExogenousSpec, FieldSpec, Handle, Interface, Params, SensorSpec, StepStatus, bind
 from process_control.sensors.response_time import SensorState
 from process_control.streams import Stream
@@ -92,37 +101,32 @@ def _equalization_model(
         },
     )
 
-    def level(plant: Mapping[str, object], inlets: Mapping[str, object], inputs: Mapping[str, jax.Array], report: FlowsheetReport) -> jax.Array:
-        del inlets, inputs, report
-        state = plant["tank"]
-        if not isinstance(state, HoldupState):
-            raise TypeError("tank state must be a HoldupState")
-        return state.volume_m3 / 60.0
-
-    def inlet_flow(plant: Mapping[str, object], inlets: Mapping[str, object], inputs: Mapping[str, jax.Array], report: FlowsheetReport) -> jax.Array:
-        del plant, inputs, report
-        stream = inlets["inlet"]
-        if not isinstance(stream, Stream):
-            raise TypeError("inlet must be a Stream")
-        return stream.flow
-
-    def outlet_flow(plant: Mapping[str, object], inlets: Mapping[str, object], inputs: Mapping[str, jax.Array], report: FlowsheetReport) -> jax.Array:
-        del plant, inlets, inputs
-        return report.outlets["outlet"].flow
-
-    def outlet_feedback(report: object) -> jax.Array:
-        if not isinstance(report, FlowsheetReport):
-            raise TypeError("flowsheet report is required")
-        return report.outlets["outlet"].flow
-
     outlet_pump = RampLimitedPump()
     sensor_params = LevelSensorParams(jnp.asarray(0.25), jnp.asarray(0.0), jnp.asarray(5.0), jnp.asarray(0.0))
     flow_sensor_params = LevelSensorParams(jnp.asarray(0.0), jnp.asarray(0.0), jnp.asarray(150.0), jnp.asarray(0.0))
     instrumentation = Instrumentation(
         sensors={
-            "level": SensorBinding(LevelSensor(noise_period), "tank.level", "level", (), "m", level),
-            "inlet_flow": SensorBinding(LevelSensor(noise_period), "inlet.flow", "inlet_sensor", (), "m3/h", inlet_flow),
-            "outlet_flow": SensorBinding(LevelSensor(noise_period), "q_outlet", "outlet_sensor", (), "m3/h", outlet_flow),
+            "level": SensorBinding(
+    LevelSensor(noise_period),
+    "level",
+    (),
+    "m",
+    ScaleReference(StateReference("tank", ("volume_m3",)), 1.0 / 60.0),
+),
+            "inlet_flow": SensorBinding(
+    LevelSensor(noise_period),
+    "inlet_sensor",
+    (),
+    "m3/h",
+    inlet_flow_reference("inlet"),
+),
+            "outlet_flow": SensorBinding(
+    LevelSensor(noise_period),
+    "outlet_sensor",
+    (),
+    "m3/h",
+    outlet_flow_reference("outlet"),
+),
         },
         actuators={
             "outlet": ActuatorBinding(
@@ -131,7 +135,7 @@ def _equalization_model(
                 "pump",
                 (),
                 "m3/h",
-                outlet_feedback,
+                outlet_flow_reference("outlet"),
                 continuous=outlet_pump.continuous_input,
             )
         },
@@ -157,7 +161,7 @@ def _equalization_model(
         "pressure_pa": FieldSpec((), "Pa", 80_000.0, 120_000.0),
     }
     specs = Interface(
-        actions=(ActionSpec("outlet", (), "m3/h", 0.0, 150.0, "actuator.outlet"),),
+        actions=(ActionSpec("outlet", (), "m3/h", 0.0, 150.0, ActuatorPort('outlet')),),
         exogenous=(
             ExogenousSpec("inlet", "inlet", fields=stream_fields),
             ExogenousSpec("temperature", "temperature", (), "K", 273.0, 330.0),
@@ -292,20 +296,22 @@ def _dynamic_loop_model(unit: _LoopProbeUnit | None = None, substeps: int = 1):
     loop_modes = LoopModeCodes(remote=1, local=2, manual=(3,))
     outlet_pump = RampLimitedPump()
 
-    def output_sensor(
-        plant: Mapping[str, object], inlets: Mapping[str, object],
-        inputs: Mapping[str, jax.Array], report: FlowsheetReport,
-    ) -> jax.Array:
-        del plant, inlets, inputs
-        del report
-        return jnp.asarray(0.0)
-
     instrumentation = Instrumentation(
         sensors={
-            "pv": SensorBinding(PassthroughInstrument(), "out.flow", "pv", (), "m3/h", output_sensor),
+            "pv": SensorBinding(
+    PassthroughInstrument(),
+    "pv",
+    (),
+    "m3/h",
+    ConstantReference(0.0),
+),
             "output": SensorBinding(
-                PassthroughInstrument(), "q_outlet", "output", (), "m3/h", input_signal_read("q_outlet")
-            ),
+    PassthroughInstrument(),
+    "output",
+    (),
+    "m3/h",
+    input_signal_reference("q_outlet"),
+),
         },
         actuators={
             "outlet": ActuatorBinding(
@@ -346,7 +352,7 @@ def _dynamic_loop_model(unit: _LoopProbeUnit | None = None, substeps: int = 1):
         {"out": Port("probe", "out")},
     )
     specs = Interface(
-        actions=(ActionSpec("setpoint", (), "m3/h", 0.0, 100.0, "loop.control"),),
+        actions=(ActionSpec("setpoint", (), "m3/h", 0.0, 100.0, LoopSetpoint('control')),),
         exogenous=(
             ExogenousSpec("mode", "mode", (), "dimensionless", 1.0, 3.0),
             ExogenousSpec("local_setpoint", "local_setpoint", (), "m3/h", 0.0, 100.0),
@@ -1620,12 +1626,12 @@ def test_bind_rejects_ambiguous_or_unresolved_routes():
 
     signal_action = replace(
         model.specs,
-        actions=(ActionSpec("direct", (), "m3/h", 0.0, 150.0, "signal.q_outlet"),),
+        actions=(ActionSpec("direct", (), "m3/h", 0.0, 150.0, ActuatorPort("signal.q_outlet")),),
     )
     try:
         attempt(base, signal_action)
     except ValueError as error:
-        assert "actuator.* or loop.*" in str(error)
+        assert "unknown actuator" in str(error)
     else:
         raise AssertionError("direct signal action was accepted")
 
@@ -1648,8 +1654,12 @@ def test_interval_integral_sensor_resets_per_step_and_differentiates() -> None:
 
     flowsheet = replace(base.flowsheet, ledgers=(LedgerSpec("plant", {"volume": "m3/h"}, rates),))
     binding = SensorBinding(
-        PassthroughInstrument(), "ledger.plant.volume", "volume_integral", (), "m3", IntervalIntegral("plant", "volume")
-    )
+    PassthroughInstrument(),
+    "volume_integral",
+    (),
+    "m3",
+    IntervalIntegral("plant", "volume"),
+)
     instrumentation = replace(
         base.instrumentation,
         sensors={**base.instrumentation.sensors, "volume_integral": binding},
@@ -1670,7 +1680,7 @@ def test_interval_integral_sensor_resets_per_step_and_differentiates() -> None:
         base.budget,
         base.integrator,
     )
-    invalid_binding = replace(binding, read=IntervalIntegral("missing", "volume"))
+    invalid_binding = replace(binding, measurement=IntervalIntegral("missing", "volume"))
     invalid_instrumentation = replace(
         instrumentation,
         sensors={**instrumentation.sensors, "volume_integral": invalid_binding},

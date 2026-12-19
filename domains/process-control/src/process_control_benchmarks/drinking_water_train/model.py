@@ -1,15 +1,14 @@
 from collections.abc import Mapping
 from dataclasses import replace
 
-import jax
 import jax.numpy as jnp
 from process_control.fields import PrescribedContext
-from process_control.flowsheet import FlowsheetReport, Node, Port, build_flowsheet
+from process_control.flowsheet import Node, Port, build_flowsheet
 from process_control.instrumentation import (
     ActuatorBinding,
+    ActuatorPort,
     InputSignalSpec,
     Instrumentation,
-    IntervalIntegral,
     PassthroughActuator,
     PassthroughInstrument,
     RampLimitedPump,
@@ -18,11 +17,18 @@ from process_control.instrumentation import (
     ResponseAnalyzerParams,
     SensorBinding,
     actuator_output_signal,
-    inlet_flow_read,
-    input_signal_read,
 )
 from process_control.integration_policy import finite_only_policy
 from process_control.kinetics import ZERO_CELSIUS
+from process_control.measurements import (
+    DiagnosticReference,
+    IntervalIntegral,
+    inlet_flow_reference,
+    input_signal_reference,
+    outlet_component_reference,
+    port_component_reference,
+    port_flow_reference,
+)
 from process_control.model import ActionSpec, BoundModel, ExogenousSpec, FieldSpec, Interface, Params, SensorSpec, bind
 from process_control.streams import Stream
 from process_control.units.chlorine_demand import CHLORINE_BULK_DECAY_RATE
@@ -172,68 +178,117 @@ def build_drinking_water_model(config: DrinkingWaterTrainConfig) -> BoundModel:
     instrumentation = Instrumentation(
         sensors={
             "raw_turbidity": SensorBinding(
-                PassthroughInstrument(), "raw_turbidity", "raw_turbidity_sensor", (), "NTU",
-                input_signal_read("raw_turbidity"),
-            ),
+    PassthroughInstrument(),
+    "raw_turbidity_sensor",
+    (),
+    "NTU",
+    input_signal_reference("raw_turbidity"),
+),
             "post_coag_tss": SensorBinding(
-                PassthroughInstrument(), "coagulation.out.tss", "post_coag_tss", (), "g/m3",
-                _stream_component(Port("coagulation", "out"), schema.index("tss")),
-            ),
+    PassthroughInstrument(),
+    "post_coag_tss",
+    (),
+    "g/m3",
+    _stream_component(Port("coagulation", "out"), schema.index("tss")),
+),
             "post_coag_doc": SensorBinding(
-                PassthroughInstrument(), "coagulation.out.doc", "post_coag_doc", (), "mg/L",
-                _stream_component(Port("coagulation", "out"), schema.index("doc")),
-            ),
+    PassthroughInstrument(),
+    "post_coag_doc",
+    (),
+    "mg/L",
+    _stream_component(Port("coagulation", "out"), schema.index("doc")),
+),
             "tmp": SensorBinding(
-                ResponseAnalyzerInstrument(order=1, noise_period_h=config.dt_h, sample_interval_h=config.sensor_sample_interval_h),
-                "membrane.tmp_pa", "tmp_sensor", (), "Pa", _diagnostic_read("tmp_pa"),
-            ),
+    ResponseAnalyzerInstrument(order=1, noise_period_h=config.dt_h, sample_interval_h=config.sensor_sample_interval_h),
+    "tmp_sensor",
+    (),
+    "Pa",
+    _diagnostic_read("tmp_pa"),
+),
             "tmp_ideal": SensorBinding(
-                PassthroughInstrument(), "membrane.tmp_pa", "tmp_ideal", (), "Pa", _diagnostic_read("tmp_pa")
-            ),
+    PassthroughInstrument(),
+    "tmp_ideal",
+    (),
+    "Pa",
+    _diagnostic_read("tmp_pa"),
+),
             "permeate_flow": SensorBinding(
-                PassthroughInstrument(), "permeate.flow", "permeate_flow", (), "m3/h",
-                _stream_flow(Port("membrane", "permeate"))
-            ),
+    PassthroughInstrument(),
+    "permeate_flow",
+    (),
+    "m3/h",
+    _stream_flow(Port("membrane", "permeate")),
+),
             "permeate_tss": SensorBinding(
-                PassthroughInstrument(), "permeate.tss", "permeate_tss", (), "g/m3",
-                _stream_component(Port("membrane", "permeate"), schema.index("tss")),
-            ),
+    PassthroughInstrument(),
+    "permeate_tss",
+    (),
+    "g/m3",
+    _stream_component(Port("membrane", "permeate"), schema.index("tss")),
+),
             "permeate_doc": SensorBinding(
-                PassthroughInstrument(), "permeate.doc", "permeate_doc", (), "mg/L",
-                _stream_component(Port("membrane", "permeate"), schema.index("doc")),
-            ),
+    PassthroughInstrument(),
+    "permeate_doc",
+    (),
+    "mg/L",
+    _stream_component(Port("membrane", "permeate"), schema.index("doc")),
+),
             "cl2_residual": SensorBinding(
-                ResponseAnalyzerInstrument(order=1, noise_period_h=config.dt_h, sample_interval_h=config.sensor_sample_interval_h),
-                "finished_water.free_chlorine", "cl2_sensor", (), "mg/L as Cl2",
-                _outlet_component("finished_water", schema.index("free_chlorine")),
-            ),
+    ResponseAnalyzerInstrument(order=1, noise_period_h=config.dt_h, sample_interval_h=config.sensor_sample_interval_h),
+    "cl2_sensor",
+    (),
+    "mg/L as Cl2",
+    _outlet_component("finished_water", schema.index("free_chlorine")),
+),
             "cl2_ideal": SensorBinding(
-                PassthroughInstrument(), "finished_water.free_chlorine", "cl2_ideal", (), "mg/L as Cl2",
-                _outlet_component("finished_water", schema.index("free_chlorine")),
-            ),
+    PassthroughInstrument(),
+    "cl2_ideal",
+    (),
+    "mg/L as Cl2",
+    _outlet_component("finished_water", schema.index("free_chlorine")),
+),
             "backwash_time": SensorBinding(
-                PassthroughInstrument(), "ledger.membrane.backwash_time", "backwash_time", (), "h",
-                IntervalIntegral("membrane", "backwash_time"),
-            ),
+    PassthroughInstrument(),
+    "backwash_time",
+    (),
+    "h",
+    IntervalIntegral("membrane", "backwash_time"),
+),
             "permeate_volume": SensorBinding(
-                PassthroughInstrument(), "ledger.membrane.permeate_volume", "permeate_volume", (), "m3",
-                IntervalIntegral("membrane", "permeate_volume"),
-            ),
+    PassthroughInstrument(),
+    "permeate_volume",
+    (),
+    "m3",
+    IntervalIntegral("membrane", "permeate_volume"),
+),
             "pumping_energy": SensorBinding(
-                PassthroughInstrument(), "ledger.membrane.pumping_energy", "pumping_energy", (), "kWh",
-                IntervalIntegral("membrane", "pumping_energy"),
-            ),
+    PassthroughInstrument(),
+    "pumping_energy",
+    (),
+    "kWh",
+    IntervalIntegral("membrane", "pumping_energy"),
+),
             "coagulant_dose": SensorBinding(
-                PassthroughInstrument(), actuator_output_signal(COAGULANT_DOSE_INPUT), "coagulant_dose_sensor",
-                (), "mg/L", _actuator_read(COAGULANT_DOSE_INPUT),
-            ),
+    PassthroughInstrument(),
+    "coagulant_dose_sensor",
+    (),
+    "mg/L",
+    _actuator_read(COAGULANT_DOSE_INPUT),
+),
             "chlorine_dose": SensorBinding(
-                PassthroughInstrument(), actuator_output_signal(CHLORINE_DOSE_INPUT), "chlorine_dose_sensor",
-                (), "mg/L as Cl2", _actuator_read(CHLORINE_DOSE_INPUT),
-            ),
+    PassthroughInstrument(),
+    "chlorine_dose_sensor",
+    (),
+    "mg/L as Cl2",
+    _actuator_read(CHLORINE_DOSE_INPUT),
+),
             "flow": SensorBinding(
-                PassthroughInstrument(), "feed.flow", "flow_sensor", (), "m3/h", inlet_flow_read("feed")
-            ),
+    PassthroughInstrument(),
+    "flow_sensor",
+    (),
+    "m3/h",
+    inlet_flow_reference("feed"),
+),
         },
         actuators=actuators,
         loops={},
@@ -281,9 +336,9 @@ def build_drinking_water_model(config: DrinkingWaterTrainConfig) -> BoundModel:
         instrumentation,
         Interface(
             actions=(
-                ActionSpec("coagulant_dose", (), "mg/L", 0.0, config.coagulant_dose_max, f"actuator.{COAGULANT_DOSE_INPUT}"),
-                ActionSpec("backwash", (), "dimensionless", 0.0, 1.0, f"actuator.{BACKWASH_INPUT}"),
-                ActionSpec("chlorine_dose", (), "mg/L as Cl2", 0.0, config.cl2_dose_max, f"actuator.{CHLORINE_DOSE_INPUT}"),
+                ActionSpec("coagulant_dose", (), "mg/L", 0.0, config.coagulant_dose_max, ActuatorPort(COAGULANT_DOSE_INPUT)),
+                ActionSpec("backwash", (), "dimensionless", 0.0, 1.0, ActuatorPort(BACKWASH_INPUT)),
+                ActionSpec("chlorine_dose", (), "mg/L as Cl2", 0.0, config.cl2_dose_max, ActuatorPort(CHLORINE_DOSE_INPUT)),
             ),
             exogenous=(
                 ExogenousSpec(
@@ -339,65 +394,20 @@ def _initial_state(params: Params, inlets: Mapping[str, Stream]) -> Mapping[str,
 
 
 def _diagnostic_read(name: str):
-    def read(
-        plant: Mapping[str, object],
-        inlets: Mapping[str, object],
-        inputs: Mapping[str, jax.Array],
-        report: FlowsheetReport,
-    ) -> jax.Array:
-        del plant, inlets, inputs
-        return report.diagnostics[("membrane", name)]
-
-    return read
+    return DiagnosticReference("membrane", name)
 
 
 def _outlet_component(name: str, index: int):
-    def read(
-        plant: Mapping[str, object],
-        inlets: Mapping[str, object],
-        inputs: Mapping[str, jax.Array],
-        report: FlowsheetReport,
-    ) -> jax.Array:
-        del plant, inlets, inputs
-        return report.outlets[name].components[index]
-
-    return read
+    return outlet_component_reference(name, index)
 
 
 def _stream_component(port: Port, index: int):
-    def read(
-        plant: Mapping[str, object],
-        inlets: Mapping[str, object],
-        inputs: Mapping[str, jax.Array],
-        report: FlowsheetReport,
-    ) -> jax.Array:
-        del plant, inlets, inputs
-        return report.streams[port].components[index]
-
-    return read
+    return port_component_reference(port, index)
 
 
 def _stream_flow(port: Port):
-    def read(
-        plant: Mapping[str, object],
-        inlets: Mapping[str, object],
-        inputs: Mapping[str, jax.Array],
-        report: FlowsheetReport,
-    ) -> jax.Array:
-        del plant, inlets, inputs
-        return report.streams[port].flow
-
-    return read
+    return port_flow_reference(port)
 
 
 def _actuator_read(signal: str):
-    def read(
-        plant: Mapping[str, object],
-        inlets: Mapping[str, object],
-        inputs: Mapping[str, jax.Array],
-        report: FlowsheetReport,
-    ) -> jax.Array:
-        del plant, inlets, report
-        return inputs[actuator_output_signal(signal)]
-
-    return read
+    return input_signal_reference(actuator_output_signal(signal))

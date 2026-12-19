@@ -2,14 +2,20 @@ import jax
 import jax.numpy as jnp
 import pytest
 from process_control.controllers.loop_mode import LoopModeCodes
+from process_control.flowsheet import FlowsheetReport
 from process_control.instrumentation import (
     ActuatorBinding,
+    ActuatorPort,
     InputSignalSpec,
     LoopBinding,
     PassthroughInstrument,
     PILevelLoop,
     RampLimitedPump,
     SensorBinding,
+)
+from process_control.measurements import (
+    SignalReference,
+    StateReference,
 )
 from process_control.model import ActionSpec, ExogenousSpec, FieldSpec, Interface, Params, SensorSpec
 from process_control.unit_registry import UnitDefinition, unit_definition, validate_unit
@@ -26,7 +32,7 @@ def test_interface_accepts_named_signal_and_stream_specs():
     }
 
     interface = Interface(
-        actions=(ActionSpec("outlet", (), "m3/h", 0.0, 150.0, "outlet.command"),),
+        actions=(ActionSpec("outlet", (), "m3/h", 0.0, 150.0, ActuatorPort("outlet")),),
         exogenous=(
             ExogenousSpec("inlet", "inlet", fields=inlet_fields),
             ExogenousSpec("temperature", "temperature_k", (), "K", 250.0, 350.0),
@@ -52,7 +58,7 @@ def test_stream_exogenous_requires_all_stream_fields():
 
 def test_interface_rejects_duplicate_names_within_a_category():
     """Duplicate names would make the named model boundary ambiguous."""
-    duplicate = ActionSpec("outlet", (), "m3/h", 0.0, 1.0, "pump.command")
+    duplicate = ActionSpec("outlet", (), "m3/h", 0.0, 1.0, ActuatorPort("pump"))
     with pytest.raises(ValueError, match="action names must be unique"):
         Interface((duplicate, duplicate), (), ())
 
@@ -78,13 +84,12 @@ def test_instrumentation_rejects_unknown_units_with_nearest_known_label() -> Non
 
     with pytest.raises(ValueError, match="unknown unit.*nearest known unit"):
         SensorBinding(
-            PassthroughInstrument(),
-            "tank.level",
-            "level",
-            (),
-            "furlongs",
-            lambda _plant, _inlets, _inputs, _report: jnp.asarray(0.0),
-        )
+    PassthroughInstrument(),
+    "level",
+    (),
+    "furlongs",
+    SignalReference("level"),
+)
 
     with pytest.raises(ValueError, match="unknown unit.*nearest known unit"):
         ActuatorBinding(RampLimitedPump(), "pump.command", "pump", (), "furlongs")
@@ -94,6 +99,21 @@ def test_instrumentation_rejects_unknown_units_with_nearest_known_label() -> Non
 
     with pytest.raises(ValueError, match="unknown unit.*nearest known unit"):
         InputSignalSpec((), "furlongs")
+
+
+def test_measurement_references_resolve_typed_state_and_signal_values() -> None:
+    """State paths and routed signals resolve to the declared physical values."""
+    state = StateReference("tank", ("volume_m3",))
+    signal = SignalReference("pump.output", scale=2.0)
+
+    report = FlowsheetReport({}, {}, {}, {})
+    state_value = state.resolve({"tank": {"volume_m3": jnp.asarray(4.0)}}, {}, {}, report)
+    signal_value = signal.resolve({}, {}, {"pump.output": jnp.asarray(3.0)}, report)
+
+    assert jnp.array_equal(state_value, 4.0)
+    assert jnp.array_equal(signal_value, 6.0)
+
+
 
 
 def test_unit_registry_stores_dimension_and_si_scale() -> None:

@@ -24,7 +24,6 @@ Ports and component units
 are declared explicitly below so the flowsheet can validate the wiring.
 
 ```python
-from collections.abc import Mapping
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
@@ -38,7 +37,7 @@ from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.conservation.balance import check_conservation
 from process_control.conservation.transfers import liquid_transfer_ledger
 from process_control.fields import PrescribedContext
-from process_control.flowsheet import FlowsheetReport, Node, Port, build_flowsheet
+from process_control.flowsheet import Node, Port, build_flowsheet
 from process_control.historian import HistorianMap, TagBinding, load_historian
 from process_control.instrumentation import (
     InputSignalSpec,
@@ -49,7 +48,7 @@ from process_control.instrumentation import (
     LevelSensorParams,
     SensorBinding,
 )
-from process_control.inventory import HoldupState
+from process_control.measurements import ScaleReference, StateReference
 from process_control.model import ExogenousSpec, FieldSpec, Interface, SensorSpec, bind
 from process_control.provenance import Decision, make_provenance
 from process_control.sysid.calibration_residuals import replay_rmse_sum
@@ -131,24 +130,21 @@ flowsheet = build_flowsheet(
     outlets={"outlet": Port("tank", "outlet"), "overflow": Port("tank", "overflow")},
 )
 
-def read_level(
-    plant: Mapping[str, object],
-    inlets: Mapping[str, object],
-    inputs: Mapping[str, jax.Array],
-    report: FlowsheetReport,
-) -> jax.Array:
-    del inlets, inputs, report
-    state = plant["tank"]
-    assert isinstance(state, HoldupState)
-    return state.volume_m3 / tank_area_m2
-
 instrumentation = Instrumentation(
     sensors={
-        "level": SensorBinding(LevelSensor(), "tank.level", "level_sensor", (), "m", read_level),
-        "draw": SensorBinding(PassthroughInstrument(), "ledger.draw.volume", "draw", (), "m3",
-                              IntervalIntegral("draw", "volume")),
-        "spill": SensorBinding(PassthroughInstrument(), "ledger.spill.volume", "spill", (), "m3",
-                               IntervalIntegral("spill", "volume")),
+        "level": SensorBinding(
+            LevelSensor(),
+            "level_sensor",
+            (),
+            "m",
+            ScaleReference(StateReference("tank", ("volume_m3",)), 1.0 / tank_area_m2),
+        ),
+        "draw": SensorBinding(
+            PassthroughInstrument(), "draw", (), "m3", IntervalIntegral("draw", "volume")
+        ),
+        "spill": SensorBinding(
+            PassthroughInstrument(), "spill", (), "m3", IntervalIntegral("spill", "volume")
+        ),
     },
     actuators={},
     loops={},

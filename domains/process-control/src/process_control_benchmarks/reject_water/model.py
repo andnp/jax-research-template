@@ -1,15 +1,14 @@
 from collections.abc import Mapping
 
-import jax
 import jax.numpy as jnp
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.fields import ConstantContext, Phase, PortSpec, PrescribedContext
-from process_control.flowsheet import FlowsheetReport, Mixer, Node, Port, build_flowsheet
+from process_control.flowsheet import Mixer, Node, Port, build_flowsheet
 from process_control.instrumentation import (
     ActuatorBinding,
+    ActuatorPort,
     InputSignalSpec,
     Instrumentation,
-    IntervalIntegral,
     PassthroughInstrument,
     RampLimitedPump,
     RampPumpParams,
@@ -17,12 +16,19 @@ from process_control.instrumentation import (
     ResponseAnalyzerParams,
     SensorBinding,
     draw_shortfall_read,
-    inlet_flow_read,
 )
 from process_control.integration_policy import finite_only_policy
-from process_control.inventory import HoldupState, IdentityChart
+from process_control.inventory import IdentityChart
 from process_control.kinetics import ZERO_CELSIUS
 from process_control.ledger import LedgerSpec
+from process_control.measurements import (
+    IntervalIntegral,
+    StateReference,
+    inlet_flow_reference,
+    outlet_component_reference,
+    outlet_flow_reference,
+    port_flow_reference,
+)
 from process_control.model import ActionSpec, BoundModel, ExogenousSpec, FieldSpec, Interface, Params, SensorSpec, bind
 from process_control.streams import Stream
 from process_control.units.holdup import DRAW_INTERLOCK, HoldupParams, OverflowLaw, VariableHoldup, holdup_policy
@@ -110,21 +116,54 @@ def build_reject_water_model(config: RejectWaterConfig) -> BoundModel:
     instrumentation = Instrumentation(
         sensors={
             "nh4": SensorBinding(
-                ResponseAnalyzerInstrument(order=1, noise_period_h=config.dt_h, sample_interval_h=config.nh4_sample_interval_h),
-                "effluent.ammonia_n",
-                "nh4_analyzer",
-                (),
-                "mg N/L",
-                _effluent_ammonia,
-            ),
-            "nh4_ideal": SensorBinding(PassthroughInstrument(), "effluent.ammonia_n", "nh4_ideal", (), "mg N/L", _effluent_ammonia),
-            "tank_volume": SensorBinding(PassthroughInstrument(), "reject_tank.volume", "tank_volume", (), "m3", _tank_volume),
-            "main_flow": SensorBinding(PassthroughInstrument(), "main.flow", "main_flow", (), "m3/h", inlet_flow_read("main")),
-            "reject_flow": SensorBinding(PassthroughInstrument(), "reject_tank.return.flow", "reject_flow", (), "m3/h", _return_flow),
+    ResponseAnalyzerInstrument(order=1, noise_period_h=config.dt_h, sample_interval_h=config.nh4_sample_interval_h),
+    "nh4_analyzer",
+    (),
+    "mg N/L",
+            _effluent_ammonia(),
+),
+            "nh4_ideal": SensorBinding(
+    PassthroughInstrument(),
+    "nh4_ideal",
+    (),
+    "mg N/L",
+            _effluent_ammonia(),
+),
+            "tank_volume": SensorBinding(
+    PassthroughInstrument(),
+    "tank_volume",
+    (),
+    "m3",
+            _tank_volume(),
+),
+            "main_flow": SensorBinding(
+    PassthroughInstrument(),
+    "main_flow",
+    (),
+    "m3/h",
+    inlet_flow_reference("main"),
+),
+            "reject_flow": SensorBinding(
+    PassthroughInstrument(),
+    "reject_flow",
+    (),
+    "m3/h",
+            _return_flow(),
+),
             "reject_shortfall_volume": SensorBinding(
-                PassthroughInstrument(), "ledger.draw_shortfall.shortfall", "reject_shortfall_volume", (), "m3", IntervalIntegral("draw_shortfall", "shortfall")
-            ),
-            "overflow_flow": SensorBinding(PassthroughInstrument(), "overflow.flow", "overflow_flow", (), "m3/h", _overflow_flow),
+    PassthroughInstrument(),
+    "reject_shortfall_volume",
+    (),
+    "m3",
+    IntervalIntegral("draw_shortfall", "shortfall"),
+),
+            "overflow_flow": SensorBinding(
+    PassthroughInstrument(),
+    "overflow_flow",
+    (),
+    "m3/h",
+            _overflow_flow(),
+),
         },
         actuators={
             "reject": ActuatorBinding(
@@ -133,7 +172,7 @@ def build_reject_water_model(config: RejectWaterConfig) -> BoundModel:
                 "reject_pump",
                 (),
                 "m3/h",
-                _realized_return,
+                port_flow_reference(Port("reject_tank", RETURN_DRAW)),
                 continuous=reject_pump.continuous_input,
             ),
         },
@@ -173,7 +212,7 @@ def build_reject_water_model(config: RejectWaterConfig) -> BoundModel:
         }
 
     specs = Interface(
-        actions=(ActionSpec("reject_flow", (), "m3/h", 0.0, config.q_reject_max, "actuator.reject"),),
+        actions=(ActionSpec("reject_flow", (), "m3/h", 0.0, config.q_reject_max, ActuatorPort('reject')),),
         exogenous=(
             ExogenousSpec("main", "main", fields=stream(config.min_flow, main_flow_high, config.influent_nh4)),
             ExogenousSpec(
@@ -214,39 +253,17 @@ def build_reject_water_model(config: RejectWaterConfig) -> BoundModel:
     )
 
 
-def _effluent_ammonia(
-    plant: Mapping[str, object], inlets: Mapping[str, object], inputs: Mapping[str, jax.Array], report: FlowsheetReport
-) -> jax.Array:
-    del plant, inlets, inputs
-    return report.outlets["effluent"].components[0]
+def _effluent_ammonia():
+    return outlet_component_reference("effluent", 0)
 
 
-def _tank_volume(
-    plant: Mapping[str, object], inlets: Mapping[str, object], inputs: Mapping[str, jax.Array], report: FlowsheetReport
-) -> jax.Array:
-    del inlets, inputs, report
-    state = plant["reject_tank"]
-    if not isinstance(state, HoldupState):
-        raise TypeError("reject tank state must be a HoldupState")
-    return state.volume_m3
+def _tank_volume():
+    return StateReference("reject_tank", ("volume_m3",))
 
 
-def _overflow_flow(
-    plant: Mapping[str, object], inlets: Mapping[str, object], inputs: Mapping[str, jax.Array], report: FlowsheetReport
-) -> jax.Array:
-    del plant, inlets, inputs
-    return report.outlets["overflow"].flow
+def _overflow_flow():
+    return outlet_flow_reference("overflow")
 
 
-def _return_flow(
-    plant: Mapping[str, object], inlets: Mapping[str, object], inputs: Mapping[str, jax.Array], report: FlowsheetReport
-) -> jax.Array:
-    """The realized return, which the wet-level interlock can starve below the pump command."""
-    del plant, inlets, inputs
-    return report.streams[Port("reject_tank", RETURN_DRAW)].flow
-
-
-def _realized_return(report: object) -> jax.Array:
-    if not isinstance(report, FlowsheetReport):
-        raise TypeError("flowsheet report is required")
-    return report.streams[Port("reject_tank", RETURN_DRAW)].flow
+def _return_flow():
+    return port_flow_reference(Port("reject_tank", RETURN_DRAW))

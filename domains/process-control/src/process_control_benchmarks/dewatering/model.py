@@ -6,12 +6,12 @@ import jax.numpy as jnp
 from process_control._jax_dataclass import jax_dataclass
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.fields import PrescribedContext
-from process_control.flowsheet import FlowsheetReport, Node, Port, RhsEvaluation, build_flowsheet
+from process_control.flowsheet import Node, Port, RhsEvaluation, build_flowsheet
 from process_control.instrumentation import (
     ActuatorBinding,
+    ActuatorPort,
     InputSignalSpec,
     Instrumentation,
-    IntervalIntegral,
     PassthroughInstrument,
     RampLimitedPump,
     RampPumpParams,
@@ -22,9 +22,21 @@ from process_control.instrumentation import (
 )
 from process_control.integration_policy import finite_only_policy
 from process_control.integration_records import IntegrationContext
-from process_control.inventory import HoldupState, IdentityChart, reconstruct
+from process_control.inventory import IdentityChart
 from process_control.kinetics import ZERO_CELSIUS
 from process_control.ledger import LedgerSpec
+from process_control.measurements import (
+    IndexReference,
+    IntervalIntegral,
+    RatioReference,
+    ScaleReference,
+    StateReference,
+    SumReference,
+    TupleReference,
+    input_signal_reference,
+    port_component_reference,
+    port_flow_reference,
+)
 from process_control.model import ActionSpec, BoundModel, ExogenousSpec, FieldSpec, Interface, Params, SensorSpec, bind
 from process_control.sensors.response_time import SensorState
 from process_control.streams import Stream
@@ -154,77 +166,121 @@ def build_dewatering_model(config: DewateringConfig) -> BoundModel:
     instrumentation = Instrumentation(
         sensors={
             "dryness": SensorBinding(
-                GatedDewateringAnalyzer(
-                    initial_value=0.5 * (config.press.base_dryness + config.press.max_dryness),
-                    sample_interval_h=0.0,
-                    noise_period_h=config.dt_h,
-                ),
-                "press.cake.components",
-                "dryness_analyzer",
-                (),
-                "fraction",
-                _cake_dryness,
-            ),
+    GatedDewateringAnalyzer(
+                        initial_value=0.5 * (config.press.base_dryness + config.press.max_dryness),
+                        sample_interval_h=0.0,
+                        noise_period_h=config.dt_h,
+                    ),
+    "dryness_analyzer",
+    (),
+    "fraction",
+    _cake_dryness(),
+),
             "dryness_ideal": SensorBinding(
-                PassthroughInstrument(),
-                "press.cake.components",
-                "dryness_ideal",
-                (),
-                "fraction",
-                _cake_dryness_ideal,
-            ),
+    PassthroughInstrument(),
+    "dryness_ideal",
+    (),
+    "fraction",
+    _cake_dryness_ideal(),
+),
             "filtrate_tss": SensorBinding(
-                GatedDewateringAnalyzer(0.0, config.filtrate_sample_interval_h, config.dt_h),
-                "press.filtrate.components",
-                "filtrate_analyzer",
-                (),
-                "g/m3",
-                _filtrate_tss,
-            ),
+    GatedDewateringAnalyzer(0.0, config.filtrate_sample_interval_h, config.dt_h),
+    "filtrate_analyzer",
+    (),
+    "g/m3",
+    _filtrate_tss(),
+),
             "filtrate_ideal": SensorBinding(
-                PassthroughInstrument(),
-                "press.filtrate.components",
-                "filtrate_ideal",
-                (),
-                "g/m3",
-                _filtrate_tss_ideal,
-            ),
+    PassthroughInstrument(),
+    "filtrate_ideal",
+    (),
+    "g/m3",
+    _filtrate_tss_ideal(),
+),
             "throughput": SensorBinding(
-                PassthroughInstrument(), "press.throughput", "throughput", (), "m3/h", _throughput
-            ),
+    PassthroughInstrument(),
+    "throughput",
+    (),
+    "m3/h",
+    _throughput(),
+),
             "press_shortfall_volume": SensorBinding(
-                PassthroughInstrument(), "ledger.dewatering.press_shortfall", "press_shortfall_volume", (), "m3", IntervalIntegral("dewatering", "press_shortfall")
-            ),
+    PassthroughInstrument(),
+    "press_shortfall_volume",
+    (),
+    "m3",
+    IntervalIntegral("dewatering", "press_shortfall"),
+),
             "cake_flow": SensorBinding(
-                PassthroughInstrument(), "press.cake.flow", "cake_flow", (), "m3/h", _cake_flow
-            ),
+    PassthroughInstrument(),
+    "cake_flow",
+    (),
+    "m3/h",
+    _cake_flow(),
+),
             "filtrate_flow": SensorBinding(
-                PassthroughInstrument(), "press.filtrate.flow", "filtrate_flow", (), "m3/h", _filtrate_flow
-            ),
+    PassthroughInstrument(),
+    "filtrate_flow",
+    (),
+    "m3/h",
+    _filtrate_flow(),
+),
             "polymer_dose": SensorBinding(
-                PassthroughInstrument(), "actuator.polymer.output", "polymer_dose_sensor", (), "mg/L", _polymer_dose
-            ),
+    PassthroughInstrument(),
+    "polymer_dose_sensor",
+    (),
+    "mg/L",
+    _polymer_dose(),
+),
             "tank_tss": SensorBinding(
-                PassthroughInstrument(), "tank.tss", "tank_tss_sensor", (), "g/m3", _tank_tss
-            ),
+    PassthroughInstrument(),
+    "tank_tss_sensor",
+    (),
+    "g/m3",
+    _tank_tss(),
+),
             "tank_volume": SensorBinding(
-                PassthroughInstrument(), "tank.volume", "tank_volume_sensor", (), "m3", _tank_volume
-            ),
+    PassthroughInstrument(),
+    "tank_volume_sensor",
+    (),
+    "m3",
+    _tank_volume(),
+),
             "overflow": SensorBinding(
-                PassthroughInstrument(), "tank.overflow.flow", "overflow_sensor", (), "m3/h", _overflow
-            ),
+    PassthroughInstrument(),
+    "overflow_sensor",
+    (),
+    "m3/h",
+    _overflow(),
+),
             "polymer_mass": SensorBinding(
-                PassthroughInstrument(), "ledger.dewatering.polymer_mass_kg", "polymer_mass", (), "kg", IntervalIntegral("dewatering", "polymer_mass_kg")
-            ),
+    PassthroughInstrument(),
+    "polymer_mass",
+    (),
+    "kg",
+    IntervalIntegral("dewatering", "polymer_mass_kg"),
+),
             "cake_volume": SensorBinding(
-                PassthroughInstrument(), "ledger.dewatering.cake_volume", "cake_volume", (), "m3", IntervalIntegral("dewatering", "cake_volume")
-            ),
+    PassthroughInstrument(),
+    "cake_volume",
+    (),
+    "m3",
+    IntervalIntegral("dewatering", "cake_volume"),
+),
             "overflow_volume": SensorBinding(
-                PassthroughInstrument(), "ledger.dewatering.overflow_volume", "overflow_volume", (), "m3", IntervalIntegral("dewatering", "overflow_volume")
-            ),
+    PassthroughInstrument(),
+    "overflow_volume",
+    (),
+    "m3",
+    IntervalIntegral("dewatering", "overflow_volume"),
+),
             "filtrate_solids_kg": SensorBinding(
-                PassthroughInstrument(), "ledger.dewatering.filtrate_solids_kg", "filtrate_solids_kg", (), "kg", IntervalIntegral("dewatering", "filtrate_solids_kg")
-            ),
+    PassthroughInstrument(),
+    "filtrate_solids_kg",
+    (),
+    "kg",
+    IntervalIntegral("dewatering", "filtrate_solids_kg"),
+),
         },
         actuators={
             "polymer": ActuatorBinding(
@@ -295,8 +351,8 @@ def build_dewatering_model(config: DewateringConfig) -> BoundModel:
 
     specs = Interface(
         actions=(
-            ActionSpec("polymer_dose", (), "mg/L", 0.0, config.dose_max, "actuator.polymer"),
-            ActionSpec("belt_flow", (), "m3/h", 0.0, config.press.max_throughput, "actuator.belt"),
+            ActionSpec("polymer_dose", (), "mg/L", 0.0, config.dose_max, ActuatorPort('polymer')),
+            ActionSpec("belt_flow", (), "m3/h", 0.0, config.press.max_throughput, ActuatorPort('belt')),
         ),
         exogenous=(
             ExogenousSpec(
@@ -354,90 +410,55 @@ def build_dewatering_model(config: DewateringConfig) -> BoundModel:
     )
 
 
-def _cake_dryness(
-    plant: Mapping[str, object], inlets: Mapping[str, object], inputs: Mapping[str, jax.Array], report: FlowsheetReport
-) -> jax.Array:
-    del plant, inlets, inputs
-    stream = report.streams[Port("press", "cake")]
-    active = stream.flow
-    return jnp.stack((stream.components[0] / 1e6, active))
+def _cake_dryness():
+    return TupleReference(
+        (ScaleReference(port_component_reference(Port("press", "cake"), 0), 1e-6), port_flow_reference(Port("press", "cake")))
+    )
 
 
-def _cake_dryness_ideal(
-    plant: Mapping[str, object], inlets: Mapping[str, object], inputs: Mapping[str, jax.Array], report: FlowsheetReport
-) -> jax.Array:
-    del plant, inlets, inputs
-    return report.streams[Port("press", "cake")].components[0] / 1e6
+def _cake_dryness_ideal():
+    return ScaleReference(port_component_reference(Port("press", "cake"), 0), 1e-6)
 
 
-def _filtrate_tss(
-    plant: Mapping[str, object], inlets: Mapping[str, object], inputs: Mapping[str, jax.Array], report: FlowsheetReport
-) -> jax.Array:
-    del plant, inlets, inputs
-    stream = report.streams[Port("press", "filtrate")]
-    return jnp.stack((stream.components[0], stream.flow))
+def _filtrate_tss():
+    return TupleReference(
+        (port_component_reference(Port("press", "filtrate"), 0), port_flow_reference(Port("press", "filtrate")))
+    )
 
 
-def _filtrate_tss_ideal(
-    plant: Mapping[str, object], inlets: Mapping[str, object], inputs: Mapping[str, jax.Array], report: FlowsheetReport
-) -> jax.Array:
-    del plant, inlets, inputs
-    return report.streams[Port("press", "filtrate")].components[0]
+def _filtrate_tss_ideal():
+    return port_component_reference(Port("press", "filtrate"), 0)
 
 
-def _throughput(
-    plant: Mapping[str, object], inlets: Mapping[str, object], inputs: Mapping[str, jax.Array], report: FlowsheetReport
-) -> jax.Array:
-    del plant, inlets, inputs
-    return report.streams[Port("press", "cake")].flow + report.streams[Port("press", "filtrate")].flow
+def _throughput():
+    return SumReference((port_flow_reference(Port("press", "cake")), port_flow_reference(Port("press", "filtrate"))))
 
 
-def _cake_flow(
-    plant: Mapping[str, object], inlets: Mapping[str, object], inputs: Mapping[str, jax.Array], report: FlowsheetReport
-) -> jax.Array:
-    del plant, inlets, inputs
-    return report.streams[Port("press", "cake")].flow
+def _cake_flow():
+    return port_flow_reference(Port("press", "cake"))
 
 
-def _filtrate_flow(
-    plant: Mapping[str, object], inlets: Mapping[str, object], inputs: Mapping[str, jax.Array], report: FlowsheetReport
-) -> jax.Array:
-    del plant, inlets, inputs
-    return report.streams[Port("press", "filtrate")].flow
+def _filtrate_flow():
+    return port_flow_reference(Port("press", "filtrate"))
 
 
-def _polymer_dose(
-    plant: Mapping[str, object], inlets: Mapping[str, object], inputs: Mapping[str, jax.Array], report: FlowsheetReport
-) -> jax.Array:
-    del plant, inlets, report
-    return inputs["polymer_dose"]
+def _polymer_dose():
+    return input_signal_reference("polymer_dose")
 
 
-def _tank_tss(
-    plant: Mapping[str, object], inlets: Mapping[str, object], inputs: Mapping[str, jax.Array], report: FlowsheetReport
-) -> jax.Array:
-    del inlets, inputs, report
-    state = plant["tank"]
-    if not isinstance(state, HoldupState):
-        raise TypeError("tank state must be a HoldupState")
-    return reconstruct(IdentityChart(), state).concentrations[0]
+def _tank_tss():
+    return RatioReference(
+        IndexReference(StateReference("tank", ("amount_coordinates",)), 0),
+        StateReference("tank", ("volume_m3",)),
+    )
 
 
-def _tank_volume(
-    plant: Mapping[str, object], inlets: Mapping[str, object], inputs: Mapping[str, jax.Array], report: FlowsheetReport
-) -> jax.Array:
-    del inlets, inputs, report
-    state = plant["tank"]
-    if not isinstance(state, HoldupState):
-        raise TypeError("tank state must be a HoldupState")
-    return state.volume_m3
+def _tank_volume():
+    return StateReference("tank", ("volume_m3",))
 
 
-def _overflow(
-    plant: Mapping[str, object], inlets: Mapping[str, object], inputs: Mapping[str, jax.Array], report: FlowsheetReport
-) -> jax.Array:
-    del plant, inlets, inputs
-    return report.streams[Port("tank", "overflow")].flow
+def _overflow():
+    return port_flow_reference(Port("tank", "overflow"))
 
 
 def _dewatering_rates(

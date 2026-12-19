@@ -1,4 +1,4 @@
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import override
 
@@ -16,9 +16,11 @@ from process_control.controllers.pid_instrument import PIDLoopInstrument, PIDLoo
 from process_control.flowsheet import ContinuousInput, FlowsheetReport, Node, Port, build_flowsheet
 from process_control.instrumentation import (
     ActuatorBinding,
+    ActuatorPort,
     InputSignalSpec,
     Instrumentation,
     LoopBinding,
+    LoopSetpoint,
     PassthroughActuator,
     PassthroughInstrument,
     ResponseAnalyzerInstrument,
@@ -27,11 +29,24 @@ from process_control.instrumentation import (
 )
 from process_control.integration_policy import IntegrationPolicy, finite_only_policy
 from process_control.integration_records import CheckResult, check_result
+from process_control.measurements import (
+    IndexReference,
+    MeasurementReference,
+    StateReference,
+    StreamLocation,
+    TotalSolidsReference,
+    inlet_component_reference,
+    inlet_flow_reference,
+    input_signal_reference,
+    outlet_component_reference,
+    outlet_flow_reference,
+    total_solids_reference,
+)
 from process_control.model import ActionSpec, BoundModel, ExogenousSpec, FieldSpec, Interface, Params, SensorSpec, bind
 from process_control.plants.activated_sludge import BSM1_LAYOUT, activated_sludge_flowsheet, settled_state
 from process_control.plants.bsm1_totalizer import BSM1Totalizer, BSM1TotalizerState
 from process_control.streams import Stream
-from process_control.units.layered_settler import blanket_height, reactor_solids, settler_solids
+from process_control.units.layered_settler import SettlerParams, blanket_height, reactor_solids, settler_solids
 
 from process_control_benchmarks.bsm1.config import BSM1Config, Fixed, Loop, Open
 
@@ -243,73 +258,59 @@ def build_bsm1_model(config: BSM1Config | None = None) -> BoundModel:
     sensors = {
         **{
             f"reactor_{index}_state": SensorBinding(
-                PassthroughInstrument(),
-                f"reactor_{index}.state",
-                f"reactor_{index}_state",
-                (len(schema.names),),
-                "g/m3",
-                lambda plant, _inlets, _inputs, _report, name=f"reactor_{index}": _plant_array(plant, name),
-            )
+    PassthroughInstrument(),
+    f"reactor_{index}_state",
+    (len(schema.names),),
+    "g/m3",
+    StateReference(f"reactor_{index}"),
+)
             for index in range(1, 6)
         },
-        "oxygen_3": _sensor("reactor_3.s_o", "mg O2/L", 0.0, 20.0, lambda plant, _inlets, _inputs, _report: _plant_array(plant, "reactor_3")[schema.index("s_o")]),
-        "oxygen_4": _sensor("reactor_4.s_o", "mg O2/L", 0.0, 20.0, lambda plant, _inlets, _inputs, _report: _plant_array(plant, "reactor_4")[schema.index("s_o")]),
-        "oxygen_5": _sensor("reactor_5.s_o", "mg O2/L", 0.0, 20.0, lambda plant, _inlets, _inputs, _report: _plant_array(plant, "reactor_5")[schema.index("s_o")]),
+        "oxygen_3": _sensor("reactor_3.s_o", "mg O2/L", 0.0, 20.0, IndexReference(StateReference("reactor_3"), schema.index("s_o"))),
+        "oxygen_4": _sensor("reactor_4.s_o", "mg O2/L", 0.0, 20.0, IndexReference(StateReference("reactor_4"), schema.index("s_o"))),
+        "oxygen_5": _sensor("reactor_5.s_o", "mg O2/L", 0.0, 20.0, IndexReference(StateReference("reactor_5"), schema.index("s_o"))),
         "s_nox_2": _sensor(
-            "reactor_2.s_nox", "mg N/L", 0.0, 100.0, lambda plant, _inlets, _inputs, _report: _nox(plant, schema, 2)
+            "reactor_2.s_nox", "mg N/L", 0.0, 100.0, IndexReference(StateReference("reactor_2"), schema.index("s_no"))
         ),
         "s_nox_5": _sensor(
-            "reactor_5.s_nox", "mg N/L", 0.0, 100.0, lambda plant, _inlets, _inputs, _report: _nox(plant, schema, 5)
+            "reactor_5.s_nox", "mg N/L", 0.0, 100.0, IndexReference(StateReference("reactor_5"), schema.index("s_no"))
         ),
-        "s_nh_5": _sensor("reactor_5.s_nh", "mg N/L", 0.0, 100.0, lambda plant, _inlets, _inputs, _report: _plant_array(plant, "reactor_5")[schema.index("s_nh")]),
-        "effluent_s_nh": _sensor("effluent.s_nh", "mg N/L", 0.0, 100.0, lambda _plant, _inlets, _inputs, report: report.outlets["effluent"].components[schema.index("s_nh")]),
-        "effluent_tss": _sensor("effluent.tss", "mg/L", 0.0, 200.0, lambda _plant, _inlets, _inputs, report: schema.tss(report.outlets["effluent"].components)),
-        "effluent_flow": _sensor("effluent.flow", "m3/h", 0.0, 1e6, lambda _plant, _inlets, _inputs, report: report.outlets["effluent"].flow),
-        "influent_flow": _sensor("influent.flow", "m3/h", 0.0, 1e6, lambda _plant, inlets, _inputs, _report: _inlet_stream(inlets).flow),
-        "influent_s_nh": _sensor("influent.s_nh", "mg N/L", 0.0, 100.0, lambda _plant, inlets, _inputs, _report: _inlet_stream(inlets).components[schema.index("s_nh")]),
-        "mlss": _sensor("reactor_5.tss", "mg/L", 0.0, 1e5, lambda plant, _inlets, _inputs, _report: schema.tss(_plant_array(plant, "reactor_5"))),
+        "s_nh_5": _sensor("reactor_5.s_nh", "mg N/L", 0.0, 100.0, IndexReference(StateReference("reactor_5"), schema.index("s_nh"))),
+        "effluent_s_nh": _sensor("effluent.s_nh", "mg N/L", 0.0, 100.0, outlet_component_reference("effluent", schema.index("s_nh"))),
+        "effluent_tss": _sensor("effluent.tss", "mg/L", 0.0, 200.0, total_solids_reference(StreamLocation.OUTLET, "effluent", schema)),
+        "effluent_flow": _sensor("effluent.flow", "m3/h", 0.0, 1e6, outlet_flow_reference("effluent")),
+        "influent_flow": _sensor("influent.flow", "m3/h", 0.0, 1e6, inlet_flow_reference("influent")),
+        "influent_s_nh": _sensor("influent.s_nh", "mg N/L", 0.0, 100.0, inlet_component_reference("influent", schema.index("s_nh"))),
+        "mlss": _sensor("reactor_5.tss", "mg/L", 0.0, 1e5, TotalSolidsReference(StateReference("reactor_5"), schema)),
         "underflow_tss": _sensor(
             "settler.underflow.tss",
             "mg/L",
             0.0,
             1e5,
-            lambda _plant, _inlets, _inputs, report: schema.tss(
-                report.streams[Port("settler", "underflow")].components
-            ),
+            total_solids_reference(StreamLocation.FLOWSHEET_PORT, Port("settler", "underflow"), schema),
         ),
         "blanket_height": _sensor(
             "settler.blanket_height",
             "m",
             0.0,
             4.0,
-            lambda plant, _inlets, _inputs, _report: blanket_height(
-                schema.tss(_plant_array(plant, "settler")), BSM1_LAYOUT.settler, 1500.0
-            ),
+            BlanketHeightReference(TotalSolidsReference(StateReference("settler"), schema), BSM1_LAYOUT.settler, 1500.0),
         ),
         "solids_inventory_kg": _sensor(
             "solids_inventory_kg",
             "kg",
             0.0,
             1e12,
-            lambda plant, _inlets, _inputs, _report: (
-                reactor_solids(
-                    jnp.stack([_plant_array(plant, f"reactor_{index}") for index in range(1, 6)]),
-                    jnp.asarray(BSM1_LAYOUT.volumes),
-                    schema,
-                )
-                + settler_solids(_plant_array(plant, "settler"), BSM1_LAYOUT.settler, schema)
-            )
-            / 1000.0,
+            BSM1SolidsInventoryReference(schema, BSM1_LAYOUT.volumes, BSM1_LAYOUT.settler),
         ),
         "temperature_h": _totalizer_sensor("temperature_h"),
         "temperature": SensorBinding(
-            ResponseAnalyzerInstrument(order=2, noise_period_h=selected.control_interval_h),
-            "temperature",
-            "temperature_analyzer",
-            (),
-            "degC",
-            lambda _plant, _inlets, inputs, _report: inputs["temperature"],
-        ),
+    ResponseAnalyzerInstrument(order=2, noise_period_h=selected.control_interval_h),
+    "temperature_analyzer",
+    (),
+    "degC",
+    input_signal_reference("temperature"),
+),
         **{name: _totalizer_sensor(name) for name in TOTALIZER_FIELDS},
     }
     active_loop = any(isinstance(drive, Loop) for drive in selected.drives.values())
@@ -324,30 +325,31 @@ def build_bsm1_model(config: BSM1Config | None = None) -> BoundModel:
     }
     if active_loop and "s_nox_2" in loop_measurements:
         sensors["s_nox_2"] = SensorBinding(
-            ResponseAnalyzerInstrument(order=8, noise_period_h=selected.control_interval_h),
-            "reactor_2.s_nox",
-            "s_nox_2_analyzer",
-            (),
-            "mg N/L",
-            lambda plant, _inlets, _inputs, _report: _nox(plant, schema, 2),
-        )
+    ResponseAnalyzerInstrument(order=8, noise_period_h=selected.control_interval_h),
+    "s_nox_2_analyzer",
+    (),
+    "mg N/L",
+    IndexReference(StateReference("reactor_2"), schema.index("s_no")),
+)
     if active_loop and "oxygen_5" in loop_measurements:
         sensors["oxygen_5"] = SensorBinding(
-            ResponseAnalyzerInstrument(order=2, noise_period_h=selected.control_interval_h),
-            "reactor_5.s_o",
-            "oxygen_5_analyzer",
-            (),
-            "mg O2/L",
-            lambda plant, _inlets, _inputs, _report: _plant_array(plant, "reactor_5")[schema.index("s_o")],
-        )
+    ResponseAnalyzerInstrument(order=2, noise_period_h=selected.control_interval_h),
+    "oxygen_5_analyzer",
+    (),
+    "mg O2/L",
+    IndexReference(StateReference("reactor_5"), schema.index("s_o")),
+)
     for name in HANDLES:
         unit = _scalar_signal_unit(signals[name])
         is_actuated = name in actuated_handles
         sensor_source = f"actuator.{name}.output" if is_actuated else name
         sensors[name] = SensorBinding(
-            PassthroughInstrument(), name, name, (), unit,
-            lambda _plant, _inlets, inputs, _report, source=sensor_source: inputs[source],
-        )
+    PassthroughInstrument(),
+    name,
+    (),
+    unit,
+    input_signal_reference(sensor_source),
+)
     actuators: dict[str, ActuatorBinding] = {}
     loops: dict[str, LoopBinding] = {}
     instrument_params: dict[str, object] = {
@@ -392,7 +394,7 @@ def build_bsm1_model(config: BSM1Config | None = None) -> BoundModel:
                     continuous=adapter.continuous_input if isinstance(adapter, BSM1KLAActuator) else None,
                 )
                 actuator_initial[name] = jnp.asarray(initial_output)
-                action_specs.append(ActionSpec(drive.action, (), unit, *HANDLE_LIMITS[name], f"actuator.{name}"))
+                action_specs.append(ActionSpec(drive.action, (), unit, *HANDLE_LIMITS[name], ActuatorPort(name)))
         else:
             initial_output = drive.initial_output
             adapter = BSM1KLAActuator(initial_output) if name.startswith("kla_") else PassthroughActuator()
@@ -447,7 +449,7 @@ def build_bsm1_model(config: BSM1Config | None = None) -> BoundModel:
                         loops[name].setpoint_unit,
                         setpoint_low,
                         setpoint_high,
-                        f"loop.{name}",
+                        LoopSetpoint(name),
                     )
                 )
     instrument_params.update({f"{name}_pump": value for name, value in actuator_initial.items()})
@@ -541,20 +543,25 @@ def _sensor(
     unit: str,
     low: float,
     high: float,
-    read: Callable[[Mapping[str, object], Mapping[str, object], Mapping[str, jax.Array], FlowsheetReport], jax.Array],
+    read: MeasurementReference,
 ) -> SensorBinding:
     del low, high
     sensor_name = _OBSERVATION_SOURCE_NAMES.get(name, name)
     if sensor_name in _OBSERVATION_SENSORS:
         return SensorBinding(
-            ResponseAnalyzerInstrument(order=8 if sensor_name in {"s_nox_2", "s_nox_5", "s_nh_5", "effluent_s_nh", "influent_s_nh"} else 2),
-            name,
-            f"{sensor_name}_analyzer",
-            (),
-            unit,
-            read,
-        )
-    return SensorBinding(PassthroughInstrument(), name, name, (), unit, read)
+    ResponseAnalyzerInstrument(order=8 if sensor_name in {"s_nox_2", "s_nox_5", "s_nh_5", "effluent_s_nh", "influent_s_nh"} else 2),
+    f"{sensor_name}_analyzer",
+    (),
+    unit,
+    read,
+)
+    return SensorBinding(
+    PassthroughInstrument(),
+    name,
+    (),
+    unit,
+    read,
+)
 
 
 def _drive_signal_spec(name: str) -> ExogenousSpec:
@@ -570,25 +577,6 @@ def _scalar_signal_unit(signal: InputSignalSpec) -> str:
     return unit
 
 
-def _plant_array(plant: Mapping[str, object], name: str) -> jax.Array:
-    state = plant[name]
-    if not isinstance(state, jax.Array):
-        raise TypeError(f"plant state {name!r} must be an array")
-    return state
-
-
-def _inlet_stream(inlets: Mapping[str, object]) -> Stream:
-    stream = inlets["influent"]
-    if not isinstance(stream, Stream):
-        raise TypeError("influent inlet must be a Stream")
-    return stream
-
-
-def _nox(plant: Mapping[str, object], schema: ComponentSchema, reactor: int) -> jax.Array:
-    state = _plant_array(plant, f"reactor_{reactor}")
-    return state[schema.index("s_no")]
-
-
 def _initial_measurement(name: str, schema: ComponentSchema) -> float:
     if name == "s_nox_2":
         return OPEN_LOOP_REACTORS[1][schema.index("s_no")]
@@ -598,17 +586,6 @@ def _initial_measurement(name: str, schema: ComponentSchema) -> float:
 
 
 def _totalizer_sensor(name: str) -> SensorBinding:
-    def read(
-        plant: Mapping[str, object],
-        _inlets: Mapping[str, object],
-        _inputs: Mapping[str, jax.Array],
-        _report: FlowsheetReport,
-    ) -> jax.Array:
-        totalizer = plant["performance"]
-        if not isinstance(totalizer, BSM1TotalizerState):
-            raise TypeError("performance node state must be a BSM1TotalizerState")
-        return getattr(totalizer, name)
-
     units = {
         "effluent_flow_m3": "m3",
         "effluent_load_g": "g",
@@ -626,4 +603,53 @@ def _totalizer_sensor(name: str) -> SensorBinding:
         "temperature_h": "°C·h",
     }
     shape = (len(BSM1_LAYOUT.biology.schema.names),) if name == "effluent_load_g" else (5,) if name == "kla_h" else ()
-    return SensorBinding(PassthroughInstrument(), name, name, shape, units[name], read)
+    return SensorBinding(
+    PassthroughInstrument(),
+    name,
+    shape,
+    units[name],
+    StateReference("performance", (name,)),
+)
+
+
+@dataclass(frozen=True)
+class BlanketHeightReference:
+    source: MeasurementReference
+    settler: SettlerParams
+    threshold: float
+
+    def resolve(
+        self,
+        plant: Mapping[str, object],
+        inlets: Mapping[str, object],
+        inputs: Mapping[str, jax.Array],
+        report: FlowsheetReport,
+    ) -> jax.Array:
+        tss = self.source.resolve(plant, inlets, inputs, report)
+        return blanket_height(tss, self.settler, self.threshold)
+
+
+@dataclass(frozen=True)
+class BSM1SolidsInventoryReference:
+    schema: ComponentSchema
+    volumes: tuple[float, ...]
+    settler: SettlerParams
+
+    def resolve(
+        self,
+        plant: Mapping[str, object],
+        inlets: Mapping[str, object],
+        inputs: Mapping[str, jax.Array],
+        report: FlowsheetReport,
+    ) -> jax.Array:
+        del inlets, inputs, report
+        reactors = jnp.stack(tuple(_state_array(plant, f"reactor_{index}") for index in range(1, 6)))
+        settler = _state_array(plant, "settler")
+        return (reactor_solids(reactors, jnp.asarray(self.volumes), self.schema) + settler_solids(settler, self.settler, self.schema)) / 1000.0
+
+
+def _state_array(plant: Mapping[str, object], name: str) -> jax.Array:
+    state = plant[name]
+    if not isinstance(state, jax.Array):
+        raise TypeError(f"plant state {name!r} must be an array")
+    return state
