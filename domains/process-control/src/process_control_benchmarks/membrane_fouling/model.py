@@ -11,10 +11,10 @@ from process_control.instrumentation import (
 )
 from process_control.kinetics import ZERO_CELSIUS
 from process_control.measurements import (
+    ActuatorOutput,
     DiagnosticReference,
     IntervalIntegral,
     StreamLocation,
-    input_signal_reference,
     outlet_component_reference,
     outlet_flow_reference,
     total_solids_reference,
@@ -73,8 +73,8 @@ def build_membrane_model(config: MembraneFoulingConfig) -> BoundModel:
         Measurement("cip_time", IntervalIntegral("membrane", "cip_time"), "h", 0.0, 1e6),
         Measurement("permeate_volume", IntervalIntegral("membrane.permeate", "volume"), "m3", 0.0, 1e9),
         Measurement("pumping_energy", IntervalIntegral("membrane", "pumping_energy"), "kWh", 0.0, 1e9),
-        Measurement("flux", input_signal_reference(f"membrane.{FLUX_INPUT}"), "m/h", config.flux_min, config.flux_max),
-        Measurement("air_scour", input_signal_reference(f"membrane.{SCOUR_INPUT}"), "dimensionless", 0.0, 1.0),
+        Measurement("flux", ActuatorOutput(f"membrane.{FLUX_INPUT}"), "m/h", config.flux_min, config.flux_max),
+        Measurement("air_scour", ActuatorOutput(f"membrane.{SCOUR_INPUT}"), "dimensionless", 0.0, 1.0),
     )
     feed = Inlet(
         EquipmentPort("membrane", "feed"),

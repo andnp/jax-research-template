@@ -13,6 +13,7 @@ from process_control.instrumentation import (
 )
 from process_control.integration_policy import finite_only_policy
 from process_control.measurements import (
+    ActuatorOutput,
     input_signal_reference,
     outlet_component_reference,
     outlet_flow_reference,
@@ -69,8 +70,8 @@ def build_anaerobic_digester_model(config: AnaerobicDigesterConfig) -> BoundMode
     dt_days = config.dt
     analyzer = ResponseAnalyzerInstrument(noise_period_h=dt_days, sample_interval_h=config.sensor_sample_interval_h / 24.0)
     measurements = (
-        Measurement("feed_flow", input_signal_reference(FEED_FLOW), "m3/d", config.q_feed_min, config.q_feed_max),
-        Measurement("temperature", input_signal_reference(TEMPERATURE), "degC", 0.0, 45.0),
+        Measurement("feed_flow", ActuatorOutput(FEED_FLOW), "m3/d", config.q_feed_min, config.q_feed_max),
+        Measurement("temperature", ActuatorOutput(TEMPERATURE), "degC", 0.0, 45.0),
         Measurement(
             "feed_cod", input_signal_reference(f"{FEED_NODE}.components"), "mg COD/L", config.feed_cod_min, config.feed_cod_max,
             analyzer, _response_params(config.cod_t90_h, config.feed_cod_min, config.feed_cod_max, config.cod_noise_std),
@@ -127,5 +128,5 @@ class DigesterPHReference:
         state = plant[DIGESTER_NODE]
         if not isinstance(state, DigesterState):
             raise TypeError("digester state must be a DigesterState")
-        temperature = inputs[TEMPERATURE]
+        temperature = inputs[ActuatorOutput(TEMPERATURE).key]
         return inorganic_carbon_state(state.s_ic, state.alkalinity, temperature)[1]

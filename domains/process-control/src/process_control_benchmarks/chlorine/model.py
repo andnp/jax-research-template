@@ -21,8 +21,8 @@ from process_control.instrumentation import (
 from process_control.integration_policy import finite_only_policy
 from process_control.kinetics import ZERO_CELSIUS
 from process_control.measurements import (
+    ActuatorOutput,
     inlet_flow_reference,
-    input_signal_reference,
     outlet_component_reference,
 )
 from process_control.model import BoundModel, Params
@@ -125,7 +125,7 @@ def build_chlorine_model(config: ChlorineBenchmarkConfig) -> BoundModel:
             ResponseAnalyzerInstrument(order=1), residual,
         ),
         Measurement("flow", inlet_flow_reference(), "m3/h", 0.0, flow_high, FlowMeterInstrument(), flow),
-        Measurement("realized_dose", input_signal_reference(DOSE), "mg/L as Cl2", config.pump_min_dose, config.pump_max_dose),
+        Measurement("realized_dose", ActuatorOutput(DOSE), "mg/L as Cl2", config.pump_min_dose, config.pump_max_dose),
     )
     temperature_k = DIURNAL_TEMPERATURE_C + ZERO_CELSIUS
     influent = Inlet(
