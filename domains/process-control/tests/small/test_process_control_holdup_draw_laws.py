@@ -13,6 +13,8 @@ from process_control.units.holdup import (
     HoldupParams,
     OrificeDraw,
     OrificeDrawParams,
+    ThrottledDraw,
+    ThrottledDrawParams,
     VariableHoldup,
     holdup_policy,
 )
@@ -128,3 +130,79 @@ def test_head_driven_draw_is_stable_under_jit_and_vmap() -> None:
     assert actual.shape == volumes.shape
     assert jnp.all(jnp.isfinite(actual))
     assert jnp.all(actual < volumes)
+
+
+def _recycle_vessel():
+    schema = ComponentSchema(("tracer",), (False,), (0.0,), (ComponentBasis("kg/m3", Quantity.PROXY, "tracer"),))
+    unit = VariableHoldup(
+        schema,
+        inlets=("feed",),
+        draws=("product", "recycle"),
+        held_draw_laws={"recycle": ThrottledDraw()},
+        context=PrescribedContext(pressure_pa=101_325.0),
+    )
+    params = HoldupParams(
+        v_min_m3=jnp.asarray(0.0),
+        geometry=PrismaticGeometry(jnp.asarray(2.0)),
+        draw_law_params={"recycle": ThrottledDrawParams(jnp.asarray(0.6), 0.5 / 60.0, 4.0)},
+    )
+    plant = build_flowsheet(
+        {"vessel": Node(unit, params, policy=holdup_policy(unit), step_sampler=unit, sampled_inputs=tuple(unit.held_outlets.values()))},
+        [],
+        {"feed": Port("vessel", "feed")},
+        {"product": Port("vessel", "product"), "recycle": Port("vessel", "recycle")},
+    )
+    feed = Stream(
+        flow=jnp.asarray(48.0),
+        components=jnp.asarray((0.0,)),
+        temperature_k=jnp.asarray(293.15),
+        pressure_pa=jnp.asarray(101_325.0),
+        schema=schema,
+        phase=Phase.LIQUID,
+    )
+    inputs = {"vessel.q_product": jnp.asarray(24.0), "vessel.u_recycle": jnp.asarray(1.0), "vessel.temperature_k": jnp.asarray(293.15)}
+    return unit, plant, {"feed": feed}, inputs, plant.initial_context({"vessel.draw_interlock": 0})
+
+
+def test_held_draw_is_sampled_at_the_boundary_and_held_through_the_interval() -> None:
+    """At 8 m3 and unit command the throttle passes 0.6 of its 0.5 m3/min rating for the whole minute, however the volume moves."""
+    unit, plant, inlets, inputs, context = _recycle_vessel()
+    state = {"vessel": HoldupState(jnp.asarray(8.0), jnp.asarray((2.0,)))}
+
+    result = plant.advance(state, inlets, inputs, 1.0 / 60.0, 4, context, integrator="rk4")
+    final_state = result.state["vessel"]
+    if not isinstance(final_state, HoldupState):
+        raise TypeError("flowsheet returned a non-holdup state")
+
+    assert unit.held_outlets == {"recycle": "q_recycle"}
+    assert float(final_state.volume_m3) == pytest.approx(8.0 + (48.0 - 24.0 - 18.0) / 60.0, abs=1e-12)
+
+
+def test_held_draw_reads_its_command_port() -> None:
+    """A held draw adds its command input beside the held flow it is sampled onto."""
+    unit, *_ = _recycle_vessel()
+
+    assert {"q_recycle", "u_recycle"} <= set(unit.input_ports)
+
+
+def test_held_draw_cannot_also_follow_a_stage_law() -> None:
+    """One draw has one clock: a head-driven draw cannot also be held."""
+    schema = ComponentSchema(("tracer",), (False,), (0.0,), (ComponentBasis("kg/m3", Quantity.PROXY, "tracer"),))
+    with pytest.raises(ValueError, match="held draw laws"):
+        VariableHoldup(
+            schema,
+            inlets=("feed",),
+            draws=("drain",),
+            draw_laws={"drain": OrificeDraw()},
+            held_draw_laws={"drain": ThrottledDraw()},
+            context=PrescribedContext(pressure_pa=101_325.0),
+        )
+
+
+def test_held_draw_reads_no_inlet_so_it_can_close_a_loop() -> None:
+    """The held flow comes from its sampled input alone; the interlocked draws still read inlet supply."""
+    unit, *_ = _recycle_vessel()
+    groups = {group.name: group for group in unit.evaluation_groups}
+
+    assert groups["held_draw_flows"].reads == ()
+    assert [field.port for field in groups["draw_flows"].outputs] == ["product"]
