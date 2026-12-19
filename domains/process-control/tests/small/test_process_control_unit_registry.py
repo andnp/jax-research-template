@@ -22,3 +22,14 @@ class TestVoltageLabels:
         gain_si = unit_definition("m3/h/V").scale * 0.01188
 
         assert math.isclose(gain_si, 3.3e-6, rel_tol=1e-12)
+
+
+class TestMassRateLabels:
+    """Gram-per-hour rates share the kilogram-per-hour dimension at gram scale."""
+
+    def test_gram_per_hour_is_gram_flow_with_the_hour_divided_out(self) -> None:
+        """One gram per hour is 1e-3 / 3600 kg/s, so an hourly rate integrates to its gram amount."""
+        rate = unit_definition("g/h")
+
+        assert rate.dimension == "mass_flow"
+        assert math.isclose(rate.scale, unit_definition("kg/h").scale * 1e-3, rel_tol=1e-12)

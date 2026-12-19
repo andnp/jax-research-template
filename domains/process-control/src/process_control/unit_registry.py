@@ -34,6 +34,7 @@ UNIT_REGISTRY: Mapping[str, UnitDefinition] = MappingProxyType(
         "fraction": UnitDefinition("dimensionless", 1.0),
         "cm": UnitDefinition("length", 1e-2),
         "g": UnitDefinition("mass", 1e-3),
+        "g/h": UnitDefinition("mass_flow", 1e-3 / 3600.0),
         "g/m3": UnitDefinition("mass_concentration", 1e-3),
         "h": UnitDefinition("time", 3600.0),
         "h-1": UnitDefinition("frequency", 1.0 / 3600.0),
