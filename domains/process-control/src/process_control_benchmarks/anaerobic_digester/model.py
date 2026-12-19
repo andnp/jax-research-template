@@ -3,19 +3,13 @@ from dataclasses import dataclass
 
 import jax
 import jax.numpy as jnp
-from process_control.flowsheet import FlowsheetReport, Node, Port, build_flowsheet
+from process_control.authoring import Action, Equipment, EquipmentPort, Exogenous, Measurement, Plant, Transfer
+from process_control.flowsheet import FlowsheetReport
 from process_control.instrumentation import (
-    ActuatorBinding,
-    ActuatorPort,
-    InputSignalSpec,
-    Instrumentation,
-    PassthroughInstrument,
     RampLimitedPump,
     RampPumpParams,
     ResponseAnalyzerInstrument,
     ResponseAnalyzerParams,
-    SensorBinding,
-    actuator_output_signal,
 )
 from process_control.integration_policy import finite_only_policy
 from process_control.measurements import (
@@ -23,7 +17,7 @@ from process_control.measurements import (
     outlet_component_reference,
     outlet_flow_reference,
 )
-from process_control.model import ActionSpec, BoundModel, ExogenousSpec, Interface, Params, SensorSpec, bind
+from process_control.model import BoundModel, Params
 from process_control.streams import Stream
 from process_control.units.anaerobic_digester import (
     AnaerobicDigesterUnit,
@@ -42,190 +36,76 @@ FEED_NODE = "feed_source"
 DIGESTER_NODE = "digester"
 
 
+FEED_FLOW = f"{FEED_NODE}.flow"
+TEMPERATURE = f"{DIGESTER_NODE}.temperature"
+
+
 def build_anaerobic_digester_model(config: AnaerobicDigesterConfig) -> BoundModel:
     feed_schema = digester_feed_schema()
     liquid_schema = digester_liquid_schema()
     gas_schema = digester_gas_schema()
     digester = AnaerobicDigesterUnit(feed_schema, liquid_schema, gas_schema)
-    flowsheet = build_flowsheet(
-        {
-            FEED_NODE: Node(
-                FeedSource(feed_schema, config.feed_temperature + 273.15, ATMOSPHERIC_PRESSURE_PA),
-                None,
-                inputs={"flow": "feed_flow", "components": "feed_cod"},
-                policy=finite_only_policy(),
-            ),
-            DIGESTER_NODE: Node(
-                digester,
-                config.digester,
-                inputs={"temperature": "temperature"},
-                policy=finite_only_policy(),
-            ),
-        },
-        ((Port(FEED_NODE, "out"), Port(DIGESTER_NODE, "feed")),),
-        {},
-        {"effluent": Port(DIGESTER_NODE, "effluent"), "biogas": Port(DIGESTER_NODE, "biogas")},
+    feed_pump = RampPumpParams(jnp.asarray(config.q_feed_min), jnp.asarray(config.q_feed_max), jnp.asarray(1e6), jnp.asarray(config.q_feed_min))
+    heater = RampPumpParams(jnp.asarray(-jnp.inf), jnp.asarray(jnp.inf), jnp.asarray(config.t_ramp_rate), jnp.asarray(35.0))
+    equipment = (
+        Equipment(
+            FEED_NODE,
+            FeedSource(feed_schema, config.feed_temperature + 273.15, ATMOSPHERIC_PRESSURE_PA),
+            None,
+            finite_only_policy(),
+            {
+                "flow": Action("feed_flow", "m3/d", config.q_feed_min, config.q_feed_max, RampLimitedPump(), feed_pump),
+                "components": Exogenous("feed_cod", "mg COD/L", config.feed_cod_min, config.feed_cod_max),
+            },
+        ),
+        Equipment(
+            DIGESTER_NODE,
+            digester,
+            config.digester,
+            finite_only_policy(),
+            {"temperature": Action("temperature_setpoint", "degC", config.t_min, config.t_max, RampLimitedPump(), heater)},
+        ),
     )
     dt_days = config.dt
-    feed_pump = RampLimitedPump()
-    temperature_pump = RampLimitedPump()
-    instrumentation = Instrumentation(
-        sensors={
-            "feed_flow": SensorBinding(
-    PassthroughInstrument(),
-    "feed_flow_sensor",
-    (),
-    "m3/d",
-    input_signal_reference(actuator_output_signal("feed_flow")),
-),
-            "temperature": SensorBinding(
-    PassthroughInstrument(),
-    "temperature_sensor",
-    (),
-    "degC",
-    input_signal_reference(actuator_output_signal("temperature")),
-),
-            "feed_cod": SensorBinding(
-    ResponseAnalyzerInstrument(noise_period_h=dt_days, sample_interval_h=config.sensor_sample_interval_h / 24.0),
-    "feed_cod_analyzer",
-    (),
-    "mg COD/L",
-    input_signal_reference("feed_cod"),
-),
-            "biogas_flow": SensorBinding(
-    ResponseAnalyzerInstrument(noise_period_h=dt_days, sample_interval_h=config.sensor_sample_interval_h / 24.0),
-    "biogas_analyzer",
-    (),
-    "m3/d",
-    outlet_flow_reference("biogas"),
-),
-            "biogas_flow_ideal": SensorBinding(
-    PassthroughInstrument(),
-    "biogas_ideal",
-    (),
-    "m3/d",
-    outlet_flow_reference("biogas"),
-),
-            "methane_fraction": SensorBinding(
-    PassthroughInstrument(),
-    "methane_fraction",
-    (),
-    "mol/mol",
-    outlet_component_reference("biogas", 0),
-),
-            "vfa": SensorBinding(
-    ResponseAnalyzerInstrument(noise_period_h=dt_days, sample_interval_h=config.sensor_sample_interval_h / 24.0),
-    "vfa_analyzer",
-    (),
-    "mg COD/L",
-    outlet_component_reference("effluent", 3),
-),
-            "vfa_ideal": SensorBinding(
-    PassthroughInstrument(),
-    "vfa_ideal",
-    (),
-    "mg COD/L",
-    outlet_component_reference("effluent", 3),
-),
-            "ph": SensorBinding(
-    ResponseAnalyzerInstrument(noise_period_h=dt_days, sample_interval_h=config.sensor_sample_interval_h / 24.0),
-    "ph_analyzer",
-    (),
-    "pH",
-    DigesterPHReference(),
-),
-            "ph_ideal": SensorBinding(
-    PassthroughInstrument(),
-    "ph_ideal",
-    (),
-    "pH",
-    DigesterPHReference(),
-),
-            "alkalinity": SensorBinding(
-    ResponseAnalyzerInstrument(noise_period_h=dt_days, sample_interval_h=config.sensor_sample_interval_h / 24.0),
-    "alkalinity_analyzer",
-    (),
-    "mg-CaCO3/L",
-    outlet_component_reference("effluent", 7),
-),
-        },
-        actuators={
-            "feed_flow": ActuatorBinding(
-                feed_pump,
-                "feed_flow",
-                "feed_flow_pump",
-                (),
-                "m3/d",
-                continuous=feed_pump.continuous_input,
-            ),
-            "temperature": ActuatorBinding(
-                temperature_pump,
-                "temperature",
-                "temperature_pump",
-                (),
-                "degC",
-                continuous=temperature_pump.continuous_input,
-            ),
-        },
-        loops={},
-        signals={
-            "feed_cod": InputSignalSpec((), "mg COD/L"),
-            "feed_flow": InputSignalSpec((), "m3/d"),
-            "temperature": InputSignalSpec((), "degC"),
-        },
-        default_params={
-            "feed_flow_sensor": None,
-            "temperature_sensor": None,
-            "feed_cod_analyzer": _response_params(config.cod_t90_h, config.feed_cod_min, config.feed_cod_max, config.cod_noise_std),
-            "biogas_analyzer": _response_params(config.biogas_t90_h, 0.0, config.biogas_range_high, config.biogas_noise_std),
-            "biogas_ideal": None,
-            "methane_fraction": None,
-            "vfa_analyzer": _response_params(config.vfa_t90_h, 0.0, 10_000.0, config.vfa_noise_std),
-            "vfa_ideal": None,
-            "ph_analyzer": _response_params(config.ph_t90_h, 5.0, 9.0, config.ph_noise_std),
-            "ph_ideal": None,
-            "alkalinity_analyzer": _response_params(config.vfa_t90_h, 0.0, config.alkalinity_range_high, config.alk_noise_std),
-            "feed_flow_pump": RampPumpParams(jnp.asarray(config.q_feed_min), jnp.asarray(config.q_feed_max), jnp.asarray(1e6), jnp.asarray(config.q_feed_min)),
-            "temperature_pump": RampPumpParams(
-                jnp.asarray(-jnp.inf), jnp.asarray(jnp.inf), jnp.asarray(config.t_ramp_rate), jnp.asarray(35.0)
-            ),
-        },
+    analyzer = ResponseAnalyzerInstrument(noise_period_h=dt_days, sample_interval_h=config.sensor_sample_interval_h / 24.0)
+    measurements = (
+        Measurement("feed_flow", input_signal_reference(FEED_FLOW), "m3/d", config.q_feed_min, config.q_feed_max),
+        Measurement("temperature", input_signal_reference(TEMPERATURE), "degC", 0.0, 45.0),
+        Measurement(
+            "feed_cod", input_signal_reference(f"{FEED_NODE}.components"), "mg COD/L", config.feed_cod_min, config.feed_cod_max,
+            analyzer, _response_params(config.cod_t90_h, config.feed_cod_min, config.feed_cod_max, config.cod_noise_std),
+        ),
+        Measurement(
+            "biogas_flow", outlet_flow_reference("biogas"), "m3/d", 0.0, config.biogas_range_high,
+            analyzer, _response_params(config.biogas_t90_h, 0.0, config.biogas_range_high, config.biogas_noise_std),
+        ),
+        Measurement("biogas_flow_ideal", outlet_flow_reference("biogas"), "m3/d", 0.0, config.biogas_range_high),
+        Measurement("methane_fraction", outlet_component_reference("biogas", 0), "mol/mol", 0.0, 1.0),
+        Measurement(
+            "vfa", outlet_component_reference("effluent", 3), "mg COD/L", 0.0, 10_000.0,
+            analyzer, _response_params(config.vfa_t90_h, 0.0, 10_000.0, config.vfa_noise_std),
+        ),
+        Measurement("vfa_ideal", outlet_component_reference("effluent", 3), "mg COD/L", 0.0, 10_000.0),
+        Measurement("ph", DigesterPHReference(), "pH", 5.0, 9.0, analyzer, _response_params(config.ph_t90_h, 5.0, 9.0, config.ph_noise_std)),
+        Measurement("ph_ideal", DigesterPHReference(), "pH", 5.0, 9.0),
+        Measurement(
+            "alkalinity", outlet_component_reference("effluent", 7), "mg-CaCO3/L", 0.0, config.alkalinity_range_high,
+            analyzer, _response_params(config.vfa_t90_h, 0.0, config.alkalinity_range_high, config.alk_noise_std),
+        ),
     )
-    interface = Interface(
-        actions=(
-            ActionSpec("feed_flow", (), "m3/d", config.q_feed_min, config.q_feed_max, ActuatorPort('feed_flow')),
-            ActionSpec("temperature_setpoint", (), "degC", config.t_min, config.t_max, ActuatorPort('temperature')),
-        ),
-        exogenous=(ExogenousSpec("feed_cod", "feed_cod", (), "mg COD/L", config.feed_cod_min, config.feed_cod_max),),
-        sensors=(
-            SensorSpec("feed_flow", (), "m3/d", config.q_feed_min, config.q_feed_max, "feed_flow"),
-            SensorSpec("temperature", (), "degC", 0.0, 45.0, "temperature"),
-            SensorSpec("feed_cod", (), "mg COD/L", config.feed_cod_min, config.feed_cod_max, "feed_cod"),
-            SensorSpec("biogas_flow", (), "m3/d", 0.0, config.biogas_range_high, "biogas_flow"),
-            SensorSpec("biogas_flow_ideal", (), "m3/d", 0.0, config.biogas_range_high, "biogas_flow_ideal"),
-            SensorSpec("methane_fraction", (), "mol/mol", 0.0, 1.0, "methane_fraction"),
-            SensorSpec("vfa", (), "mg COD/L", 0.0, 10_000.0, "vfa"),
-            SensorSpec("vfa_ideal", (), "mg COD/L", 0.0, 10_000.0, "vfa_ideal"),
-            SensorSpec("ph", (), "pH", 5.0, 9.0, "ph"),
-            SensorSpec("ph_ideal", (), "pH", 5.0, 9.0, "ph_ideal"),
-            SensorSpec("alkalinity", (), "mg-CaCO3/L", 0.0, config.alkalinity_range_high, "alkalinity"),
-        ),
+    plant = Plant(
+        equipment,
+        (Transfer(EquipmentPort(FEED_NODE, "out"), EquipmentPort(DIGESTER_NODE, "feed")),),
+        {},
+        {"effluent": EquipmentPort(DIGESTER_NODE, "effluent"), "biogas": EquipmentPort(DIGESTER_NODE, "biogas")},
+        measurements,
     )
 
     def initial_state(model_params: Params, inlets: Mapping[str, Stream]) -> Mapping[str, object]:
         del model_params, inlets
         return {DIGESTER_NODE: digester.initial_state(config.feed_cod_mean, config.digester)}
 
-    return bind(
-        flowsheet,
-        instrumentation,
-        interface,
-        control_period=config.dt,
-        substeps=16,
-        integrator="rk4",
-        initial_state=initial_state,
-        initial_modes={},
-    )
+    return plant.bind((config.dt, "h"), 16, initial_state)
 
 
 def _response_params(t90_h: float, low: float, high: float, noise_std: float) -> ResponseAnalyzerParams:
@@ -247,5 +127,5 @@ class DigesterPHReference:
         state = plant[DIGESTER_NODE]
         if not isinstance(state, DigesterState):
             raise TypeError("digester state must be a DigesterState")
-        temperature = inputs[actuator_output_signal("temperature")]
+        temperature = inputs[TEMPERATURE]
         return inorganic_carbon_state(state.s_ic, state.alkalinity, temperature)[1]

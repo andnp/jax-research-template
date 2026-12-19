@@ -33,7 +33,7 @@ def compiled_environment() -> tuple[AnaerobicDigesterEnvironment, DigesterParams
 
 def _instrument_params(params: DigesterParams, noise: float) -> DigesterParams:
     instruments = dict(params.model_params.instruments)
-    for name in ("feed_cod_analyzer", "biogas_analyzer", "vfa_analyzer", "ph_analyzer", "alkalinity_analyzer"):
+    for name in ("feed_cod", "biogas_flow", "vfa", "ph", "alkalinity"):
         instrument = instruments[name]
         if not isinstance(instrument, ResponseAnalyzerParams):
             raise TypeError(f"instrument {name!r} must use analyzer parameters")

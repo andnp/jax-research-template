@@ -55,7 +55,7 @@ CASES = (
     BenchmarkCase("bsm1_avn", lambda: make_bsm1_avn_environment().model, "s_nh4_5_sensor", "s_nh4_5", True),
     BenchmarkCase("reject_water", lambda: make_reject_water_environment().model, "nh4", "nh4", horizon=8),
     BenchmarkCase("membrane_fouling", lambda: make_membrane_fouling_environment().model, "tmp", "tmp"),
-    BenchmarkCase("anaerobic_digester", lambda: make_anaerobic_digester_environment().model, "vfa_analyzer", "vfa"),
+    BenchmarkCase("anaerobic_digester", lambda: make_anaerobic_digester_environment().model, "vfa", "vfa"),
     BenchmarkCase(
         "h2s_scrubber",
         lambda: make_h2s_scrubber_environment().model,
