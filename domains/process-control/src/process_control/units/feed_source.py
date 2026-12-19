@@ -21,6 +21,10 @@ CITATION_EXCEPTION: str = (
 class FeedSource:
     """Emit the feed on `out` from the `flow` and `components` inputs at a fixed temperature and pressure."""
 
+    CATALOG_REQUIRED_CONNECTIONS = "Declare `flow` and `components` as equipment input signals."
+    CATALOG_PORT_CONFIGURATION = "No inlet ports; the fixed liquid outlet is `out`, with components and bases from `schema`."
+    CATALOG_VALID_EXAMPLE = "FeedSource(schema=SCHEMA, temperature_k=293.15, pressure_pa=101325.0)"
+
     schema: ComponentSchema
     temperature_k: float
     pressure_pa: float

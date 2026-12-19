@@ -99,6 +99,10 @@ SPLIT_DEFICIT = "split_deficit"
 class Mixer:
     """Stateless junction combining same-phase inlets into one outlet at a prescribed temperature and pressure."""
 
+    CATALOG_REQUIRED_CONNECTIONS = "Connect a source to every configured inlet name and supply the context temperature signal."
+    CATALOG_PORT_CONFIGURATION = "One liquid inlet per name in `inlets`; the liquid outlet is always `out`."
+    CATALOG_VALID_EXAMPLE = "Mixer(PortSpec(SCHEMA, Phase.LIQUID), ('feed_a', 'feed_b'), PrescribedContext(pressure_pa=101325.0))"
+
     port: PortSpec
     inlets: tuple[str, ...]
     context: PrescribedContext

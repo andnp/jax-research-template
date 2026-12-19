@@ -33,7 +33,7 @@ def test_catalog_tracks_configured_equalization_units_and_declarations() -> None
 
 
 def test_catalog_discovers_unit_and_plant_model_types_from_the_package() -> None:
-    """Known unit and plant declarations remain discoverable without a registry."""
+    """An author can choose a fixed source or configured mixer before building a flowsheet."""
     declarations = catalog_unit_types()
     implementations = {item.implementation for item in declarations}
     assert {
@@ -47,7 +47,26 @@ def test_catalog_discovers_unit_and_plant_model_types_from_the_package() -> None
     assert query_unit_type(declarations, "BSM1Totalizer") == totalizer
     assert totalizer.inlet_ports_from == "instance.inlet_ports"
     assert totalizer.parameters_from == "configured node.params"
-    assert "BSM1Totalizer" in render_unit_type_catalog_markdown(declarations)
+    feed_source = query_unit_type(declarations, "FeedSource")
+    assert feed_source.purpose is not None
+    assert feed_source.required_connections == "Declare `flow` and `components` as equipment input signals."
+    assert feed_source.port_configuration == "No inlet ports; the fixed liquid outlet is `out`, with components and bases from `schema`."
+    assert feed_source.valid_example == "FeedSource(schema=SCHEMA, temperature_k=293.15, pressure_pa=101325.0)"
+    mixer = query_unit_type(declarations, "Mixer")
+    assert mixer.purpose is not None
+    assert mixer.required_connections == "Connect a source to every configured inlet name and supply the context temperature signal."
+    assert mixer.port_configuration == "One liquid inlet per name in `inlets`; the liquid outlet is always `out`."
+    assert mixer.valid_example is not None
+    assert mixer.valid_example.startswith("Mixer(PortSpec(SCHEMA")
+
+    serialized = json.loads(render_unit_type_catalog_json(declarations))
+    by_name = {item["implementation"].rsplit(".", 1)[-1]: item for item in serialized}
+    assert by_name["FeedSource"]["valid_example"] == feed_source.valid_example
+    assert by_name["Mixer"]["port_configuration"] == mixer.port_configuration
+    markdown = render_unit_type_catalog_markdown(declarations)
+    assert f"## {feed_source.implementation}" in markdown
+    assert f"Purpose: {feed_source.purpose}" in markdown
+    assert f"Valid example: `{mixer.valid_example}`" in markdown
     assert json.loads(render_unit_type_catalog_json(declarations))[0]["implementation"] == declarations[0].implementation
 
 

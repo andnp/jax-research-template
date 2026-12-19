@@ -46,6 +46,10 @@ class CatalogUnit:
 @dataclass(frozen=True, slots=True)
 class CatalogUnitType:
     implementation: str
+    purpose: str | None
+    required_connections: str | None
+    port_configuration: str | None
+    valid_example: str | None
     inlet_ports_from: str
     outlet_ports_from: str
     parameters_from: str
@@ -72,6 +76,10 @@ def catalog_unit_types() -> tuple[CatalogUnitType, ...]:
             entries.append(
                 CatalogUnitType(
                     f"{candidate.__module__}.{candidate.__qualname__}",
+                    inspect.getdoc(candidate),
+                    _type_description(candidate, "CATALOG_REQUIRED_CONNECTIONS"),
+                    _type_description(candidate, "CATALOG_PORT_CONFIGURATION"),
+                    _type_description(candidate, "CATALOG_VALID_EXAMPLE"),
                     "instance.inlet_ports",
                     "instance.outlet_ports",
                     "configured node.params",
@@ -172,13 +180,17 @@ def render_catalog_markdown(units: tuple[CatalogUnit, ...]) -> str:
 
 
 def render_unit_type_catalog_markdown(units: tuple[CatalogUnitType, ...]) -> str:
-    """Render the discovered unit library, noting which ports and parameter values need configuration."""
+    """Render pre-instantiation guidance for discovered unit types."""
     lines = ["# Process-control unit type catalog", ""]
     for unit in units:
         lines.extend(
             (
                 f"## {unit.implementation}",
                 "",
+                f"- Purpose: {unit.purpose or 'Undeclared'}",
+                f"- Required connections: {unit.required_connections or 'Undeclared'}",
+                f"- Port configuration: {unit.port_configuration or 'Undeclared'}",
+                f"- Valid example: `{unit.valid_example or 'Undeclared'}`",
                 f"- Inlet declarations: `{unit.inlet_ports_from}`",
                 f"- Outlet declarations: `{unit.outlet_ports_from}`",
                 f"- Parameters: `{unit.parameters_from}`",
@@ -192,6 +204,11 @@ def render_unit_type_catalog_markdown(units: tuple[CatalogUnitType, ...]) -> str
             lines.append("- Citation declaration: undeclared in the implementation module")
         lines.append("")
     return "\n".join(lines)
+
+
+def _type_description(candidate: type[object], attribute: str) -> str | None:
+    value = inspect.getattr_static(candidate, attribute, None)
+    return value if isinstance(value, str) else None
 
 
 def _parameters(params: object, prefix: str = "") -> tuple[CatalogParameter, ...]:
