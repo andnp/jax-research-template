@@ -6,6 +6,7 @@ from process_control.flowsheet import FlowsheetReport
 from process_control.instrumentation import ResponseAnalyzerInstrument, ResponseAnalyzerParams
 from process_control_benchmarks.ph_neutralization.config import PhNeutralizationConfig
 from process_control_benchmarks.ph_neutralization.instruments import (
+    TEMPERATURE,
     MeteringPumpInstrument,
     PumpInstrumentParams,
     _ph_analyzer,
@@ -101,7 +102,7 @@ def test_invalid_carbonate_speciation_produces_invalid_sensor_reading() -> None:
     result = read.resolve(
         {"stage_1": invalid_invariants},
         {},
-        {"temperature_c": jnp.asarray(25.0)},
+        {TEMPERATURE: jnp.asarray(25.0)},
         FlowsheetReport({}, {}, {}, {}),
     )
 

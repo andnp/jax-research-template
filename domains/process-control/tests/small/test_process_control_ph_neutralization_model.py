@@ -54,4 +54,4 @@ def test_bound_flowsheet_initializes_and_advances_with_declared_pH_sensors() -> 
     temperatures = [spec for spec in model.specs.exogenous if spec.shape is not None and spec.unit == "degC"]
     assert len(temperatures) == 1
     assert temperatures[0].name == "temperature"
-    assert temperatures[0].target == "temperature_c"
+    assert temperatures[0].target == "stage_1.temperature"

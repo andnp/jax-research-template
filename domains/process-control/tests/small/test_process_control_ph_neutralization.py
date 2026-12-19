@@ -15,6 +15,8 @@ from process_control_benchmarks.ph_neutralization.environment import _make_metri
 from process_control_benchmarks.ph_neutralization.instruments import PumpInstrumentParams
 from process_control_benchmarks.ph_neutralization.scenario import PhMetrics, PhScenarioParams, PhScenarioState
 
+PUMP_1 = "stage_1.naoh_1_mol_per_h"
+
 
 def _rollout(
     config: PhNeutralizationConfig,
@@ -100,10 +102,10 @@ class TestBoundEnvironment:
         environment = make_ph_neutralization_environment(STEADY)
         params = environment.default_params()
         instruments = dict(params.model_params.instruments)
-        pump_params = instruments["pump_1"]
+        pump_params = instruments[PUMP_1]
         if not isinstance(pump_params, PumpInstrumentParams):
             raise TypeError("pump_1 instrument params must be PumpInstrumentParams")
-        instruments["pump_1"] = replace(pump_params, max_output=jnp.asarray(0.4))
+        instruments[PUMP_1] = replace(pump_params, max_output=jnp.asarray(0.4))
         model_params = replace(params.model_params, instruments=instruments)
         params = replace(params, model_params=model_params)
         _, state = environment.reset(jax.random.PRNGKey(27), params)
@@ -123,7 +125,7 @@ class TestBoundEnvironment:
         params = environment.default_params()
         _, state = environment.reset(jax.random.PRNGKey(29), params)
         instruments = dict(params.model_params.instruments)
-        pump = instruments["pump_1"]
+        pump = instruments[PUMP_1]
         if not isinstance(pump, PumpInstrumentParams):
             raise TypeError("pump_1 instrument params must be PumpInstrumentParams")
         action = jnp.asarray((2.1, 0.9))
@@ -131,12 +133,12 @@ class TestBoundEnvironment:
         step = jax.jit(environment.step)
         _, _, _, _, baseline_info = step(key, state, action, params)
 
-        instruments["pump_1"] = replace(pump, delay=jnp.asarray(0.25))
+        instruments[PUMP_1] = replace(pump, delay=jnp.asarray(0.25))
         short_delay_params = replace(params, model_params=replace(params.model_params, instruments=instruments))
         _, _, _, _, short_delay_info = step(key, state, action, short_delay_params)
         assert not jnp.allclose(baseline_info["reference_ph_1"], short_delay_info["reference_ph_1"])
 
-        instruments["pump_1"] = replace(pump, delay=jnp.asarray(1.0))
+        instruments[PUMP_1] = replace(pump, delay=jnp.asarray(1.0))
         excessive_delay_params = replace(params, model_params=replace(params.model_params, instruments=instruments))
         _, _, _, _, excessive_info = step(key, state, action, excessive_delay_params)
         assert bool(excessive_info["held_last_good"])

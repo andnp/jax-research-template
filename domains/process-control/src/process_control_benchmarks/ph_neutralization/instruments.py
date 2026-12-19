@@ -75,6 +75,9 @@ def _ph_analyzer(config: PhNeutralizationConfig) -> CarbonatePHAnalyzer:
     return CarbonatePHAnalyzer(make_speciation_system(DEFAULT_REGISTRY, ("carbonate",)), controls)
 
 
+TEMPERATURE = "stage_1.temperature"
+
+
 @dataclass(frozen=True)
 class CarbonatePHReference:
     analyzer: CarbonatePHAnalyzer
@@ -91,7 +94,7 @@ class CarbonatePHReference:
         invariants = plant[self.node]
         if not isinstance(invariants, jax.Array):
             raise TypeError(f"reactor {self.node!r} state must be an array")
-        result = self.analyzer.analyze(invariants, inputs["temperature_c"] + ZERO_CELSIUS)
+        result = self.analyzer.analyze(invariants, inputs[TEMPERATURE] + ZERO_CELSIUS)
         valid = (
             result.converged
             & result.bracket_ok
