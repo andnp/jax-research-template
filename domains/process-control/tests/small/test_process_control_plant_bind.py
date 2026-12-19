@@ -12,11 +12,13 @@ from process_control.authoring import (
     Exogenous,
     Fitted,
     Measurement,
+    PIDLoop,
     Plant,
     Setting,
     Transfer,
 )
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
+from process_control.controllers.pid_instrument import PIDLoopParams
 from process_control.fields import Phase, PortSpec, PrescribedContext
 from process_control.flowsheet import Mixer
 from process_control.instrumentation import RampLimitedPump, RampPumpParams
@@ -35,7 +37,7 @@ SCHEMA = ComponentSchema(("tracer",), (False,), (0.0,), (ComponentBasis("kg/m3",
 DRAIN = Action("drain", "m3/h", 0.0, 50.0)
 
 
-def _plant(level: Measurement, drain: Action = DRAIN) -> Plant:
+def _plant(level: Measurement, drain: Action | PIDLoop = DRAIN) -> Plant:
     tank = VariableHoldup(SCHEMA, inlets=("feed",), draws=("out",), context=PrescribedContext(pressure_pa=101_325.0))
     return Plant(
         (
@@ -111,6 +113,52 @@ def test_an_action_drives_its_port_through_an_integrated_actuator() -> None:
         _, sensors, _ = model.step(handle, {"drain": jnp.asarray(50.0)}, {"feed_flow": jnp.asarray(30.0)}, jax.random.key(1), params)
 
     assert float(sensors["FT"]) == pytest.approx(1.0, rel=1e-12)
+
+
+def _level_loop(setpoint: Action | None) -> PIDLoop:
+    params = PIDLoopParams(
+        kp=jnp.asarray(-10.0), ki=jnp.asarray(0.0), kd=jnp.asarray(0.0), feedforward=jnp.asarray(30.0),
+        output_low=jnp.asarray(0.0), output_high=jnp.asarray(50.0),
+        mode=jnp.asarray(0 if setpoint is None else 1), local_setpoint=jnp.asarray(1.5),
+    )
+    pump = RampPumpParams(jnp.asarray(0.0), jnp.asarray(50.0), jnp.asarray(jnp.inf))
+    return PIDLoop("LIC", "LT", "m3/h", params, RampLimitedPump(), pump, setpoint)
+
+
+def _drain_after_one_step(loop: PIDLoop, action: dict[str, jax.Array]) -> float:
+    plant = _plant(_level(), loop)
+    plant = Plant(
+        plant.equipment, plant.transfers, plant.inlets, plant.outlets,
+        (*plant.measurements, Measurement("FT", input_signal_reference("T.q_out"), "m3/h", 0.0, 50.0)),
+    )
+    with jax.enable_x64(True):
+        model = plant.bind((60.0, "s"), 4, _initial)
+        params = model.default_params()
+        handle, _, _ = model.init(jax.random.key(0), params, {"feed_flow": jnp.asarray(30.0)})
+        _, sensors, _ = model.step(handle, action, {"feed_flow": jnp.asarray(30.0)}, jax.random.key(1), params)
+    return float(sensors["FT"])
+
+
+def test_a_loop_drives_its_port_from_the_measured_level_toward_the_setpoint_action() -> None:
+    """At 2 m against a 1 m setpoint, a reverse-acting gain of 10 m3/h per m opens the drain to 40 m3/h."""
+    drain = _drain_after_one_step(_level_loop(Action("LIC_SP", "m", 0.0, 10.0)), {"LIC_SP": jnp.asarray(1.0)})
+
+    assert drain == pytest.approx(40.0, rel=1e-12)
+
+
+def test_a_loop_without_a_setpoint_action_follows_its_local_setpoint() -> None:
+    """With no setpoint action the loop exposes no action and holds its 1.5 m local setpoint."""
+    drain = _drain_after_one_step(_level_loop(None), {})
+
+    assert drain == pytest.approx(35.0, rel=1e-12)
+
+
+def test_a_loop_must_measure_a_declared_measurement() -> None:
+    loop = _level_loop(None)
+    plant = _plant(_level(), PIDLoop("LIC", "LT9", loop.unit, loop.params, loop.actuator, loop.actuator_params))
+
+    with pytest.raises(ValueError, match="loop 'LIC' measures undeclared 'LT9'"):
+        plant.bind((60.0, "s"), 4, _initial)
 
 
 def test_observed_measurement_needs_bounds_to_bind() -> None:

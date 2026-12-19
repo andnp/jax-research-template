@@ -9,6 +9,7 @@ from typing import Protocol, runtime_checkable
 import jax
 import jax.numpy as jnp
 
+from process_control.controllers.pid_instrument import PIDLoopInstrument
 from process_control.fields import Phase, StreamField
 from process_control.flowsheet import Flowsheet, Node, Port, RhsEvaluation, build_flowsheet
 from process_control.instrumentation import (
@@ -18,6 +19,8 @@ from process_control.instrumentation import (
     Instrumentation,
     IntegratedActuator,
     IntervalActuator,
+    LoopBinding,
+    LoopSetpoint,
     PassthroughActuator,
     PassthroughInstrument,
     SensorBinding,
@@ -92,7 +95,31 @@ class Setting:
         unit_definition(self.unit)
 
 
-type EquipmentInput = Action | Exogenous | Setting
+@dataclass(frozen=True)
+class PIDLoop:
+    """A loop driving its port's actuator from a measurement toward a setpoint.
+
+    Without a setpoint action the loop follows the local setpoint in its parameters.
+    """
+
+    name: str
+    measurement: str
+    unit: str
+    params: object
+    actuator: IntervalActuator | IntegratedActuator
+    actuator_params: object = None
+    setpoint: Action | None = None
+    controller: PIDLoopInstrument = field(default_factory=PIDLoopInstrument)
+
+    def __post_init__(self) -> None:
+        if not self.name or not self.measurement:
+            raise ValueError("loop and measurement names must not be empty")
+        unit_definition(self.unit)
+        if self.setpoint is not None and self.setpoint.actuator is not None:
+            raise ValueError(f"loop {self.name!r} setpoint is a target, not an actuated command")
+
+
+type EquipmentInput = Action | Exogenous | Setting | PIDLoop
 
 
 class TransferTiming(Enum):
@@ -185,8 +212,8 @@ class Equipment:
         if not self.name:
             raise ValueError("equipment name must not be empty")
         for port, declared in self.inputs.items():
-            if not port or not isinstance(declared, (Action, Exogenous, Setting)):
-                raise ValueError("equipment inputs must map non-empty ports to Action, Exogenous or Setting declarations")
+            if not port or not isinstance(declared, (Action, Exogenous, Setting, PIDLoop)):
+                raise ValueError("equipment inputs must map non-empty ports to Action, Exogenous, Setting or PIDLoop declarations")
         for group in self.unit.evaluation_groups:
             if len(group.input_names) != 1 or len(group.outputs) != 1 or group.reads or group.reads_state:
                 continue
@@ -275,6 +302,8 @@ class Plant:
         flowsheet = self.compile()
         signals: dict[str, InputSignalSpec] = {}
         actuators: dict[str, ActuatorBinding] = {}
+        loops: dict[str, LoopBinding] = {}
+        measured = {measurement.name: measurement.unit for measurement in self.measurements}
         actions: list[ActionSpec] = []
         exogenous: list[ExogenousSpec] = []
         _, declarations = self._input_signals()
@@ -290,6 +319,19 @@ class Plant:
                     exogenous.append(ExogenousSpec(name, signal, (), unit, low, high))
                 case Setting(unit=unit):
                     actuators[signal] = _actuator_binding(None, signal, unit)
+                case PIDLoop(
+                    name=name, measurement=measurement, unit=unit, actuator=actuator, setpoint=setpoint, controller=controller
+                ):
+                    if measurement not in measured:
+                        raise ValueError(f"loop {name!r} measures undeclared {measurement!r}")
+                    actuators[signal] = _actuator_binding(actuator, signal, unit)
+                    setpoint_name = None if setpoint is None else setpoint.name
+                    loops[name] = LoopBinding(controller, measurement, signal, setpoint_name, name, (), measured[measurement])
+                    if setpoint is None:
+                        continue
+                    if setpoint.low is None or setpoint.high is None:
+                        raise ValueError(f"loop {name!r} setpoint needs low and high to bind")
+                    actions.append(ActionSpec(setpoint.name, (), setpoint.unit, setpoint.low, setpoint.high, LoopSetpoint(name)))
         for item in self.equipment:
             outlets = item.unit.outlet_ports
             for outlet, port in _held_outlets(item.unit).items():
@@ -306,7 +348,7 @@ class Plant:
                     SensorSpec(measurement.name, (), measurement.unit, measurement.low, measurement.high, measurement.name)
                 )
         defaults = {name: _initial_values(params) for name, params in self._instrument_params().items()}
-        instrumentation = Instrumentation(sensors, actuators, {}, signals, defaults)
+        instrumentation = Instrumentation(sensors, actuators, loops, signals, defaults)
         return bind(
             flowsheet,
             instrumentation,
@@ -320,12 +362,12 @@ class Plant:
         )
 
     def _input_signals(self) -> tuple[dict[str, dict[str, str]], dict[str, EquipmentInput]]:
-        """Route each declared port to its signal: the input's name, or `<equipment>.<port>` for a setting."""
+        """Route each declared port to its signal: a public input's name, or `<equipment>.<port>` for a setting or loop."""
         routes: dict[str, dict[str, str]] = {item.name: {} for item in self.equipment}
         declarations: dict[str, EquipmentInput] = {}
         for item in self.equipment:
             for port, declared in item.inputs.items():
-                signal = f"{item.name}.{port}" if isinstance(declared, Setting) else declared.name
+                signal = declared.name if isinstance(declared, (Action, Exogenous)) else f"{item.name}.{port}"
                 first = declarations.setdefault(signal, declared)
                 if first is not declared and first != declared:
                     raise ValueError(f"input {item.name}.{port} shares the signal {signal!r} but declares it differently")
@@ -333,20 +375,27 @@ class Plant:
         return routes, declarations
 
     def _instrument_params(self) -> dict[str, object]:
-        """Instrument parameters as declared: actuators under their signal, measurements under their name."""
+        """Instrument parameters as declared: actuators under their signal, loops and measurements under their name."""
         params: dict[str, object] = {}
+
+        def declare(name: str, value: object) -> None:
+            if name in params:
+                raise ValueError(f"instrument {name!r} is declared twice; rename the loop or measurement")
+            params[name] = value
+
         for signal, declared in self._input_signals()[1].items():
             match declared:
                 case Action(low=low, actuator=None):
-                    params[signal] = None if low is None else jnp.asarray(low)
+                    declare(signal, None if low is None else jnp.asarray(low))
                 case Action(params=actuator_params):
-                    params[signal] = actuator_params
+                    declare(signal, actuator_params)
                 case Setting(value=value):
-                    params[signal] = jnp.asarray(value)
+                    declare(signal, jnp.asarray(value))
+                case PIDLoop(name=name, params=loop_params, actuator_params=actuator_params):
+                    declare(signal, actuator_params)
+                    declare(name, loop_params)
         for measurement in self.measurements:
-            if measurement.name in params:
-                raise ValueError(f"measurement {measurement.name!r} collides with an input declaration's instrument")
-            params[measurement.name] = measurement.params
+            declare(measurement.name, measurement.params)
         return params
 
     def parameter_space(self) -> ParameterSpace:
