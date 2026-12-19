@@ -9,11 +9,9 @@ import numpy as np
 from process_control._jax_dataclass import jax_dataclass
 from process_control.flowsheet import ContinuousInput, Flowsheet, FlowsheetReport, Port
 from process_control.instrumentation import (
-    ActuatorPort,
     ControllerInstrument,
     IntegratedActuator,
     IntervalActuator,
-    LoopSetpoint,
     SensorInstrument,
     actuator_output_signal,
 )
@@ -48,13 +46,10 @@ class ActionSpec:
     unit: str
     low: float | tuple[float, ...]
     high: float | tuple[float, ...]
-    target: ActuatorPort | LoopSetpoint
 
     def __post_init__(self) -> None:
         _validate_name(self.name, "action")
         FieldSpec(self.shape, self.unit, self.low, self.high)
-        if not isinstance(self.target, (ActuatorPort, LoopSetpoint)):
-            raise TypeError("action target must be an ActuatorPort or LoopSetpoint")
 
 
 @dataclass(frozen=True)

@@ -190,24 +190,6 @@ def draw_shortfall_read(
     return rates
 
 
-@dataclass(frozen=True)
-class ActuatorPort:
-    name: str
-
-    def __post_init__(self) -> None:
-        if not self.name:
-            raise ValueError("actuator port name must not be empty")
-
-
-@dataclass(frozen=True)
-class LoopSetpoint:
-    name: str
-
-    def __post_init__(self) -> None:
-        if not self.name:
-            raise ValueError("loop setpoint name must not be empty")
-
-
 def actuator_output_signal(name: str) -> str:
     return ActuatorOutput(name).key
 

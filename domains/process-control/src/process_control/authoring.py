@@ -13,11 +13,9 @@ from process_control.controllers.pid_instrument import PIDLoopInstrument
 from process_control.fields import Phase, StreamField
 from process_control.flowsheet import Flowsheet, Node, Port, RhsEvaluation, SampledInputs, SampledInputSpec, build_flowsheet
 from process_control.instrumentation import (
-    ActuatorPort,
     ControllerInstrument,
     IntegratedActuator,
     IntervalActuator,
-    LoopSetpoint,
     PassthroughActuator,
     PassthroughInstrument,
     SensorInstrument,
@@ -356,7 +354,7 @@ class Plant:
                     if low is None or high is None:
                         raise ValueError(f"action {name!r} needs low and high to bind")
                     actuators[signal] = _Actuator(_realized(actuator), name, _signal_of(active, shared))
-                    actions.append(ActionSpec(name, (), unit, low, high, ActuatorPort(signal)))
+                    actions.append(ActionSpec(name, (), unit, low, high))
                 case Exogenous(name=name, unit=unit, low=low, high=high, shape=shape):
                     exogenous.append(ExogenousSpec(name, signal, shape, unit, low, high))
                 case Setting():
@@ -380,7 +378,7 @@ class Plant:
                         continue
                     if setpoint.low is None or setpoint.high is None:
                         raise ValueError(f"loop {name!r} setpoint needs low and high to bind")
-                    actions.append(ActionSpec(setpoint.name, (), setpoint.unit, setpoint.low, setpoint.high, LoopSetpoint(name)))
+                    actions.append(ActionSpec(setpoint.name, (), setpoint.unit, setpoint.low, setpoint.high))
         for item in self.equipment:
             sampled = (*_held_outlets(item.unit).values(), *_sampled_inputs(item.unit))
             written.update(flowsheet.routes[item.name][port] for port in sampled)

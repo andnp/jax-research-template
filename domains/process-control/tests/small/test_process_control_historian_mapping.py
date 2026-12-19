@@ -2,14 +2,13 @@
 
 import pytest
 from process_control.historian import HistorianMap, TagBinding
-from process_control.instrumentation import ActuatorPort
 from process_control.model import ActionSpec, ExogenousSpec, FieldSpec, Interface, SensorSpec
 from process_control.sysid.resampling import ResamplingMethod
 
 
 def _interface() -> Interface:
     return Interface(
-        actions=(ActionSpec("pump", (), "m3/h", 0.0, 100.0, ActuatorPort('pump')),),
+        actions=(ActionSpec("pump", (), "m3/h", 0.0, 100.0),),
         exogenous=(
             ExogenousSpec("inlet", "stream.inlet", fields={
                 "flow": FieldSpec((), "m3/h", 0.0, 100.0),

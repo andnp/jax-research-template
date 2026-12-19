@@ -4,7 +4,6 @@ import pytest
 from process_control.authoring import Action, Exogenous, Measurement, PIDLoop
 from process_control.flowsheet import FlowsheetReport, SampledInputSpec
 from process_control.instrumentation import (
-    ActuatorPort,
     RampLimitedPump,
 )
 from process_control.measurements import (
@@ -26,7 +25,7 @@ def test_interface_accepts_named_signal_and_stream_specs():
     }
 
     interface = Interface(
-        actions=(ActionSpec("outlet", (), "m3/h", 0.0, 150.0, ActuatorPort("outlet")),),
+        actions=(ActionSpec("outlet", (), "m3/h", 0.0, 150.0),),
         exogenous=(
             ExogenousSpec("inlet", "inlet", fields=inlet_fields),
             ExogenousSpec("temperature", "temperature_k", (), "K", 250.0, 350.0),
@@ -52,7 +51,7 @@ def test_stream_exogenous_requires_all_stream_fields():
 
 def test_interface_rejects_duplicate_names_within_a_category():
     """Duplicate names would make the named model boundary ambiguous."""
-    duplicate = ActionSpec("outlet", (), "m3/h", 0.0, 1.0, ActuatorPort("pump"))
+    duplicate = ActionSpec("outlet", (), "m3/h", 0.0, 1.0)
     with pytest.raises(ValueError, match="action names must be unique"):
         Interface((duplicate, duplicate), (), ())
 
