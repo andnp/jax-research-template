@@ -28,7 +28,6 @@ def test_supervisory_mode_routes_setpoint_through_a_controller() -> None:
     model = build_chlorine_model(ChlorineBenchmarkConfig(controller_mode="supervisory"))
 
     assert tuple(spec.name for spec in model.specs.actions) == ("residual_setpoint",)
-    assert tuple(model.instrumentation.loops) == ("chlorine_dose",)
     assert "chlorine_dose" in model.default_params().instruments
 
 

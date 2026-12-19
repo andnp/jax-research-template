@@ -13,25 +13,32 @@ from process_control.controllers.pid_instrument import PIDLoopInstrument
 from process_control.fields import Phase, StreamField
 from process_control.flowsheet import Flowsheet, Node, Port, RhsEvaluation, SampledInputs, SampledInputSpec, build_flowsheet
 from process_control.instrumentation import (
-    ActuatorBinding,
     ActuatorPort,
     ControllerInstrument,
-    InputSignalSpec,
-    Instrumentation,
     IntegratedActuator,
     IntervalActuator,
-    LoopBinding,
     LoopSetpoint,
     PassthroughActuator,
     PassthroughInstrument,
-    SensorBinding,
     SensorInstrument,
 )
 from process_control.integration import DEFAULT_BUDGET, AdvanceBudget, Integrator
 from process_control.integration_policy import IntegrationPolicy
 from process_control.ledger import LedgerSpec
 from process_control.measurements import IntervalIntegral, MeasurementReference, ScaleReference, StateReference
-from process_control.model import ActionSpec, BoundModel, ExogenousSpec, FieldSpec, Interface, Params, SensorSpec, bind
+from process_control.model import (
+    ActionSpec,
+    BoundModel,
+    ExogenousSpec,
+    FieldSpec,
+    Interface,
+    Params,
+    SensorSpec,
+    _Actuator,
+    _bind,
+    _Loop,
+    _Sensor,
+)
 from process_control.streams import Stream
 from process_control.sysid.parameter_space import ParameterCoordinate, ParameterSpace
 from process_control.unit_registry import unit_definition
@@ -92,6 +99,7 @@ class Action:
             raise ValueError("action name must not be empty")
         unit_definition(self.unit)
         _check_bounds(f"action {self.name!r}", self.low, self.high)
+        _check_active(f"action {self.name!r}", self.active)
 
 
 @dataclass(frozen=True)
@@ -135,6 +143,7 @@ class PIDLoop:
             raise ValueError(f"loop {self.name!r} without an actuator needs its initial output as actuator_params")
         if self.setpoint is not None and self.setpoint.actuator is not None:
             raise ValueError(f"loop {self.name!r} setpoint is a target, not an actuated command")
+        _check_active(f"loop {self.name!r}", self.active)
 
 
 type EquipmentInput = Action | Exogenous | Setting | PIDLoop
@@ -334,29 +343,27 @@ class Plant:
         measurement parameters after the declaration, so names must not collide.
         """
         flowsheet = self.compile()
-        signals: dict[str, InputSignalSpec] = {}
-        actuators: dict[str, ActuatorBinding] = {}
-        loops: dict[str, LoopBinding] = {}
-        measured = {measurement.name: measurement.unit for measurement in self.measurements}
+        actuators: dict[str, _Actuator] = {}
+        loops: dict[str, _Loop] = {}
+        measured = {measurement.name for measurement in self.measurements}
         actions: list[ActionSpec] = []
         exogenous = [_inlet_spec(name, inlet, flowsheet) for name, inlet in self.inlets.items()]
         _, declarations, shared = self._input_signals()
+        written = set(declarations)
         for signal, declared in declarations.items():
-            signals[signal] = InputSignalSpec(declared.shape if isinstance(declared, Exogenous) else (), declared.unit)
             match declared:
                 case Action(name=name, unit=unit, low=low, high=high, actuator=actuator, active=active):
                     if low is None or high is None:
                         raise ValueError(f"action {name!r} needs low and high to bind")
-                    actuators[signal] = _actuator_binding(actuator, signal, unit, _signal_of(active, shared))
+                    actuators[signal] = _Actuator(_realized(actuator), name, _signal_of(active, shared))
                     actions.append(ActionSpec(name, (), unit, low, high, ActuatorPort(signal)))
                 case Exogenous(name=name, unit=unit, low=low, high=high, shape=shape):
                     exogenous.append(ExogenousSpec(name, signal, shape, unit, low, high))
-                case Setting(unit=unit):
-                    actuators[signal] = _actuator_binding(None, signal, unit)
+                case Setting():
+                    actuators[signal] = _Actuator(_realized(None))
                 case PIDLoop(
                     name=name,
                     measurement=measurement,
-                    unit=unit,
                     actuator=actuator,
                     setpoint=setpoint,
                     controller=controller,
@@ -365,30 +372,26 @@ class Plant:
                 ):
                     if measurement not in measured:
                         raise ValueError(f"loop {name!r} measures undeclared {measurement!r}")
-                    actuators[signal] = _actuator_binding(actuator, signal, unit, _signal_of(active, shared))
+                    actuators[signal] = _Actuator(_realized(actuator), active_signal=_signal_of(active, shared))
                     setpoint_name = None if setpoint is None else setpoint.name
                     param_signals = {param: shared[exogenous.name] for param, exogenous in param_inputs.items()}
-                    loops[name] = LoopBinding(
-                        controller, measurement, signal, setpoint_name, name, (), measured[measurement], param_signals
-                    )
+                    loops[name] = _Loop(controller, measurement, signal, setpoint_name, param_signals)
                     if setpoint is None:
                         continue
                     if setpoint.low is None or setpoint.high is None:
                         raise ValueError(f"loop {name!r} setpoint needs low and high to bind")
                     actions.append(ActionSpec(setpoint.name, (), setpoint.unit, setpoint.low, setpoint.high, LoopSetpoint(name)))
         for item in self.equipment:
-            outlets = item.unit.outlet_ports
-            for outlet, port in _held_outlets(item.unit).items():
-                flow_unit = "m3/h" if outlets[outlet].phase is Phase.LIQUID else "mol/h"
-                signals[flowsheet.routes[item.name][port]] = InputSignalSpec((), flow_unit)
-            for port, spec in _sampled_inputs(item.unit).items():
-                signals[flowsheet.routes[item.name][port]] = InputSignalSpec(spec.shape, spec.unit)
-        sensors: dict[str, SensorBinding] = {}
+            sampled = (*_held_outlets(item.unit).values(), *_sampled_inputs(item.unit))
+            written.update(flowsheet.routes[item.name][port] for port in sampled)
+        for name, routes in flowsheet.routes.items():
+            for port, signal in routes.items():
+                if signal not in written and signal not in flowsheet.mode_ports:
+                    raise ValueError(f"input {name}.{port} has no declaration; declare it on equipment {name!r}")
+        sensors: dict[str, _Sensor] = {}
         observations: list[SensorSpec] = []
         for measurement in self.measurements:
-            sensors[measurement.name] = SensorBinding(
-                measurement.instrument, measurement.name, measurement.shape, measurement.unit, measurement.reference
-            )
+            sensors[measurement.name] = _Sensor(measurement.instrument, measurement.shape, measurement.unit, measurement.reference)
             if measurement.observed:
                 if measurement.low is None or measurement.high is None:
                     raise ValueError(f"observed measurement {measurement.name!r} needs low and high to bind")
@@ -396,11 +399,13 @@ class Plant:
                     SensorSpec(measurement.name, measurement.shape, measurement.unit, measurement.low, measurement.high, measurement.name)
                 )
         defaults = {name: _initial_values(params) for name, params in self._instrument_params().items()}
-        instrumentation = Instrumentation(sensors, actuators, loops, signals, defaults)
-        return bind(
+        return _bind(
             flowsheet,
-            instrumentation,
             Interface(tuple(actions), tuple(exogenous), tuple(observations)),
+            sensors,
+            actuators,
+            loops,
+            defaults,
             _hours(*control_period),
             substeps,
             initial_state,
@@ -494,13 +499,8 @@ def _inlet_spec(name: str, inlet: Inlet, flowsheet: Flowsheet) -> ExogenousSpec:
     return ExogenousSpec(name, name, fields=fields)
 
 
-def _actuator_binding(
-    actuator: IntervalActuator | IntegratedActuator | None, signal: str, unit: str, active: str | None = None
-) -> ActuatorBinding:
-    if actuator is None:
-        return ActuatorBinding(PassthroughActuator(), signal, signal, (), unit, active_signal=active)
-    continuous = actuator.continuous_input if isinstance(actuator, IntegratedActuator) else None
-    return ActuatorBinding(actuator, signal, signal, (), unit, active_signal=active, continuous=continuous)
+def _realized(actuator: IntervalActuator | IntegratedActuator | None) -> IntervalActuator | IntegratedActuator:
+    return PassthroughActuator() if actuator is None else actuator
 
 
 def _signal_of(declared: Exogenous | None, shared: Mapping[str, str]) -> str | None:
@@ -512,6 +512,11 @@ def _check_bounds(label: str, low: float | None, high: float | None) -> None:
         raise ValueError(f"{label} needs both low and high, or neither")
     if low is not None and high is not None and not (isfinite(low) and isfinite(high) and low <= high):
         raise ValueError(f"{label} bounds must be finite with low <= high")
+
+
+def _check_active(label: str, active: Exogenous | None) -> None:
+    if active is not None and (active.shape != () or active.unit != "fraction"):
+        raise ValueError(f"{label} active input must be a scalar fraction")
 
 
 def _held_outlets(unit: ContinuousUnit) -> Mapping[str, str]:

@@ -16,14 +16,11 @@ from process_control.integration_policy import IntegrationPolicy
 from process_control.integration_records import CheckResult, IntegrationContext, check_result
 from process_control.measurements import (
     ActuatorOutput,
-    IntervalIntegral,
-    MeasurementReference,
 )
 from process_control.sensors import flow_sensor
 from process_control.sensors.response_time import SensorClass, SensorParams, SensorState
 from process_control.sensors.response_time import reset as sensor_reset
 from process_control.sensors.response_time import step as sensor_step
-from process_control.unit_registry import validate_unit
 
 
 class SensorInstrument[S, P](Protocol):
@@ -56,9 +53,6 @@ class IntegratedActuator[S, P](Protocol):
     def output(self, state: S) -> jax.Array: ...
 
     def continuous_input(self, state_name: str, signal: str, state: S, command: jax.Array, params: P) -> ContinuousInput[S, P]: ...
-
-
-type ContinuousInputFactory[S, P] = Callable[[str, str, S, jax.Array, P], ContinuousInput[S, P]]
 
 
 class ControllerInstrument[S, P](Protocol):
@@ -197,22 +191,6 @@ def draw_shortfall_read(
 
 
 @dataclass(frozen=True)
-class SensorBinding[S, P]:
-    """Measure a typed model reference and pass it through an instrument."""
-
-    adapter: SensorInstrument[S, P]
-    params_name: str
-    shape: tuple[int, ...]
-    unit: str
-    measurement: MeasurementReference | IntervalIntegral
-
-    def __post_init__(self) -> None:
-        validate_unit(self.unit)
-        if not isinstance(self.measurement, (IntervalIntegral, MeasurementReference)):
-            raise TypeError("sensor measurement must be a typed MeasurementReference or IntervalIntegral")
-
-
-@dataclass(frozen=True)
 class ActuatorPort:
     name: str
 
@@ -232,58 +210,6 @@ class LoopSetpoint:
 
 def actuator_output_signal(name: str) -> str:
     return ActuatorOutput(name).key
-
-
-@dataclass(frozen=True)
-class ActuatorBinding[S, P]:
-    adapter: IntervalActuator[S, P] | IntegratedActuator[S, P]
-    signal: str
-    params_name: str
-    shape: tuple[int, ...]
-    command_unit: str
-    feedback: MeasurementReference | None = None
-    active_signal: str | None = None
-    continuous: ContinuousInputFactory[S, P] | None = None
-
-    def __post_init__(self) -> None:
-        validate_unit(self.command_unit)
-        if self.feedback is not None and not isinstance(self.feedback, MeasurementReference):
-            raise TypeError("actuator feedback must be a typed MeasurementReference")
-
-
-@dataclass(frozen=True)
-class LoopBinding[S, P]:
-    adapter: ControllerInstrument[S, P]
-    sensor: str
-    actuator: str
-    setpoint_action: str | None
-    params_name: str
-    setpoint_shape: tuple[int, ...]
-    setpoint_unit: str
-    param_signals: Mapping[str, str] = field(default_factory=dict)
-
-    def __post_init__(self) -> None:
-        validate_unit(self.setpoint_unit)
-
-
-@dataclass(frozen=True)
-class InputSignalSpec:
-    shape: tuple[int, ...]
-    unit: str | tuple[str, ...]
-
-    def __post_init__(self) -> None:
-        validate_unit(self.unit)
-        if isinstance(self.unit, tuple) and (not self.shape or len(self.unit) != self.shape[-1]):
-            raise ValueError("unit labels must match the final signal dimension")
-
-
-@dataclass(frozen=True)
-class Instrumentation[SensorBindingT, AS, AP, CS, CP]:
-    sensors: Mapping[str, SensorBindingT]
-    actuators: Mapping[str, ActuatorBinding[AS, AP]]
-    loops: Mapping[str, LoopBinding[CS, CP]]
-    signals: Mapping[str, InputSignalSpec]
-    default_params: Mapping[str, object]
 
 
 @jax_dataclass

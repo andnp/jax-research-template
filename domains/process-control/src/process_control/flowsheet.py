@@ -43,6 +43,7 @@ from process_control.integration_policy import IntegrationPolicy
 from process_control.integration_records import AdvanceResult, IntegrationContext, check_result, nonfinite_check
 from process_control.ledger import LedgerSpec
 from process_control.streams import Stream, mix_components
+from process_control.unit_registry import validate_unit
 from process_control.units.contract import ContinuousUnit, evaluate, outlet_streams, unit_outlets
 
 type Signals = Mapping[str, jax.Array]
@@ -86,10 +87,15 @@ class DiagnosticLedgers(Protocol):
 
 @dataclass(frozen=True)
 class SampledInputSpec:
-    """The shape and units of an input port a unit samples itself, one unit per leading element when a tuple."""
+    """The shape and units of an input port a unit samples itself, one unit per final-dimension column when a tuple."""
 
     shape: tuple[int, ...]
     unit: str | tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        validate_unit(self.unit)
+        if isinstance(self.unit, tuple) and (not self.shape or len(self.unit) != self.shape[-1]):
+            raise ValueError("unit labels must match the final signal dimension")
 
 
 @runtime_checkable

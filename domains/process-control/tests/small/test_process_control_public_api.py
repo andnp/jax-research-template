@@ -77,6 +77,10 @@ def test_package_root_exports_match_their_implementation_modules() -> None:
     deleted_names = (
         "Instrumentation",
         "InputSignalSpec",
+        "SensorBinding",
+        "ActuatorBinding",
+        "LoopBinding",
+        "bind",
         "ActuatorPort",
         "LoopSetpoint",
         "PassthroughActuator",

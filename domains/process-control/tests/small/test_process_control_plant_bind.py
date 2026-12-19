@@ -93,7 +93,7 @@ def test_bind_declares_actions_exogenous_and_observed_measurements_in_order() ->
     assert [(spec.low, spec.high) for spec in model.specs.actions] == [(0.0, 50.0)]
     assert [spec.name for spec in model.specs.exogenous] == ["feed_flow"]
     assert [spec.name for spec in model.specs.sensors] == ["LT"]
-    assert list(model.instrumentation.sensors) == ["LT", "volume"]
+    assert {"LT", "volume"} <= set(model.default_params().instruments)
     assert model.control_period == pytest.approx(1.0 / 60.0)
 
 
@@ -215,7 +215,7 @@ def test_a_loop_parameter_input_shares_a_port_input_of_the_same_name() -> None:
         (60.0, "s"), 1, _initial
     )
 
-    assert model.instrumentation.loops["LIC"].param_signals == {"mode": "F.flow"}
+    assert [spec.target for spec in model.specs.exogenous if spec.name == "LIC_mode"] == ["F.flow"]
 
 
 @pytest.mark.parametrize(("initial", "drain"), [(None, 0.0), (20.0, 20.0)])
@@ -405,12 +405,13 @@ def test_a_loop_shared_by_two_ports_is_one_loop() -> None:
     )
     model = plant.bind((60.0, "s"), 1, _stateless)
 
-    assert (list(model.instrumentation.loops), list(model.instrumentation.actuators)) == (["TIC"], ["M1.temperature_k"])
+    instruments = set(model.default_params().instruments)
+    assert "TIC" in instruments and "M1.temperature_k" in instruments and "M2.temperature_k" not in instruments
     assert model.flowsheet.routes["M2"]["temperature_k"] == "M1.temperature_k"
 
 
 def test_an_exogenous_can_be_a_vector() -> None:
-    """A shaped exogenous keeps its shape and elementwise bounds on its signal and in the interface."""
+    """A shaped exogenous keeps its shape and elementwise bounds in the interface."""
     plant = _plant(_level())
     feed = plant.equipment[0]
     components = Exogenous("feed_components", "kg/m3", (0.0,), (5.0,), shape=(1,))
@@ -421,7 +422,6 @@ def test_an_exogenous_can_be_a_vector() -> None:
 
     spec = next(spec for spec in model.specs.exogenous if spec.name == "feed_components")
     assert (spec.shape, spec.low, spec.high) == ((1,), (0.0,), (5.0,))
-    assert model.instrumentation.signals["F.components"].shape == (1,)
 
 
 @dataclass(frozen=True)
@@ -438,7 +438,7 @@ class _SampledTemperatureReactor(ReactiveCSTR):
 
 
 def test_equipment_samples_its_own_inputs() -> None:
-    """A port the unit samples needs no declaration, carries the unit's signal spec, and drives the plant."""
+    """A port the unit samples needs no declaration and drives the plant."""
     reactor = _SampledTemperatureReactor(SCHEMA, temperature_input=False, context=PrescribedContext(101_325.0))
     outlet = Measurement("TT", StreamReference(StreamLocation.FLOWSHEET_PORT, Port("R", "out"), StreamField.TEMPERATURE), "K", 0.0, 400.0)
     plant = Plant(
@@ -452,8 +452,26 @@ def test_equipment_samples_its_own_inputs() -> None:
     feed = {"flow": jnp.asarray(1.0), "components": jnp.zeros((1,)), "temperature_k": jnp.asarray(290.0), "pressure_pa": jnp.asarray(101_325.0)}
     _, sensors, _ = model.init(jax.random.key(0), model.default_params(), {"feed": feed})
 
-    assert model.instrumentation.signals["R.temperature_k"].shape == ()
     assert float(sensors["TT"]) == 300.0
+
+
+@pytest.mark.parametrize("active", [Exogenous("on", "dimensionless", 0.0, 1.0), Exogenous("on", "fraction", (0.0,), (1.0,), shape=(1,))])
+def test_an_active_input_must_be_a_scalar_fraction(active: Exogenous) -> None:
+    with pytest.raises(ValueError, match="active input must be a scalar fraction"):
+        Action("drain", "m3/h", 0.0, 50.0, active=active)
+    with pytest.raises(ValueError, match="active input must be a scalar fraction"):
+        PIDLoop("LIC", "LT", "m3/h", None, RampLimitedPump(), active=active)
+
+
+def test_every_input_port_needs_a_declaration() -> None:
+    plant = _plant(_level())
+    feed = plant.equipment[0]
+    unfed = Equipment(feed.name, feed.unit, feed.params, feed.policy, {"flow": feed.inputs["flow"]})
+
+    with pytest.raises(ValueError, match=r"input F\.components has no declaration"):
+        Plant((unfed, *plant.equipment[1:]), plant.transfers, plant.inlets, plant.outlets, plant.measurements).bind(
+            (60.0, "s"), 1, _initial
+        )
 
 
 def test_vector_bounds_need_a_shape() -> None:
