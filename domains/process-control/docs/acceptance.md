@@ -124,7 +124,7 @@ Each parameter is a `Coordinate(path, value, unit, low, high, source)`. A `Param
 | `accounting` | G8 | `always_changing`: sensors that must move in every interval |
 | `faults` | G7 | `cases`: `FaultCase(name, run)` objects, each returning the gate results of a faulted build |
 
-A `None` input makes its gate `unavailable` with `not configured: <field>`. Acceptance requires every gate to pass, so any unconfigured gate leaves the overall verdict UNAVAILABLE rather than PASS. G7 also needs every other gate to pass first.
+A `None` input makes its gate `unavailable` with `not configured: <field>`. Acceptance requires every gate to pass, so any unconfigured gate leaves the overall verdict UNAVAILABLE rather than PASS. G7 checks that every available reference gate passes and every injected fault fails at least one gate; unavailable gates remain unavailable in the overall report but do not block this self-test.
 
 The example configures all eight gates. Its recorded rows come from `replay`, a NumPy replay of the same equations that stands in for plant or historian data. Real G2 runs need a held-out schedule the fit did not see; this example reuses one for brevity.
 

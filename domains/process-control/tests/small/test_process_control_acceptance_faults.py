@@ -385,14 +385,29 @@ class TestVerdictRules:
         assert result.verdict is Verdict.PASS
         assert result.evaluated == 1
 
-    def test_reference_with_an_unavailable_gate_fails(self) -> None:
-        """An unavailable reference gate is not a pass, so the reference check fails."""
+    def test_reference_can_pass_with_unavailable_gates(self) -> None:
+        """Unavailable gates do not block G7.
+
+        Every available reference gate must still pass.
+        """
+        cases = (FaultCase("any", lambda: [_result(Verdict.FAIL)]),)
+
+        result = fault_injection(cases, reference=lambda: [_result(Verdict.PASS), _result(Verdict.UNAVAILABLE)])
+
+        assert result.verdict is Verdict.PASS
+        assert result.reason == "all 1 faults detected and the reference build passes"
+
+    def test_reference_with_only_unavailable_gates_fails(self) -> None:
+        """G7 needs at least one available passing reference gate.
+
+        Unavailable results alone cannot validate a fault suite.
+        """
         cases = (FaultCase("any", lambda: [_result(Verdict.FAIL)]),)
 
         result = fault_injection(cases, reference=lambda: [_result(Verdict.UNAVAILABLE)])
 
         assert result.verdict is Verdict.FAIL
-        assert result.reason.startswith("reference build does not pass")
+        assert result.reason == "reference build does not pass: no available gate results"
 
     def test_no_faults_is_unavailable(self) -> None:
         """A suite with no faults has nothing to prove and must not pass."""

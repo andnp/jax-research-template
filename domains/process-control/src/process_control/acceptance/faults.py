@@ -20,7 +20,7 @@ class FaultCase:
 
 
 def fault_injection(cases: Sequence[FaultCase], *, reference: Callable[[], Sequence[GateResult]]) -> GateResult:
-    """Require every fault to produce a FAIL and the reference build to PASS every gate it runs against."""
+    """Require every fault to fail a gate and available reference gates to pass."""
     if not cases:
         return unavailable(GATE, "no faults were provided")
     names = [case.name for case in cases]
@@ -28,13 +28,14 @@ def fault_injection(cases: Sequence[FaultCase], *, reference: Callable[[], Seque
         raise ValueError("fault case names must be unique")
 
     reference_results = reference()
-    not_passing = [f"{result.gate} ({result.verdict})" for result in reference_results if result.verdict is not Verdict.PASS]
+    available_reference = [result for result in reference_results if result.verdict is not Verdict.UNAVAILABLE]
+    not_passing = [f"{result.gate} ({result.verdict})" for result in available_reference if result.verdict is not Verdict.PASS]
     outcomes = {case.name: case.run() for case in cases}
     undetected = [name for name in names if not any(result.verdict is Verdict.FAIL for result in outcomes[name])]
 
-    if not reference_results or not_passing:
+    if not available_reference or not_passing:
         verdict = Verdict.FAIL
-        reason = f"reference build does not pass: {', '.join(not_passing) or 'no gate results'}"
+        reason = f"reference build does not pass: {', '.join(not_passing) or 'no available gate results'}"
     elif undetected:
         verdict = Verdict.FAIL
         reason = f"undetected faults: {', '.join(undetected)}"
