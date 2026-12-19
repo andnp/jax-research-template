@@ -24,12 +24,9 @@ from process_control.integration_policy import IntegrationPolicy
 from process_control.integration_records import CheckResult, check_result
 from process_control.inventory import HoldupState, IdentityChart, InventoryChart, inventory_balance, reconstruct
 from process_control.streams import Stream
-from process_control.unit_registry import unit_definition
+from process_control.unit_registry import M3_PER_H_PER_M3_PER_S
 from process_control.units.hydraulics import LevelGeometry, RectangularWeir, weir_overflow_m3_per_s
 from process_control.units.reactive_cstr import Source
-
-# The kernel reports flows in m³/h while the weir law is SI; 1/scale is exactly 3600.0 for m3/h.
-_M3_PER_H_PER_M3_PER_S = 1.0 / unit_definition("m3/h").scale
 
 CAPACITY_ACTIVE = "capacity_active"
 DRAW_INTERLOCK = "draw_interlock"
@@ -380,7 +377,7 @@ class VariableHoldup:
         )
         return jnp.maximum(jnp.stack(
             tuple(
-                self.draw_laws[draw].flow_m3_per_s(head, params.draw_law_params[draw]) * 3600.0
+                self.draw_laws[draw].flow_m3_per_s(head, params.draw_law_params[draw]) * M3_PER_H_PER_M3_PER_S
                 for draw in self._law_draws
             )
         ), 0.0)
@@ -403,7 +400,7 @@ class VariableHoldup:
             raise ValueError(
                 "HoldupParams.geometry and HoldupParams.weir are required when VariableHoldup.overflow_law is WEIR"
             )
-        return weir_overflow_m3_per_s(state.volume_m3, params.geometry, params.weir) * _M3_PER_H_PER_M3_PER_S
+        return weir_overflow_m3_per_s(state.volume_m3, params.geometry, params.weir) * M3_PER_H_PER_M3_PER_S
 
     def _capacity_flow(self, inlet_flows: jax.Array, draws: jax.Array, inputs: Mapping[str, jax.Array]) -> jax.Array:
         """At the boundary Q_overflow = max(b, 0), so V_dot = min(b, 0); below it nothing spills."""

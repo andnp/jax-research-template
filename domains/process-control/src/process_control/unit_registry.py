@@ -90,6 +90,10 @@ UNIT_REGISTRY: Mapping[str, UnitDefinition] = MappingProxyType(
 )
 
 
+# Kernel flows are m³/h while SI laws return m³/s; 1/scale is exactly 3600.0 for m3/h.
+M3_PER_H_PER_M3_PER_S = 1.0 / UNIT_REGISTRY["m3/h"].scale
+
+
 def unit_definition(label: str) -> UnitDefinition:
     """Return a unit label's dimension, SI scale and offset, or suggest a known label."""
     try:
