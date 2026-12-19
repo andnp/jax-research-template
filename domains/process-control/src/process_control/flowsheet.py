@@ -840,24 +840,6 @@ def build_flowsheet(
     once, so the graph conserves flow. Connected ports must agree on schema and phase. `ledgers` declare
     the plant-level rates whose accepted quadratures an advance returns, keyed by ledger name.
     """
-    outlet_ledgers = [
-        liquid_transfer_ledger(f"{node}.{port}", Port(node, port), spec.schema)
-        for node, graph_node in nodes.items()
-        for port, spec in graph_node.unit.outlet_ports.items()
-        # Gas outlets have no molar transfer rule yet, so they are not integrated.
-        if spec.phase is Phase.LIQUID
-    ]
-    inlet_ledgers = [
-        liquid_inlet_transfer_ledger(
-            f"{target.node}.{target.port}@in", name, target, nodes[target.node].unit.inlet_ports[target.port].schema
-        )
-        for name, target in inlets.items()
-        if nodes[target.node].unit.inlet_ports[target.port].phase is Phase.LIQUID
-    ]
-    ledgers = (*outlet_ledgers, *inlet_ledgers, *ledgers)
-    names = [ledger.name for ledger in ledgers]
-    if len(set(names)) != len(names) or PROJECTION in names:
-        raise ValueError(f"ledger names must be unique and not {PROJECTION!r}: {names}")
     routes = {name: _route(name, node) for name, node in nodes.items()}
     for name, node in nodes.items():
         _check_groups(name, node)
@@ -888,6 +870,25 @@ def build_flowsheet(
     unused = [str(Port(name, port)) for name, node in nodes.items() for port in node.unit.outlet_ports if Port(name, port) not in consumers]
     if unused:
         raise ValueError(f"unconnected outlets: {', '.join(unused)}; connect each or expose it in outlets")
+
+    outlet_ledgers = [
+        liquid_transfer_ledger(f"{node}.{port}", Port(node, port), spec.schema)
+        for node, graph_node in nodes.items()
+        for port, spec in graph_node.unit.outlet_ports.items()
+        # Gas outlets have no molar transfer rule yet, so they are not integrated.
+        if spec.phase is Phase.LIQUID
+    ]
+    inlet_ledgers = [
+        liquid_inlet_transfer_ledger(
+            f"{target.node}.{target.port}@in", name, target, nodes[target.node].unit.inlet_ports[target.port].schema
+        )
+        for name, target in inlets.items()
+        if nodes[target.node].unit.inlet_ports[target.port].phase is Phase.LIQUID
+    ]
+    ledgers = (*outlet_ledgers, *inlet_ledgers, *ledgers)
+    names = [ledger.name for ledger in ledgers]
+    if len(set(names)) != len(names) or PROJECTION in names:
+        raise ValueError(f"ledger names must be unique and not {PROJECTION!r}: {names}")
 
     internal = {(inlet.node, inlet.port): (source.node, source.port) for inlet, source in sources.items() if isinstance(source, Port)}
     external = {FieldRef(port.node, port.port, kind) for port in inlets.values() for kind in StreamField}
