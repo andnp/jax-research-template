@@ -1,7 +1,7 @@
 """Plant.bind generates the interface and instruments from equipment declarations."""
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import jax
 import jax.numpy as jnp
@@ -144,7 +144,7 @@ def _level_loop(setpoint: Action | None) -> PIDLoop:
     return PIDLoop("LIC", "LT", "m3/h", params, RampLimitedPump(), pump, setpoint)
 
 
-def _drain_after_one_step(loop: PIDLoop, action: dict[str, jax.Array]) -> float:
+def _drain_after_one_step(loop: PIDLoop, action: dict[str, jax.Array], exogenous: Mapping[str, jax.Array] = {}) -> float:
     plant = _plant(_level(), loop)
     plant = Plant(
         plant.equipment, plant.transfers, plant.inlets, plant.outlets,
@@ -153,8 +153,9 @@ def _drain_after_one_step(loop: PIDLoop, action: dict[str, jax.Array]) -> float:
     with jax.enable_x64(True):
         model = plant.bind((60.0, "s"), 4, _initial)
         params = model.default_params()
-        handle, _, _ = model.init(jax.random.key(0), params, {"feed_flow": jnp.asarray(30.0)})
-        _, sensors, _ = model.step(handle, action, {"feed_flow": jnp.asarray(30.0)}, jax.random.key(1), params)
+        boundary = {"feed_flow": jnp.asarray(30.0), **exogenous}
+        handle, _, _ = model.init(jax.random.key(0), params, boundary)
+        _, sensors, _ = model.step(handle, action, boundary, jax.random.key(1), params)
     return float(sensors["FT"])
 
 
@@ -195,6 +196,26 @@ def test_a_loop_can_use_any_controller(close_at: float, drain: float) -> None:
     loop = PIDLoop("LS", "LT", "m3/h", jnp.asarray(close_at), RampLimitedPump(), pump, controller=_OnOff())
 
     assert _drain_after_one_step(loop, {}) == drain
+
+
+@pytest.mark.parametrize(("mode", "drain"), [(0, 35.0), (1, 40.0)])
+def test_a_loop_parameter_can_follow_a_boundary_signal(mode: int, drain: float) -> None:
+    """A mode input switches the loop between its 1.5 m local setpoint and the 1.0 m setpoint action."""
+    loop = replace(_level_loop(Action("LIC_SP", "m", 0.0, 10.0)), param_inputs={"mode": Exogenous("LIC_mode", "dimensionless", 0.0, 2.0)})
+
+    assert _drain_after_one_step(loop, {"LIC_SP": jnp.asarray(1.0)}, {"LIC_mode": jnp.asarray(mode)}) == pytest.approx(drain, rel=1e-12)
+
+
+def test_a_loop_parameter_input_shares_a_port_input_of_the_same_name() -> None:
+    mode = Exogenous("LIC_mode", "dimensionless", 0.0, 2.0)
+    plant = _plant(_level(), replace(_level_loop(None), param_inputs={"mode": mode}))
+    feed = plant.equipment[0]
+    mixer = Equipment(feed.name, feed.unit, feed.params, feed.policy, {**feed.inputs, "flow": mode})
+    model = Plant((mixer, *plant.equipment[1:]), plant.transfers, plant.inlets, plant.outlets, plant.measurements).bind(
+        (60.0, "s"), 1, _initial
+    )
+
+    assert model.instrumentation.loops["LIC"].param_signals == {"mode": "F.flow"}
 
 
 def test_a_loop_must_measure_a_declared_measurement() -> None:

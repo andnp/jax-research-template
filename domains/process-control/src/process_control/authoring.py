@@ -107,7 +107,8 @@ class PIDLoop:
     """A loop driving its port's actuator from a measurement toward a setpoint.
 
     Without a setpoint action the loop follows the local setpoint in its parameters. The controller is a PID by
-    default; any controller instrument fits, such as an on/off valve.
+    default; any controller instrument fits, such as an on/off valve. `param_inputs` replace the named controller
+    parameters with boundary signals each step, such as an operator's mode or manual output.
     """
 
     name: str
@@ -118,6 +119,7 @@ class PIDLoop:
     actuator_params: object = None
     setpoint: Action | None = None
     controller: ControllerInstrument = field(default_factory=PIDLoopInstrument)
+    param_inputs: Mapping[str, Exogenous] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not self.name or not self.measurement:
@@ -284,7 +286,7 @@ class Plant:
                     f"transfer {source.equipment}.{source.port} -> {transfer.target.equipment}.{transfer.target.port} "
                     f"is declared {transfer.timing.value} but its source {clock}"
                 )
-        routes, _ = self._input_signals()
+        routes, _, _ = self._input_signals()
         nodes: dict[str, Node] = {}
         for item in self.equipment:
             sampled = (*held[item.name].values(), *_sampled_inputs(item.unit))
@@ -330,7 +332,7 @@ class Plant:
         measured = {measurement.name: measurement.unit for measurement in self.measurements}
         actions: list[ActionSpec] = []
         exogenous = [_inlet_spec(name, inlet, flowsheet) for name, inlet in self.inlets.items()]
-        _, declarations = self._input_signals()
+        _, declarations, shared = self._input_signals()
         for signal, declared in declarations.items():
             signals[signal] = InputSignalSpec(declared.shape if isinstance(declared, Exogenous) else (), declared.unit)
             match declared:
@@ -344,13 +346,22 @@ class Plant:
                 case Setting(unit=unit):
                     actuators[signal] = _actuator_binding(None, signal, unit)
                 case PIDLoop(
-                    name=name, measurement=measurement, unit=unit, actuator=actuator, setpoint=setpoint, controller=controller
+                    name=name,
+                    measurement=measurement,
+                    unit=unit,
+                    actuator=actuator,
+                    setpoint=setpoint,
+                    controller=controller,
+                    param_inputs=param_inputs,
                 ):
                     if measurement not in measured:
                         raise ValueError(f"loop {name!r} measures undeclared {measurement!r}")
                     actuators[signal] = _actuator_binding(actuator, signal, unit)
                     setpoint_name = None if setpoint is None else setpoint.name
-                    loops[name] = LoopBinding(controller, measurement, signal, setpoint_name, name, (), measured[measurement])
+                    param_signals = {param: shared[exogenous.name] for param, exogenous in param_inputs.items()}
+                    loops[name] = LoopBinding(
+                        controller, measurement, signal, setpoint_name, name, (), measured[measurement], param_signals
+                    )
                     if setpoint is None:
                         continue
                     if setpoint.low is None or setpoint.high is None:
@@ -389,21 +400,31 @@ class Plant:
             integrator,
         )
 
-    def _input_signals(self) -> tuple[dict[str, dict[str, str]], dict[str, EquipmentInput]]:
-        """Route each declared port to its `<equipment>.<port>` signal; ports sharing an input or loop share the first port's."""
+    def _input_signals(self) -> tuple[dict[str, dict[str, str]], dict[str, EquipmentInput], dict[str, str]]:
+        """Route each declared port to its `<equipment>.<port>` signal; ports sharing an input or loop share the first port's.
+
+        A loop's parameter input shares the signal of a port input of the same name, or else is `<loop>.<parameter>`.
+        Also returns each named input's signal.
+        """
         routes: dict[str, dict[str, str]] = {item.name: {} for item in self.equipment}
         declarations: dict[str, EquipmentInput] = {}
         shared: dict[str, str] = {}
+
+        def declare(label: str, signal: str, declared: EquipmentInput) -> str:
+            if isinstance(declared, (Action, Exogenous, PIDLoop)):
+                signal = shared.setdefault(declared.name, signal)
+            first = declarations.setdefault(signal, declared)
+            if first is not declared and first != declared:
+                raise ValueError(f"input {label} shares the signal {signal!r} but declares it differently")
+            return signal
+
         for item in self.equipment:
             for port, declared in item.inputs.items():
-                signal = f"{item.name}.{port}"
-                if isinstance(declared, (Action, Exogenous, PIDLoop)):
-                    signal = shared.setdefault(declared.name, signal)
-                first = declarations.setdefault(signal, declared)
-                if first is not declared and first != declared:
-                    raise ValueError(f"input {item.name}.{port} shares the signal {signal!r} but declares it differently")
-                routes[item.name][port] = signal
-        return routes, declarations
+                routes[item.name][port] = declare(f"{item.name}.{port}", f"{item.name}.{port}", declared)
+        for loop in [declared for declared in declarations.values() if isinstance(declared, PIDLoop)]:
+            for param, exogenous in loop.param_inputs.items():
+                declare(f"{loop.name}.{param}", f"{loop.name}.{param}", exogenous)
+        return routes, declarations, shared
 
     def _instrument_params(self) -> dict[str, object]:
         """Instrument parameters as declared: actuators under their signal, loops and measurements under their name."""

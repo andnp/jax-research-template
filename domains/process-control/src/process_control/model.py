@@ -1,5 +1,5 @@
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field, fields, replace
+from dataclasses import dataclass, field, is_dataclass, replace
 from typing import Protocol
 
 import jax
@@ -7,7 +7,6 @@ import jax.numpy as jnp
 import numpy as np
 
 from process_control._jax_dataclass import jax_dataclass
-from process_control.controllers.pid_instrument import PIDLoopInstrument, PIDLoopParams
 from process_control.fields import Phase
 from process_control.flowsheet import ContinuousInput, Flowsheet, FlowsheetReport, Port
 from process_control.instrumentation import (
@@ -329,11 +328,8 @@ class BoundModel:
             )
             controller_params = params.instruments[binding.params_name]
             if binding.param_signals:
-                if not isinstance(binding.adapter, PIDLoopInstrument) or not isinstance(controller_params, PIDLoopParams):
-                    raise TypeError("dynamic loop signals require PIDLoopInstrument and PIDLoopParams")
-                controller_params = replace(
-                    controller_params,
-                    **{parameter: inputs[signal] for parameter, signal in binding.param_signals.items()},
+                controller_params = _with_signals(
+                    controller_params, {parameter: inputs[signal] for parameter, signal in binding.param_signals.items()}
                 )
             new_state, command = binding.adapter.update(
                 controller_states[name],
@@ -672,11 +668,13 @@ def bind(
         raise ValueError(f"instrumentation.signals cannot declare reserved actuator output signals: {collisions}")
     routed_signals = {signal for routes in flowsheet.routes.values() for signal in routes.values() if signal not in flowsheet.mode_ports}
     declared_signals = set(instrumentation.signals)
-    if declared_signals != routed_signals:
+    exogenous_targets = {spec.target for spec in specs.exogenous if spec.fields is None}
+    if not routed_signals <= declared_signals or not declared_signals - routed_signals <= exogenous_targets:
         raise ValueError(
-            "instrumentation.signals must exactly match routed flowsheet signals (excluding mode ports); "
+            "instrumentation.signals must exactly match routed flowsheet signals (excluding mode ports), "
+            "plus exogenous signals read only by instruments; "
             f"missing declarations {sorted(routed_signals - declared_signals)}, "
-            f"unused declarations {sorted(declared_signals - routed_signals)}"
+            f"unused declarations {sorted(declared_signals - routed_signals - exogenous_targets)}"
         )
     for name, binding in instrumentation.actuators.items():
         if binding.signal not in instrumentation.signals:
@@ -736,28 +734,9 @@ def bind(
                 raise ValueError(
                     f"loop {name!r} setpoint_action {binding.setpoint_action!r} must resolve to an action targeting loop.{name}"
                 )
-        exogenous_by_target = {spec.target: spec for spec in specs.exogenous if spec.fields is None}
-        parameter_fields = {parameter.name for parameter in fields(PIDLoopParams)}
-        parameter_units = {
-            "mode": "dimensionless",
-            "local_setpoint": binding.setpoint_unit,
-            "manual_output": instrumentation.actuators[binding.actuator].command_unit,
-            "setpoint_weight": "dimensionless",
-        }
         for parameter, signal in binding.param_signals.items():
-            if parameter not in parameter_fields:
-                raise ValueError(f"loop {name!r} parameter {parameter!r} is not a PIDLoopParams field")
-            if parameter not in parameter_units:
-                raise ValueError(f"loop {name!r} parameter {parameter!r} does not accept an exogenous signal")
-            if signal not in instrumentation.signals or signal not in exogenous_by_target:
+            if signal not in exogenous_targets:
                 raise ValueError(f"loop {name!r} parameter {parameter!r} signal {signal!r} must be a declared exogenous signal")
-            signal_spec = instrumentation.signals[signal]
-            exogenous_spec = exogenous_by_target[signal]
-            if signal_spec.shape != () or exogenous_spec.shape != ():
-                raise ValueError(f"loop {name!r} parameter {parameter!r} signal {signal!r} must be scalar")
-            expected_unit = parameter_units[parameter]
-            if signal_spec.unit != expected_unit or exogenous_spec.unit != expected_unit:
-                raise ValueError(f"loop {name!r} parameter {parameter!r} signal {signal!r} must use unit {expected_unit!r}")
     loop_actuators = {binding.actuator for binding in instrumentation.loops.values()}
     for spec in specs.actions:
         if isinstance(spec.target, ActuatorPort):
@@ -801,6 +780,13 @@ def bind(
     if set(instrumentation.default_params) != expected_params:
         raise ValueError(f"instrument defaults must be exactly {sorted(expected_params)}, got {sorted(instrumentation.default_params)}")
     return BoundModel(flowsheet, instrumentation, specs, control_period, substeps, initial_state, initial_modes, budget, integrator)
+
+
+def _with_signals(params: object, values: Mapping[str, jax.Array]) -> object:
+    """Instrument parameters with the named fields replaced by this step's signal values."""
+    if not is_dataclass(params) or isinstance(params, type):
+        raise TypeError(f"parameters fed by signals must be a dataclass instance, got {type(params).__name__}")
+    return replace(params, **values)
 
 
 def _actuator_output_values(instrumentation: Instrumentation, states: Mapping[str, object]) -> dict[str, jax.Array]:
