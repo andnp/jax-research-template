@@ -26,7 +26,7 @@ from process_control.integration_policy import IntegrationPolicy
 from process_control.integration_records import CheckResult, check_result
 from process_control.inventory import HoldupState, IdentityChart, InventoryChart, inventory_balance, reconstruct
 from process_control.streams import Stream
-from process_control.unit_registry import M3_PER_H_PER_M3_PER_S
+from process_control.unit_registry import SECONDS_PER_HOUR
 from process_control.units.hydraulics import LevelGeometry, RectangularWeir, orifice_flow, throttled_flow, weir_overflow_m3_per_s
 from process_control.units.reactive_cstr import Source
 
@@ -277,7 +277,7 @@ class VariableHoldup:
         head = self._head_m(state, params)
         return {
             draw_signal(draw): jnp.maximum(
-                law.flow_m3_per_s(head, inputs[command_signal(draw)], params.draw_law_params[draw]) * M3_PER_H_PER_M3_PER_S, 0.0
+                law.flow_m3_per_s(head, inputs[command_signal(draw)], params.draw_law_params[draw]) * SECONDS_PER_HOUR, 0.0
             )
             for draw, law in self.held_draw_laws.items()
         }
@@ -457,7 +457,7 @@ class VariableHoldup:
         head = self._head_m(state, params)
         return jnp.maximum(jnp.stack(
             tuple(
-                self.draw_laws[draw].flow_m3_per_s(head, params.draw_law_params[draw]) * M3_PER_H_PER_M3_PER_S
+                self.draw_laws[draw].flow_m3_per_s(head, params.draw_law_params[draw]) * SECONDS_PER_HOUR
                 for draw in self._law_draws
             )
         ), 0.0)
@@ -490,7 +490,7 @@ class VariableHoldup:
             raise ValueError(
                 "HoldupParams.geometry and HoldupParams.weir are required when VariableHoldup.overflow_law is WEIR"
             )
-        return weir_overflow_m3_per_s(state.volume_m3, params.geometry, params.weir) * M3_PER_H_PER_M3_PER_S
+        return weir_overflow_m3_per_s(state.volume_m3, params.geometry, params.weir) * SECONDS_PER_HOUR
 
     def _capacity_flow(self, inlet_flows: jax.Array, draws: jax.Array, inputs: Mapping[str, jax.Array]) -> jax.Array:
         """At the boundary Q_overflow = max(b, 0), so V_dot = min(b, 0); below it nothing spills."""
