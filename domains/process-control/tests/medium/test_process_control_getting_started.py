@@ -8,8 +8,8 @@ from process_control import AcceptanceReport, BoundModelBuild, Verdict
 from process_control.sysid.parameter_space import ParameterSpace
 
 
-def test_getting_started_tank_example_executes() -> None:
-    """The short T-101 guide constructs, fits, and batches the public authoring model.
+def test_getting_started_neutral_vessel_example_executes() -> None:
+    """The short neutral vessel example constructs, fits, and batches the public authoring model.
 
     Its code block is the example engineers can copy from the guide.
     """
@@ -22,19 +22,28 @@ def test_getting_started_tank_example_executes() -> None:
     exec(compile(code.group(1), str(guide), "exec"), namespace)
 
     fit = namespace["space"]
-    fitted_cd = namespace["fitted_cd"]
+    fitted_cd = namespace["fitted_coefficient"]
     levels = namespace["batched_levels"]
     assert isinstance(fit, ParameterSpace)
-    assert fit.names == ("T101.draw_law_params.drain.cd",)
+    assert fit.names == ("Vessel.draw_law_params.outflow.coefficient",)
     assert isinstance(fitted_cd, Array)
-    assert float(fitted_cd) == pytest.approx(0.67, abs=0.01)
+    assert float(fitted_cd) == pytest.approx(0.83, abs=0.01)
     assert isinstance(levels, Array)
-    assert levels.shape == (2, 4)
+    assert levels.shape == (2, 5)
     assert bool(jnp.all(jnp.isfinite(levels)))
 
 
-def test_getting_started_r2_example_reports_derived_holdup_closure() -> None:
-    """The R-2 docs execute and close the automatically derived holdup scopes.
+def test_getting_started_guide_is_neutral_to_reference_trials() -> None:
+    """The public guide contains no identifiers or exact values from the reference trials."""
+    guide = Path(__file__).parents[2] / "docs" / "getting-started.md"
+    text = guide.read_text()
+    forbidden = ("T-101", "T101", "P101", "LT101", "R-2", "0.62", "0.00155", "0.0048", "0.08316")
+
+    assert all(term not in text for term in forbidden)
+
+
+def test_getting_started_recycle_example_reports_derived_holdup_closure() -> None:
+    """The guide's alternate recycle layout closes its automatically derived holdup scopes.
 
     The example intentionally configures only the inventory-closure gate.
     """
@@ -49,8 +58,8 @@ def test_getting_started_r2_example_reports_derived_holdup_closure() -> None:
     report = namespace["report"]
     assert isinstance(build, BoundModelBuild)
     assert isinstance(report, AcceptanceReport)
-    assert {"A.water", "A.tracer", "B.water", "B.tracer"} <= set(build.closure_scopes)
-    assert any("spill" in key for key in build.closure_scopes["A.water"])
+    assert {"North.water", "North.tracer", "South.water", "South.tracer"} <= set(build.closure_scopes)
+    assert any("spill" in key for key in build.closure_scopes["North.water"])
     closure = next(result for result in report.results if result.gate.startswith("G4"))
     assert closure.verdict is Verdict.PASS, closure.reason
     assert report.verdict is Verdict.UNAVAILABLE

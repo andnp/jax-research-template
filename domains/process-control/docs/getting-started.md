@@ -1,83 +1,82 @@
-# Build and calibrate an actuated tank
+# Build and calibrate a controlled vessel
 
-This guide uses a compact T-101 style tank to show the SDK's equipment authoring path. Geometry, pump
-curve and the observed level trace below are synthetic; replace them with cited plant evidence before a
-study. The `Fitted` declaration gives the discharge coefficient's initial value and calibration bounds.
-Those bounds describe a search range, not equipment operating limits.
+This neutral example shows the authoring path with a commanded throttled draw on a synthetic vessel.
+Its trace and fitted value are illustrative; substitute cited plant evidence for real studies. The
+`Fitted` bounds describe a search range, not operating limits.
 
 ```python
 import jax
 import jax.numpy as jnp
 import process_control as pc
-from process_control.actuators.calibrated_flow import CalibratedFlowActuator
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.fields import PrescribedContext
 from process_control.integration_policy import finite_only_policy
-from process_control.units.feed_source import CalibratedPumpSource
-from process_control.units.holdup import HoldupParams, OrificeDraw, OrificeDrawParams, VariableHoldup, holdup_policy
+from process_control.units.feed_source import FeedSource
+from process_control.units.holdup import HoldupParams, ThrottledDraw, ThrottledDrawParams, VariableHoldup, holdup_policy
 from process_control.units.hydraulics import PrismaticGeometry
 
 schema = ComponentSchema(("marker",), (False,), (0.0,), (ComponentBasis("g/m3", Quantity.PROXY, "marker"),))
-area_m2 = 0.00155
-curve = CalibratedFlowActuator(
-    names=("P101",), command_knots=jnp.array(((0.0, 7.0),)), flow_knots=jnp.array(((0.0, 0.08316),)),
-    min_command=jnp.array((0.0,)), max_command=jnp.array((7.0,)), command_unit="V", flow_unit="m3/h",
-)
-pump = CalibratedPumpSource(schema, curve, "P101", (0.0,), temperature_k=293.15, pressure_pa=101325.0)
+area_m2 = 0.42
 tank = VariableHoldup(
-    schema, inlets=("inlet",), draws=("drain",), draw_laws={"drain": OrificeDraw()},
+    schema, inlets=("inlet",), draws=("outflow",), held_draw_laws={"outflow": ThrottledDraw()},
     context=PrescribedContext(pressure_pa=101325.0),
 )
-draw = OrificeDrawParams(pc.Fitted(0.62, (0.3, 1.0), unit="dimensionless", source="T-101 synthetic trace"), 0.0048)
-tank_params = HoldupParams(0.0, PrismaticGeometry(area_m2), draw_law_params={"drain": draw})
-pump_unit = pc.Equipment("P101", pump, None, finite_only_policy(), {"command": pc.Action("P101_V", "V", 0.0, 7.0)})
-tank_unit = pc.Equipment("T101", tank, tank_params, holdup_policy(tank), {"temperature_k": pc.Setting(293.15, "K")})
+draw = ThrottledDrawParams(
+    pc.Fitted(0.38, (0.1, 1.4), unit="dimensionless", source="synthetic level trace"), 0.009, 2.5,
+)
+params = HoldupParams(0.0, PrismaticGeometry(area_m2), draw_law_params={"outflow": draw})
+feed = pc.Equipment("Feed", FeedSource(schema, 293.15, 101325.0), None, finite_only_policy(), {
+    "flow": pc.Setting(0.0, "m3/h"), "components": pc.Setting(1.0, "g/m3"),
+})
+equipment = pc.Equipment(
+    "Vessel", tank, params, holdup_policy(tank),
+    {"u_outflow": pc.Action("u_outflow", "dimensionless", 0.0, 1.0), "temperature_k": pc.Setting(293.15, "K")},
+)
 plant = pc.Plant(
-    (pump_unit, tank_unit), (pc.Transfer(pc.EquipmentPort("P101", "out"), pc.EquipmentPort("T101", "inlet")),), {},
-    {"drain": pc.EquipmentPort("T101", "drain")},
+    (feed, equipment),
+    (pc.Transfer(pc.EquipmentPort("Feed", "out"), pc.EquipmentPort("Vessel", "inlet")),), {},
+    {"outflow": pc.EquipmentPort("Vessel", "outflow")},
     (pc.Measurement(
-        "LT101", pc.ScaleReference(pc.StateReference("T101", ("volume_m3",)), 1 / area_m2), "m", 0.0, 1.0
+        "level", pc.ScaleReference(pc.StateReference("Vessel", ("volume_m3",)), 1 / area_m2), "m", 0.0, 8.0,
     ),),
 )
-def initial_state(params, inlets):
-    del params, inlets
-    return {"T101": tank.initial_state(area_m2 * 0.1, jnp.zeros((1,)))}
+def initial_state(_params, _inlets):
+    return {"Vessel": tank.initial_state(area_m2 * 3.0, jnp.zeros((1,)))}
 
-model = plant.bind((2.0, "s"), 8, initial_state)
+model = plant.bind((4.0, "s"), 8, initial_state)
 base = model.default_params()
 space = plant.parameter_space()
-initial_fit = space.encode(base)
-fit_commands = jnp.array((4.0, 6.0, 3.0))
-def levels(cd, commands):
-    params = space.decode(base, jnp.array((cd,)))
-    state, sensor, _ = model.init(jax.random.key(0), params, {})
+fit_commands = jnp.array((0.19, 0.91, 0.37, 0.74))
+def levels(coefficient, commands):
+    fitted = space.decode(base, jnp.array((coefficient,)))
+    state, sensors, _ = model.init(jax.random.key(0), fitted, {})
     def advance(state, command):
-        state, sensors, _ = model.step(state, {"P101_V": command}, {}, jax.random.key(1), params)
-        return state, sensors["LT101"]
+        next_state, values, _ = model.step(state, {"u_outflow": command}, {}, jax.random.key(1), fitted)
+        return next_state, values["level"]
     _, predictions = jax.lax.scan(advance, state, commands)
-    return jnp.concatenate((sensor["LT101"][None], predictions))
+    return jnp.concatenate((sensors["level"][None], predictions))
 
-true_cd = 0.67
-observed = levels(true_cd, fit_commands)
+true_coefficient = 0.83
+observed = levels(true_coefficient, fit_commands)
 low, high = space.bounds
-candidates = jnp.linspace(low[0], high[0], 71)
-predictions = jax.jit(jax.vmap(lambda cd: levels(cd, fit_commands)))(candidates)
-fitted_cd = candidates[jnp.argmin(jnp.mean((predictions - observed) ** 2, axis=1))]
-assert initial_fit.shape == (1,) and bool(jnp.isclose(fitted_cd, true_cd, atol=0.01))
-batched_commands = jnp.array(((4.0, 4.0, 4.0), (6.0, 6.0, 6.0)))
-batched_levels = jax.jit(jax.vmap(lambda commands: levels(fitted_cd, commands)))(batched_commands)
+candidates = jnp.linspace(low[0], high[0], 131)
+predictions = jax.jit(jax.vmap(lambda value: levels(value, fit_commands)))(candidates)
+fitted_coefficient = candidates[jnp.argmin(jnp.mean((predictions - observed) ** 2, axis=1))]
+assert space.encode(base).shape == (1,) and bool(jnp.isclose(fitted_coefficient, true_coefficient, atol=0.01))
+batched_commands = jnp.array(((0.27, 0.83, 0.46, 0.71), (0.83, 0.27, 0.71, 0.46)))
+batched_levels = jax.jit(jax.vmap(lambda commands: levels(fitted_coefficient, commands)))(batched_commands)
 ```
 
 `Plant.parameter_space()` collects each `Fitted` value with its bounds and source. The grid fit uses
 `ParameterSpace.encode` and `decode` against a short level trace, then checks recovery of the synthetic
-coefficient. The batched rollout starts each command sequence from the same tank state.
+coefficient. The batched rollout starts each command sequence from the same vessel state.
 
-## Recycle between two vessels
+## Recycle through two vessels
 
-This R-2 example pumps recycle from B to A at each interval start. A has a capacity spill, and both
-holdups carry a conservative tracer. `BoundModelBuild` derives the inventory scopes and transfer routes
-from the holdups' accepted ledgers; the conservation gate reports closure for each scope. Only G4 is
-configured here, so the other acceptance gates remain unavailable.
+This neutral example recycles liquid from one vessel to another at each interval start. The receiving
+vessel has a capacity spill, and both vessels carry a conservative tracer. `BoundModelBuild` derives the
+inventory scopes and transfer routes from accepted ledgers; the conservation gate reports closure for
+each scope. Only G4 is configured here, so other acceptance gates remain unavailable.
 
 ```python
 import jax
@@ -93,7 +92,7 @@ from process_control.units.holdup import (
 )
 from process_control.units.hydraulics import PrismaticGeometry
 
-AREA_M2 = 2.0
+AREA_M2 = 3.6
 MINUTE = 60.0
 SCHEMA = ComponentSchema(
     ("tracer",), (False,), (0.0,), (ComponentBasis("kg/m3", Quantity.SPECIES, "conservative tracer"),),
@@ -101,57 +100,58 @@ SCHEMA = ComponentSchema(
 def vessel(inlets, draws, *, recycle=False, overflow=False):
     return VariableHoldup(
         SCHEMA, inlets=inlets, draws=draws,
-        held_draw_laws={"recycle": ThrottledDraw()} if recycle else {},
+        held_draw_laws={"return": ThrottledDraw()} if recycle else {},
         overflow="spill" if overflow else None,
         overflow_law=OverflowLaw.CAPACITY if overflow else OverflowLaw.WEIR,
         context=PrescribedContext(pressure_pa=101325.0),
     )
 
-vessel_a = vessel(("fresh", "recycle"), ("p12",), overflow=True)
-vessel_b = vessel(("p12",), ("product", "recycle"), recycle=True)
+vessel_north = vessel(("transfer",), ("return",), recycle=True, overflow=True)
+vessel_south = vessel(("fresh", "return"), ("transfer", "product"))
 recycle_params = ThrottledDrawParams(
-    pc.Fitted(0.5, (0.0, 2.0), unit="dimensionless", source="R-2 synthetic historian fit"),
-    rated_flow_m3_per_s=0.5 / MINUTE, reference_head_m=4.0,
+    pc.Fitted(0.43, (0.0, 1.5), unit="dimensionless", source="synthetic recycle record"),
+    rated_flow_m3_per_s=0.0093, reference_head_m=3.4,
 )
-params_a = HoldupParams(0.0, PrismaticGeometry(AREA_M2), capacity_m3=12.0)
-params_b = HoldupParams(
-    0.0, PrismaticGeometry(AREA_M2), draw_law_params={"recycle": recycle_params},
+params_north = HoldupParams(
+    0.0, PrismaticGeometry(AREA_M2), capacity_m3=22.1, draw_law_params={"return": recycle_params},
 )
+params_south = HoldupParams(0.0, PrismaticGeometry(AREA_M2))
 equipment = (
-    pc.Equipment("FT11", FeedSource(SCHEMA, 293.15, 101325.0), None, finite_only_policy(), {
-        "flow": pc.Exogenous("fresh", "m3/h", 0.0, 120.0),
+    pc.Equipment("Feed", FeedSource(SCHEMA, 293.15, 101325.0), None, finite_only_policy(), {
+        "flow": pc.Exogenous("fresh", "m3/h", 0.0, 84.0),
         "components": pc.Exogenous("feed", "kg/m3", 0.0, 2.0),
     }),
-    pc.Equipment("A", vessel_a, params_a, holdup_policy(vessel_a), {
-        "q_p12": pc.Setting(0.8 * MINUTE, "m3/h"), "temperature_k": pc.Setting(293.15, "K"),
+    pc.Equipment("North", vessel_north, params_north, holdup_policy(vessel_north), {
+        "u_return": pc.Action("u_return", "dimensionless", 0.0, 1.5),
+        "temperature_k": pc.Setting(293.15, "K"),
     }),
-    pc.Equipment("B", vessel_b, params_b, holdup_policy(vessel_b), {
-        "q_product": pc.Setting(0.4 * MINUTE, "m3/h"),
-        "u_recycle": pc.Action("u", "dimensionless", 0.0, 2.0),
+    pc.Equipment("South", vessel_south, params_south, holdup_policy(vessel_south), {
+        "q_transfer": pc.Setting(54.0, "m3/h"),
+        "q_product": pc.Setting(21.6, "m3/h"),
         "temperature_k": pc.Setting(293.15, "K"),
     }),
 )
 plant = pc.Plant(
     equipment,
     (
-        pc.Transfer(pc.EquipmentPort("FT11", "out"), pc.EquipmentPort("A", "fresh")),
-        pc.Transfer(pc.EquipmentPort("A", "p12"), pc.EquipmentPort("B", "p12")),
+        pc.Transfer(pc.EquipmentPort("Feed", "out"), pc.EquipmentPort("South", "fresh")),
+        pc.Transfer(pc.EquipmentPort("South", "transfer"), pc.EquipmentPort("North", "transfer")),
         pc.Transfer(
-            pc.EquipmentPort("B", "recycle"), pc.EquipmentPort("A", "recycle"),
+            pc.EquipmentPort("North", "return"), pc.EquipmentPort("South", "return"),
             pc.TransferTiming.INTERVAL_START,
         ),
     ),
     {},
-    {"product": pc.EquipmentPort("B", "product"), "spill": pc.EquipmentPort("A", "spill")},
+    {"product": pc.EquipmentPort("South", "product"), "spill": pc.EquipmentPort("North", "spill")},
     (
-        pc.Measurement("LT11", pc.ScaleReference(pc.StateReference("A", ("volume_m3",)), 1 / AREA_M2), "m", 0.0, 6.0),
-        pc.Measurement("LT12", pc.ScaleReference(pc.StateReference("B", ("volume_m3",)), 1 / AREA_M2), "m", 0.0, 6.0),
+        pc.Measurement("level_north", pc.ScaleReference(pc.StateReference("North", ("volume_m3",)), 1 / AREA_M2), "m", 0.0, 8.0),
+        pc.Measurement("level_south", pc.ScaleReference(pc.StateReference("South", ("volume_m3",)), 1 / AREA_M2), "m", 0.0, 8.0),
     ),
 )
 def initial_state(params, inlets) -> dict[str, HoldupState]:
     del params, inlets
-    return {"A": HoldupState(jnp.asarray(10.0), jnp.asarray((10.0,))),
-            "B": HoldupState(jnp.asarray(8.0), jnp.asarray((2.0,)))}
+    return {"North": HoldupState(jnp.asarray(21.8), jnp.asarray((36.8,))),
+            "South": HoldupState(jnp.asarray(9.1), jnp.asarray((2.275,)))}
 
 model = plant.bind((MINUTE, "s"), 8, initial_state)
 build = pc.BoundModelBuild(
@@ -159,13 +159,13 @@ build = pc.BoundModelBuild(
 )
 params = build.parameter_vector()
 initial = {
-    "A.volume_m3": jnp.asarray(10.0), "A.amount_coordinates": jnp.asarray((10.0,)),
-    "B.volume_m3": jnp.asarray(8.0), "B.amount_coordinates": jnp.asarray((2.0,)),
+    "North.volume_m3": jnp.asarray(21.8), "North.amount_coordinates": jnp.asarray((36.8,)),
+    "South.volume_m3": jnp.asarray(9.1), "South.amount_coordinates": jnp.asarray((2.275,)),
 }
 report = pc.run_acceptance(pc.AcceptanceConfig(
     build=build, params=params, initial=initial,
-    actions={"u": jnp.asarray((1.0, 1.0))},
-    exogenous={"fresh": jnp.asarray((90.0, 90.0)), "feed": jnp.asarray((1.0, 1.0))},
+    actions={"u_return": jnp.asarray((0.77, 0.77))},
+    exogenous={"fresh": jnp.asarray((84.0, 84.0)), "feed": jnp.asarray((1.7, 1.7))},
     key=jax.random.key(0),
     closure=pc.ClosureInput(build.closure_scopes, {"water": 1e-4, "tracer": 1e-4}),
 ))
