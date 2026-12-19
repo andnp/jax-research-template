@@ -4,8 +4,7 @@ from typing import override
 
 import jax
 import jax.numpy as jnp
-from process_control.actuators.lagged import BSM1_KLA_ACTUATOR, LaggedActuatorState
-from process_control.actuators.lagged import reset as lagged_actuator_reset
+from process_control.actuators.lagged import BSM1_KLA_ACTUATOR, LaggedActuator
 from process_control.components import ComponentSchema
 from process_control.controllers.derivative import DerivativeParams, DerivativeState
 from process_control.controllers.derivative import step as derivative_step
@@ -13,7 +12,7 @@ from process_control.controllers.loop_mode import LoopModeCodes
 from process_control.controllers.pi_controller import PIControllerParams, track_output
 from process_control.controllers.pi_controller import step as pi_step
 from process_control.controllers.pid_instrument import PIDLoopInstrument, PIDLoopParams, PIDLoopState
-from process_control.flowsheet import ContinuousInput, FlowsheetReport, Node, Port, build_flowsheet
+from process_control.flowsheet import FlowsheetReport, Node, Port, build_flowsheet
 from process_control.instrumentation import (
     ActuatorBinding,
     ActuatorPort,
@@ -27,8 +26,7 @@ from process_control.instrumentation import (
     ResponseAnalyzerParams,
     SensorBinding,
 )
-from process_control.integration_policy import IntegrationPolicy, finite_only_policy
-from process_control.integration_records import CheckResult, check_result
+from process_control.integration_policy import finite_only_policy
 from process_control.measurements import (
     IndexReference,
     MeasurementReference,
@@ -94,68 +92,6 @@ _OBSERVATION_SOURCE_NAMES = {
     "settler.underflow.tss": "underflow_tss",
     "settler.blanket_height": "blanket_height",
 }
-
-
-@dataclass(frozen=True)
-class BSM1KLAActuator:
-    initial_output: float
-
-    def reset(self, params: None) -> LaggedActuatorState:
-        del params
-        return lagged_actuator_reset(jnp.asarray(self.initial_output), BSM1_KLA_ACTUATOR)
-
-    def apply(
-        self, state: LaggedActuatorState, command: jax.Array, params: None, dt: jax.Array
-    ) -> tuple[LaggedActuatorState, jax.Array]:
-        del state, command, params, dt
-        raise RuntimeError("BSM1 KLA actuators must be bound through continuous_input")
-
-    def commit(self, state: LaggedActuatorState, realized: jax.Array, params: None) -> LaggedActuatorState:
-        del realized, params
-        return state
-
-    def output(self, state: LaggedActuatorState) -> jax.Array:
-        return state.stages[-1]
-
-    def continuous_input(
-        self,
-        state_name: str,
-        signal: str,
-        state: LaggedActuatorState,
-        command: jax.Array,
-        params: None,
-    ) -> ContinuousInput[LaggedActuatorState, None]:
-        def no_checks(
-            current: LaggedActuatorState,
-            inputs: Mapping[str, jax.Array],
-            actuator_params: None,
-            modes: Mapping[str, jax.Array],
-        ) -> CheckResult:
-            del current, inputs, actuator_params, modes
-            return check_result(())
-
-        def derivative(
-            current: LaggedActuatorState,
-            actuator_command: jax.Array,
-            actuator_params: None,
-            modes: Mapping[str, jax.Array],
-        ) -> LaggedActuatorState:
-            del actuator_params, modes
-            target = jnp.clip(actuator_command, BSM1_KLA_ACTUATOR.low, BSM1_KLA_ACTUATOR.high)
-            inputs = jnp.concatenate((target[None], current.stages[:-1]))
-            time_constant = jnp.asarray(BSM1_KLA_ACTUATOR.time_constant, dtype=current.stages.dtype)
-            return LaggedActuatorState(stages=(inputs - current.stages) / time_constant)
-
-        return ContinuousInput(
-            state_name=state_name,
-            signal=signal,
-            state=state,
-            command=command,
-            params=params,
-            output=self.output,
-            derivative=derivative,
-            policy=IntegrationPolicy((), no_checks, finite_state=True),
-        )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -384,27 +320,27 @@ def build_bsm1_model(config: BSM1Config | None = None) -> BoundModel:
                 exogenous_drives.append(_drive_signal_spec(name))
             else:
                 action_names.add(drive.action)
-                adapter = BSM1KLAActuator(initial_output) if name.startswith("kla_") else PassthroughActuator()
+                adapter = LaggedActuator(initial_output, BSM1_KLA_ACTUATOR) if name.startswith("kla_") else PassthroughActuator()
                 actuators[name] = ActuatorBinding(
                     adapter,
                     name,
                     f"{name}_pump",
                     (),
                     unit,
-                    continuous=adapter.continuous_input if isinstance(adapter, BSM1KLAActuator) else None,
+                    continuous=adapter.continuous_input if isinstance(adapter, LaggedActuator) else None,
                 )
                 actuator_initial[name] = jnp.asarray(initial_output)
                 action_specs.append(ActionSpec(drive.action, (), unit, *HANDLE_LIMITS[name], ActuatorPort(name)))
         else:
             initial_output = drive.initial_output
-            adapter = BSM1KLAActuator(initial_output) if name.startswith("kla_") else PassthroughActuator()
+            adapter = LaggedActuator(initial_output, BSM1_KLA_ACTUATOR) if name.startswith("kla_") else PassthroughActuator()
             actuators[name] = ActuatorBinding(
                 adapter,
                 name,
                 f"{name}_pump",
                 (),
                 unit,
-                continuous=adapter.continuous_input if isinstance(adapter, BSM1KLAActuator) else None,
+                continuous=adapter.continuous_input if isinstance(adapter, LaggedActuator) else None,
             )
             actuator_initial[name] = jnp.asarray(initial_output)
             setpoint_action = drive.setpoint.action if isinstance(drive.setpoint, Open) else None
