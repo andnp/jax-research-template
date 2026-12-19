@@ -76,35 +76,21 @@ The first product test is whether an agent can turn a P&ID, equipment records an
 into a reproducible testbed for screening controllers. Prioritize dynamics that could reverse a
 decision. State which operating regimes the evidence supports. Site deployment requires separate evidence.
 
-The following examples specify **target APIs**. New names are illustrative and unavailable today.
-Keep the [bound model contract](docs/adrs/001-bound-model.md) and one execution path through
-`build_flowsheet` and `bind`. The [roadmap](docs/roadmap.md) records the motivating trials.
+The executable [getting-started guide](docs/getting-started.md) and [acceptance quickstart](docs/acceptance.md)
+show the current authoring and validation APIs. Keep the [bound model contract](docs/adrs/001-bound-model.md)
+and use `Plant.bind` as the single authoring path. The [roadmap](docs/roadmap.md) records the motivating
+trials.
 
 ### Describe equipment in engineering units
 
-```python
-tank = CylindricalTank("T101", diameter_mm=44.5, height_mm=300, initial_depth_mm=100)
-pump = LinearPump("P101", gain_ml_s_per_v=3.3, command=Action("P101_V", unit="V", limits=(2, 7)))
-drain = GravityOrifice("FO101", diameter_mm=4.8, cd=Fitted("cd"))
-plant = Plant(connections=[(basin, pump, tank), (tank, drain, basin)])
-plant.measure("LT101_V", tank.depth, mm_per_volt=61, delay_ticks=0)
-model = plant.bind(period_s=2, parameters=fit.values)
-```
-
-Here `basin` is an external constant-head boundary. The voltage limits describe the study envelope.
+An external constant-head reservoir is a boundary component, not a normal equipment node. Voltage
+limits describe the study envelope.
 Require a source for equipment ratings. Resolve fitted paths before compilation and convert units once.
 Show required ports, quantities, direction and configuration-dependent arity before instantiation.
 On invalid wiring, name both tags, the offending field and a corrective action. Allow a project-defined
 pure JAX law with declared dependencies, units and evidence through the same assembly checks.
 
 ### Give every transfer one owner and one clock
-
-```python
-plant.transfer("P21", source=b, destination=a, rate=recycle_law,
-               reads=(b.volume, command), timing="interval_start")
-plant.transfer("product", source=b, destination=sink, rate=product_law,
-               reads=(b.head,), timing="integration_stage")
-```
 
 A transfer supplies equal and opposite amounts to the connected inventories. At each integration
 stage use the same realized flow for water and advected tracer. A held flow still transports the
@@ -117,12 +103,6 @@ sensor into actuation. Changing sensor delay in open loop must leave transfers a
 
 ### Account for accepted transfers
 
-```python
-trace = replay_testbed(model, initial, actions, disturbances, keys, params)
-balances = check_conservation(trace, quantities=("water_volume", "tracer_mass"),
-                              scopes=("unit", "plant"), tolerances=limits)
-```
-
 Keep `step` returning handle, sensors and status. Collect diagnostics explicitly during replay.
 Reuse `LedgerSpec` and the accepted quadratures behind `IntervalIntegral`. Exclude rejected attempts.
 For each interval report inventory change minus signed integrated transfers and declared sources,
@@ -134,11 +114,6 @@ excursion. At 11.8 m³ with a 12 m³ crest and net inflow 0.5 m³/min, one minut
 Tests must catch an omitted spill, a reversed sign and using the final rate for the whole minute.
 
 ### Validate the submitted model independently
-
-```python
-report = validate_testbed(model, cases=cases, checks=checks, provenance=record)
-report.write_json(path)
-```
 
 Run the actual transition under `jit`, `vmap` and `lax.scan`. Change one pump action in one lane.
 Check actuator direction, first affected observation, saturation, recovery and deterministic replay.
