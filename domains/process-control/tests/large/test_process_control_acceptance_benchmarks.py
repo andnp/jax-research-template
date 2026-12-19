@@ -2,7 +2,7 @@
 
 import functools
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import jax
 import jax.numpy as jnp
@@ -47,6 +47,7 @@ class BenchmarkCase:
     measurement_sensor: str
     requires_x64: bool = False
     horizon: int = 3
+    pinned_exogenous: Mapping[str, float] = field(default_factory=dict)
 
 
 CASES = (
@@ -55,7 +56,14 @@ CASES = (
     BenchmarkCase("reject_water", lambda: make_reject_water_environment().model, "nh4_analyzer", "nh4", horizon=8),
     BenchmarkCase("membrane_fouling", lambda: make_membrane_fouling_environment().model, "tmp_sensor", "tmp"),
     BenchmarkCase("anaerobic_digester", lambda: make_anaerobic_digester_environment().model, "vfa_analyzer", "vfa"),
-    BenchmarkCase("h2s_scrubber", lambda: make_h2s_scrubber_environment().model, "ph_sensor", "ph"),
+    BenchmarkCase(
+        "h2s_scrubber",
+        lambda: make_h2s_scrubber_environment().model,
+        "ph_sensor",
+        "ph",
+        # The ph_setpoint action only applies in the loop's remote mode (code 32); a mid-range mode code is local.
+        pinned_exogenous={"caustic_mode": 32.0},
+    ),
     BenchmarkCase("dewatering", lambda: make_dewatering_environment().model, "dryness_analyzer", "dryness"),
     BenchmarkCase("drinking_water_train", lambda: make_drinking_water_environment().model, "cl2_sensor", "cl2_residual"),
     BenchmarkCase("combined_np", lambda: make_combined_np_environment().model, "po4_analyzer", "po4"),
@@ -70,14 +78,16 @@ def _schedule(low: object, high: object, shape: tuple[int, ...], horizon: int) -
     return jnp.broadcast_to(jnp.asarray((lower + upper) / 2.0), (horizon, *shape))
 
 
-def _exogenous(model: BoundModel, horizon: int) -> Exogenous:
+def _exogenous(model: BoundModel, horizon: int, pinned: Mapping[str, float]) -> Exogenous:
     result: dict[str, jax.Array | dict[str, jax.Array]] = {}
     for spec in model.specs.exogenous:
         if spec.fields is not None:
-            result[spec.name] = {name: _schedule(field.low, field.high, field.shape, horizon) for name, field in spec.fields.items()}
+            result[spec.name] = {name: _schedule(item.low, item.high, item.shape, horizon) for name, item in spec.fields.items()}
         else:
             assert spec.shape is not None and spec.low is not None and spec.high is not None
             result[spec.name] = _schedule(spec.low, spec.high, spec.shape, horizon)
+    for name, value in pinned.items():
+        result[name] = jnp.full((horizon,), value)
     return result
 
 
@@ -110,7 +120,7 @@ def _default_initial(model: BoundModel, initial_exogenous: Exogenous) -> dict[st
 
 
 def _build(case: BenchmarkCase, model: BoundModel) -> tuple[BoundModelBuild, Mapping[str, jax.Array], Exogenous]:
-    exogenous = _exogenous(model, case.horizon)
+    exogenous = _exogenous(model, case.horizon, case.pinned_exogenous)
     initial_exogenous = {name: jax.tree.map(_first, value) for name, value in exogenous.items()}
     initial = _default_initial(model, initial_exogenous)
     holdups = sorted(name for name in initial if name.endswith("volume_m3"))
@@ -217,17 +227,7 @@ def test_g1_boundary_alignment_on_benchmark(case: BenchmarkCase) -> None:
     assert result.verdict is Verdict.PASS, result.reason
 
 
-G3_H2S_XFAIL = pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "caustic loop mode is the range midpoint (50), not the remote code (32), so the ph_setpoint command "
-        "never reaches the pump; see _exogenous in this module"
-    ),
-)
-G3_CASES = [pytest.param(case, marks=G3_H2S_XFAIL, id=case.name) if case.name == "h2s_scrubber" else case for case in CASES]
-
-
-@pytest.mark.parametrize("case", G3_CASES, ids=lambda case: case.name)
+@pytest.mark.parametrize("case", CASES, ids=lambda case: case.name)
 @_precision
 def test_g3_batched_lane_isolation_on_benchmark(case: BenchmarkCase) -> None:
     """Two lanes under vmap: changing one lane's command must not move the other lane's state or sensors."""
