@@ -14,8 +14,6 @@ from process_control.instrumentation import (
     Instrumentation,
     IntervalActuator,
     LoopSetpoint,
-    RampLimitedPump,
-    RampPumpParams,
     SensorBinding,
     actuator_output_signal,
 )
@@ -222,9 +220,7 @@ class BoundModel:
         for name, binding in self.instrumentation.actuators.items():
             actuator_params = params.instruments[binding.params_name]
             if binding.active_signal is not None:
-                if not isinstance(binding.adapter, RampLimitedPump) or not isinstance(actuator_params, RampPumpParams):
-                    raise TypeError("active actuator signals require RampLimitedPump and RampPumpParams")
-                actuator_params = replace(actuator_params, active=inputs[binding.active_signal] >= 0.5)
+                actuator_params = _with_signals(actuator_params, {"active": inputs[binding.active_signal] >= 0.5})
             actuator_states[name] = binding.adapter.reset(actuator_params)
         for name, binding in self.instrumentation.actuators.items():
             inputs[binding.signal] = binding.adapter.output(actuator_states[name])
@@ -358,11 +354,9 @@ class BoundModel:
             command = commands.get(name, binding.adapter.output(actuator_states[name]))
             actuator_params = params.instruments[binding.params_name]
             if binding.active_signal is not None:
-                if not isinstance(binding.adapter, RampLimitedPump) or not isinstance(actuator_params, RampPumpParams):
-                    raise TypeError("active actuator signals require RampLimitedPump and RampPumpParams")
                 active = inputs[binding.active_signal] >= 0.5
                 command = jnp.where(active, command, jnp.zeros_like(command))
-                actuator_params = replace(actuator_params, active=active)
+                actuator_params = _with_signals(actuator_params, {"active": active})
             if binding.continuous is not None:
                 state_name = f"actuator.{name}"
                 signal = binding.continuous(

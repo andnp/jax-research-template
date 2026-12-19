@@ -144,7 +144,7 @@ def _level_loop(setpoint: Action | None) -> PIDLoop:
     return PIDLoop("LIC", "LT", "m3/h", params, RampLimitedPump(), pump, setpoint)
 
 
-def _drain_after_one_step(loop: PIDLoop, action: dict[str, jax.Array], exogenous: Mapping[str, jax.Array] = {}) -> float:
+def _drain_after_one_step(loop: Action | PIDLoop, action: dict[str, jax.Array], exogenous: Mapping[str, jax.Array] = {}) -> float:
     plant = _plant(_level(), loop)
     plant = Plant(
         plant.equipment, plant.transfers, plant.inlets, plant.outlets,
@@ -216,6 +216,16 @@ def test_a_loop_parameter_input_shares_a_port_input_of_the_same_name() -> None:
     )
 
     assert model.instrumentation.loops["LIC"].param_signals == {"mode": "F.flow"}
+
+
+@pytest.mark.parametrize(("active", "drain"), [(0.0, 0.0), (1.0, 20.0)])
+def test_an_inactive_actuator_is_commanded_to_zero(active: float, drain: float) -> None:
+    """A pump whose active input is below 0.5 delivers nothing whatever its 20 m3/h command."""
+    pump = RampPumpParams(jnp.asarray(0.0), jnp.asarray(50.0), jnp.asarray(jnp.inf))
+    on = Exogenous("drain_on", "fraction", 0.0, 1.0)
+    drain_action = Action("drain", "m3/h", 0.0, 50.0, RampLimitedPump(), pump, active=on)
+
+    assert _drain_after_one_step(drain_action, {"drain": jnp.asarray(20.0)}, {"drain_on": jnp.asarray(active)}) == drain
 
 
 def test_a_loop_must_measure_a_declared_measurement() -> None:

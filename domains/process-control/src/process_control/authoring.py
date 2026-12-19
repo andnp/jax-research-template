@@ -49,27 +49,6 @@ class EquipmentPort:
 
 
 @dataclass(frozen=True)
-class Action:
-    """A command the consumer sets each interval, clipped to [low, high], realized through an actuator.
-
-    Without an actuator the command reaches the port directly and starts at low.
-    """
-
-    name: str
-    unit: str
-    low: float | None = None
-    high: float | None = None
-    actuator: IntervalActuator | IntegratedActuator | None = None
-    params: object = None
-
-    def __post_init__(self) -> None:
-        if not self.name:
-            raise ValueError("action name must not be empty")
-        unit_definition(self.unit)
-        _check_bounds(f"action {self.name!r}", self.low, self.high)
-
-
-@dataclass(frozen=True)
 class Exogenous:
     """A boundary signal supplied with each step, valid within [low, high] elementwise over its shape."""
 
@@ -92,6 +71,29 @@ class Exogenous:
 
 
 @dataclass(frozen=True)
+class Action:
+    """A command the consumer sets each interval, clipped to [low, high], realized through an actuator.
+
+    Without an actuator the command reaches the port directly and starts at low. While an `active` input is below
+    0.5 the actuator is commanded to zero and its parameters' `active` field is false.
+    """
+
+    name: str
+    unit: str
+    low: float | None = None
+    high: float | None = None
+    actuator: IntervalActuator | IntegratedActuator | None = None
+    params: object = None
+    active: Exogenous | None = None
+
+    def __post_init__(self) -> None:
+        if not self.name:
+            raise ValueError("action name must not be empty")
+        unit_definition(self.unit)
+        _check_bounds(f"action {self.name!r}", self.low, self.high)
+
+
+@dataclass(frozen=True)
 class Setting:
     """A fixed input, such as a fixed-speed pump's flow or an ambient temperature."""
 
@@ -108,7 +110,8 @@ class PIDLoop:
 
     Without a setpoint action the loop follows the local setpoint in its parameters. The controller is a PID by
     default; any controller instrument fits, such as an on/off valve. `param_inputs` replace the named controller
-    parameters with boundary signals each step, such as an operator's mode or manual output.
+    parameters with boundary signals each step, such as an operator's mode or manual output. `active` gates the
+    loop's actuator as it does an action's.
     """
 
     name: str
@@ -120,6 +123,7 @@ class PIDLoop:
     setpoint: Action | None = None
     controller: ControllerInstrument = field(default_factory=PIDLoopInstrument)
     param_inputs: Mapping[str, Exogenous] = field(default_factory=dict)
+    active: Exogenous | None = None
 
     def __post_init__(self) -> None:
         if not self.name or not self.measurement:
@@ -336,10 +340,10 @@ class Plant:
         for signal, declared in declarations.items():
             signals[signal] = InputSignalSpec(declared.shape if isinstance(declared, Exogenous) else (), declared.unit)
             match declared:
-                case Action(name=name, unit=unit, low=low, high=high, actuator=actuator):
+                case Action(name=name, unit=unit, low=low, high=high, actuator=actuator, active=active):
                     if low is None or high is None:
                         raise ValueError(f"action {name!r} needs low and high to bind")
-                    actuators[signal] = _actuator_binding(actuator, signal, unit)
+                    actuators[signal] = _actuator_binding(actuator, signal, unit, _signal_of(active, shared))
                     actions.append(ActionSpec(name, (), unit, low, high, ActuatorPort(signal)))
                 case Exogenous(name=name, unit=unit, low=low, high=high, shape=shape):
                     exogenous.append(ExogenousSpec(name, signal, shape, unit, low, high))
@@ -353,10 +357,11 @@ class Plant:
                     setpoint=setpoint,
                     controller=controller,
                     param_inputs=param_inputs,
+                    active=active,
                 ):
                     if measurement not in measured:
                         raise ValueError(f"loop {name!r} measures undeclared {measurement!r}")
-                    actuators[signal] = _actuator_binding(actuator, signal, unit)
+                    actuators[signal] = _actuator_binding(actuator, signal, unit, _signal_of(active, shared))
                     setpoint_name = None if setpoint is None else setpoint.name
                     param_signals = {param: shared[exogenous.name] for param, exogenous in param_inputs.items()}
                     loops[name] = LoopBinding(
@@ -403,7 +408,8 @@ class Plant:
     def _input_signals(self) -> tuple[dict[str, dict[str, str]], dict[str, EquipmentInput], dict[str, str]]:
         """Route each declared port to its `<equipment>.<port>` signal; ports sharing an input or loop share the first port's.
 
-        A loop's parameter input shares the signal of a port input of the same name, or else is `<loop>.<parameter>`.
+        A loop's parameter input, or an action's or loop's active input, shares the signal of a port input of the same
+        name, or else is `<owner>.<parameter>` or `<owner>.active`.
         Also returns each named input's signal.
         """
         routes: dict[str, dict[str, str]] = {item.name: {} for item in self.equipment}
@@ -421,9 +427,12 @@ class Plant:
         for item in self.equipment:
             for port, declared in item.inputs.items():
                 routes[item.name][port] = declare(f"{item.name}.{port}", f"{item.name}.{port}", declared)
-        for loop in [declared for declared in declarations.values() if isinstance(declared, PIDLoop)]:
-            for param, exogenous in loop.param_inputs.items():
-                declare(f"{loop.name}.{param}", f"{loop.name}.{param}", exogenous)
+        for owner in [declared for declared in declarations.values() if isinstance(declared, (Action, PIDLoop))]:
+            if isinstance(owner, PIDLoop):
+                for param, exogenous in owner.param_inputs.items():
+                    declare(f"{owner.name}.{param}", f"{owner.name}.{param}", exogenous)
+            if owner.active is not None:
+                declare(f"{owner.name}.active", f"{owner.name}.active", owner.active)
         return routes, declarations, shared
 
     def _instrument_params(self) -> dict[str, object]:
@@ -481,11 +490,17 @@ def _inlet_spec(name: str, inlet: Inlet, flowsheet: Flowsheet) -> ExogenousSpec:
     return ExogenousSpec(name, name, fields=fields)
 
 
-def _actuator_binding(actuator: IntervalActuator | IntegratedActuator | None, signal: str, unit: str) -> ActuatorBinding:
+def _actuator_binding(
+    actuator: IntervalActuator | IntegratedActuator | None, signal: str, unit: str, active: str | None = None
+) -> ActuatorBinding:
     if actuator is None:
-        return ActuatorBinding(PassthroughActuator(), signal, signal, (), unit)
+        return ActuatorBinding(PassthroughActuator(), signal, signal, (), unit, active_signal=active)
     continuous = actuator.continuous_input if isinstance(actuator, IntegratedActuator) else None
-    return ActuatorBinding(actuator, signal, signal, (), unit, continuous=continuous)
+    return ActuatorBinding(actuator, signal, signal, (), unit, active_signal=active, continuous=continuous)
+
+
+def _signal_of(declared: Exogenous | None, shared: Mapping[str, str]) -> str | None:
+    return None if declared is None else shared[declared.name]
 
 
 def _check_bounds(label: str, low: float | None, high: float | None) -> None:
