@@ -83,7 +83,7 @@ class Build[ExogenousT](Protocol):
         """Return transition(state, action, exogenous, key) -> Step, safe under jax.jit and jax.vmap."""
 
     def inventories(self, state: PyTree) -> Mapping[str, jax.Array]:
-        """Inventory per declared scope and basis, e.g. "T101.water" in m3."""
+        """Inventory per declared scope and basis, e.g. "tank.water" in m3."""
 
     def sensors(self, state: PyTree) -> Mapping[str, jax.Array]:
         """Read every declared sensor at a boundary without advancing."""
