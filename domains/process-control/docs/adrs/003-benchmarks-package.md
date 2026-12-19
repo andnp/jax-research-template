@@ -4,15 +4,17 @@
 
 Accepted
 
+**Amendment (2026-12-19):** benchmark plants now declare `Equipment` and a `Plant`, then call `Plant.bind`. The M2 `model.bind` and public `Instrumentation` model below are historical and superseded.
+
 ## Context
 
 The process-control distribution currently has one import package, `process_control`. Its
 `process_control.benchmarks` package combines the reusable Flowsheet SDK with twelve benchmark
 implementations, the registry, and legacy environment factories. The equalization benchmark is
 still implemented by `units.tank.Tank` and the shared `control_slots` evaluator (2026-12-17: `control_slots/` has been removed.). In contrast, M2
-already supplies `model.bind`, a pure-JAX `Model` with explicit `Params`, an opaque `Handle`, named
-sensor readings, and `StepStatus`. A benchmark should compose this SDK model with its constants,
-scenario, reward, and episode rules; it should not add plant physics to the SDK.
+already supplied `model.bind`, a pure-JAX `Model` with explicit `Params`, an opaque `Handle`, named
+sensor readings, and `StepStatus`. Current benchmarks declare `Equipment` and a `Plant`, then call
+`Plant.bind`; benchmark constants, scenarios, rewards, and episode rules remain benchmark-side.
 
 `rl_envs.process_control_bridge` currently resolves names through
 `process_control.benchmarks.registry`, obtains `(reset, step)` factory functions, infers the
@@ -82,7 +84,7 @@ episode's reset observation.
 
 An entry is organized into four explicit parts:
 
-* `datasheet` builds the plant `Flowsheet` and `Instrumentation`, then calls SDK `bind`;
+* `datasheet` declares the plant `Equipment` and `Plant`, then calls `Plant.bind`;
 * `constants` supplies identified `Params` overrides and records the source of those constants;
 * `scenario` generates explicit exogenous values and parameter variation, including noise, drift,
   and periodic disturbances, from the supplied PRNG keys;
@@ -121,7 +123,7 @@ for the eleven unmoved benchmarks until their M5 steps; they are not imported by
 | Module and public symbols | M3/M5 destination | Use while M5 is in progress |
 |---|---|---|
 | `action_space.Action`, `ActionSpace`, `collect`, `names`, `periods`, `low`, `high`, `encode`, `decode` | Benchmark-side action declarations, normalization, and vector encoding in `process_control_benchmarks`; equalization defines its space from its interface. Remove legacy equalization-only use. | `chlorine`, `ph_neutralization`, `bsm1`, `dewatering`, `membrane_fouling`, `anaerobic_digester`, `reject_water`, `drinking_water_train`, `combined_np`, and `h2s_scrubber_drives` use these today; replace them with benchmark-side space metadata at their M5 migration. The legacy registry also uses `ActionSpace` to expose their dimensions and bounds. |
-| `evaluation.Drive`, `ControlSlotsState`, `LoopRecord`, `ControlSlotsOutput`, `initial_state`, `step_controls` | Replace plant-loop evaluation/state with bound SDK `Instrumentation` (`LoopBinding`, controller state, actuator state); replace action hold/counters with benchmark `EnvState`. Remove the equalization-only evaluator path. | `chlorine`, `ph_neutralization`, `bsm1`, `dewatering`, `membrane_fouling`, `anaerobic_digester`, `reject_water`, `drinking_water_train`, `combined_np`, and `h2s_scrubber` use these today; remove each legacy evaluator dependency with its M5 migration. |
+| `evaluation.Drive`, `ControlSlotsState`, `LoopRecord`, `ControlSlotsOutput`, `initial_state`, `step_controls` | Plant-side declarations compile through `Plant.bind` into kernel-private controller and actuator records; action hold/counters belong to benchmark `EnvState`. Remove the equalization-only evaluator path. | (Historical M2 target, amended 2026-12-19.) The bound SDK now compiles `Plant` declarations directly; the public `Instrumentation` / `LoopBinding` adapter layer was deleted in slice 3. |
 | `evaluation.latch_open_actions` | Benchmark-side action decision latch; legacy callers keep its counters and held values in `ControlSlotsState`. M3's fixed-interval scan carries the action without storing latch fields in `EnvState`. | The same ten factories listed for `evaluation` use it today; their latch moves with their M5 migration. |
 | `loop.LoopController`, `LoopResult`, `PIControllerAdapter`, `PIDControllerAdapter`, `Loop` | SDK instrumentation/controller binding and traced loop mode. M2's PI level loop is the equalization path; other plant adapters are added with their M5 migrations. The legacy declaration/adapter path is deleted per migrated benchmark, not wrapped in parallel. | `chlorine`, `bsm1`, and `h2s_scrubber` (including `h2s_scrubber_drives`) use these today; remove each legacy dependency with its M5 migration. |
 | `sources.Fixed`, `Schedule`, `Open`, `Offset`, `Source`, `Setpoint`, `SourceDeclaration`, `collect_open_sources`, `evaluate_source`, `evaluate_setpoint` | Benchmark-side action encoding and benchmark scenario/setpoint construction where the value is agent-facing; reusable controller setpoints and loop modes become SDK instrumentation bindings. Delete the equalization-only imports when its old implementation is removed. | `chlorine`, `ph_neutralization`, `bsm1`, `bsm1_avn` (and its initial-state helper), `dewatering`, `membrane_fouling`, `anaerobic_digester`, `reject_water`, `drinking_water_train`, `combined_np`, and `h2s_scrubber` (including `h2s_scrubber_drives`) use these today; remove callers with each M5 migration. |
