@@ -3,8 +3,6 @@ from dataclasses import dataclass
 
 import jax
 import jax.numpy as jnp
-from process_control.components import ComponentSchema
-from process_control.fields import EvaluationGroup, GroupResult, LocalField, Phase, PortSpec, StreamField
 from process_control.flowsheet import FlowsheetReport, Node, Port, build_flowsheet
 from process_control.instrumentation import (
     ActuatorBinding,
@@ -35,80 +33,13 @@ from process_control.units.anaerobic_digester import (
     digester_liquid_schema,
     inorganic_carbon_state,
 )
+from process_control.units.feed_source import FeedSource
 
 from process_control_benchmarks.anaerobic_digester.config import AnaerobicDigesterConfig
 
 ATMOSPHERIC_PRESSURE_PA = 101_325.0
 FEED_NODE = "feed_source"
 DIGESTER_NODE = "digester"
-
-
-@dataclass(frozen=True)
-class DigesterFeedSource:
-    """Assemble the action-controlled feed stream from its COD scenario signal."""
-
-    schema: ComponentSchema
-    temperature_k: float
-
-    @property
-    def inlet_ports(self) -> dict[str, PortSpec]:
-        return {}
-
-    @property
-    def outlet_ports(self) -> dict[str, PortSpec]:
-        return {"out": PortSpec(self.schema, Phase.LIQUID)}
-
-    @property
-    def evaluation_groups(self) -> tuple[EvaluationGroup, ...]:
-        return (
-            EvaluationGroup("flow", outputs=(LocalField("out", StreamField.FLOW),), reads=(), input_names=("feed_flow",)),
-            EvaluationGroup(
-                "components", outputs=(LocalField("out", StreamField.COMPONENTS),), reads=(), input_names=("feed_cod",)
-            ),
-            EvaluationGroup(
-                "context",
-                outputs=(LocalField("out", StreamField.TEMPERATURE), LocalField("out", StreamField.PRESSURE)),
-                reads=(),
-            ),
-        )
-
-    @property
-    def input_ports(self) -> tuple[str, ...]:
-        return ("feed_flow", "feed_cod")
-
-    @property
-    def stateful(self) -> bool:
-        return False
-
-    def evaluate_group(
-        self,
-        group_name: str,
-        state: None,
-        reads: Mapping[LocalField, jax.Array],
-        inputs: Mapping[str, jax.Array],
-        params: None,
-    ) -> GroupResult:
-        del state, reads, params
-        match group_name:
-            case "flow":
-                return GroupResult((inputs["feed_flow"],))
-            case "components":
-                return GroupResult((jnp.atleast_1d(inputs["feed_cod"]),))
-            case "context":
-                return GroupResult((jnp.asarray(self.temperature_k), jnp.asarray(ATMOSPHERIC_PRESSURE_PA)))
-            case _:
-                raise ValueError(f"digester feed source has no group {group_name!r}")
-
-    def derivatives(
-        self, state: None, inlets: Mapping[str, Stream], inputs: Mapping[str, jax.Array], params: None,
-        outlets: Mapping[str, Stream],
-    ) -> None:
-        del state, inlets, inputs, params
-        return None
-
-    def project(self, state: None, params: None) -> None:
-        del params
-        return state
 
 
 def build_anaerobic_digester_model(config: AnaerobicDigesterConfig) -> BoundModel:
@@ -119,9 +50,9 @@ def build_anaerobic_digester_model(config: AnaerobicDigesterConfig) -> BoundMode
     flowsheet = build_flowsheet(
         {
             FEED_NODE: Node(
-                DigesterFeedSource(feed_schema, config.feed_temperature + 273.15),
+                FeedSource(feed_schema, config.feed_temperature + 273.15, ATMOSPHERIC_PRESSURE_PA),
                 None,
-                inputs={"feed_flow": "feed_flow", "feed_cod": "feed_cod"},
+                inputs={"flow": "feed_flow", "components": "feed_cod"},
                 policy=finite_only_policy(),
             ),
             DIGESTER_NODE: Node(
