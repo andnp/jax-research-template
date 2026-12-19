@@ -15,6 +15,7 @@ from process_control.flowsheet import Flowsheet, Node, Port, RhsEvaluation, Samp
 from process_control.instrumentation import (
     ActuatorBinding,
     ActuatorPort,
+    ControllerInstrument,
     InputSignalSpec,
     Instrumentation,
     IntegratedActuator,
@@ -105,7 +106,8 @@ class Setting:
 class PIDLoop:
     """A loop driving its port's actuator from a measurement toward a setpoint.
 
-    Without a setpoint action the loop follows the local setpoint in its parameters.
+    Without a setpoint action the loop follows the local setpoint in its parameters. The controller is a PID by
+    default; any controller instrument fits, such as an on/off valve.
     """
 
     name: str
@@ -115,7 +117,7 @@ class PIDLoop:
     actuator: IntervalActuator | IntegratedActuator
     actuator_params: object = None
     setpoint: Action | None = None
-    controller: PIDLoopInstrument = field(default_factory=PIDLoopInstrument)
+    controller: ControllerInstrument = field(default_factory=PIDLoopInstrument)
 
     def __post_init__(self) -> None:
         if not self.name or not self.measurement:

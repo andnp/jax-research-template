@@ -172,6 +172,31 @@ def test_a_loop_without_a_setpoint_action_follows_its_local_setpoint() -> None:
     assert drain == pytest.approx(35.0, rel=1e-12)
 
 
+@dataclass(frozen=True)
+class _OnOff:
+    """Close (output 0) at or above the threshold in its parameters; otherwise open (output 1)."""
+
+    def reset(self, key: jax.Array, params: jax.Array) -> jax.Array:
+        del key, params
+        return jnp.asarray(False)
+
+    def update(
+        self, state: jax.Array, measurement: jax.Array, setpoint: jax.Array, params: jax.Array, dt: jax.Array
+    ) -> tuple[jax.Array, jax.Array]:
+        del state, setpoint, dt
+        closed = measurement >= params
+        return closed, (~closed).astype(measurement.dtype)
+
+
+@pytest.mark.parametrize(("close_at", "drain"), [(1.8, 0.0), (3.0, 1.0)])
+def test_a_loop_can_use_any_controller(close_at: float, drain: float) -> None:
+    """An on/off controller at the 2 m level closes its 1 m3/h drain only when that level reaches its threshold."""
+    pump = RampPumpParams(jnp.asarray(0.0), jnp.asarray(50.0), jnp.asarray(jnp.inf))
+    loop = PIDLoop("LS", "LT", "m3/h", jnp.asarray(close_at), RampLimitedPump(), pump, controller=_OnOff())
+
+    assert _drain_after_one_step(loop, {}) == drain
+
+
 def test_a_loop_must_measure_a_declared_measurement() -> None:
     loop = _level_loop(None)
     plant = _plant(_level(), PIDLoop("LIC", "LT9", loop.unit, loop.params, loop.actuator, loop.actuator_params))
