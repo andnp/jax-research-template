@@ -16,7 +16,7 @@ limit=${LIMIT:-30m}
 
 count() {
     NPROC=1 timeout "$limit" taskset -c "$core" perf stat -e instructions:u -x, \
-        uv run python scripts/benchmark_env_throughput.py --seeds "$seeds" --steps "$steps" --repeats "$2" "$1" \
+        uv run python scripts/benchmark_env_throughput.py --lanes "$seeds" --steps "$steps" --repeats "$2" "$1" \
         2>&1 >/dev/null | grep instructions | cut -d, -f1
 }
 
