@@ -16,6 +16,8 @@ from process_control.instrumentation import (
     ActuatorPort,
     InputSignalSpec,
     Instrumentation,
+    IntegratedActuator,
+    IntervalActuator,
     PassthroughActuator,
     PassthroughInstrument,
     SensorBinding,
@@ -44,12 +46,17 @@ class EquipmentPort:
 
 @dataclass(frozen=True)
 class Action:
-    """A command the consumer sets each interval, clipped to [low, high]; it starts at low."""
+    """A command the consumer sets each interval, clipped to [low, high], realized through an actuator.
+
+    Without an actuator the command reaches the port directly and starts at low.
+    """
 
     name: str
     unit: str
     low: float | None = None
     high: float | None = None
+    actuator: IntervalActuator | IntegratedActuator | None = None
+    params: object = None
 
     def __post_init__(self) -> None:
         if not self.name:
@@ -268,24 +275,21 @@ class Plant:
         flowsheet = self.compile()
         signals: dict[str, InputSignalSpec] = {}
         actuators: dict[str, ActuatorBinding] = {}
-        defaults: dict[str, object] = {}
         actions: list[ActionSpec] = []
         exogenous: list[ExogenousSpec] = []
         _, declarations = self._input_signals()
         for signal, declared in declarations.items():
             signals[signal] = InputSignalSpec((), declared.unit)
             match declared:
-                case Action(name=name, unit=unit, low=low, high=high):
+                case Action(name=name, unit=unit, low=low, high=high, actuator=actuator):
                     if low is None or high is None:
                         raise ValueError(f"action {name!r} needs low and high to bind")
-                    actuators[name] = ActuatorBinding(PassthroughActuator(), signal, name, (), unit)
-                    defaults[name] = jnp.asarray(low)
-                    actions.append(ActionSpec(name, (), unit, low, high, ActuatorPort(name)))
+                    actuators[signal] = _actuator_binding(actuator, signal, unit)
+                    actions.append(ActionSpec(name, (), unit, low, high, ActuatorPort(signal)))
                 case Exogenous(name=name, unit=unit, low=low, high=high):
                     exogenous.append(ExogenousSpec(name, signal, (), unit, low, high))
-                case Setting(value=value, unit=unit):
-                    actuators[signal] = ActuatorBinding(PassthroughActuator(), signal, signal, (), unit)
-                    defaults[signal] = jnp.asarray(value)
+                case Setting(unit=unit):
+                    actuators[signal] = _actuator_binding(None, signal, unit)
         for item in self.equipment:
             outlets = item.unit.outlet_ports
             for outlet, port in _held_outlets(item.unit).items():
@@ -294,16 +298,14 @@ class Plant:
         sensors: dict[str, SensorBinding] = {}
         observations: list[SensorSpec] = []
         for measurement in self.measurements:
-            if measurement.name in defaults:
-                raise ValueError(f"measurement {measurement.name!r} collides with an input declaration's instrument")
             sensors[measurement.name] = SensorBinding(measurement.instrument, measurement.name, (), measurement.unit, measurement.reference)
-            defaults[measurement.name] = _initial_values(measurement.params)
             if measurement.observed:
                 if measurement.low is None or measurement.high is None:
                     raise ValueError(f"observed measurement {measurement.name!r} needs low and high to bind")
                 observations.append(
                     SensorSpec(measurement.name, (), measurement.unit, measurement.low, measurement.high, measurement.name)
                 )
+        defaults = {name: _initial_values(params) for name, params in self._instrument_params().items()}
         instrumentation = Instrumentation(sensors, actuators, {}, signals, defaults)
         return bind(
             flowsheet,
@@ -330,8 +332,25 @@ class Plant:
                 routes[item.name][port] = signal
         return routes, declarations
 
+    def _instrument_params(self) -> dict[str, object]:
+        """Instrument parameters as declared: actuators under their signal, measurements under their name."""
+        params: dict[str, object] = {}
+        for signal, declared in self._input_signals()[1].items():
+            match declared:
+                case Action(low=low, actuator=None):
+                    params[signal] = None if low is None else jnp.asarray(low)
+                case Action(params=actuator_params):
+                    params[signal] = actuator_params
+                case Setting(value=value):
+                    params[signal] = jnp.asarray(value)
+        for measurement in self.measurements:
+            if measurement.name in params:
+                raise ValueError(f"measurement {measurement.name!r} collides with an input declaration's instrument")
+            params[measurement.name] = measurement.params
+        return params
+
     def parameter_space(self) -> ParameterSpace:
-        instruments = {measurement.name: measurement.params for measurement in self.measurements}
+        instruments = self._instrument_params()
         source = Params(nodes={item.name: item.params for item in self.equipment}, instruments=instruments)
         template = Params(
             nodes={item.name: _initial_values(item.params) for item in self.equipment},
@@ -345,6 +364,13 @@ class Plant:
         if not coordinates:
             raise ValueError("plant declares no fitted equipment or instrument parameters")
         return ParameterSpace(coordinates, template)
+
+
+def _actuator_binding(actuator: IntervalActuator | IntegratedActuator | None, signal: str, unit: str) -> ActuatorBinding:
+    if actuator is None:
+        return ActuatorBinding(PassthroughActuator(), signal, signal, (), unit)
+    continuous = actuator.continuous_input if isinstance(actuator, IntegratedActuator) else None
+    return ActuatorBinding(actuator, signal, signal, (), unit, continuous=continuous)
 
 
 def _check_bounds(label: str, low: float | None, high: float | None) -> None:

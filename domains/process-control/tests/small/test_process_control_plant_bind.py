@@ -19,9 +19,10 @@ from process_control.authoring import (
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.fields import Phase, PortSpec, PrescribedContext
 from process_control.flowsheet import Mixer
+from process_control.instrumentation import RampLimitedPump, RampPumpParams
 from process_control.integration_policy import finite_only_policy
 from process_control.inventory import HoldupState
-from process_control.measurements import ScaleReference, StateReference
+from process_control.measurements import ScaleReference, StateReference, input_signal_reference
 from process_control.model import Params
 from process_control.sensors.dead_time import DeadTimeParams, DeadTimeSensor
 from process_control.streams import Stream
@@ -31,9 +32,10 @@ from process_control.units.hydraulics import PrismaticGeometry
 
 AREA_M2 = 2.0
 SCHEMA = ComponentSchema(("tracer",), (False,), (0.0,), (ComponentBasis("kg/m3", Quantity.SPECIES, "tracer"),))
+DRAIN = Action("drain", "m3/h", 0.0, 50.0)
 
 
-def _plant(level: Measurement) -> Plant:
+def _plant(level: Measurement, drain: Action = DRAIN) -> Plant:
     tank = VariableHoldup(SCHEMA, inlets=("feed",), draws=("out",), context=PrescribedContext(pressure_pa=101_325.0))
     return Plant(
         (
@@ -43,7 +45,7 @@ def _plant(level: Measurement) -> Plant:
             ),
             Equipment(
                 "T", tank, HoldupParams(v_min_m3=0.0, geometry=PrismaticGeometry(AREA_M2)), holdup_policy(tank),
-                {"q_out": Action("drain", "m3/h", 0.0, 50.0), "temperature_k": Setting(293.15, "K")},
+                {"q_out": drain, "temperature_k": Setting(293.15, "K")},
             ),
         ),
         (Transfer(EquipmentPort("F", "out"), EquipmentPort("T", "feed")),),
@@ -92,6 +94,23 @@ def test_bound_plant_steps_with_settings_held_and_actions_clipped() -> None:
 
     assert bool(status.action_clipped["drain"])
     assert float(sensors["LT"]) == pytest.approx((4.0 - 20.0 / 60.0) / AREA_M2, rel=1e-12)
+
+
+def test_an_action_drives_its_port_through_an_integrated_actuator() -> None:
+    """A ramp-limited pump starting at rest reaches 1 m3/h one minute after a 50 m3/h command at 60 m3/h per hour."""
+    pump = Action("drain", "m3/h", 0.0, 50.0, RampLimitedPump(), RampPumpParams(jnp.asarray(0.0), jnp.asarray(50.0), jnp.asarray(60.0)))
+    plant = _plant(_level(), pump)
+    plant = Plant(
+        plant.equipment, plant.transfers, plant.inlets, plant.outlets,
+        (*plant.measurements, Measurement("FT", input_signal_reference("drain"), "m3/h", 0.0, 50.0)),
+    )
+    with jax.enable_x64(True):
+        model = plant.bind((60.0, "s"), 4, _initial)
+        params = model.default_params()
+        handle, _, _ = model.init(jax.random.key(0), params, {"feed_flow": jnp.asarray(30.0)})
+        _, sensors, _ = model.step(handle, {"drain": jnp.asarray(50.0)}, {"feed_flow": jnp.asarray(30.0)}, jax.random.key(1), params)
+
+    assert float(sensors["FT"]) == pytest.approx(1.0, rel=1e-12)
 
 
 def test_observed_measurement_needs_bounds_to_bind() -> None:
