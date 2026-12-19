@@ -239,15 +239,9 @@ def _exogenous(
         "temperature": temperature,
         "temperature_k": temperature + ZERO_CELSIUS,
     }
-    seen_actions: set[str] = set()
     for name, drive in config.drives.items():
         if isinstance(drive, Fixed):
             exogenous[f"drive_{name}"] = actions[name]
-        elif isinstance(drive, Open):
-            if drive.action in seen_actions:
-                exogenous[f"drive_{name}"] = actions[name]
-            else:
-                seen_actions.add(drive.action)
     return exogenous
 
 

@@ -161,6 +161,19 @@ def test_bsm1_environment_runs_one_decision_with_latched_actions() -> None:
     assert jnp.isfinite(info["effluent_quality"])
 
 
+def test_reactors_sharing_an_aeration_command_follow_one_lagged_kla() -> None:
+    """Reactors 3 and 4 share the kla_34 command, so both lag from 10 toward 15 h-1 together."""
+    environment = make_bsm1_environment(BSM1Config(decision_intervals=1))
+    params = environment.default_params()
+    _, state = environment.reset(jax.random.PRNGKey(0), params)
+
+    _, next_state, _, _, _ = environment.step(jax.random.PRNGKey(1), state, jnp.asarray((15.0, 3.5, 385.0 / 24.0)), params)
+
+    sensors = next_state.scenario_state.last_sensors
+    assert sensors["kla_4"] == sensors["kla_3"]
+    assert 10.0 < sensors["kla_3"] < 15.0
+
+
 def test_recorded_temperature_starts_at_the_selected_record_day() -> None:
     """A configured hourly temperature record begins at its selected day."""
     temperature = jnp.arange(48, dtype=jnp.float64) + 5.0

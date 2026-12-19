@@ -1,5 +1,5 @@
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import override
 
 import jax
@@ -163,7 +163,14 @@ def build_bsm1_model(config: BSM1Config | None = None) -> BoundModel:
         BSM1_LAYOUT.biology.composition_matrix(BSM1_LAYOUT.biology.kinetics_params),
         BSM1_LAYOUT.volumes,
     )
-    nodes = {**base.nodes, "performance": Node(performance, None, {name: name for name in performance.input_ports}, policy=finite_only_policy())}
+    shared_handles = _shared_handles(selected)
+    nodes = {
+        name: replace(node, inputs={port: shared_handles.get(signal, signal) for port, signal in node.inputs.items()})
+        for name, node in {
+            **base.nodes,
+            "performance": Node(performance, None, {name: name for name in performance.input_ports}, policy=finite_only_policy()),
+        }.items()
+    }
     connections = [
         (source, inlet)
         for inlet, source in base.sources.items()
@@ -182,7 +189,9 @@ def build_bsm1_model(config: BSM1Config | None = None) -> BoundModel:
         {"effluent": Port("performance", "out_effluent"), "waste": Port("performance", "out_waste")},
     )
     schema = BSM1_LAYOUT.biology.schema
-    signals = {name: InputSignalSpec((), "h-1" if name.startswith("kla_") else "m3/h") for name in HANDLES}
+    signals = {
+        name: InputSignalSpec((), "h-1" if name.startswith("kla_") else "m3/h") for name in HANDLES if name not in shared_handles
+    }
     signals.update(
         {
             "q_underflow": InputSignalSpec((), "m3/h"),
@@ -276,9 +285,10 @@ def build_bsm1_model(config: BSM1Config | None = None) -> BoundModel:
     IndexReference(StateReference("reactor_5"), schema.index("s_o")),
 )
     for name in HANDLES:
-        unit = _scalar_signal_unit(signals[name])
-        is_actuated = name in actuated_handles
-        sensor_source = f"actuator.{name}.output" if is_actuated else name
+        source = shared_handles.get(name, name)
+        unit = _scalar_signal_unit(signals[source])
+        is_actuated = source in actuated_handles
+        sensor_source = f"actuator.{source}.output" if is_actuated else source
         sensors[name] = SensorBinding(
     PassthroughInstrument(),
     name,
@@ -309,16 +319,14 @@ def build_bsm1_model(config: BSM1Config | None = None) -> BoundModel:
     action_names: set[str] = set()
     actuator_initial: dict[str, jax.Array] = {}
     for index, name in enumerate(HANDLES):
-        unit = _scalar_signal_unit(signals[name])
+        unit = _scalar_signal_unit(signals[shared_handles.get(name, name)])
         drive = selected.drives[name]
         initial_output = OPEN_LOOP_HANDLES[index]
         if isinstance(drive, Fixed):
             initial_output = drive.value
             exogenous_drives.append(_drive_signal_spec(name))
         elif isinstance(drive, Open):
-            if drive.action in action_names:
-                exogenous_drives.append(_drive_signal_spec(name))
-            else:
+            if drive.action not in action_names:
                 action_names.add(drive.action)
                 adapter = LaggedActuator(initial_output, BSM1_KLA_ACTUATOR) if name.startswith("kla_") else PassthroughActuator()
                 actuators[name] = ActuatorBinding(
@@ -428,7 +436,6 @@ def build_bsm1_model(config: BSM1Config | None = None) -> BoundModel:
         "temperature_k": FieldSpec((), "K", 273.15, 323.15),
         "pressure_pa": FieldSpec((), "Pa", 101325.0, 101325.0),
     }
-    fixed_and_duplicate = tuple(exogenous_drives)
     specs = Interface(
         exogenous=(
             ExogenousSpec("influent", "influent", fields=influent_fields),
@@ -436,7 +443,7 @@ def build_bsm1_model(config: BSM1Config | None = None) -> BoundModel:
             ExogenousSpec("influent_flow", "influent_flow", (), "m3/h", 0.0, 1e6),
             ExogenousSpec("temperature", "temperature", (), "degC", 0.0, 35.0),
             ExogenousSpec("temperature_k", "temperature_k", (), "K", 273.15, 323.15),
-            *fixed_and_duplicate,
+            *exogenous_drives,
         ),
         actions=tuple(action_specs),
         sensors=tuple(SensorSpec(name, binding.shape, binding.unit, 0.0, 1e12, name) for name, binding in sensors.items()),
@@ -498,6 +505,19 @@ def _sensor(
     unit,
     read,
 )
+
+
+def _shared_handles(config: BSM1Config) -> dict[str, str]:
+    """Each handle whose open action an earlier handle already drives, mapped to that earlier handle."""
+    first: dict[str, str] = {}
+    shared: dict[str, str] = {}
+    for name in HANDLES:
+        drive = config.drives[name]
+        if isinstance(drive, Open):
+            shared_with = first.setdefault(drive.action, name)
+            if shared_with != name:
+                shared[name] = shared_with
+    return shared
 
 
 def _drive_signal_spec(name: str) -> ExogenousSpec:
