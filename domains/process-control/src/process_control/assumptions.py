@@ -181,11 +181,7 @@ def build_assumption_evidence(
     if table.problems:
         raise ValueError(f"assumption table has unresolved rows: {', '.join(row.path for row in table.problems)}")
     input_hashes = tuple((name, sha256(data).hexdigest()) for name, data in sorted(inputs.items()))
-    body = {
-        "inputs": dict(input_hashes),
-        "timing_convention": timing_convention,
-        "table": [_row_record(row) for row in table.rows],
-    }
+    body = _evidence_body(dict(input_hashes), timing_convention, table)
     decisions = [
         Decision("conversion-basis", "values stay in their declared registry unit; no conversion is applied"),
         Decision("timing-convention", timing_convention),
@@ -213,5 +209,149 @@ def _row_record(row: AssumptionRow) -> dict[str, Any]:
     }
 
 
+def _evidence_body(inputs: Mapping[str, str], timing_convention: str, table: AssumptionTable) -> dict[str, Any]:
+    return {
+        "inputs": dict(inputs),
+        "timing_convention": timing_convention,
+        "table": [_row_record(row) for row in table.rows],
+    }
+
+
 def _canonical_bytes(body: Mapping[str, Any]) -> bytes:
     return json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
+
+
+def to_json(evidence: AssumptionEvidence) -> str:
+    """Serialize evidence as JSON that `from_json` reads back to an equal record."""
+    body = _evidence_body(dict(evidence.inputs), evidence.timing_convention, evidence.table)
+    provenance = evidence.provenance
+    document = {
+        **body,
+        "provenance": {
+            "data_sha256": provenance.data_sha256,
+            "package_versions": [list(item) for item in provenance.package_versions],
+            "git_sha": provenance.git_sha,
+            "decisions": [{"name": item.name, "reason": item.reason} for item in provenance.decisions],
+        },
+    }
+    return json.dumps(document, indent=2, sort_keys=True) + "\n"
+
+
+def from_json(text: str) -> AssumptionEvidence:
+    """Read evidence back, refusing content whose recomputed hash differs from the saved one."""
+    document = json.loads(text)
+    table = AssumptionTable(tuple(_row_from_record(record) for record in document["table"]))
+    inputs = tuple(sorted((name, digest) for name, digest in document["inputs"].items()))
+    saved = document["provenance"]
+    provenance = Provenance(
+        data_sha256=saved["data_sha256"],
+        package_versions=tuple((name, version) for name, version in saved["package_versions"]),
+        git_sha=saved["git_sha"],
+        decisions=tuple(Decision(item["name"], item["reason"]) for item in saved["decisions"]),
+    )
+    body = _evidence_body(dict(inputs), document["timing_convention"], table)
+    if sha256(_canonical_bytes(body)).hexdigest() != provenance.data_sha256:
+        raise ValueError("evidence hash does not match its contents")
+    return AssumptionEvidence(document["timing_convention"], inputs, table, provenance)
+
+
+def _row_from_record(record: dict[str, Any]) -> AssumptionRow:
+    assumption = None
+    if record["assumption"] is not None:
+        fields = dict(record["assumption"])
+        fields["evidence"] = EvidenceKind(fields["evidence"])
+        fields["depends_on"] = tuple(fields["depends_on"])
+        assumption = Assumption(**fields)
+    coordinate = None if record["coordinate"] is None else ParameterCoordinate(**record["coordinate"])
+    return AssumptionRow(
+        record["path"],
+        RowStatus(record["status"]),
+        assumption,
+        coordinate,
+        record["value"],
+        record["detail"],
+    )
+
+
+def to_markdown(evidence: AssumptionEvidence) -> str:
+    """Render evidence as Markdown tables built from the same rows and provenance as the JSON."""
+    table = evidence.table
+    provenance = evidence.provenance
+    packages = ", ".join(f"{name} {version}" for name, version in provenance.package_versions)
+    lines = [
+        "# Assumption evidence",
+        "",
+        f"- Timing convention: {_cell(evidence.timing_convention)}",
+        f"- Revision: `{provenance.git_sha}`",
+        f"- Evidence SHA-256: `{provenance.data_sha256}`",
+        f"- Packages: {_cell(packages)}",
+        "",
+        "## Fitted coordinates",
+        "",
+        "| # | Name | Path | Value | Lower | Upper | Unit | Evidence | Range basis | Source |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    for index, row in enumerate(table.fitted):
+        coordinate = _required(row.coordinate, row.path)
+        item = _declared(row)
+        lines.append(
+            _line(
+                index,
+                coordinate.name,
+                row.path,
+                row.value,
+                coordinate.lower,
+                coordinate.upper,
+                coordinate.unit or "",
+                item.evidence,
+                item.range_basis or "",
+                item.source,
+            )
+        )
+    lines += [
+        "",
+        "## Fixed inputs",
+        "",
+        "| Path | Value | Unit | Evidence | Varies | Depends on | Source | Reason | Decision if wrong |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    for row in table.rows:
+        if row.coordinate is None:
+            item = _declared(row)
+            depends = ", ".join(item.depends_on)
+            lines.append(
+                _line(
+                    row.path,
+                    row.value,
+                    item.unit,
+                    item.evidence,
+                    item.varies,
+                    depends,
+                    item.source,
+                    item.reason,
+                    item.decision_if_wrong,
+                )
+            )
+    lines += ["", "## Decisions", ""]
+    lines += [f"- `{item.name}`: {_cell(item.reason)}" for item in provenance.decisions]
+    lines += ["", "## Inputs", ""]
+    lines += [f"- `{name}`: `{digest}`" for name, digest in evidence.inputs]
+    return "\n".join(lines) + "\n"
+
+
+def _declared(row: AssumptionRow) -> Assumption:
+    return _required(row.assumption, row.path)
+
+
+def _required[T](value: T | None, path: str) -> T:
+    if value is None:
+        raise ValueError(f"row {path!r} has no declared assumption")
+    return value
+
+
+def _line(*cells: object) -> str:
+    return "| " + " | ".join(_cell(cell) for cell in cells) + " |"
+
+
+def _cell(value: object) -> str:
+    return str(value).replace("|", "\\|").replace("\n", " ")
