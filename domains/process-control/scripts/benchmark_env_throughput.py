@@ -1,8 +1,10 @@
 """Measure vmapped benchmark throughput with one independently keyed rollout per lane."""
 
 import argparse
+import statistics
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
 import jax
@@ -29,7 +31,7 @@ class _Environment(Protocol):
     ) -> tuple[jax.Array, object, jax.Array, jax.Array, dict[str, jax.Array]]: ...
 
 
-def measure(name: str, lanes: int, steps: int, repeats: int) -> tuple[float, float]:
+def measure(name: str, lanes: int, steps: int, repeats: int) -> tuple[float, list[float]]:
     entry = next(entry for entry in BENCHMARK_REGISTRY if entry.name == name)
     with jax.enable_x64(entry.requires_x64):
         environment = create_environment(entry, {})
@@ -59,7 +61,36 @@ def measure(name: str, lanes: int, steps: int, repeats: int) -> tuple[float, flo
             start = time.perf_counter()
             jax.block_until_ready(rollout(keys))
             timings.append(time.perf_counter() - start)
-    return lanes * steps / min(timings), compile_s
+    return compile_s, timings
+
+
+@dataclass(frozen=True)
+class Spread:
+    min: float
+    median: float
+    max: float
+
+
+@dataclass(frozen=True)
+class Case:
+    benchmark: str
+    lanes: int
+    steps: int
+    compile_s: float
+    wall_s: Spread
+    steps_per_s: Spread
+
+
+def summarize(name: str, lanes: int, steps: int, compile_s: float, timings: list[float]) -> Case:
+    work = lanes * steps
+    return Case(
+        benchmark=name,
+        lanes=lanes,
+        steps=steps,
+        compile_s=compile_s,
+        wall_s=Spread(min(timings), statistics.median(timings), max(timings)),
+        steps_per_s=Spread(work / max(timings), work / statistics.median(timings), work / min(timings)),
+    )
 
 
 def main() -> None:
@@ -69,10 +100,16 @@ def main() -> None:
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("names", nargs="*", default=[entry.name for entry in BENCHMARK_REGISTRY])
     args = parser.parse_args()
+    print("benchmark            lanes  wall_s min/median/max             env-steps/s min/median/max          compile")
     for name in args.names:
         for lanes in args.lanes:
-            rate, compile_s = measure(name, lanes, args.steps, args.repeats)
-            print(f"{name:20s} lanes={lanes:3d} {rate:12.0f} env-steps/s compile {compile_s:6.1f}s")
+            compile_s, timings = measure(name, lanes, args.steps, args.repeats)
+            case = summarize(name, lanes, args.steps, compile_s, timings)
+            wall, rate = case.wall_s, case.steps_per_s
+            print(
+                f"{name:20s} lanes={lanes:3d} {wall.min:8.4f} {wall.median:8.4f} {wall.max:8.4f}"
+                f"  {rate.min:10.0f} {rate.median:10.0f} {rate.max:10.0f}  {compile_s:6.1f}s"
+            )
 
 
 if __name__ == "__main__":
