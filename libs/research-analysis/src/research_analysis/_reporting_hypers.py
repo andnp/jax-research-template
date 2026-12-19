@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import replace
 from typing import Any, overload
 
 import numpy as np
@@ -13,8 +14,10 @@ from research_analysis._reporting_models import (
     HyperparameterSliceReport,
 )
 from research_analysis._reporting_warnings import small_sample_coverage_warning
+from research_analysis.aggregates import performance_percentiles
 from research_analysis.dataset.types import ExperimentDataset
 from research_analysis.diagnostics.types import InsufficientDataCell, InsufficientDataError
+from research_analysis.duplicates import duplicate_seed_error
 from research_analysis.performance import FINAL_VALUE, PerformanceMeasure, dataset_run_scores
 from research_analysis.tuning import _build_hyper_matrix, hierarchical_bootstrap_ci, hierarchical_bootstrap_difference_ci
 
@@ -532,3 +535,80 @@ def _slice_hypers_group(
     )
 
     return report
+
+
+def cross_environment_hypers(
+    dataset: ExperimentDataset,
+    metric_name: str,
+    group_by: Sequence[str] = (),
+    *,
+    higher_is_better: bool = True,
+    confidence_level: float = 0.95,
+    n_resamples: int = 10_000,
+    min_samples: int = 3,
+    random_seed: int = 0,
+    measure: PerformanceMeasure = FINAL_VALUE,
+) -> dict[tuple[Any, ...], HyperparameterConfigReport]:
+    """Select one configuration per ``group_by`` combination for every environment at once.
+
+    Each run scores its performance percentile in its environment: its place in the equal-weight mixture of
+    every condition's runs there, over all configurations and seeds. A configuration's seed then scores its
+    mean percentile over the environments, and the usual bias-corrected search runs on those scores. A seed
+    that lacks any environment for a configuration is left out with every one of its runs.
+    """
+    environment = dataset.dimensions.environment
+    condition = dataset.dimensions.condition
+    if environment is None:
+        raise ValueError("cross-environment selection needs a declared environment dimension")
+    if environment in group_by:
+        raise ValueError("cross-environment selection cannot group by the environment it selects across")
+    declared_axes = {axis.name for axis in dataset.dimensions.sweep_axes}
+    unit_axes = [*group_by, *sorted(declared_axes - set(group_by))]
+    records = _load_dataset_hyperparameter_records(
+        dataset, sorted({*unit_axes, environment, condition}), metric_name, measure
+    )
+    sign = 1.0 if higher_is_better else -1.0
+
+    by_environment: dict[Any, list[dict[str, Any]]] = {}
+    for record in records:
+        by_environment.setdefault(record["hypers"][environment], []).append(record)
+    units: dict[tuple[tuple[Any, ...], int], dict[Any, tuple[int, float]]] = {}
+    for name, members in by_environment.items():
+        references: dict[Any, list[float]] = {}
+        for record in members:
+            references.setdefault(record["hypers"][condition], []).append(sign * record["value"])
+        scores = np.array([sign * record["value"] for record in members])
+        percentiles = performance_percentiles(scores, [np.array(values) for values in references.values()])
+        for record, percentile in zip(members, percentiles, strict=True):
+            unit = (tuple(record["hypers"][axis] for axis in unit_axes), record["seed"])
+            runs = units.setdefault(unit, {})
+            if name in runs:
+                cell = f"configuration {dict(zip(unit_axes, unit[0], strict=True))} in {name}"
+                raise duplicate_seed_error(cell, unit[1], (runs[name][0], record["run_id"]))
+            runs[name] = (record["run_id"], float(percentile))
+
+    complete = {unit: runs for unit, runs in units.items() if len(runs) == len(by_environment)}
+    incomplete = [run_id for unit, runs in units.items() if unit not in complete for run_id, _ in runs.values()]
+    unit_runs = {min(run_id for run_id, _ in runs.values()): runs for runs in complete.values()}
+    groups: dict[tuple[Any, ...], list[dict[str, Any]]] = {}
+    for (key, seed), runs in complete.items():
+        hypers = dict(zip(unit_axes, key, strict=True))
+        mean = float(np.mean([percentile for _, percentile in runs.values()]))
+        record = {"run_id": min(run_id for run_id, _ in runs.values()), "seed": seed, "value": mean, "hypers": hypers}
+        groups.setdefault(key[: len(group_by)], []).append(record)
+
+    reports: dict[tuple[Any, ...], HyperparameterConfigReport] = {}
+    for key, group_records in groups.items():
+        report = _best_hypers_group(
+            group_records,
+            free_axes=unit_axes[len(group_by) :],
+            higher_is_better=True,
+            confidence_level=confidence_level,
+            n_resamples=n_resamples,
+            min_samples=min_samples,
+            random_seed=random_seed,
+            measure=measure,
+        )
+        left_out = [run_id for unit in report.unpaired_run_ids for run_id, _ in unit_runs[unit].values()]
+        reports[key] = replace(report, unpaired_run_ids=tuple(sorted(left_out + incomplete)))
+    return reports

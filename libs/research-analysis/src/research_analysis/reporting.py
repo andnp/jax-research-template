@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from research_analysis._reporting_bakeoff import bakeoff_report as bakeoff_report
 from research_analysis._reporting_hypers import best_hypers as best_hypers
+from research_analysis._reporting_hypers import cross_environment_hypers as cross_environment_hypers
 from research_analysis._reporting_hypers import slice_hypers as slice_hypers
 from research_analysis._reporting_models import BakeoffReport as BakeoffReport
 from research_analysis._reporting_models import BlockKey as BlockKey
