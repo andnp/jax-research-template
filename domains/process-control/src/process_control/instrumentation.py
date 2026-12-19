@@ -14,9 +14,6 @@ from process_control.fields import LocalField
 from process_control.flowsheet import ContinuousInput, Port, RhsEvaluation
 from process_control.integration_policy import IntegrationPolicy
 from process_control.integration_records import CheckResult, IntegrationContext, check_result
-from process_control.measurements import (
-    ActuatorOutput,
-)
 from process_control.sensors import flow_sensor
 from process_control.sensors.response_time import SensorClass, SensorParams, SensorState
 from process_control.sensors.response_time import reset as sensor_reset
@@ -188,10 +185,6 @@ def draw_shortfall_read(
         return {"shortfall": jnp.maximum(inputs[command_signal] - delivered, 0.0)}
 
     return rates
-
-
-def actuator_output_signal(name: str) -> str:
-    return ActuatorOutput(name).key
 
 
 @jax_dataclass

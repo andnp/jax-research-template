@@ -13,11 +13,10 @@ from process_control.instrumentation import (
     IntegratedActuator,
     IntervalActuator,
     SensorInstrument,
-    actuator_output_signal,
 )
 from process_control.integration import DEFAULT_BUDGET, PROJECTION, AdvanceBudget, Integrator
 from process_control.integration_records import AdvanceStatus, IntegrationContext
-from process_control.measurements import IntervalIntegral, MeasurementReference
+from process_control.measurements import ActuatorOutput, IntervalIntegral, MeasurementReference
 from process_control.streams import Stream
 from process_control.unit_registry import validate_unit
 
@@ -694,7 +693,7 @@ def _with_signals(params: object, values: Mapping[str, jax.Array]) -> object:
 
 
 def _actuator_output_values(actuators: Mapping[str, _Actuator], states: Mapping[str, object]) -> dict[str, jax.Array]:
-    return {actuator_output_signal(name): actuator.actuator.output(states[name]) for name, actuator in actuators.items()}
+    return {ActuatorOutput(name).key: actuator.actuator.output(states[name]) for name, actuator in actuators.items()}
 
 
 def _sensor_truth(
