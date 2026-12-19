@@ -1,7 +1,8 @@
-"""A sensor that reports its measured value a whole number of sampling periods late.
+"""A sensor that reports its measured value a dead time late, in sampling periods.
 
 A pure dead time e^(-θs) sampled every T becomes the shift z^(-k) with k = θ / T, so the reading at a
-boundary is the true value k samples earlier. Before k samples exist the initial value is repeated.
+boundary is the true value k samples earlier. A fractional k interpolates linearly between the neighbouring
+samples, so the delay can be stepped and fitted continuously. Before k samples exist the initial value is repeated.
 """
 
 from dataclasses import dataclass
@@ -15,7 +16,7 @@ from process_control.citations import Citation
 
 @jax_dataclass
 class DeadTimeParams:
-    """Dead time in hours; rounded to whole sampling periods and limited to the sensor's history."""
+    """Dead time in hours, limited to the sensor's history."""
 
     delay_h: jax.Array | float
 
@@ -30,7 +31,7 @@ class DeadTimeState:
 
 @dataclass(frozen=True)
 class DeadTimeSensor:
-    """Report the value sampled round(delay_h / dt) samples earlier, keeping `max_samples` past samples."""
+    """Report the value sampled delay_h / dt samples earlier, keeping `max_samples` past samples."""
 
     max_samples: int
 
@@ -51,8 +52,10 @@ class DeadTimeSensor:
     ) -> tuple[DeadTimeState, jax.Array]:
         del key
         history = jnp.concatenate((jnp.asarray(value, dtype=state.history.dtype)[None], state.history[:-1]))
-        samples = jnp.clip(jnp.round(params.delay_h / dt), 0, self.max_samples).astype(jnp.int32)
-        reading = history[samples]
+        samples = jnp.clip(params.delay_h / dt, 0.0, self.max_samples)
+        whole = jnp.floor(samples).astype(jnp.int32)
+        fraction = (samples - whole).astype(history.dtype)
+        reading = (1.0 - fraction) * history[whole] + fraction * history[jnp.minimum(whole + 1, self.max_samples)]
         return DeadTimeState(history, reading), reading
 
 
@@ -63,5 +66,12 @@ CITATIONS: tuple[Citation, ...] = (
         title="Process Dynamics and Control",
         venue="Wiley, 4th edition; time-delay transfer function and its sampled z-domain shift",
         note="Section not verified; confirm before release.",
+    ),
+    Citation(
+        authors=("Laakso, T. I.", "Valimaki, V.", "Karjalainen, M.", "Laine, U. K."),
+        year=1996,
+        title="Splitting the unit delay: tools for fractional delay filter design",
+        venue="IEEE Signal Processing Magazine 13(1), 30-60; first-order Lagrange (linear) interpolation",
+        doi="10.1109/79.482137",
     ),
 )

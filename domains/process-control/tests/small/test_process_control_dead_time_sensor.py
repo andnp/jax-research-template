@@ -29,6 +29,11 @@ def test_one_sample_delay_repeats_the_initial_reading_first() -> None:
     assert _readings(1.0, (1.0, 2.0, 3.0)) == [0.0, 0.0, 1.0, 2.0]
 
 
+def test_fractional_delay_interpolates_between_neighbouring_samples() -> None:
+    """Half a period of dead time reports the mean of the current and previous samples."""
+    assert _readings(0.5, (1.0, 2.0, 3.0)) == pytest.approx([0.0, 0.5, 1.5, 2.5])
+
+
 def test_delay_beyond_the_history_is_limited_to_it() -> None:
     """A delay longer than the kept history reports the oldest kept sample."""
     assert _readings(5.0, (1.0, 2.0, 3.0), max_samples=1) == [0.0, 0.0, 1.0, 2.0]
