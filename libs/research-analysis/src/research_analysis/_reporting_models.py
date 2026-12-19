@@ -176,3 +176,27 @@ class BakeoffReport:
 
 BlockKey = tuple[tuple[str, object], ...]
 """A block's coordinates as (column, value) pairs; empty when a report has no blocking axes."""
+
+
+@dataclass(frozen=True)
+class SurfaceCell:
+    """One grid point's mean over every one of its runs, diverged runs included; ``ci`` is None below two runs."""
+
+    row: Any
+    column: Any
+    n: int
+    mean: float
+    ci: tuple[float, float] | None
+    # None when no divergence bound was declared, so zero always means none of the runs left it.
+    diverged: int | None
+
+
+@dataclass(frozen=True)
+class SurfaceReport:
+    """Every observed (row, column) combination of two axes, with no configuration selected."""
+
+    rows: str
+    columns: str
+    cells: tuple[SurfaceCell, ...]
+    confidence_level: float
+    measure: PerformanceMeasure = FinalValue()

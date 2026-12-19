@@ -19,3 +19,6 @@ from research_analysis._reporting_models import HyperparameterSliceReport as Hyp
 from research_analysis._reporting_models import PairedDifference as PairedDifference
 from research_analysis._reporting_models import RunScore as RunScore
 from research_analysis._reporting_models import StatisticalTestDetails as StatisticalTestDetails
+from research_analysis._reporting_models import SurfaceCell as SurfaceCell
+from research_analysis._reporting_models import SurfaceReport as SurfaceReport
+from research_analysis._reporting_surface import surface as surface
