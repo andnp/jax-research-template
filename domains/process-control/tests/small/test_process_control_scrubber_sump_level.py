@@ -74,11 +74,11 @@ def _advance(state: HoldupState, inlets: dict[str, Stream], dt_h: float, n_steps
 
     discharged = 0.0
     for _ in range(n_steps):
-        before = float(WEIR.flow_m3_per_h(CONFIG.sump.geometry.level_m(state.volume_m3)))
+        before = 3600.0 * float(WEIR.flow_m3_per_s(CONFIG.sump.geometry.level_m(state.volume_m3)))
         result = advance(state)
         assert int(result.status) == AdvanceStatus.SUCCESS
         state = result.state
-        after = float(WEIR.flow_m3_per_h(CONFIG.sump.geometry.level_m(state.volume_m3)))
+        after = 3600.0 * float(WEIR.flow_m3_per_s(CONFIG.sump.geometry.level_m(state.volume_m3)))
         discharged += 0.5 * (before + after) * dt_h
     return state, discharged
 

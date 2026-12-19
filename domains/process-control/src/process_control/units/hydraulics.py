@@ -4,6 +4,9 @@ A positive head stores liquid above the crest; the crest is not a maximum volume
 discharge calibration are installation specific and have no defaults here. The simplified law omits
 the head and approach corrections of standard practice; see the USBR Water Measurement Manual,
 rectangular weirs: https://www.usbr.gov/tsc/techreferences/mands/wmm/chap07_06.html
+
+Every quantity here is SI: metres, cubic metres and cubic metres per second. Callers convert to the
+kernel's rate convention where the flow enters the model.
 """
 
 import math
@@ -16,7 +19,6 @@ from process_control._jax_dataclass import jax_dataclass
 from process_control.citations import Citation
 
 GRAVITY_M_PER_S2 = 9.80665
-SECONDS_PER_HOUR = 3600.0
 
 
 class LevelGeometry(Protocol):
@@ -48,16 +50,15 @@ class RectangularWeir:
     width_m: jax.Array | float
     discharge_coefficient: jax.Array | float
 
-    def flow_m3_per_h(self, level_m: jax.Array) -> jax.Array:
-        """Q = 3600 (2/3) C_d b_w sqrt(2 g) max(h - h_c, 0)^(3/2), with metres and seconds inside the law."""
+    def flow_m3_per_s(self, level_m: jax.Array) -> jax.Array:
+        """Discharge (m³/s) at liquid level (m) above the datum: Q = (2/3) C_d b_w sqrt(2 g) max(h - h_c, 0)^(3/2)."""
         head = jnp.maximum(level_m - self.crest_m, 0.0)
-        per_second = (2.0 / 3.0) * self.discharge_coefficient * self.width_m * math.sqrt(2.0 * GRAVITY_M_PER_S2) * head**1.5
-        return SECONDS_PER_HOUR * per_second
+        return (2.0 / 3.0) * self.discharge_coefficient * self.width_m * math.sqrt(2.0 * GRAVITY_M_PER_S2) * head**1.5
 
 
-def weir_overflow_m3_per_h(volume_m3: jax.Array, geometry: LevelGeometry, weir: RectangularWeir) -> jax.Array:
-    """Overflow of a stored volume over a weir, in m³/h."""
-    return weir.flow_m3_per_h(geometry.level_m(volume_m3))
+def weir_overflow_m3_per_s(volume_m3: jax.Array, geometry: LevelGeometry, weir: RectangularWeir) -> jax.Array:
+    """Overflow (m³/s) of a stored volume (m³) over a weir."""
+    return weir.flow_m3_per_s(geometry.level_m(volume_m3))
 
 
 def orifice_flow(cd: jax.Array | float, diameter_m: jax.Array | float, head_m: jax.Array) -> jax.Array:

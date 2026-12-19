@@ -3,13 +3,13 @@
 import jax
 import jax.numpy as jnp
 import pytest
-from process_control.units.hydraulics import GRAVITY_M_PER_S2, PrismaticGeometry, RectangularWeir, weir_overflow_m3_per_h
+from process_control.units.hydraulics import GRAVITY_M_PER_S2, PrismaticGeometry, RectangularWeir, weir_overflow_m3_per_s
 
 GEOMETRY = PrismaticGeometry(area_m2=4.0)
 
 
 def _flow(volume: float, crest: float = 1.0, width: float = 0.5, coefficient: float = 0.6) -> float:
-    return float(weir_overflow_m3_per_h(jnp.asarray(volume), GEOMETRY, RectangularWeir(crest, width, coefficient)))
+    return float(weir_overflow_m3_per_s(jnp.asarray(volume), GEOMETRY, RectangularWeir(crest, width, coefficient)))
 
 
 class TestWeirLaw:
@@ -19,8 +19,8 @@ class TestWeirLaw:
         assert _flow(volume) == 0.0
 
     def test_matches_the_closed_form_for_a_known_head(self):
-        """Q = 3600 (2/3) C_d b sqrt(2g) h^1.5 for 0.25 m of head, in m3/h."""
-        expected = 3600.0 * (2.0 / 3.0) * 0.6 * 0.5 * (2.0 * GRAVITY_M_PER_S2) ** 0.5 * 0.25**1.5
+        """Q = (2/3) C_d b sqrt(2g) h^1.5 for 0.25 m of head, in m3/s."""
+        expected = (2.0 / 3.0) * 0.6 * 0.5 * (2.0 * GRAVITY_M_PER_S2) ** 0.5 * 0.25**1.5
         assert _flow(5.0) == pytest.approx(expected)
 
     def test_flow_scales_with_head_to_the_three_halves(self):
@@ -40,15 +40,15 @@ class TestWeirLaw:
         assert flows[-1] > flows[0]
 
     def test_unit_check_one_metre_head_over_one_metre_crest(self):
-        """With C_d = 1 and b = 1 m, 1 m of head gives (2/3) sqrt(2g) m3/s, which is that times 3600 per hour."""
-        flow = float(RectangularWeir(0.0, 1.0, 1.0).flow_m3_per_h(jnp.asarray(1.0)))
-        assert flow == pytest.approx(3600.0 * 2.0 / 3.0 * 4.42869, rel=1e-5)
+        """With C_d = 1 and b = 1 m, 1 m of head gives (2/3) sqrt(2g) m3/s."""
+        flow = float(RectangularWeir(0.0, 1.0, 1.0).flow_m3_per_s(jnp.asarray(1.0)))
+        assert flow == pytest.approx(2.0 / 3.0 * 4.42869, rel=1e-5)
 
     def test_law_is_jittable_and_differentiable_away_from_the_crest(self):
         """The overflow is a pure array function whose volume sensitivity is positive above the crest."""
 
         def overflow(volume: jax.Array) -> jax.Array:
-            return weir_overflow_m3_per_h(volume, GEOMETRY, RectangularWeir(1.0, 0.5, 0.6))
+            return weir_overflow_m3_per_s(volume, GEOMETRY, RectangularWeir(1.0, 0.5, 0.6))
 
         slope = jax.jit(jax.grad(overflow))(jnp.asarray(5.0))
         assert float(slope) > 0.0

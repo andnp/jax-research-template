@@ -32,7 +32,7 @@ from process_control.units.holdup import (
     holdup_policy,
     load_signal,
 )
-from process_control.units.hydraulics import PrismaticGeometry, RectangularWeir, weir_overflow_m3_per_h
+from process_control.units.hydraulics import PrismaticGeometry, RectangularWeir, weir_overflow_m3_per_s
 
 PROXY = ComponentBasis("mol/m3", Quantity.PROXY, "x")
 CONTEXT = PrescribedContext(pressure_pa=101325.0)
@@ -266,7 +266,7 @@ class TestFieldGraph:
 
         derivative = flowsheet.derivatives(state, {"makeup": _stream(1.0, 0.0, 0.0)}, signals)["sump"]
         assert isinstance(derivative, HoldupState)
-        overflow = float(weir_overflow_m3_per_h(jnp.asarray(5.0), GEOMETRY, WEIR))
+        overflow = float(weir_overflow_m3_per_s(jnp.asarray(5.0), GEOMETRY, WEIR)) * 3600.0
         assert float(derivative.volume_m3) == pytest.approx(1.0 - 0.5 - overflow)
 
 
@@ -288,7 +288,7 @@ class TestHydraulics:
         for volume in (3.0, 5.0, 8.0):
             state = HoldupState(jnp.asarray(volume), jnp.array([1.0, 1.0]))
             outlets = unit_outlets(unit, state, {"feed": _stream(40.0, 1.0, 1.0)}, _inputs(q_pump=2.0), PARAMS)
-            expected = weir_overflow_m3_per_h(jnp.asarray(volume), GEOMETRY, WEIR)
+            expected = weir_overflow_m3_per_s(jnp.asarray(volume), GEOMETRY, WEIR) * 3600.0
             assert float(outlets["spill"].flow) == pytest.approx(float(expected))
         assert float(unit_outlets(unit, HoldupState(jnp.asarray(3.0), jnp.ones(2)), {"feed": _stream(1.0, 0.0, 0.0)}, _inputs(q_pump=0.0), PARAMS)["spill"].flow) == 0.0
 
@@ -303,7 +303,7 @@ class TestHydraulics:
         """Weir discharge enters both the volume and the amount balance."""
         unit = _holdup(draws=("pump",), overflow="spill")
         state = HoldupState(jnp.asarray(5.0), jnp.array([10.0, 5.0]))
-        q = float(weir_overflow_m3_per_h(jnp.asarray(5.0), GEOMETRY, WEIR))
+        q = float(weir_overflow_m3_per_s(jnp.asarray(5.0), GEOMETRY, WEIR)) * 3600.0
         derivative = _rates(unit, state, {"feed": _stream(0.0, 0.0, 0.0)}, _inputs(q_pump=0.0), PARAMS)
         assert float(derivative.volume_m3) == pytest.approx(-q)
         assert np.allclose(derivative.amount_coordinates, [-q * 2.0, -q * 1.0])
