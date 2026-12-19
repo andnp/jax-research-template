@@ -105,6 +105,11 @@ def test_liquid_transfer_ledger_integrates_asm_style_g_per_m3_bases() -> None:
         (ComponentBasis("kg/m3", Quantity.ELEMENT, "N"), "kg N/h"),
         (ComponentBasis("mol/m3", Quantity.SPECIES, "salt"), "mol/h"),
         (ComponentBasis("mol/m3", Quantity.EQUIVALENT, "HCO3-"), "mol HCO3-/h"),
+        (ComponentBasis("mg/L", Quantity.SPECIES, "salt"), "g/h"),
+        (ComponentBasis("mg N/L", Quantity.ELEMENT, "N"), "g N/h"),
+        (ComponentBasis("mg/L as Cl2", Quantity.PROXY, "Cl2"), "g Cl2/h"),
+        (ComponentBasis("eq/m3", Quantity.EQUIVALENT, "charge"), "eq charge/h"),
+        (ComponentBasis("mol/m3", Quantity.ELEMENT, "C"), "mol C/h"),
     ],
 )
 def test_liquid_transfer_ledger_labels_amount_by_basis(basis: ComponentBasis, rate: str) -> None:
@@ -128,9 +133,7 @@ def test_liquid_transfer_ledger_labels_every_asm1_channel() -> None:
 @pytest.mark.parametrize(
     ("basis", "message"),
     [
-        (ComponentBasis("mg/L", Quantity.SPECIES, "salt"), "'alk' with species basis 'salt' in 'mg/L'; declare a mass or molar"),
-        (ComponentBasis("kg/h", Quantity.SPECIES, "salt"), "'alk' with species basis 'salt' in 'kg/h'; declare a mass or molar"),
-        (ComponentBasis("mol/m3", Quantity.ELEMENT, "N"), "unknown unit 'mol N/h'"),
+        (ComponentBasis("mol/m3", Quantity.ELEMENT, "N"), "no registered label matches"),
     ],
 )
 def test_liquid_transfer_ledger_rejects_bases_it_cannot_integrate(basis: ComponentBasis, message: str) -> None:
@@ -139,3 +142,31 @@ def test_liquid_transfer_ledger_rejects_bases_it_cannot_integrate(basis: Compone
 
     with pytest.raises(ValueError, match=message):
         liquid_transfer_ledger("outlet", OUTLET, schema)
+
+
+def test_liquid_transfer_ledger_omits_intensive_components_and_keeps_the_amounts() -> None:
+    """Turbidity has no amount, so the ledger integrates the concentrations and no key exists for turbidity."""
+    schema = ComponentSchema(
+        ("salt", "turbidity"),
+        (False, False),
+        (0.0, 0.0),
+        (ComponentBasis("kg/m3", Quantity.SPECIES, "salt"), ComponentBasis("NTU", Quantity.PROXY, "turbidity")),
+    )
+    evaluation = _evaluation(schema=schema)
+    evaluation = replace(evaluation, streams={OUTLET: replace(evaluation.streams[OUTLET], components=jnp.asarray([3.0, 0.5]))})
+
+    ledger = liquid_transfer_ledger("outlet", OUTLET, schema)
+    rates = ledger.evaluate({}, evaluation, {}, IntegrationContext({}))
+
+    assert ledger.units == {"volume": "m3/h", "salt": "kg/h"}
+    assert set(rates) == {"volume", "salt"}
+    assert float(rates["salt"]) == pytest.approx(6.0)
+
+
+def test_liquid_transfer_ledger_with_only_intensive_components_integrates_volume() -> None:
+    """An outlet whose components are all intensive still reports its volume."""
+    schema = ComponentSchema(("ph",), (False,), (0.0,), (ComponentBasis("pH", Quantity.PROXY, "ph"),))
+
+    ledger = liquid_transfer_ledger("outlet", OUTLET, schema)
+
+    assert ledger.units == {"volume": "m3/h"}

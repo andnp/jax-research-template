@@ -3,7 +3,7 @@
 import math
 
 import pytest
-from process_control.unit_registry import SECONDS_PER_HOUR, integrated_unit, unit_definition, validate_unit
+from process_control.unit_registry import SECONDS_PER_HOUR, UNIT_REGISTRY, integrated_unit, label_for, unit_definition, validate_unit
 
 
 class TestSecondsPerHour:
@@ -95,3 +95,23 @@ class TestMolarBasisLabels:
         assert rate.dimension == f"molar_flow{'[HCO3-]' if basis else ''}"
         assert amount.scale == 1.0
         assert rate.scale == unit_definition("mol/h").scale
+
+
+class TestFlowLabelUniqueness:
+    """Every hourly flow dimension has exactly one label, so a converter can name its output without a suffix rule."""
+
+    def test_each_flow_dimension_and_scale_names_one_label(self) -> None:
+        """Two labels sharing a flow dimension and scale would make the transfer ledger's unit ambiguous."""
+        flows = [(definition.dimension, definition.scale) for definition in UNIT_REGISTRY.values() if "_flow" in definition.dimension]
+        for dimension, scale in flows:
+            matches = [label for label, definition in UNIT_REGISTRY.items() if (definition.dimension, definition.scale) == (dimension, scale)]
+            assert len(matches) == 1, (dimension, matches)
+
+    def test_label_for_returns_the_registered_label(self) -> None:
+        """A dimension and scale resolve to the label that carries them."""
+        assert label_for("mass_flow[N]", 1e-3 / 3600.0) == "g N/h"
+
+    def test_label_for_names_the_dimension_when_nothing_matches(self) -> None:
+        """A missing label is reported with the dimension and scale it would need."""
+        with pytest.raises(ValueError, match="needs a unit with dimension 'molar_flow\\[N\\]'.*no registered label matches"):
+            label_for("molar_flow[N]", 1.0 / 3600.0)

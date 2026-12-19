@@ -7,7 +7,7 @@ written `dimension[basis]` (`kg N` is `mass[N]`), so `mg N/L` and `mg/L` are not
 
 from collections.abc import Mapping
 from difflib import get_close_matches
-from math import pi
+from math import isclose, pi
 from types import MappingProxyType
 from typing import NamedTuple
 
@@ -30,6 +30,7 @@ UNIT_REGISTRY: Mapping[str, UnitDefinition] = MappingProxyType(
         "Pa": UnitDefinition("pressure", 1.0),
         "degC": UnitDefinition("temperature", 1.0, 273.15),
         "dimensionless": UnitDefinition("dimensionless", 1.0),
+        "eq charge/h": UnitDefinition("equivalent_flow[charge]", 1.0 / 3600.0),
         "eq/m3": UnitDefinition("equivalent_concentration", 1.0),
         "fraction": UnitDefinition("dimensionless", 1.0),
         "cm": UnitDefinition("length", 1e-2),
@@ -40,6 +41,9 @@ UNIT_REGISTRY: Mapping[str, UnitDefinition] = MappingProxyType(
         "g N": UnitDefinition("mass[N]", 1e-3),
         "g N/h": UnitDefinition("mass_flow[N]", 1e-3 / 3600.0),
         "g P": UnitDefinition("mass[P]", 1e-3),
+        "g CaCO3/h": UnitDefinition("mass_flow[CaCO3]", 1e-3 / 3600.0),
+        "g CO2/h": UnitDefinition("mass_flow[CO2]", 1e-3 / 3600.0),
+        "g Cl2/h": UnitDefinition("mass_flow[Cl2]", 1e-3 / 3600.0),
         "g P/h": UnitDefinition("mass_flow[P]", 1e-3 / 3600.0),
         "g/m3": UnitDefinition("mass_concentration", 1e-3),
         "h": UnitDefinition("time", 3600.0),
@@ -75,6 +79,9 @@ UNIT_REGISTRY: Mapping[str, UnitDefinition] = MappingProxyType(
         "mg/L as Cl2": UnitDefinition("mass_concentration[Cl2]", 1e-3),
         "min": UnitDefinition("time", 60.0),
         "mol": UnitDefinition("molar", 1.0),
+        "mol C/h": UnitDefinition("molar_flow[C]", 1.0 / 3600.0),
+        "mol S/h": UnitDefinition("molar_flow[S]", 1.0 / 3600.0),
+        "mol Cl/h": UnitDefinition("molar_flow[Cl]", 1.0 / 3600.0),
         "mol HCO3-": UnitDefinition("molar[HCO3-]", 1.0),
         "mol HCO3-/h": UnitDefinition("molar_flow[HCO3-]", 1.0 / 3600.0),
         "mol/h": UnitDefinition("molar_flow", 1.0 / 3600.0),
@@ -104,6 +111,19 @@ def unit_definition(label: str) -> UnitDefinition:
         nearest = get_close_matches(label, tuple(UNIT_REGISTRY), n=1, cutoff=0.0)
         suggestion = f"; nearest known unit is {nearest[0]!r}" if nearest else ""
         raise ValueError(f"unknown unit {label!r}{suggestion}") from error
+
+
+def label_for(dimension: str, scale: float) -> str:
+    """Return the only registered label with this dimension and SI scale, or raise naming what matched."""
+    matches = [
+        label
+        for label, definition in UNIT_REGISTRY.items()
+        if definition.dimension == dimension and isclose(definition.scale, scale, rel_tol=1e-12)
+    ]
+    if len(matches) != 1:
+        found = f"matches {matches}" if matches else "no registered label matches"
+        raise ValueError(f"needs a unit with dimension {dimension!r} and scale {scale!r}; {found}")
+    return matches[0]
 
 
 def integrated_unit(rate: str) -> str:
