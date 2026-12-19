@@ -3,26 +3,29 @@
 from dataclasses import dataclass
 from math import isfinite
 
+from process_control.unit_registry import validate_unit
+
 
 @dataclass(frozen=True, slots=True)
-class PhysicalDomain:
+class ParameterInterval:
     lower: float | None = None
     lower_inclusive: bool = False
     upper: float | None = None
     upper_inclusive: bool = False
 
-    def __post_init__(self) -> None:
+    def validation_error(self) -> str | None:
         if self.lower is None and self.lower_inclusive or self.upper is None and self.upper_inclusive:
-            raise ValueError("unbounded domain endpoints cannot be inclusive")
+            return "unbounded interval endpoints cannot be inclusive"
         if self.lower is not None and not isfinite(self.lower):
-            raise ValueError("physical domain lower bound must be finite")
+            return "interval lower bound must be finite"
         if self.upper is not None and not isfinite(self.upper):
-            raise ValueError("physical domain upper bound must be finite")
+            return "interval upper bound must be finite"
         if self.lower is None and self.upper is None:
-            raise ValueError("an unknown physical domain must be represented by None")
+            return "an unknown interval must be represented by None"
         if self.lower is not None and self.upper is not None:
             if self.lower > self.upper or self.lower == self.upper and not (self.lower_inclusive and self.upper_inclusive):
-                raise ValueError("physical domain bounds must describe a nonempty interval")
+                return "interval endpoints must describe a nonempty range"
+        return None
 
     def describe(self, path: str) -> str:
         if self.lower is None:
@@ -33,17 +36,26 @@ class PhysicalDomain:
             return f"{lower} < +∞"
         return f"{lower} {'<=' if self.upper_inclusive else '<'} {self.upper:g}"
 
+    def contains(self, value: float) -> bool:
+        if self.lower is not None:
+            if value < self.lower or value == self.lower and not self.lower_inclusive:
+                return False
+        if self.upper is not None:
+            if value > self.upper or value == self.upper and not self.upper_inclusive:
+                return False
+        return True
+
 
 @dataclass(frozen=True, slots=True)
 class CatalogParameterGuidance:
     path: str
     quantity: str
     unit: str | None
-    physical_domain: PhysicalDomain | None
+    physical_domain: ParameterInterval | None
     physical_domain_reason: str
     unit_reason: str | None = None
-    equipment_operating_limits: str | None = None
-    study_search_bounds: str | None = None
+    equipment_operating_limits: ParameterInterval | None = None
+    study_search_bounds: ParameterInterval | None = None
 
     def __post_init__(self) -> None:
         if not self.path or not self.quantity or not self.physical_domain_reason:
@@ -52,6 +64,8 @@ class CatalogParameterGuidance:
             raise ValueError("catalog parameter unit must be explicit dimensionless or None when undeclared")
         if self.unit is None and not self.unit_reason:
             raise ValueError("a catalog parameter without a unit needs a reason")
+        if self.unit is not None:
+            validate_unit(self.unit)
 
 
 @dataclass(frozen=True, slots=True)

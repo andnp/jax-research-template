@@ -1,5 +1,7 @@
 import json
+from dataclasses import replace
 
+import pytest
 from process_control.catalog import (
     catalog_unit_types,
     catalog_units,
@@ -10,18 +12,21 @@ from process_control.catalog import (
     render_unit_type_catalog_json,
     render_unit_type_catalog_markdown,
 )
-from process_control.catalog_guidance import CatalogParameterGuidance
+from process_control.catalog_guidance import CatalogParameterGuidance, ParameterInterval, UnitGuidance
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.fields import Phase, PortSpec, PrescribedContext
 from process_control.flowsheet import Mixer, Splitter
 from process_control.units.feed_source import FeedSource
-from process_control.units.holdup import VariableHoldup
+from process_control.units.holdup import HoldupParams, VariableHoldup
 from process_control_benchmarks.equalization_tank import make_equalization_environment
 from process_control_benchmarks.h2s_scrubber.environment import make_h2s_scrubber_environment
 
 
 def test_catalog_tracks_configured_equalization_units_and_declarations() -> None:
-    """Every configured node contributes its live ports, params, and module citation declaration."""
+    """Configured records keep live values beside their type-level declarations.
+
+    Undeclared limits remain visible instead of being inferred from the equalization setup.
+    """
     flowsheet = make_equalization_environment().model.flowsheet
 
     catalog = catalog_units(flowsheet)
@@ -30,16 +35,27 @@ def test_catalog_tracks_configured_equalization_units_and_declarations() -> None
     tank = query_catalog(catalog, "tank")
     assert {port.name for port in tank.ports} == {"inlet", "outlet", "overflow"}
     assert {parameter.name for parameter in tank.parameters} == {"v_min_m3", "geometry", "weir", "capacity_m3", "release_fraction"}
-    assert {parameter.valid_range for parameter in tank.parameters} == {"undeclared"}
-    capacity = next(parameter for parameter in tank.parameters if parameter.name == "capacity_m3")
+    parameters = {parameter.name: parameter for parameter in tank.parameters}
+    capacity = parameters["capacity_m3"]
     assert capacity.value == 300.0
+    assert capacity.unit is None
+    assert capacity.unit_reason == "No type-level unit declaration"
+    assert capacity.physical_domain is None
+    minimum_volume = parameters["v_min_m3"]
+    assert minimum_volume.unit == "m3"
+    assert minimum_volume.physical_domain is not None
+    assert minimum_volume.physical_domain.describe("v_min_m3") == "0 <= v_min_m3 < +∞"
+    assert parameters["release_fraction"].unit == "dimensionless"
     assert tank.citation_exception
     assert json.loads(render_catalog_json(catalog))[0]["name"] == catalog[0].name
     assert "# Process-control unit catalog" in render_catalog_markdown(catalog)
 
 
 def test_catalog_discovers_unit_and_plant_model_types_from_the_package() -> None:
-    """An author can choose a fixed source or configured mixer before building a flowsheet."""
+    """Authors can compare fixed and configurable components before building a flowsheet.
+
+    Reflected membership, JSON, Markdown and executable examples share the same records.
+    """
     declarations = catalog_unit_types()
     implementations = {item.implementation for item in declarations}
     assert {
@@ -119,6 +135,10 @@ def test_catalog_discovers_unit_and_plant_model_types_from_the_package() -> None
         inlet_names, outlet_names = _port_names(instance)
         assert inlet_names == declaration.guidance.example_inlet_ports
         assert outlet_names == declaration.guidance.example_outlet_ports
+    overflow_holdup = VariableHoldup(
+        schema, inlets=("feed",), draws=("drain",), overflow="spill", context=PrescribedContext(pressure_pa=101325.0)
+    )
+    assert _port_names(overflow_holdup) == (("feed",), ("drain", "spill"))
 
 
 def test_h2s_catalog_roundtrips_nested_parameters_as_json_values() -> None:
@@ -136,6 +156,100 @@ def test_h2s_catalog_roundtrips_nested_parameters_as_json_values() -> None:
     assert parameters["sump.weir.crest_m"] == config.sump.overflow_crest_m
     assert parameters["makeup_position_knots"] == list(config.makeup.position_knots_pct)
     assert parameters["liquid.caustic_mass_fraction"] == config.liquid.caustic_mass_fraction
+
+
+def test_catalog_rejects_a_configured_value_outside_its_physical_domain() -> None:
+    """An invalid configured value is rejected without clipping.
+
+    The failure points to the node, parameter path, and action to correct the value.
+    """
+    flowsheet = make_equalization_environment().model.flowsheet
+    tank = flowsheet.nodes["tank"]
+    assert isinstance(tank.params, HoldupParams)
+    nodes = dict(flowsheet.nodes)
+    nodes["tank"] = replace(tank, params=replace(tank.params, release_fraction=-0.1))
+    invalid_flowsheet = replace(flowsheet, nodes=nodes)
+
+    with pytest.raises(ValueError, match=r"tank\.release_fraction: value .* outside physical domain .* adjust"):
+        catalog_units(invalid_flowsheet)
+
+
+@pytest.mark.parametrize("problem", ("stale", "duplicate", "inverted"))
+def test_catalog_rejects_bad_parameter_guidance_with_node_and_path(
+    problem: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Stale, duplicate, and inverted declarations fail with a repair location.
+
+    Each error identifies the configured node and the declaration that needs correction.
+    """
+    flowsheet = make_equalization_environment().model.flowsheet
+    original = VariableHoldup.CATALOG
+    minimum = original.parameters[0]
+    if problem == "stale":
+        parameters = (replace(minimum, path="missing_volume"),)
+        expected = r"tank\.missing_volume: stale catalog parameter path"
+    elif problem == "duplicate":
+        parameters = (minimum, minimum)
+        expected = r"tank\.v_min_m3: duplicate catalog parameter declaration"
+    else:
+        invalid_domain = ParameterInterval(lower=2.0, lower_inclusive=True, upper=1.0, upper_inclusive=True)
+        parameters = (replace(minimum, physical_domain=invalid_domain),)
+        expected = r"tank\.v_min_m3: invalid physical domain"
+    monkeypatch.setattr(VariableHoldup, "CATALOG", replace(original, parameters=parameters))
+
+    with pytest.raises(ValueError, match=expected):
+        catalog_units(flowsheet)
+
+
+def test_catalog_parameter_guidance_validates_units_at_declaration() -> None:
+    """A typo in a component-owned engineering unit fails at declaration time.
+
+    Explicit dimensionless units remain distinct from a missing unit label.
+    """
+    with pytest.raises(ValueError):
+        CatalogParameterGuidance(
+            "volume", "volume", "m3_typo", None, "No physical range is known.", "No verified domain is available."
+        )
+
+
+def test_catalog_rejects_a_misspelled_nested_parameter_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A misspelled nested declaration points back to its configured node.
+
+    Unknown paths are reported rather than silently appearing as undocumented values.
+    """
+    flowsheet = make_h2s_scrubber_environment().model.flowsheet
+    scrubber = flowsheet.nodes["scrubber"]
+    guidance = UnitGuidance(
+        required_connections="Declared by the scrubber plant.",
+        port_configuration="Configured by the scrubber plant.",
+        example="ScrubberPlantUnit(sulfate_fraction=0.5)",
+        example_inlet_ports=(),
+        example_outlet_ports=("recirculation", "overflow"),
+        parameters=(
+            CatalogParameterGuidance(
+                "sump.weir.crest_mm",
+                "overflow crest height",
+                "m",
+                None,
+                "No physical domain is declared for the fitted plant geometry.",
+            ),
+        ),
+    )
+    monkeypatch.setattr(type(scrubber.unit), "CATALOG", guidance, raising=False)
+
+    with pytest.raises(ValueError, match=r"scrubber\.sump\.weir\.crest_mm: stale catalog parameter path"):
+        catalog_units(flowsheet)
+
+
+def test_unit_type_catalog_rejects_untyped_component_guidance(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Component guidance must use the typed CATALOG record.
+
+    Invalid metadata fails instead of silently removing the unit from documentation.
+    """
+    monkeypatch.setattr(VariableHoldup, "CATALOG", "untyped")
+
+    with pytest.raises(TypeError, match="CATALOG must be UnitGuidance"):
+        catalog_unit_types()
 
 
 def _port_names(unit: object) -> tuple[tuple[str, ...], tuple[str, ...]]:

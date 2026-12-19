@@ -18,7 +18,7 @@ import jax
 import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
-from process_control.catalog_guidance import CatalogParameterGuidance, PhysicalDomain, UnitGuidance
+from process_control.catalog_guidance import CatalogParameterGuidance, ParameterInterval, UnitGuidance
 from process_control.chemistry.fast_closure import FastReactionClosure
 from process_control.components import ComponentSchema
 from process_control.events import CrossingDirection, EventSpec, EventTolerance, Modes
@@ -157,14 +157,14 @@ class VariableHoldup:
                 path="v_min_m3",
                 quantity="minimum wet volume",
                 unit="m3",
-                physical_domain=PhysicalDomain(lower=0.0, lower_inclusive=True),
+                physical_domain=ParameterInterval(lower=0.0, lower_inclusive=True),
                 physical_domain_reason="A volume floor cannot be negative; no finite equipment design limit is declared.",
             ),
             CatalogParameterGuidance(
                 path="release_fraction",
                 quantity="relative draw-interlock release margin",
                 unit="dimensionless",
-                physical_domain=PhysicalDomain(lower=0.0, lower_inclusive=True),
+                physical_domain=ParameterInterval(lower=0.0, lower_inclusive=True),
                 physical_domain_reason="The margin is a nonnegative multiplier of positive inlet supply; no upper physical limit is specified.",
             ),
         ),

@@ -6,6 +6,8 @@ import json
 import pkgutil
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, is_dataclass
+from math import isfinite
+from numbers import Real
 from types import ModuleType
 from typing import Protocol, runtime_checkable
 
@@ -14,15 +16,22 @@ import numpy as np
 
 from process_control import flowsheet as flowsheet_module
 from process_control import plants, units
-from process_control.catalog_guidance import UnitGuidance
+from process_control.catalog_guidance import CatalogParameterGuidance, ParameterInterval, UnitGuidance
 from process_control.flowsheet import Flowsheet
+from process_control.unit_registry import validate_unit
 
 
 @dataclass(frozen=True, slots=True)
 class CatalogParameter:
     name: str
     value: object
-    valid_range: str
+    quantity: str | None
+    unit: str | None
+    unit_reason: str | None
+    physical_domain: ParameterInterval | None
+    physical_domain_reason: str | None
+    equipment_operating_limits: ParameterInterval | None
+    study_search_bounds: ParameterInterval | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,11 +81,14 @@ def catalog_unit_types() -> tuple[CatalogUnitType, ...]:
                 continue
             declarations = vars(module)
             citations = tuple(asdict(item) for item in declarations.get("CITATIONS", ()))
+            guidance = _unit_guidance(candidate)
+            if guidance is not None:
+                _validate_parameter_guidance(candidate.__qualname__, guidance.parameters)
             entries.append(
                 CatalogUnitType(
                     f"{candidate.__module__}.{candidate.__qualname__}",
                     inspect.getdoc(candidate),
-                    _unit_guidance(candidate),
+                    guidance,
                     "instance.inlet_ports",
                     "instance.outlet_ports",
                     "configured node.params",
@@ -107,7 +119,8 @@ def catalog_units(flowsheet: Flowsheet) -> tuple[CatalogUnit, ...]:
         module = importlib.import_module(type(unit).__module__)
         declarations = vars(module)
         citations = tuple(asdict(item) for item in declarations.get("CITATIONS", ()))
-        params = () if node.params is None else _parameters(node.params)
+        guidance = _unit_guidance(type(unit))
+        params = _catalog_parameters(name, node.params, guidance)
         ports = tuple(
             CatalogPort(port, "inlet", spec.phase.value, spec.schema.names, tuple(str(base) for base in spec.schema.bases))
             for port, spec in sorted(unit.inlet_ports.items())
@@ -164,8 +177,29 @@ def render_catalog_markdown(units: tuple[CatalogUnit, ...]) -> str:
             f"| {port.direction} | {port.name} | {port.phase} | {', '.join(port.components)} | {', '.join(port.bases)} |"
             for port in unit.ports
         )
-        lines.extend(("", "### Parameters", "", "| Name | Configured value | Valid range |", "|---|---|---|"))
-        lines.extend(f"| {item.name} | {item.value} | {item.valid_range} |" for item in unit.parameters)
+        lines.extend(
+            (
+                "",
+                "### Parameters",
+                "",
+                "| Name | Configured value | Quantity | Unit | Unit note | Physical domain | Domain basis | Equipment limits | Study bounds |",
+                "|---|---|---|---|---|---|---|---|---|",
+            )
+        )
+        lines.extend(
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {} |".format(
+                item.name,
+                item.value,
+                item.quantity or "Undeclared",
+                item.unit or "Undeclared",
+                item.unit_reason or "",
+                item.physical_domain.describe(item.name) if item.physical_domain else "Unknown",
+                item.physical_domain_reason or "No type-level declaration",
+                item.equipment_operating_limits.describe(item.name) if item.equipment_operating_limits else "Not declared",
+                item.study_search_bounds.describe(item.name) if item.study_search_bounds else "Not declared",
+            )
+            for item in unit.parameters
+        )
         lines.extend(("", "### Citations", ""))
         lines.extend(f"- {item}" for item in unit.citations)
         if unit.citation_exception:
@@ -209,8 +243,8 @@ def render_unit_type_catalog_markdown(units: tuple[CatalogUnitType, ...]) -> str
                     parameter.unit or "Undeclared",
                     parameter.physical_domain.describe(parameter.path) if parameter.physical_domain else "Unknown",
                     parameter.physical_domain_reason,
-                    parameter.equipment_operating_limits or "Not declared",
-                    parameter.study_search_bounds or "Not declared",
+                    parameter.equipment_operating_limits.describe(parameter.path) if parameter.equipment_operating_limits else "Not declared",
+                    parameter.study_search_bounds.describe(parameter.path) if parameter.study_search_bounds else "Not declared",
                 )
                 for parameter in unit.guidance.parameters
             )
@@ -225,21 +259,95 @@ def render_unit_type_catalog_markdown(units: tuple[CatalogUnitType, ...]) -> str
 
 def _unit_guidance(candidate: type[object]) -> UnitGuidance | None:
     value = inspect.getattr_static(candidate, "CATALOG", None)
-    return value if isinstance(value, UnitGuidance) else None
+    if value is None:
+        return None
+    if not isinstance(value, UnitGuidance):
+        raise TypeError(f"{candidate.__qualname__}.CATALOG must be UnitGuidance; replace the untyped declaration.")
+    return value
 
 
-def _parameters(params: object, prefix: str = "") -> tuple[CatalogParameter, ...]:
+def _validate_parameter_guidance(node: str, parameters: tuple[CatalogParameterGuidance, ...]) -> None:
+    seen: set[str] = set()
+    for parameter in parameters:
+        if parameter.path in seen:
+            raise ValueError(f"{node}.{parameter.path}: duplicate catalog parameter declaration; keep one entry.")
+        seen.add(parameter.path)
+        for label, interval in (
+            ("physical domain", parameter.physical_domain),
+            ("equipment operating limits", parameter.equipment_operating_limits),
+            ("study search bounds", parameter.study_search_bounds),
+        ):
+            if interval is not None:
+                problem = interval.validation_error()
+                if problem:
+                    raise ValueError(f"{node}.{parameter.path}: invalid {label}: {problem}; correct the CATALOG interval.")
+
+
+def _catalog_parameters(
+    node: str, params: object, guidance: UnitGuidance | None
+) -> tuple[CatalogParameter, ...]:
+    parameter_values = _parameter_values(params)
+    declared = () if guidance is None else guidance.parameters
+    _validate_parameter_guidance(node, declared)
+    values_by_path: dict[str, object] = {}
+    for path, value in parameter_values:
+        if path in values_by_path:
+            raise ValueError(f"{node}.{path}: duplicate configured parameter path; disambiguate the parameter tree.")
+        values_by_path[path] = value
+    declarations_by_path = {parameter.path: parameter for parameter in declared}
+    for path in declarations_by_path.keys() - values_by_path.keys():
+        raise ValueError(f"{node}.{path}: stale catalog parameter path; update or remove the CATALOG declaration.")
+    return tuple(
+        _catalog_parameter(node, path, value, declarations_by_path.get(path))
+        for path, value in parameter_values
+    )
+
+
+def _catalog_parameter(
+    node: str, path: str, value: object, guidance: CatalogParameterGuidance | None
+) -> CatalogParameter:
+    if guidance is not None:
+        if guidance.unit is not None:
+            validate_unit(guidance.unit)
+        domain = guidance.physical_domain
+        if domain is not None:
+            if not isinstance(value, Real) or isinstance(value, bool) or not isfinite(value):
+                raise ValueError(
+                    f"{node}.{path}: physical-domain validation needs a finite numeric value; correct the configured parameter."
+                )
+            numeric = float(value)
+            if not domain.contains(numeric):
+                raise ValueError(
+                    f"{node}.{path}: value {value!r} is outside physical domain {domain.describe(path)}; adjust the value or correct CATALOG."
+                )
+        return CatalogParameter(
+            path,
+            value,
+            guidance.quantity,
+            guidance.unit,
+            guidance.unit_reason,
+            guidance.physical_domain,
+            guidance.physical_domain_reason,
+            guidance.equipment_operating_limits,
+            guidance.study_search_bounds,
+        )
+    return CatalogParameter(path, value, None, None, "No type-level unit declaration", None, None, None, None)
+
+
+def _parameter_values(params: object, prefix: str = "") -> tuple[tuple[str, object], ...]:
+    if params is None:
+        return () if not prefix else ((prefix, None),)
     if is_dataclass(params) and not isinstance(params, type):
         params = asdict(params)
     elif isinstance(params, tuple) and isinstance(params, _NamedTupleLike):
         params = params._asdict()
     if isinstance(params, Mapping):
         return tuple(
-            parameter
+            value
             for name, child in params.items()
-            for parameter in _parameters(child, f"{prefix}.{name}" if prefix else str(name))
+            for value in _parameter_values(child, f"{prefix}.{name}" if prefix else str(name))
         )
-    return (CatalogParameter(prefix or "value", _catalog_value(params), "undeclared"),)
+    return ((prefix or "value", _catalog_value(params)),)
 
 
 @runtime_checkable
