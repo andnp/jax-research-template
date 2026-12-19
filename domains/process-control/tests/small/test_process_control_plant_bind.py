@@ -21,18 +21,27 @@ from process_control.authoring import (
 )
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.controllers.pid_instrument import PIDLoopParams
-from process_control.fields import Phase, PortSpec, PrescribedContext
-from process_control.flowsheet import Mixer
+from process_control.fields import Phase, PortSpec, PrescribedContext, StreamField
+from process_control.flowsheet import Mixer, Port, SampledInputSpec
 from process_control.instrumentation import PassthroughActuator, RampLimitedPump, RampPumpParams
 from process_control.integration_policy import finite_only_policy
 from process_control.inventory import HoldupState
-from process_control.measurements import ActuatorOutput, IntervalIntegral, ScaleReference, StateReference, input_signal_reference
+from process_control.measurements import (
+    ActuatorOutput,
+    IntervalIntegral,
+    ScaleReference,
+    StateReference,
+    StreamLocation,
+    StreamReference,
+    input_signal_reference,
+)
 from process_control.model import Params
 from process_control.sensors.dead_time import DeadTimeParams, DeadTimeSensor
 from process_control.streams import Stream
 from process_control.units.feed_source import FeedSource
 from process_control.units.holdup import HoldupParams, VariableHoldup, holdup_policy
 from process_control.units.hydraulics import PrismaticGeometry
+from process_control.units.reactive_cstr import ReactiveCSTR, ReactiveCSTRParams
 
 AREA_M2 = 2.0
 SCHEMA = ComponentSchema(("tracer",), (False,), (0.0,), (ComponentBasis("kg/m3", Quantity.SPECIES, "tracer"),))
@@ -342,6 +351,38 @@ def test_an_exogenous_can_be_a_vector() -> None:
     spec = next(spec for spec in model.specs.exogenous if spec.name == "feed_components")
     assert (spec.shape, spec.low, spec.high) == ((1,), (0.0,), (5.0,))
     assert model.instrumentation.signals["F.components"].shape == (1,)
+
+
+@dataclass(frozen=True)
+class _SampledTemperatureReactor(ReactiveCSTR):
+    """A reactor that samples its own 300 K context temperature once per interval."""
+
+    @property
+    def sampled_inputs(self) -> Mapping[str, SampledInputSpec]:
+        return {"temperature_k": SampledInputSpec((), "K")}
+
+    def sample(self, state: object, inlets: Mapping[str, Stream], inputs: Mapping[str, jax.Array], params: object) -> Mapping[str, jax.Array]:
+        del state, inlets, inputs, params
+        return {"temperature_k": jnp.asarray(300.0)}
+
+
+def test_equipment_samples_its_own_inputs() -> None:
+    """A port the unit samples needs no declaration, carries the unit's signal spec, and drives the plant."""
+    reactor = _SampledTemperatureReactor(SCHEMA, temperature_input=False, context=PrescribedContext(101_325.0))
+    outlet = Measurement("TT", StreamReference(StreamLocation.FLOWSHEET_PORT, Port("R", "out"), StreamField.TEMPERATURE), "K", 0.0, 400.0)
+    plant = Plant(
+        (Equipment("R", reactor, ReactiveCSTRParams(1.0), finite_only_policy()),),
+        (),
+        {"feed": _feed("R", "in")},
+        {"out": EquipmentPort("R", "out")},
+        (outlet,),
+    )
+    model = plant.bind((60.0, "s"), 1, lambda params, inlets: {"R": jnp.zeros((1,))})
+    feed = {"flow": jnp.asarray(1.0), "components": jnp.zeros((1,)), "temperature_k": jnp.asarray(290.0), "pressure_pa": jnp.asarray(101_325.0)}
+    _, sensors, _ = model.init(jax.random.key(0), model.default_params(), {"feed": feed})
+
+    assert model.instrumentation.signals["R.temperature_k"].shape == ()
+    assert float(sensors["TT"]) == 300.0
 
 
 def test_vector_bounds_need_a_shape() -> None:

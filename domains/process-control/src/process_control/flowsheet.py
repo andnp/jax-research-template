@@ -2,7 +2,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from math import prod
 from numbers import Number
-from typing import ClassVar, NamedTuple, Protocol, cast
+from typing import ClassVar, NamedTuple, Protocol, cast, runtime_checkable
 
 import jax
 import jax.numpy as jnp
@@ -70,6 +70,24 @@ class StepInputSampler[S, P](Protocol):
         inputs: Signals,
         params: P,
     ) -> Mapping[str, jax.Array]: ...
+
+
+@dataclass(frozen=True)
+class SampledInputSpec:
+    """The shape and units of an input port a unit samples itself, one unit per leading element when a tuple."""
+
+    shape: tuple[int, ...]
+    unit: str | tuple[str, ...]
+
+
+@runtime_checkable
+class SampledInputs(Protocol):
+    """A unit that fills some of its own input ports once per interval from its boundary state."""
+
+    @property
+    def sampled_inputs(self) -> Mapping[str, SampledInputSpec]: ...
+
+    def sample(self, state: object, inlets: Mapping[str, Stream], inputs: Signals, params: object) -> Mapping[str, jax.Array]: ...
 
 
 @dataclass(frozen=True)

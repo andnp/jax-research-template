@@ -11,7 +11,7 @@ import jax.numpy as jnp
 
 from process_control.controllers.pid_instrument import PIDLoopInstrument
 from process_control.fields import Phase, StreamField
-from process_control.flowsheet import Flowsheet, Node, Port, RhsEvaluation, build_flowsheet
+from process_control.flowsheet import Flowsheet, Node, Port, RhsEvaluation, SampledInputs, SampledInputSpec, build_flowsheet
 from process_control.instrumentation import (
     ActuatorBinding,
     ActuatorPort,
@@ -283,17 +283,18 @@ class Plant:
                     f"is declared {transfer.timing.value} but its source {clock}"
                 )
         routes, _ = self._input_signals()
-        nodes = {
-            item.name: Node(
+        nodes: dict[str, Node] = {}
+        for item in self.equipment:
+            sampled = (*held[item.name].values(), *_sampled_inputs(item.unit))
+            sampler = item.unit if isinstance(item.unit, (HeldOutlets, SampledInputs)) and sampled else None
+            nodes[item.name] = Node(
                 item.unit,
                 _initial_values(item.params),
                 inputs=routes[item.name],
                 policy=item.policy,
-                step_sampler=item.unit if isinstance(item.unit, HeldOutlets) and held[item.name] else None,
-                sampled_inputs=tuple(held[item.name].values()),
+                step_sampler=sampler,
+                sampled_inputs=sampled,
             )
-            for item in self.equipment
-        }
         connections = tuple(
             (Port(transfer.source.equipment, transfer.source.port), Port(transfer.target.equipment, transfer.target.port))
             for transfer in self.transfers
@@ -358,6 +359,8 @@ class Plant:
             for outlet, port in _held_outlets(item.unit).items():
                 flow_unit = "m3/h" if outlets[outlet].phase is Phase.LIQUID else "mol/h"
                 signals[flowsheet.routes[item.name][port]] = InputSignalSpec((), flow_unit)
+            for port, spec in _sampled_inputs(item.unit).items():
+                signals[flowsheet.routes[item.name][port]] = InputSignalSpec(spec.shape, spec.unit)
         sensors: dict[str, SensorBinding] = {}
         observations: list[SensorSpec] = []
         for measurement in self.measurements:
@@ -471,6 +474,10 @@ def _check_bounds(label: str, low: float | None, high: float | None) -> None:
 
 def _held_outlets(unit: ContinuousUnit) -> Mapping[str, str]:
     return unit.held_outlets if isinstance(unit, HeldOutlets) else {}
+
+
+def _sampled_inputs(unit: ContinuousUnit) -> Mapping[str, SampledInputSpec]:
+    return unit.sampled_inputs if isinstance(unit, SampledInputs) else {}
 
 
 def _initial_values(params: object) -> object:
