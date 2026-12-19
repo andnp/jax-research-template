@@ -86,6 +86,14 @@ def test_bind_declares_actions_exogenous_and_observed_measurements_in_order() ->
     assert model.control_period == pytest.approx(1.0 / 60.0)
 
 
+def test_input_signals_are_named_after_their_equipment_port() -> None:
+    """Each declared port drives the signal `<equipment>.<port>`, whatever its public input is called."""
+    model = _plant(_level()).bind((60.0, "s"), 4, _initial)
+
+    assert [spec.target for spec in model.specs.exogenous] == ["F.flow"]
+    assert model.flowsheet.routes["T"]["q_out"] == "T.q_out"
+
+
 def test_bound_plant_steps_with_settings_held_and_actions_clipped() -> None:
     """Feed 30 m3/h less a drain clipped to 50 m3/h for one minute lowers 4 m3 by 1/3 m3."""
     with jax.enable_x64(True):
@@ -104,7 +112,7 @@ def test_an_action_drives_its_port_through_an_integrated_actuator() -> None:
     plant = _plant(_level(), pump)
     plant = Plant(
         plant.equipment, plant.transfers, plant.inlets, plant.outlets,
-        (*plant.measurements, Measurement("FT", input_signal_reference("drain"), "m3/h", 0.0, 50.0)),
+        (*plant.measurements, Measurement("FT", input_signal_reference("T.q_out"), "m3/h", 0.0, 50.0)),
     )
     with jax.enable_x64(True):
         model = plant.bind((60.0, "s"), 4, _initial)
@@ -217,15 +225,16 @@ def _mixers(first: Action, second: Action) -> Plant:
 
 
 def test_an_action_shared_by_two_ports_is_one_action() -> None:
-    """Equipment that route one declared action to their ports share its single actuator."""
+    """Equipment that route one declared action to their ports share its first port's signal."""
     model = _mixers(Action("ambient", "K", 273.15, 323.15), Action("ambient", "K", 273.15, 323.15)).bind((60.0, "s"), 1, _stateless)
 
     assert [spec.name for spec in model.specs.actions] == ["ambient"]
+    assert model.flowsheet.routes["M2"]["temperature_k"] == "M1.temperature_k"
 
 
 def test_a_shared_name_declared_differently_is_rejected() -> None:
     """Two ports naming one action must declare it identically; otherwise one declaration would be dropped."""
     plant = _mixers(Action("ambient", "K", 273.15, 323.15), Action("ambient", "K", 273.15, 300.0))
 
-    with pytest.raises(ValueError, match="M2.temperature_k shares the signal 'ambient' but declares it differently"):
+    with pytest.raises(ValueError, match="M2.temperature_k shares the signal 'M1.temperature_k' but declares it differently"):
         plant.bind((60.0, "s"), 1, _stateless)

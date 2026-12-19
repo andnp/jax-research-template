@@ -189,7 +189,7 @@ def _build(*, sensor_scale: float = 1.0, area_scale: float = 1.0) -> BoundModelB
         measurements=(Measurement("LT101", StateReference("T101", ("volume_m3",)), "m"),),
     )
     flowsheet = plant.compile()
-    signal = "P101_V"
+    signal = "P101.command"
     instrumentation = Instrumentation(
         sensors={
             "LT101": SensorBinding(
@@ -219,7 +219,7 @@ def _build(*, sensor_scale: float = 1.0, area_scale: float = 1.0) -> BoundModelB
     )
     specs = Interface(
         actions=(
-            ActionSpec(signal, (), "V", 0.0, 7.0, ActuatorPort("pump")),
+            ActionSpec("P101_V", (), "V", 0.0, 7.0, ActuatorPort("pump")),
             ActionSpec("T101.temperature_k", (), "K", 273.15, 323.15, ActuatorPort("temperature")),
         ),
         exogenous=(),

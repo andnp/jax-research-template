@@ -80,8 +80,8 @@ def test_plant_compiles_equipment_and_explicit_shared_action_routes() -> None:
     flowsheet = plant.compile()
 
     assert tuple(flowsheet.nodes) == ("M1", "M2")
-    assert flowsheet.routes["M1"]["temperature_k"] == "shared.temperature"
-    assert flowsheet.routes["M2"]["temperature_k"] == "shared.temperature"
+    assert flowsheet.routes["M1"]["temperature_k"] == "M1.temperature_k"
+    assert flowsheet.routes["M2"]["temperature_k"] == "M1.temperature_k"
 
 
 def test_stage_outlet_cannot_be_declared_interval_start() -> None:

@@ -296,8 +296,8 @@ class Plant:
     ) -> BoundModel:
         """Bind the compiled plant with an interface and instruments generated from its declarations.
 
-        Modes start at 0 unless given. Each Action, Setting and Measurement keeps its own instrument
-        parameters, named after the declaration, so names must not collide.
+        Modes start at 0 unless given. Actuator parameters are named after their port signal, and loop and
+        measurement parameters after the declaration, so names must not collide.
         """
         flowsheet = self.compile()
         signals: dict[str, InputSignalSpec] = {}
@@ -362,12 +362,15 @@ class Plant:
         )
 
     def _input_signals(self) -> tuple[dict[str, dict[str, str]], dict[str, EquipmentInput]]:
-        """Route each declared port to its signal: a public input's name, or `<equipment>.<port>` for a setting or loop."""
+        """Route each declared port to its `<equipment>.<port>` signal; ports sharing a public input share the first port's."""
         routes: dict[str, dict[str, str]] = {item.name: {} for item in self.equipment}
         declarations: dict[str, EquipmentInput] = {}
+        shared: dict[str, str] = {}
         for item in self.equipment:
             for port, declared in item.inputs.items():
-                signal = declared.name if isinstance(declared, (Action, Exogenous)) else f"{item.name}.{port}"
+                signal = f"{item.name}.{port}"
+                if isinstance(declared, (Action, Exogenous)):
+                    signal = shared.setdefault(declared.name, signal)
                 first = declarations.setdefault(signal, declared)
                 if first is not declared and first != declared:
                     raise ValueError(f"input {item.name}.{port} shares the signal {signal!r} but declares it differently")
