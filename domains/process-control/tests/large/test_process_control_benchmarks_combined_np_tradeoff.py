@@ -40,9 +40,9 @@ def _constant(action: jax.Array) -> Callable[[jax.Array], jax.Array]:
 def _feedback(observation: jax.Array) -> jax.Array:
     """Use measured effluent nutrients to move aeration, Fe, and carbon around the tuned operating point."""
     po4, nh4, no3 = observation[0], observation[1], observation[2]
-    aeration = 0.6 + 0.08 * (nh4 - 3.0 / 35.0)
-    iron = 0.9 + 0.8 * (po4 - 0.8 / 10.0)
-    carbon = 0.25 + 0.1 * (no3 - 6.5 / 20.0)
+    aeration = 0.65 + 0.16 * (nh4 - 3.0 / 35.0)
+    iron = 0.9 + 1.6 * (po4 - 0.8 / 10.0)
+    carbon = 0.25 + 0.025 * (no3 - 6.5 / 20.0)
     return jnp.clip(jnp.array((aeration, 1.0, iron, carbon)), 0.0, 1.0)
 
 
