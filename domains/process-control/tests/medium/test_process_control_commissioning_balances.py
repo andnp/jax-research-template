@@ -5,15 +5,14 @@ import jax.numpy as jnp
 import pytest
 from process_control.acceptance.bound_model import BoundModelBuild, InventorySpec, InventoryTerm, TransferRoute
 from process_control.acceptance.closure import inventory_closure
-from process_control.authoring import Action, Equipment, EquipmentPort, Fitted, Plant, Setting, Transfer, TransferTiming
+from process_control.authoring import Action, Equipment, EquipmentPort, Plant, Setting, Transfer, TransferTiming
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
-from process_control.conservation.transfers import liquid_transfer_ledger
 from process_control.fields import PrescribedContext
-from process_control.flowsheet import Port
 from process_control.integration_policy import finite_only_policy
 from process_control.inventory import HoldupState
 from process_control.model import Params
 from process_control.streams import Stream
+from process_control.sysid.parameter_space import ParameterCoordinate, ParameterSpace
 from process_control.units.feed_source import FeedSource
 from process_control.units.holdup import HoldupParams, VariableHoldup, holdup_policy
 from process_control.units.hydraulics import PrismaticGeometry
@@ -67,14 +66,14 @@ def _build_constant_flow_recycle() -> tuple[BoundModelBuild, dict[str, jax.Array
     params_a = HoldupParams(
         0.0,
         PrismaticGeometry(1.0),
-        draw_law_params={"p12": Fitted(1.0, (1.0, 1.0), unit="dimensionless", source="fixed held-flow gain")},
+        draw_law_params={"p12": 1.0},
     )
     params_b = HoldupParams(
         0.0,
         PrismaticGeometry(1.0),
         draw_law_params={
-            "recycle": Fitted(1.0, (1.0, 1.0), unit="dimensionless", source="fixed held-flow gain"),
-            "product": Fitted(1.0, (1.0, 1.0), unit="dimensionless", source="fixed held-flow gain"),
+            "recycle": 1.0,
+            "product": 1.0,
         },
     )
     equipment = (
@@ -92,12 +91,6 @@ def _build_constant_flow_recycle() -> tuple[BoundModelBuild, dict[str, jax.Array
             },
         ),
     )
-    ports = {
-        "fresh": Port("Feed", "out"),
-        "p12": Port("A", "p12"),
-        "recycle": Port("B", "recycle"),
-        "product": Port("B", "product"),
-    }
     plant = Plant(
         equipment,
         (
@@ -107,12 +100,22 @@ def _build_constant_flow_recycle() -> tuple[BoundModelBuild, dict[str, jax.Array
         ),
         {},
         {"product": EquipmentPort("B", "product")},
-        ledgers=tuple(liquid_transfer_ledger(name, port, SCHEMA) for name, port in ports.items()),
     )
     model = plant.bind((60.0, "s"), 1, _initial_state)
+    model_params = model.default_params()
+    # ParameterSpace rejects zero coordinates, so use the fixed wet floor as a zero-width coordinate.
+    floor_path = next(
+        jax.tree_util.keystr(path)
+        for path, value in jax.tree_util.tree_leaves_with_path(model_params)
+        if jax.tree_util.keystr(path).endswith("v_min_m3")
+    )
+    parameter_space = ParameterSpace(
+        (ParameterCoordinate("fixed_wet_floor", floor_path, 0.0, 0.0, unit="m3", source="fixed test vessel floor"),),
+        model_params,
+    )
     build = BoundModelBuild(
         model,
-        plant.parameter_space(),
+        parameter_space,
         {},
         additional_inventory_specs={
             "plant.water": InventorySpec(
