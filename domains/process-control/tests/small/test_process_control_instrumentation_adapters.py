@@ -1,12 +1,12 @@
 import jax
 import jax.numpy as jnp
-import pytest
 from process_control.controllers.pid_instrument import PIDLoopInstrument, PIDLoopParams
 from process_control.instrumentation import (
     FlowMeterInstrument,
     FlowMeterParams,
+    IntegratedActuator,
+    IntervalActuator,
     RampLimitedPump,
-    RampPumpParams,
     ResponseAnalyzerInstrument,
     ResponseAnalyzerParams,
 )
@@ -44,14 +44,10 @@ def test_chlorine_flow_sensor_clips_the_measured_range() -> None:
     assert next_state.held_value == measured
 
 
-def test_ramp_pump_rejects_interval_held_output() -> None:
-    """Require ramp-limited flow to enter the plant as integrated state."""
-    instrument = RampLimitedPump()
-    params = RampPumpParams(jnp.asarray(0.0), jnp.asarray(8.0), jnp.asarray(10.0))
-    state = instrument.reset(params)
-
-    with pytest.raises(RuntimeError, match="must be bound through continuous_input"):
-        instrument.apply(state, jnp.asarray(8.0), params, jnp.asarray(0.25))
+def test_ramp_pump_is_only_an_integrated_actuator() -> None:
+    """Ramp-limited flow enters the plant as integrated state, never as an interval-held output."""
+    assert isinstance(RampLimitedPump(), IntegratedActuator)
+    assert not isinstance(RampLimitedPump(), IntervalActuator)
 
 
 def test_chlorine_controller_supports_remote_setpoint_and_manual_hold() -> None:

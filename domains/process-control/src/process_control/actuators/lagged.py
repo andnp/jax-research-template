@@ -53,10 +53,7 @@ def lag_chain_rates(stages: jax.Array, target: jax.Array, params: LaggedActuator
 
 @dataclass(frozen=True)
 class LaggedActuator:
-    """Actuator whose output follows the command, clipped to the params limits, through a lag chain.
-
-    It must be bound through `continuous_input`, so the lag stages integrate with the plant.
-    """
+    """Actuator whose output follows the command, clipped to the params limits, through a lag chain."""
 
     initial_output: float
     params: LaggedActuatorParams
@@ -64,16 +61,6 @@ class LaggedActuator:
     def reset(self, params: None) -> LaggedActuatorState:
         del params
         return reset(jnp.asarray(self.initial_output), self.params)
-
-    def apply(
-        self, state: LaggedActuatorState, command: jax.Array, params: None, dt: jax.Array
-    ) -> tuple[LaggedActuatorState, jax.Array]:
-        del state, command, params, dt
-        raise RuntimeError("lagged actuators must be bound through continuous_input")
-
-    def commit(self, state: LaggedActuatorState, realized: jax.Array, params: None) -> LaggedActuatorState:
-        del realized, params
-        return state
 
     def output(self, state: LaggedActuatorState) -> jax.Array:
         return state.stages[-1]

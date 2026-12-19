@@ -12,6 +12,7 @@ from process_control.flowsheet import ContinuousInput, Flowsheet, FlowsheetRepor
 from process_control.instrumentation import (
     ActuatorPort,
     Instrumentation,
+    IntervalActuator,
     LoopSetpoint,
     PILevelLoop,
     PILevelLoopParams,
@@ -381,12 +382,14 @@ class BoundModel:
                 continuous_inputs[state_name] = signal
                 continuous_actuators[name] = signal
                 inputs[binding.signal] = signal.output(signal.state)
-            else:
+            elif isinstance(binding.adapter, IntervalActuator):
                 new_state, realized = binding.adapter.apply(
                     actuator_states[name], command, actuator_params, jnp.asarray(self.control_period)
                 )
                 actuator_states[name] = new_state
                 inputs[binding.signal] = realized
+            else:
+                raise TypeError(f"actuator {name!r} integrates with the plant; bind its continuous input")
         parameterized = _parameterized_flowsheet(self.flowsheet, params)
         advanced = parameterized.advance(
             handle._state.plant,
@@ -422,7 +425,7 @@ class BoundModel:
         sensor_inputs = inputs | _actuator_output_values(self.instrumentation, actuator_states)
         report = parameterized.report(report_state, inlets, inputs | report_context.modes)
         for name, binding in self.instrumentation.actuators.items():
-            if name in continuous_actuators:
+            if name in continuous_actuators or not isinstance(binding.adapter, IntervalActuator):
                 continue
             realized = (
                 binding.feedback.resolve(report_state, inlets, inputs, report)

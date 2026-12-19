@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 import jax
 import jax.numpy as jnp
@@ -37,7 +37,10 @@ class SensorInstrument[S, P](Protocol):
     def sample(self, state: S, value: jax.Array, params: P, dt: float | jax.Array, key: jax.Array) -> tuple[S, jax.Array]: ...
 
 
-class ActuatorInstrument[S, P](Protocol):
+@runtime_checkable
+class IntervalActuator[S, P](Protocol):
+    """Realizes each interval's command once, before the plant advances, then commits the realized value."""
+
     def reset(self, params: P) -> S: ...
 
     def apply(self, state: S, command: jax.Array, params: P, dt: jax.Array) -> tuple[S, jax.Array]: ...
@@ -45,6 +48,17 @@ class ActuatorInstrument[S, P](Protocol):
     def commit(self, state: S, realized: jax.Array, params: P) -> S: ...
 
     def output(self, state: S) -> jax.Array: ...
+
+
+@runtime_checkable
+class IntegratedActuator[S, P](Protocol):
+    """Integrates its state with the plant through a continuous input."""
+
+    def reset(self, params: P) -> S: ...
+
+    def output(self, state: S) -> jax.Array: ...
+
+    def continuous_input(self, state_name: str, signal: str, state: S, command: jax.Array, params: P) -> ContinuousInput[S, P]: ...
 
 
 type ContinuousInputFactory[S, P] = Callable[[str, str, S, jax.Array, P], ContinuousInput[S, P]]
@@ -225,7 +239,7 @@ def actuator_output_signal(name: str) -> str:
 
 @dataclass(frozen=True)
 class ActuatorBinding[S, P]:
-    adapter: ActuatorInstrument[S, P]
+    adapter: IntervalActuator[S, P] | IntegratedActuator[S, P]
     signal: str
     params_name: str
     shape: tuple[int, ...]
@@ -324,18 +338,6 @@ class RampLimitedPump:
     def reset(self, params: RampPumpParams) -> RampLimitedActuatorState:
         output = jnp.where(params.active & (params.initial_output >= params.stop_output), params.initial_output, 0.0)
         return RampLimitedActuatorState(current_output=output)
-
-    def apply(
-        self, state: RampLimitedActuatorState, command: jax.Array, params: RampPumpParams, dt: jax.Array
-    ) -> tuple[RampLimitedActuatorState, jax.Array]:
-        del state, command, params, dt
-        raise RuntimeError("RampLimitedPump must be bound through continuous_input")
-
-    def commit(
-        self, state: RampLimitedActuatorState, realized: jax.Array, params: RampPumpParams
-    ) -> RampLimitedActuatorState:
-        del state, params
-        return RampLimitedActuatorState(current_output=realized)
 
     def output(self, state: RampLimitedActuatorState) -> jax.Array:
         return state.current_output
