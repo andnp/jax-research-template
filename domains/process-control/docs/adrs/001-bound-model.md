@@ -6,9 +6,11 @@ Accepted
 
 ## Decision
 
-`bind(flowsheet, instrumentation, interface, control_period, substeps, initial_state, initial_modes, budget=DEFAULT_BUDGET, integrator="rk4") -> BoundModel` creates a fixed-topology, pure-JAX model. `control_period` is the instrumentation tick and one `Model.step` is exactly one such interval; it is independent of the agent's decision period. The model owns sampled instruments around one continuous `Flowsheet`; it exposes declared sensors and an opaque handle, while units, streams, and named inspection remain the white-box modelling surface. A call to `step(handle, action, exogenous, key, params)` returns `(handle, sensors, status)`. It performs one integrated plant-and-actuator advance for this interval, allowing the solver to take its fixed nominal substeps and any guarded event segments. Supplied inlet streams and exogenous signals are held constant; continuous actuator outputs vary with the integrated actuator state.
+`Plant.bind(control_period, substeps, initial_state, initial_modes, integrator, budget) -> BoundModel` creates a fixed-topology, pure-JAX model. `control_period` is the control tick and one `Model.step` is exactly one such interval; it is independent of the agent's decision period. Plant declarations compile into the model's private instrument records; it exposes declared measurements and an opaque handle, while units, streams, and named inspection remain the white-box modelling surface. A call to `step(handle, action, exogenous, key, params)` returns `(handle, measurements, status)`. It performs one integrated plant-and-actuator advance for this interval, allowing the solver to take its fixed nominal substeps and any guarded event segments. Supplied inlet streams and exogenous signals are held constant; continuous actuator outputs vary with the integrated actuator state.
 
-M2's public model, specs, `Params`, `Handle`, `StepStatus`, `inspect`, and `bind` live in `process_control.model`; the composition of existing sensor, actuator, and controller primitives into sampled plant instrumentation lives in `process_control.instrumentation`. These are the canonical paths for the bound interface and its instrumentation.
+**Amendment (2026-12-19):** the original `bind(flowsheet, instrumentation, interface, ...)` entry point and its `ActionSpec`/`ExogenousSpec`/`SensorSpec` declarations record the M2 decision. Slice 3 replaces that public path with `Plant.bind`.
+
+The bound model, `Params`, `Handle`, `StepStatus`, and `inspect` live in `process_control.model`. Authors declare `Action`, `Exogenous`, `Setting`, and `PIDLoop` in equipment port mappings and `Measurement` on the `Plant`; `Plant.bind` compiles these declarations into kernel-private records. There is no public `Instrumentation` layer. (Amendment, 2026-12-19; this supersedes the M2 module ownership recorded above.)
 
 ### Control-period order
 
@@ -27,7 +29,7 @@ For interior intervals, this is observationally the same as BSM1's sensor-before
 
 A ramp's target time is known from its current output, clipped command, and ramp rate, so the integrator splits at that per-lane duration instead of bisecting full plant trials for the ramp surface. The event remains in the fixed registry and consumes the same transition accounting. A timed split keeps its differentiable duration on the replay tape; other located surfaces retain the implicit event-time derivative. If a located surface falls within the existing event tie tolerance of the scheduled boundary, both transitions fire together.
 
-### Declared interface and mappings
+### M2 declared interface and mappings (historical; superseded 2026-12-19)
 
 `ActionSpec`, signal-valued `ExogenousSpec`, and `SensorSpec` are immutable declarations with `name`, `shape`, `unit`, `low`, and `high`, plus a required `target` for actions and exogenous inputs and a required `source` for sensors. Scalar values use shape `()`. Names are unique within each category; the interface is named and mapping-based, not a positional flattened vector. The benchmark adapter may encode those named values as a vector. A stream-valued exogenous declaration is one `ExogenousSpec` per external stream, with a `fields` mapping from `flow`, `components`, `temperature_k`, and `pressure_pa` to field declarations containing shape, units, low, and high. Its runtime value is a mapping with exactly those fields; the model constructs the schema- and phase-tagged `Stream` from it. For a liquid stream, `flow` is scalar in m³/h and `components` has shape `(n_components,)` with each unit taken from the component schema; temperature and pressure are scalar in K and Pa. Gas flow and component units follow the stream contract (mol/h and mol/mol). Field bounds apply elementwise and may be scalar-broadcast or have the field's declared shape; component-field bounds follow the same component ordering as the static schema. A signal-valued exogenous spec maps one named array directly to one flowsheet input signal.
 
@@ -56,9 +58,9 @@ Current `Node.params` values are captured in the immutable `Flowsheet` graph. Th
 
 `init` runs the flowsheet node policy checks and verifies that reset sensor readings are finite. It reports `INVALID_INITIAL_STATE` if either check fails. Sensor reset applies the declared measurement range, and the returned initial observations are those reset readings.
 
-### Instrumentation ownership and migration
+### Plant declaration ownership (amended 2026-12-19)
 
-M2's instrumentation layer is the canonical composition of a generic instrument protocol and the equalization adapters for a level sensor (lag, noise, range), ramp-limited outlet pump, and PI level loop with loop mode. The PI loop's mode and local setpoint are traced instrument parameters; manual mode holds the integral state. Later plant migrations add their own adapters and tests. Instrumentation state is part of `Handle`. The init key seeds initial sensor and controller states. During each interval, each random instrument derives its key from the step key folded with its stable per-instrument index. The sensor carries its last boundary noise value and only the knots reached by the interval, drawing future knots from the key for the interval that reaches them; interpolation is continuous across interval boundaries without binding a future knot to an earlier key. Zero-noise legacy traces remain unchanged.
+Plant declarations (`Measurement`, `Action`, `Exogenous`, and `PIDLoop`) compile in `Plant.bind` into kernel-private records. Runtime measurement, actuator, and controller state remains inside `Handle`. The init key seeds initial sensor and controller states. During each interval, each random sensor derives its key from the step key folded with its stable per-measurement index. The sensor carries its last boundary noise value and only the knots reached by the interval, drawing future knots from the key for the interval that reaches them; interpolation is continuous across interval boundaries without binding a future knot to an earlier key. Zero-noise traces remain unchanged. (Amendment, 2026-12-19; this replaces the M2 ownership and migration plan above.)
 
 ### Differentiation decision
 
@@ -73,27 +75,24 @@ The first bound model uses the existing `VariableHoldup`; it does not add a tank
 This is not numerically identical to `units/tank.py`. That helper performs an exact discrete interval-volume allocation: it adds the whole inlet volume, caps the requested outlet against available inventory, then clips final storage to min/max and reports interval-average overflow/unmet flow. `VariableHoldup` integrates volume and transported amount inventories with the guarded ODE solver; it locates the wet-level and capacity events, shuts the draw at the wet boundary, and applies capacity overflow after reaching the cap. Thus event timing, within-interval realized draw/overflow, and RK/substep numerical error can change trace values even when the same interval action and exogenous flow are used. The bound flow sensor reads instantaneous end-of-interval flow, while the old tank reports interval-average realized flow. The identity chart also stores full component inventories rather than only level. Record those differences in the fixed-trace comparison. `units/tank.py` has been removed.
 
 ```text
-datasheet/config
-  -> VariableHoldup(schema, inlets=("inlet",), draws=("outlet",), overflow="overflow",
-                    chart=IdentityChart(), overflow_law=CAPACITY)
-  -> HoldupParams(v_min_m3=area * min_level, capacity_m3=area * max_level)
-  -> build_flowsheet({"tank": Node(holdup, params, policy=holdup_policy(holdup))},
-                     inlet/outlet ports, ledgers)
-  -> instrumentation: ramp-limited outlet pump + level sensor
-  -> interface:
-       ActionSpec("outlet_flow", shape=(), unit="m3/h", low=0, high=pump_max, target="actuator.outlet")
-       ExogenousSpec("inlet", "inlet", fields={
-         "flow": FieldSpec(shape=(), unit="m3/h", low=min_flow, high=max_flow),
-         "components": FieldSpec(shape=(n_components,), unit=tuple(basis.unit for basis in schema.bases),
-                                 low=component_lows, high=component_highs),
-         "temperature_k": FieldSpec(shape=(), unit="K", low=..., high=...),
-         "pressure_pa": FieldSpec(shape=(), unit="Pa", low=..., high=...),
-       })
-       SensorSpec("level", shape=(), unit="m", low=tank_min, high=tank_max, source="level")
-       SensorSpec("inlet_flow", shape=(), unit="m3/h", low=0, high=max_flow, source="inlet_flow")
-       SensorSpec("outlet_flow", shape=(), unit="m3/h", low=0, high=pump_max, source="outlet_flow")
-  -> bind(flowsheet, instrumentation, interface, control_period, substeps, initial_state, initial_modes)
+feed = Equipment("Feed", FeedSource(schema, 293.15, 101325.0), None, finite_only_policy(), {
+    "flow": Setting(0.0, "m3/h"), "components": Setting(1.0, "g/m3"),
+})
+vessel = Equipment("Vessel", tank, params, holdup_policy(tank), {
+    "u_outflow": Action("u_outflow", "dimensionless", 0.0, 1.0),
+    "temperature_k": Setting(293.15, "K"),
+})
+plant = Plant(
+    (feed, vessel),
+    (Transfer(EquipmentPort("Feed", "out"), EquipmentPort("Vessel", "inlet")),), {},
+    {"outflow": EquipmentPort("Vessel", "outflow")},
+    (Measurement("level", ScaleReference(StateReference("Vessel", ("volume_m3",)), 1 / area_m2),
+                 "m", 0.0, 8.0),),
+)
+model = plant.bind((4.0, "s"), 8, initial_state)
 ```
+
+**Amendment (2026-12-19):** this example replaces the M2 interface example; its `ActionSpec.target` is historical.
 
 The optional built-in level loop maps a level setpoint action through the PI controller to the same outlet-pump actuator; the direct-flow action above matches the current default `Open("outlet", ...)` drive. The current benchmark's normalized four-element observation and level-error feature belong to the benchmark adapter, not SDK `Sensors`. Its diurnal source, demand noise/drift, and scheduled disturbances are scenario code that produces the explicit inlet `Stream` value for each control interval. A fixed-trace comparison can therefore feed the same inlet/action sequence to the existing benchmark and bound model without moving reward or episode logic into the SDK.
 
