@@ -9,6 +9,7 @@ from research_analysis.aggregates import (
     interquartile_mean,
     normalize_scores,
     optimality_gap,
+    performance_percentiles,
     performance_profile,
     probability_of_improvement,
 )
@@ -40,6 +41,38 @@ def test_iqm_is_available_only_as_a_supplementary_statistic() -> None:
     assert interquartile_mean(np.arange(1.0, 9.0)) == pytest.approx(4.5)
 
 
+class TestPerformancePercentiles:
+    def test_one_reference_gives_its_empirical_cdf(self) -> None:
+        """Against one reference, a score's percentile is the fraction of the reference below it."""
+        reference = np.array([1.0, 2.0, 3.0, 4.0])
+
+        assert np.allclose(performance_percentiles(np.array([0.5, 2.5, 9.0]), [reference]), [0.0, 0.5, 1.0])
+
+    def test_ties_count_half(self) -> None:
+        """A reference sample equal to the score counts half, so a score inside a constant reference sits at the middle."""
+        assert np.allclose(performance_percentiles(np.array([2.0]), [np.array([2.0, 2.0, 2.0])]), [0.5])
+
+    def test_each_reference_weighs_equally_whatever_its_size(self) -> None:
+        """An arm with more runs does not dominate the mixture.
+
+        Pooling the samples would put 1.5 at 1/11; the equal-weight mixture puts it at the mean of 1/2 and 0.
+        """
+        small = np.array([1.0, 2.0])
+        large = np.full(9, 10.0)
+
+        assert np.allclose(performance_percentiles(np.array([1.5]), [small, large]), [0.25])
+
+    def test_percentiles_ignore_each_environment_s_scale(self) -> None:
+        """Rescaling scores and references together leaves every percentile unchanged."""
+        rng = np.random.default_rng(0)
+        references = [rng.normal(size=7), rng.normal(size=5)]
+        scores = rng.normal(size=4)
+
+        rescaled = performance_percentiles(1000.0 * scores - 3.0, [1000.0 * r - 3.0 for r in references])
+
+        assert np.allclose(rescaled, performance_percentiles(scores, references))
+
+
 @pytest.mark.parametrize(
     "factory",
     [
@@ -49,6 +82,10 @@ def test_iqm_is_available_only_as_a_supplementary_statistic() -> None:
         lambda: probability_of_improvement(np.ones(2), np.ones(3)),
         lambda: optimality_gap(np.array([])),
         lambda: interquartile_mean(np.array([1.0]), 0.5),
+        lambda: performance_percentiles(np.ones(2), []),
+        lambda: performance_percentiles(np.ones(2), [np.array([])]),
+        lambda: performance_percentiles(np.array([np.inf]), [np.ones(2)]),
+        lambda: performance_percentiles(np.ones(2), [np.array([1.0, np.nan])]),
     ],
 )
 def test_aggregate_primitives_reject_invalid_inputs(factory: Callable[[], object]) -> None:
