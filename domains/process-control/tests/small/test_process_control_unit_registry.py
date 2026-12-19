@@ -2,6 +2,7 @@
 
 import math
 
+import pytest
 from process_control.unit_registry import unit_definition, validate_unit
 
 
@@ -33,3 +34,19 @@ class TestMassRateLabels:
 
         assert rate.dimension == "mass_flow"
         assert math.isclose(rate.scale, unit_definition("kg/h").scale * 1e-3, rel_tol=1e-12)
+
+
+class TestBasisQualifiedMassLabels:
+    """Element and COD masses carry their basis in the dimension, at the same scale as plain mass."""
+
+    @pytest.mark.parametrize("mass", ["g", "kg"])
+    @pytest.mark.parametrize("basis", ["COD", "N", "P"])
+    def test_amount_and_hourly_rate_share_the_plain_mass_scale(self, mass: str, basis: str) -> None:
+        """A basis-qualified amount is labelled mass[basis] and its hourly rate is mass_flow[basis] at plain scale."""
+        amount = unit_definition(f"{mass} {basis}")
+        rate = unit_definition(f"{mass} {basis}/h")
+
+        assert amount.dimension == f"mass[{basis}]"
+        assert rate.dimension == f"mass_flow[{basis}]"
+        assert amount.scale == unit_definition(mass).scale
+        assert rate.scale == unit_definition(f"{mass}/h").scale
