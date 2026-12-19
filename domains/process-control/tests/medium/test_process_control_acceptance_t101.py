@@ -2,6 +2,7 @@
 
 import math
 from collections.abc import Mapping
+from dataclasses import replace
 
 import jax
 import jax.numpy as jnp
@@ -14,6 +15,8 @@ from process_control.acceptance import (
     BoundaryInput,
     ClosureInput,
     DelayInput,
+    FaultCase,
+    FaultInput,
     HeldoutInput,
     SensorThreshold,
     Verdict,
@@ -135,7 +138,7 @@ def _schema() -> ComponentSchema:
     )
 
 
-def _build() -> BoundModelBuild:
+def _build(*, sensor_scale: float = 1.0, area_scale: float = 1.0) -> BoundModelBuild:
     schema = _schema()
     pump_curve = CalibratedFlowActuator(
         names=("P101",),
@@ -163,7 +166,7 @@ def _build() -> BoundModelBuild:
             tank,
             HoldupParams(
                 v_min_m3=0.0,
-                geometry=PrismaticGeometry(TANK_AREA_M2),
+                geometry=PrismaticGeometry(TANK_AREA_M2 * area_scale),
                 draw_law_params={
                     "drain": OrificeDrawParams(
                         cd=Fitted(
@@ -199,7 +202,7 @@ def _build() -> BoundModelBuild:
                 "lt101",
                 (),
                 "m",
-                ScaleReference(StateReference("T101", ("volume_m3",)), 1.0 / TANK_AREA_M2),
+                ScaleReference(StateReference("T101", ("volume_m3",)), sensor_scale / TANK_AREA_M2),
             )
         },
         actuators={
@@ -273,7 +276,19 @@ def _initial() -> dict[str, jax.Array]:
     return {"T101.volume_m3": jnp.asarray(TANK_AREA_M2 * INITIAL_LEVEL_M), "T101.amount_coordinates": jnp.zeros((1,))}
 
 
-def _config(build: BoundModelBuild) -> AcceptanceConfig[Mapping[str, jax.Array]]:
+def _faulted_results(build: BoundModelBuild, *, discharge_coefficient: float | None = None):
+    config = _config(build, include_faults=False)
+    if discharge_coefficient is not None:
+        config = replace(
+            config,
+            params=type(config.params)(config.params.values.at[0].set(discharge_coefficient), config.params.coordinates),
+        )
+    return run_acceptance(config).results
+
+
+def _config(
+    build: BoundModelBuild, *, include_faults: bool = True
+) -> AcceptanceConfig[Mapping[str, jax.Array]]:
     params = build.parameter_vector()
     delayed_values = params.values.at[1].set(convert_unit(2.0, "s", "h"))
     actions = {"P101_V": jnp.asarray(hidden_commands_v())}
@@ -297,6 +312,20 @@ def _config(build: BoundModelBuild) -> AcceptanceConfig[Mapping[str, jax.Array]]
             measurement_sensors=("LT101",),
         ),
         accounting=AccountingInput(always_changing=("LT101",)),
+        faults=(
+            FaultInput(
+                cases=(
+                    FaultCase("LT101 scale doubled", lambda: _faulted_results(_build(sensor_scale=2.0))),
+                    FaultCase("tank area doubled", lambda: _faulted_results(_build(area_scale=2.0))),
+                    FaultCase(
+                        "orifice Cd set too low",
+                        lambda: _faulted_results(_build(), discharge_coefficient=0.3),
+                    ),
+                )
+            )
+            if include_faults
+            else None
+        ),
     )
 
 
@@ -315,7 +344,8 @@ def test_authoring_build_passes_configured_acceptance_gates(acceptance_report: A
     assert all(results[gate].verdict is Verdict.PASS for gate in ("G1", "G2", "G3", "G4", "G6", "G8")), acceptance_report.to_markdown()
     assert results["G5"].verdict is Verdict.UNAVAILABLE
     assert "not configured: spill" in results["G5"].reason
-    assert results["G7"].verdict is Verdict.UNAVAILABLE
+    assert results["G7"].verdict is Verdict.PASS
+    assert results["G7"].reason == "all 3 faults detected and the reference build passes"
 
 
 def test_orifice_cd_is_fitted_at_the_equipment_declaration() -> None:
