@@ -170,6 +170,7 @@ class Measurement:
     instrument: SensorInstrument = field(default_factory=PassthroughInstrument)
     params: object = None
     observed: bool = True
+    shape: tuple[int, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.name:
@@ -354,12 +355,14 @@ class Plant:
         sensors: dict[str, SensorBinding] = {}
         observations: list[SensorSpec] = []
         for measurement in self.measurements:
-            sensors[measurement.name] = SensorBinding(measurement.instrument, measurement.name, (), measurement.unit, measurement.reference)
+            sensors[measurement.name] = SensorBinding(
+                measurement.instrument, measurement.name, measurement.shape, measurement.unit, measurement.reference
+            )
             if measurement.observed:
                 if measurement.low is None or measurement.high is None:
                     raise ValueError(f"observed measurement {measurement.name!r} needs low and high to bind")
                 observations.append(
-                    SensorSpec(measurement.name, (), measurement.unit, measurement.low, measurement.high, measurement.name)
+                    SensorSpec(measurement.name, measurement.shape, measurement.unit, measurement.low, measurement.high, measurement.name)
                 )
         defaults = {name: _initial_values(params) for name, params in self._instrument_params().items()}
         instrumentation = Instrumentation(sensors, actuators, loops, signals, defaults)

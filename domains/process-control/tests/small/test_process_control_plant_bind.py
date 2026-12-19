@@ -216,6 +216,18 @@ def test_control_period_keeps_double_precision_without_x64() -> None:
     assert _plant(_level()).bind((1.0, "min"), 1, _initial).control_period == 1.0 / 60.0
 
 
+def test_a_measurement_can_read_a_vector() -> None:
+    """A shaped measurement reads every amount coordinate and declares its shape in the interface."""
+    plant = _plant(_level())
+    amounts = Measurement("amounts", StateReference("T", ("amount_coordinates",)), "kg", 0.0, 100.0, shape=(1,))
+    plant = Plant(plant.equipment, plant.transfers, plant.inlets, plant.outlets, (*plant.measurements, amounts))
+    model = plant.bind((60.0, "s"), 1, _initial)
+    _, sensors, _ = model.init(jax.random.key(0), model.default_params(), {"feed_flow": jnp.asarray(0.0)})
+
+    assert [spec.shape for spec in model.specs.sensors if spec.name == "amounts"] == [(1,)]
+    assert sensors["amounts"].shape == (1,)
+
+
 def test_observed_measurement_needs_bounds_to_bind() -> None:
     plant = _plant(_level(low=None, high=None))
 
