@@ -28,18 +28,12 @@ from process_control.authoring import Action, Equipment, EquipmentPort, Fitted, 
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.fields import PrescribedContext
 from process_control.instrumentation import (
-    ActuatorBinding,
-    ActuatorPort,
-    InputSignalSpec,
-    Instrumentation,
     LevelSensor,
     LevelSensorParams,
-    PassthroughActuator,
-    SensorBinding,
 )
 from process_control.integration_policy import finite_only_policy
 from process_control.measurements import ScaleReference, StateReference
-from process_control.model import ActionSpec, Interface, Params, SensorSpec, bind
+from process_control.model import Params
 from process_control.streams import Stream
 from process_control.sysid.parameter_space import ParameterCoordinate, ParameterSpace
 from process_control.units.feed_source import CalibratedPumpSource
@@ -158,7 +152,7 @@ def _build(*, sensor_scale: float = 1.0, area_scale: float = 1.0) -> BoundModelB
         context=PrescribedContext(pressure_pa=101_325.0),
     )
     equipment = (
-        Equipment("P101", pump, None, finite_only_policy(), {"command": Action("P101_V", "V")}),
+        Equipment("P101", pump, None, finite_only_policy(), {"command": Action("P101_V", "V", 0.0, 7.0)}),
         Equipment(
             "T101",
             tank,
@@ -178,7 +172,7 @@ def _build(*, sensor_scale: float = 1.0, area_scale: float = 1.0) -> BoundModelB
                 },
             ),
             holdup_policy(tank),
-            {"temperature_k": Action("T101.temperature_k", "K")},
+            {"temperature_k": Action("T101.temperature_k", "K", 273.15, 323.15)},
         ),
     )
     plant = Plant(
@@ -186,75 +180,39 @@ def _build(*, sensor_scale: float = 1.0, area_scale: float = 1.0) -> BoundModelB
         transfers=(Transfer(EquipmentPort("P101", "out"), EquipmentPort("T101", "inlet")),),
         inlets={},
         outlets={"drain": EquipmentPort("T101", "drain")},
-        measurements=(Measurement("LT101", StateReference("T101", ("volume_m3",)), "m"),),
-    )
-    flowsheet = plant.compile()
-    signal = "P101.command"
-    instrumentation = Instrumentation(
-        sensors={
-            "LT101": SensorBinding(
-                LevelSensor(),
-                "lt101",
-                (),
-                "m",
+        measurements=(
+            Measurement(
+                "LT101",
                 ScaleReference(StateReference("T101", ("volume_m3",)), sensor_scale / TANK_AREA_M2),
-            )
-        },
-        actuators={
-            "pump": ActuatorBinding(PassthroughActuator(), signal, "pump", (), "V"),
-            "temperature": ActuatorBinding(PassthroughActuator(), "T101.temperature_k", "temperature", (), "K"),
-        },
-        loops={},
-        signals={signal: InputSignalSpec((), "V"), "T101.temperature_k": InputSignalSpec((), "K")},
-        default_params={
-            "lt101": LevelSensorParams(
-                t90=convert_unit(0.0, "s", "h"),
-                low=jnp.asarray(0.0),
-                high=jnp.asarray(1.0),
-                noise_std=jnp.asarray(0.0),
+                "m",
+                0.0,
+                1.0,
+                LevelSensor(),
+                LevelSensorParams(
+                    t90=convert_unit(0.0, "s", "h"),
+                    low=jnp.asarray(0.0),
+                    high=jnp.asarray(1.0),
+                    noise_std=jnp.asarray(0.0),
+                ),
             ),
-            "pump": jnp.asarray(0.0),
-            "temperature": jnp.asarray(293.15),
-        },
-    )
-    specs = Interface(
-        actions=(
-            ActionSpec("P101_V", (), "V", 0.0, 7.0, ActuatorPort("pump")),
-            ActionSpec("T101.temperature_k", (), "K", 273.15, 323.15, ActuatorPort("temperature")),
         ),
-        exogenous=(),
-        sensors=(SensorSpec("LT101", (), "m", 0.0, 1.0, "LT101"),),
     )
 
     def initial_state(params: Params, inlets: Mapping[str, Stream]) -> Mapping[str, object]:
         del params, inlets
         return {"T101": tank.initial_state(TANK_AREA_M2 * INITIAL_LEVEL_M, jnp.zeros((1,)))}
 
-    model = bind(
-        flowsheet,
-        instrumentation,
-        specs,
-        control_period=float(convert_unit(SAMPLE_PERIOD_S, "s", "h")),
-        substeps=SUBSTEPS,
-        initial_state=initial_state,
-        initial_modes={"T101.draw_interlock": 0},
-    )
+    model = plant.bind((SAMPLE_PERIOD_S, "s"), SUBSTEPS, initial_state)
     model_params = model.default_params()
-    plant_space = plant.parameter_space()
-    lag_path = next(
-        jax.tree_util.keystr(path)
-        for path, _ in jax.tree_util.tree_leaves_with_path(model_params)
-        if jax.tree_util.keystr(path).endswith(".instruments['lt101'].t90")
-    )
     lag_coordinate = ParameterCoordinate(
         "T101.sensor.lag",
-        lag_path,
+        ".instruments['LT101'].t90",
         0.0,
         float(convert_unit(10.0, "s", "h")),
         unit="h",
         source="T-101 brief: negligible instrument lag",
     )
-    space = ParameterSpace((*plant_space.coordinates, lag_coordinate), model_params)
+    space = ParameterSpace((*plant.parameter_space().coordinates, lag_coordinate), model_params)
     return BoundModelBuild(
         model,
         space,
