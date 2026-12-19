@@ -12,21 +12,22 @@ from process_control.integration_records import IntegrationContext
 from process_control.ledger import LedgerSpec
 from process_control.unit_registry import unit_definition
 
-_PLAIN_MASS = (Quantity.SPECIES, Quantity.PROXY)
-_BASIS_QUALIFIED = (Quantity.ELEMENT, Quantity.COD)
+_PLAIN = (Quantity.SPECIES, Quantity.PROXY)
+_BASIS_QUALIFIED = (Quantity.ELEMENT, Quantity.COD, Quantity.EQUIVALENT)
 
 
 def _component_rate_unit(name: str, basis: ComponentBasis) -> str:
-    """Return the hourly rate label of a component's mass, qualified by its basis when it is an element or COD."""
-    if basis.quantity not in _PLAIN_MASS + _BASIS_QUALIFIED:
+    """Return the hourly rate label of a component's amount, qualified by its reference unless it is plain mass or molar."""
+    if basis.quantity not in _PLAIN + _BASIS_QUALIFIED:
         raise ValueError(
             f"liquid transfer ledger cannot integrate component {name!r} with {basis.quantity.value} basis "
-            f"{basis.reference!r} in {basis.unit!r}; declare a mass, element or COD basis"
+            f"{basis.reference!r} in {basis.unit!r}"
         )
-    if not basis.unit.endswith("/m3") or unit_definition(basis.unit).dimension != "mass_concentration":
+    if not basis.unit.endswith("/m3") or unit_definition(basis.unit).dimension not in ("mass_concentration", "molar_concentration"):
         raise ValueError(
             f"liquid transfer ledger cannot integrate component {name!r} with {basis.quantity.value} basis "
-            f"{basis.reference!r} in {basis.unit!r}; declare a mass concentration per m3"
+            f"{basis.reference!r} in {basis.unit!r}; declare a mass or molar concentration per m3, "
+            "such as g/m3 for mg/L"
         )
     qualifier = f" {basis.reference}" if basis.quantity in _BASIS_QUALIFIED else ""
     rate = f"{basis.unit.removesuffix('/m3')}{qualifier}/h"

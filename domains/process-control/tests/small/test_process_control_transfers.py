@@ -9,6 +9,7 @@ from process_control.flowsheet import Port, RhsEvaluation
 from process_control.integration_records import IntegrationContext
 from process_control.streams import Stream
 from process_control.unit_registry import integrated_unit
+from process_control.units.asm1 import ASM1_SCHEMA
 
 SCHEMA = ComponentSchema(
     ("salt", "tracer"),
@@ -102,25 +103,38 @@ def test_liquid_transfer_ledger_integrates_asm_style_g_per_m3_bases() -> None:
         (ComponentBasis("g/m3", Quantity.COD, "COD"), "g COD/h"),
         (ComponentBasis("g/m3", Quantity.ELEMENT, "P"), "g P/h"),
         (ComponentBasis("kg/m3", Quantity.ELEMENT, "N"), "kg N/h"),
+        (ComponentBasis("mol/m3", Quantity.SPECIES, "salt"), "mol/h"),
+        (ComponentBasis("mol/m3", Quantity.EQUIVALENT, "HCO3-"), "mol HCO3-/h"),
     ],
 )
-def test_liquid_transfer_ledger_labels_mass_by_basis(basis: ComponentBasis, rate: str) -> None:
-    """Plain mass keeps its unit, while element and COD masses carry their reference in the label."""
+def test_liquid_transfer_ledger_labels_amount_by_basis(basis: ComponentBasis, rate: str) -> None:
+    """Plain mass and molar keep their units, while element, COD and equivalent amounts carry their reference."""
     ledger = liquid_transfer_ledger("outlet", OUTLET, ComponentSchema(("c",), (False,), (0.0,), (basis,)))
 
     assert ledger.units["c"] == rate
 
 
+def test_liquid_transfer_ledger_labels_every_asm1_channel() -> None:
+    """ASM1 outlets integrate every channel, with alkalinity as mol HCO3- rather than mass."""
+    ledger = liquid_transfer_ledger("outlet", OUTLET, ASM1_SCHEMA)
+
+    assert ledger.units["s_alk"] == "mol HCO3-/h"
+    assert integrated_unit(ledger.units["s_alk"]) == "mol HCO3-"
+    assert ledger.units["s_s"] == "g COD/h"
+    assert ledger.units["s_nh"] == "g N/h"
+    assert ledger.units["s_o"] == "g/h"
+
+
 @pytest.mark.parametrize(
     ("basis", "message"),
     [
-        (ComponentBasis("mol/m3", Quantity.EQUIVALENT, "HCO3-"), "'alk' with equivalent basis 'HCO3-' in 'mol/m3'"),
-        (ComponentBasis("mol/m3", Quantity.SPECIES, "salt"), "'alk' with species basis 'salt' in 'mol/m3'"),
-        (ComponentBasis("mg/L", Quantity.SPECIES, "salt"), "'alk' with species basis 'salt' in 'mg/L'"),
+        (ComponentBasis("mg/L", Quantity.SPECIES, "salt"), "'alk' with species basis 'salt' in 'mg/L'; declare a mass or molar"),
+        (ComponentBasis("kg/h", Quantity.SPECIES, "salt"), "'alk' with species basis 'salt' in 'kg/h'; declare a mass or molar"),
+        (ComponentBasis("mol/m3", Quantity.ELEMENT, "N"), "unknown unit 'mol N/h'"),
     ],
 )
 def test_liquid_transfer_ledger_rejects_bases_it_cannot_integrate(basis: ComponentBasis, message: str) -> None:
-    """Equivalent, molar and volume-free concentrations fail naming the component and its basis, never as mass."""
+    """Volume-free or unregistered concentrations fail naming the component and its basis, never as mass."""
     schema = ComponentSchema(("alk",), (False,), (0.0,), (basis,))
 
     with pytest.raises(ValueError, match=message):
