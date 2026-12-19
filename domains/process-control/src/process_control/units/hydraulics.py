@@ -59,6 +59,21 @@ def weir_overflow_m3_per_h(volume_m3: jax.Array, geometry: LevelGeometry, weir: 
     """Overflow of a stored volume over a weir, in m³/h."""
     return weir.flow_m3_per_h(geometry.level_m(volume_m3))
 
+
+def orifice_flow(cd: jax.Array | float, diameter_m: jax.Array | float, head_m: jax.Array) -> jax.Array:
+    """Discharge (m³/s) of a sharp-edged circular orifice under head h (m) above it, zero without head.
+
+    Q = C_d (π d²/4) sqrt(2 g h) for h > 0 (Torricelli efflux), with C_d dimensionless and d (m) the orifice
+    diameter. The exact law has dQ/dh diverging as h → 0+; at h <= 0 the square root is taken at a safe head,
+    so the value and its gradients are exactly zero there rather than NaN.
+    """
+    head = jnp.maximum(head_m, 0.0)
+    wet = head > 0.0
+    safe_head = jnp.where(wet, head, 1.0)
+    area_m2 = math.pi * diameter_m**2 / 4.0
+    per_second = cd * area_m2 * jnp.sqrt(2.0 * GRAVITY_M_PER_S2 * safe_head)
+    return jnp.where(wet, per_second, 0.0)
+
 CITATIONS: tuple[Citation, ...] = (
     Citation(
         authors=('U.S. Bureau of Reclamation',),
@@ -66,5 +81,12 @@ CITATIONS: tuple[Citation, ...] = (
         title='Water Measurement Manual: Rectangular weirs',
         venue='Water Measurement Manual, Chapter 7, Section 6',
         url='https://www.usbr.gov/tsc/techreferences/mands/wmm/chap07_06.html',
+    ),
+    Citation(
+        authors=('Munson, B. R.', 'Young, D. F.', 'Okiishi, T. H.'),
+        year=None,
+        title='Fundamentals of Fluid Mechanics',
+        venue='Wiley; Torricelli efflux from a sharp-edged orifice',
+        note='Edition and section not verified; confirm before release.',
     ),
 )
