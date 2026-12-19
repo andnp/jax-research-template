@@ -1,15 +1,13 @@
+from dataclasses import replace
+
 import jax
 import jax.numpy as jnp
+import pytest
+from process_control.controllers.derivative import DerivativeState
 from process_control.controllers.loop_mode import LoopModeCodes
-from process_control.controllers.pi_controller import PIControllerParams, PIControllerState, track_output
-from process_control.controllers.pi_controller import step as pi_step
-from process_control.instrumentation import (
-    LevelSensor,
-    LevelSensorParams,
-    PassthroughActuator,
-    PILevelLoop,
-    PILevelLoopParams,
-)
+from process_control.controllers.pi_controller import PIControllerState
+from process_control.controllers.pid_instrument import PIDLoopInstrument, PIDLoopParams, PIDLoopState
+from process_control.instrumentation import LevelSensor, LevelSensorParams, PassthroughActuator
 
 
 def test_level_sensor_applies_lag_and_declared_range():
@@ -40,57 +38,57 @@ def test_passthrough_actuator_applies_discrete_command_at_the_boundary():
     assert adapter.output(committed) == command
 
 
-def test_pi_level_loop_uses_traced_mode_and_holds_manual_integral():
-    """A local loop mode selects its local setpoint rather than the action setpoint."""
-    adapter = PILevelLoop(LoopModeCodes(remote=1, local=0, manual=(2,)))
-    params = PILevelLoopParams(
-        jnp.array(1.0), jnp.array(1.0), jnp.array(0.0), jnp.array(0.0), jnp.array(10.0),
-        jnp.array(0), jnp.array(2.0),
+def _pid(mode: int, *, ki: float = 1.0, ff: float = 0.0, high: float = 10.0, manual_output: float | None = None) -> PIDLoopParams:
+    return PIDLoopParams(
+        kp=jnp.asarray(1.0), ki=jnp.asarray(ki), kd=jnp.asarray(0.0), feedforward=jnp.asarray(ff),
+        output_low=jnp.asarray(0.0), output_high=jnp.asarray(high), mode=jnp.asarray(mode), local_setpoint=jnp.asarray(2.0),
+        manual_output=None if manual_output is None else jnp.asarray(manual_output),
     )
-    state = PIControllerState(integral=jnp.array(3.0))
-
-    _, command = adapter.update(state, jnp.array(0.0), jnp.array(8.0), params, jnp.array(1.0))
-
-    assert command == 7.0
-    assert _.integral != state.integral
-
-    manual_params = PILevelLoopParams(
-        params.kp, params.ki, params.ff, params.low, params.high, jnp.array(2), params.local_setpoint
-    )
-    held_state, _ = adapter.update(state, jnp.array(0.0), jnp.array(8.0), manual_params, jnp.array(1.0))
-    assert held_state.integral == state.integral
-
-    remote_params = PILevelLoopParams(
-        params.kp, jnp.array(0.0), params.ff, params.low, jnp.array(100.0), jnp.array(1), params.local_setpoint
-    )
-    _, remote_command = jax.jit(adapter.update)(state, jnp.array(0.0), jnp.array(8.0), remote_params, jnp.array(1.0))
-    assert remote_command == 8.0
 
 
-def test_pi_level_loop_tracks_manual_output_for_bumpless_transfer():
-    """Manual output tracking matches the legacy PI state before returning to remote control."""
-    modes = LoopModeCodes(remote=1, local=2, manual=(3,))
-    adapter = PILevelLoop(modes)
-    params = PILevelLoopParams(
-        jnp.asarray(2.0), jnp.asarray(0.5), jnp.asarray(4.0), jnp.asarray(0.0), jnp.asarray(20.0),
-        jnp.asarray(3), jnp.asarray(6.0), jnp.asarray(9.0),
-    )
-    state = PIControllerState(integral=jnp.asarray(1.5))
-    controller_params = PIControllerParams(2.0, 0.5, 4.0, 0.0, 20.0)
-    expected_tracked = track_output(state, jnp.asarray(3.0), jnp.asarray(6.0), jnp.asarray(9.0), controller_params)
+def _with_integral(integral: float) -> PIDLoopState:
+    return PIDLoopState(PIControllerState(jnp.asarray(integral)), DerivativeState(jnp.asarray(0.0), jnp.asarray(False)), jnp.asarray(0.0))
 
-    manual_state, manual_command = adapter.update(state, jnp.asarray(3.0), jnp.asarray(12.0), params, jnp.asarray(0.25))
+
+def test_pid_loop_mode_selects_the_local_or_remote_setpoint():
+    """In local mode the loop follows its 2.0 local setpoint; in remote mode it follows the 8.0 action setpoint."""
+    loop = PIDLoopInstrument(LoopModeCodes(remote=1, local=0, manual=(2,)))
+    state = _with_integral(3.0)
+
+    _, local = loop.update(state, jnp.asarray(0.0), jnp.asarray(8.0), _pid(0), jnp.asarray(1.0))
+    _, remote = jax.jit(loop.update)(state, jnp.asarray(0.0), jnp.asarray(8.0), _pid(1, ki=0.0, high=100.0), jnp.asarray(1.0))
+
+    assert local == 7.0
+    assert remote == 8.0
+
+
+def test_pid_loop_in_manual_holds_its_integral_without_a_manual_output():
+    loop = PIDLoopInstrument(LoopModeCodes(remote=1, local=0, manual=(2,)))
+    state = _with_integral(3.0)
+
+    held, _ = loop.update(state, jnp.asarray(0.0), jnp.asarray(8.0), _pid(2), jnp.asarray(1.0))
+
+    assert held.pi.integral == state.pi.integral
+
+
+def test_pid_loop_tracks_a_manual_output_for_bumpless_transfer():
+    """In manual the loop drives its manual output and tracks the integral so a return to remote starts from it."""
+    loop = PIDLoopInstrument(LoopModeCodes(remote=1, local=2, manual=(3,)))
+    manual = replace(_pid(3, ki=0.5, ff=4.0, high=20.0, manual_output=9.0), kp=jnp.asarray(2.0), local_setpoint=jnp.asarray(6.0))
+    state = _with_integral(1.5)
+
+    manual_state, manual_command = loop.update(state, jnp.asarray(3.0), jnp.asarray(12.0), manual, jnp.asarray(0.25))
+    _, remote_command = loop.update(manual_state, jnp.asarray(3.0), jnp.asarray(6.0), replace(manual, mode=jnp.asarray(1)), jnp.asarray(0.25))
 
     assert manual_command == 9.0
-    assert manual_state.integral == expected_tracked.integral
-    remote_params = PILevelLoopParams(
-        params.kp, params.ki, params.ff, params.low, params.high, jnp.asarray(1), params.local_setpoint,
-    )
-    next_state, remote_command = adapter.update(
-        manual_state, jnp.asarray(3.0), jnp.asarray(7.0), remote_params, jnp.asarray(0.25)
-    )
-    expected_state, expected_command = pi_step(
-        manual_state, jnp.asarray(3.0), jnp.asarray(7.0), controller_params, jnp.asarray(0.25)
-    )
-    assert remote_command == expected_command
-    assert next_state.integral == expected_state.integral
+    assert remote_command == pytest.approx(9.0 + 0.5 * 3.0 * 0.25)
+
+
+def test_pid_loop_weights_the_setpoint_in_its_proportional_term():
+    """With setpoint weight 0.5 a 4.0 setpoint over a 1.0 measurement gives a proportional error of 1.0."""
+    loop = PIDLoopInstrument(LoopModeCodes(remote=1, local=0))
+    params = replace(_pid(1, ki=0.0, high=100.0), setpoint_weight=jnp.asarray(0.5))
+
+    _, command = loop.update(_with_integral(0.0), jnp.asarray(1.0), jnp.asarray(4.0), params, jnp.asarray(1.0))
+
+    assert command == 1.0

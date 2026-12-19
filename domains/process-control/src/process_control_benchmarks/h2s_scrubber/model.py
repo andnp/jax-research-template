@@ -6,6 +6,7 @@ import jax
 import jax.numpy as jnp
 from process_control.controllers.loop_mode import LoopModeCodes
 from process_control.controllers.pi_controller import PIControllerParams
+from process_control.controllers.pid_instrument import PIDLoopInstrument, PIDLoopParams
 from process_control.flowsheet import Node, Port, build_flowsheet
 from process_control.instrumentation import (
     ActuatorBinding,
@@ -14,8 +15,6 @@ from process_control.instrumentation import (
     LoopBinding,
     LoopSetpoint,
     PassthroughInstrument,
-    PILevelLoop,
-    PILevelLoopParams,
     RampLimitedPump,
     RampPumpParams,
     ResponseAnalyzerInstrument,
@@ -356,7 +355,7 @@ def _instrumentation(config: H2SScrubberConfig) -> Instrumentation:
     }
     loops = {
         "caustic": LoopBinding(
-            PILevelLoop(modes), "ph", "caustic", "ph_setpoint", "caustic_loop", (), "pH",
+            PIDLoopInstrument(modes), "ph", "caustic", "ph_setpoint", "caustic_loop", (), "pH",
             param_signals={
                 "mode": CAUSTIC_MODE,
                 "local_setpoint": CAUSTIC_LOCAL_SETPOINT,
@@ -365,7 +364,7 @@ def _instrumentation(config: H2SScrubberConfig) -> Instrumentation:
             },
         ),
         "bleach": LoopBinding(
-            PILevelLoop(modes), "orp", "bleach", "orp_setpoint", "bleach_loop", (), "mV",
+            PIDLoopInstrument(modes), "orp", "bleach", "orp_setpoint", "bleach_loop", (), "mV",
             param_signals={
                 "mode": BLEACH_MODE,
                 "local_setpoint": BLEACH_LOCAL_SETPOINT,
@@ -373,7 +372,7 @@ def _instrumentation(config: H2SScrubberConfig) -> Instrumentation:
             },
         ),
         "makeup": LoopBinding(
-            PILevelLoop(modes), "makeup_flow", "makeup", "makeup_setpoint", "makeup_loop", (), "L/min",
+            PIDLoopInstrument(modes), "makeup_flow", "makeup", "makeup_setpoint", "makeup_loop", (), "L/min",
             param_signals={
                 "mode": MAKEUP_MODE,
                 "local_setpoint": MAKEUP_LOCAL_SETPOINT,
@@ -523,9 +522,9 @@ def _ramp_params(
     )
 
 
-def _pi_params(controller: PIControllerParams, modes: LoopModeCodes) -> PILevelLoopParams:
-    return PILevelLoopParams(
-        jnp.asarray(controller.kp), jnp.asarray(controller.ki), jnp.asarray(controller.ff),
+def _pi_params(controller: PIControllerParams, modes: LoopModeCodes) -> PIDLoopParams:
+    return PIDLoopParams(
+        jnp.asarray(controller.kp), jnp.asarray(controller.ki), jnp.asarray(0.0), jnp.asarray(controller.ff),
         jnp.asarray(controller.output_min), jnp.asarray(controller.output_max),
         jnp.asarray(modes.remote), jnp.asarray(controller.ff),
         setpoint_weight=jnp.asarray(controller.setpoint_weight),

@@ -2,6 +2,7 @@ import jax
 import jax.numpy as jnp
 import pytest
 from process_control.controllers.loop_mode import LoopModeCodes
+from process_control.controllers.pid_instrument import PIDLoopInstrument
 from process_control.flowsheet import FlowsheetReport
 from process_control.instrumentation import (
     ActuatorBinding,
@@ -9,7 +10,6 @@ from process_control.instrumentation import (
     InputSignalSpec,
     LoopBinding,
     PassthroughInstrument,
-    PILevelLoop,
     RampLimitedPump,
     SensorBinding,
 )
@@ -95,7 +95,7 @@ def test_instrumentation_rejects_unknown_units_with_nearest_known_label() -> Non
         ActuatorBinding(RampLimitedPump(), "pump.command", "pump", (), "furlongs")
 
     with pytest.raises(ValueError, match="unknown unit.*nearest known unit"):
-        LoopBinding(PILevelLoop(LoopModeCodes(0, 1)), "level", "pump", None, "loop", (), "furlongs")
+        LoopBinding(PIDLoopInstrument(LoopModeCodes(0, 1)), "level", "pump", None, "loop", (), "furlongs")
 
     with pytest.raises(ValueError, match="unknown unit.*nearest known unit"):
         InputSignalSpec((), "furlongs")

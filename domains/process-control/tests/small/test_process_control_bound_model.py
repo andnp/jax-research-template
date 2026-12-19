@@ -14,6 +14,7 @@ from process_control.acceptance.report import Verdict
 from process_control.actuators.ramp_limited import RampLimitedActuatorState
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.controllers.loop_mode import LoopModeCodes
+from process_control.controllers.pid_instrument import PIDLoopInstrument, PIDLoopParams
 from process_control.fields import EvaluationGroup, GroupResult, LocalField, Phase, PortSpec, PrescribedContext, StreamField
 from process_control.flowsheet import ContinuousInput, Node, Port, RhsEvaluation, build_flowsheet
 from process_control.instrumentation import (
@@ -26,8 +27,6 @@ from process_control.instrumentation import (
     LoopBinding,
     LoopSetpoint,
     PassthroughInstrument,
-    PILevelLoop,
-    PILevelLoopParams,
     RampLimitedPump,
     RampPumpParams,
     SensorBinding,
@@ -320,7 +319,7 @@ def _dynamic_loop_model(unit: _LoopProbeUnit | None = None, substeps: int = 1):
         },
         loops={
             "control": LoopBinding(
-                PILevelLoop(loop_modes), "pv", "outlet", "setpoint", "loop", (), "m3/h",
+                PIDLoopInstrument(loop_modes), "pv", "outlet", "setpoint", "loop", (), "m3/h",
                 param_signals={
                     "mode": "mode",
                     "local_setpoint": "local_setpoint",
@@ -334,8 +333,8 @@ def _dynamic_loop_model(unit: _LoopProbeUnit | None = None, substeps: int = 1):
             "pv": None,
             "output": None,
             "pump": RampPumpParams(jnp.asarray(0.0), jnp.asarray(100.0), jnp.asarray(1000.0)),
-            "loop": PILevelLoopParams(
-                jnp.asarray(1.0), jnp.asarray(0.0), jnp.asarray(0.0), jnp.asarray(0.0), jnp.asarray(100.0),
+            "loop": PIDLoopParams(
+                jnp.asarray(1.0), jnp.asarray(0.0), jnp.asarray(0.0), jnp.asarray(0.0), jnp.asarray(0.0), jnp.asarray(100.0),
                 jnp.asarray(1), jnp.asarray(0.0),
             ),
         },
@@ -1631,8 +1630,8 @@ def test_bind_rejects_ambiguous_or_unresolved_routes():
     """Binding rejects undeclared routes, duplicate writers, unresolved loops, and bypass actions."""
     model = _equalization_model()
     base = model.instrumentation
-    loop_params = PILevelLoopParams(
-        jnp.asarray(1.0), jnp.asarray(0.0), jnp.asarray(0.0), jnp.asarray(0.0), jnp.asarray(150.0),
+    loop_params = PIDLoopParams(
+        jnp.asarray(1.0), jnp.asarray(0.0), jnp.asarray(0.0), jnp.asarray(0.0), jnp.asarray(0.0), jnp.asarray(150.0),
         jnp.asarray(0), jnp.asarray(2.0),
     )
 
@@ -1672,7 +1671,7 @@ def test_bind_rejects_ambiguous_or_unresolved_routes():
     else:
         raise AssertionError("duplicate signal writers were accepted")
 
-    adapter = PILevelLoop(LoopModeCodes(remote=1, local=0))
+    adapter = PIDLoopInstrument(LoopModeCodes(remote=1, local=0))
     for sensor, actuator, setpoint_action, phrase in (
         ("missing", "outlet", None, "sensor"),
         ("level", "missing", None, "actuator"),

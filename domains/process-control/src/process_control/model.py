@@ -7,6 +7,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from process_control._jax_dataclass import jax_dataclass
+from process_control.controllers.pid_instrument import PIDLoopInstrument, PIDLoopParams
 from process_control.fields import Phase
 from process_control.flowsheet import ContinuousInput, Flowsheet, FlowsheetReport, Port
 from process_control.instrumentation import (
@@ -14,8 +15,6 @@ from process_control.instrumentation import (
     Instrumentation,
     IntervalActuator,
     LoopSetpoint,
-    PILevelLoop,
-    PILevelLoopParams,
     RampLimitedPump,
     RampPumpParams,
     SensorBinding,
@@ -330,8 +329,8 @@ class BoundModel:
             )
             controller_params = params.instruments[binding.params_name]
             if binding.param_signals:
-                if not isinstance(binding.adapter, PILevelLoop) or not isinstance(controller_params, PILevelLoopParams):
-                    raise TypeError("dynamic loop signals require PILevelLoop and PILevelLoopParams")
+                if not isinstance(binding.adapter, PIDLoopInstrument) or not isinstance(controller_params, PIDLoopParams):
+                    raise TypeError("dynamic loop signals require PIDLoopInstrument and PIDLoopParams")
                 controller_params = replace(
                     controller_params,
                     **{parameter: inputs[signal] for parameter, signal in binding.param_signals.items()},
@@ -738,7 +737,7 @@ def bind(
                     f"loop {name!r} setpoint_action {binding.setpoint_action!r} must resolve to an action targeting loop.{name}"
                 )
         exogenous_by_target = {spec.target: spec for spec in specs.exogenous if spec.fields is None}
-        parameter_fields = {parameter.name for parameter in fields(PILevelLoopParams)}
+        parameter_fields = {parameter.name for parameter in fields(PIDLoopParams)}
         parameter_units = {
             "mode": "dimensionless",
             "local_setpoint": binding.setpoint_unit,
@@ -747,7 +746,7 @@ def bind(
         }
         for parameter, signal in binding.param_signals.items():
             if parameter not in parameter_fields:
-                raise ValueError(f"loop {name!r} parameter {parameter!r} is not a PILevelLoopParams field")
+                raise ValueError(f"loop {name!r} parameter {parameter!r} is not a PIDLoopParams field")
             if parameter not in parameter_units:
                 raise ValueError(f"loop {name!r} parameter {parameter!r} does not accept an exogenous signal")
             if signal not in instrumentation.signals or signal not in exogenous_by_target:

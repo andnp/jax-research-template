@@ -10,7 +10,7 @@ from process_control.controllers.derivative import DerivativeParams, DerivativeS
 from process_control.controllers.derivative import reset as derivative_reset
 from process_control.controllers.derivative import step as derivative_step
 from process_control.controllers.loop_mode import LoopModeCodes
-from process_control.controllers.pi_controller import PIControllerParams, PIControllerState
+from process_control.controllers.pi_controller import PIControllerParams, PIControllerState, track_output
 from process_control.controllers.pi_controller import reset as pi_reset
 from process_control.controllers.pi_controller import step as pi_step
 
@@ -25,6 +25,8 @@ class PIDLoopParams:
     output_high: jax.Array
     mode: jax.Array
     local_setpoint: jax.Array
+    setpoint_weight: float | jax.Array = 1.0
+    manual_output: jax.Array | None = None
 
 
 @jax_dataclass
@@ -36,6 +38,12 @@ class PIDLoopState:
 
 @dataclass(frozen=True)
 class PIDLoopInstrument:
+    """A PID loop with remote, local, and manual modes.
+
+    The proportional term acts on `setpoint_weight` times the setpoint. In manual the loop holds its last output,
+    or, given a `manual_output`, drives that output and tracks its integral for a bumpless return to automatic.
+    """
+
     modes: LoopModeCodes = LoopModeCodes(remote=1, local=0, manual=(2,))
 
     def reset(self, key: jax.Array, params: PIDLoopParams) -> PIDLoopState:
@@ -64,7 +72,13 @@ class PIDLoopInstrument:
             ff=params.feedforward + derivative,
             output_min=params.output_low,
             output_max=params.output_high,
+            setpoint_weight=params.setpoint_weight,
         )
         pi_state, output = pi_step(state.pi, measurement, selected_setpoint, pi_params, dt, hold=manual)
-        output = jnp.where(manual, state.output, output)
+        if params.manual_output is None:
+            output = jnp.where(manual, state.output, output)
+        else:
+            tracked = track_output(state.pi, measurement, selected_setpoint, params.manual_output, pi_params)
+            pi_state = PIControllerState(integral=jnp.where(manual, tracked.integral, pi_state.integral))
+            output = jnp.where(manual, jnp.clip(params.manual_output, params.output_low, params.output_high), output)
         return PIDLoopState(pi_state, derivative_state, output), output

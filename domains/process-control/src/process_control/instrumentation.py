@@ -9,10 +9,6 @@ import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
 from process_control.actuators.ramp_limited import RampLimitedActuatorState
-from process_control.controllers.loop_mode import LoopModeCodes
-from process_control.controllers.pi_controller import PIControllerParams, PIControllerState, track_output
-from process_control.controllers.pi_controller import reset as pi_reset
-from process_control.controllers.pi_controller import step as pi_step
 from process_control.events import CrossingDirection, EventSpec, EventTolerance
 from process_control.fields import LocalField
 from process_control.flowsheet import ContinuousInput, Port, RhsEvaluation
@@ -465,48 +461,3 @@ class RampLimitedPump:
         )
 
 
-@jax_dataclass
-class PILevelLoopParams:
-    kp: jax.Array
-    ki: jax.Array
-    ff: jax.Array
-    low: jax.Array
-    high: jax.Array
-    mode: jax.Array
-    local_setpoint: jax.Array
-    manual_output: jax.Array | None = None
-    setpoint_weight: jax.Array = field(default_factory=lambda: jnp.asarray(1.0))
-
-
-@dataclass(frozen=True)
-class PILevelLoop:
-    modes: LoopModeCodes
-
-    def reset(self, key: jax.Array, params: PILevelLoopParams) -> PIControllerState:
-        del params
-        return pi_reset(key)
-
-    def update(
-        self,
-        state: PIControllerState,
-        measurement: jax.Array,
-        setpoint: jax.Array,
-        params: PILevelLoopParams,
-        dt: jax.Array,
-    ) -> tuple[PIControllerState, jax.Array]:
-        selected = self.modes.setpoint(params.mode, setpoint, params.local_setpoint)
-        controller_params = PIControllerParams(
-            kp=params.kp,
-            ki=params.ki,
-            ff=params.ff,
-            output_min=params.low,
-            output_max=params.high,
-            setpoint_weight=params.setpoint_weight,
-        )
-        manual = self.modes.is_manual(params.mode)
-        next_state, output = pi_step(state, measurement, selected, controller_params, dt, hold=manual)
-        if params.manual_output is not None:
-            tracked_state = track_output(state, measurement, selected, params.manual_output, controller_params)
-            next_state = PIControllerState(integral=jnp.where(manual, tracked_state.integral, next_state.integral))
-            output = jnp.where(manual, jnp.clip(params.manual_output, params.low, params.high), output)
-        return next_state, output
