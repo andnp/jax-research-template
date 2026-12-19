@@ -194,3 +194,27 @@ def test_bound_recycle_hand_check_closes_vessels_and_exposes_missing_route() -> 
         assert faulted.verdict.value == "fail"
         assert "worst scope A.water" in faulted.reason
         assert plant_only.verdict.value == "pass", plant_only.reason
+
+
+@pytest.mark.parametrize(("recycle_m3_per_min", "product_m3_per_min"), ((0.7, 0.0), (0.0, 0.7)))
+def test_accepted_steps_keep_vessel_inventories_nonnegative_at_split_extremes(
+    recycle_m3_per_min: float, product_m3_per_min: float
+) -> None:
+    """All-recycle and all-product splits keep both vessel volumes nonnegative at every accepted step."""
+    with jax.enable_x64(True):
+        build, initial, actions = _build_constant_flow_recycle()
+        actions["recycle"] = jnp.full((INTERVALS,), recycle_m3_per_min * 60.0)
+        actions["product"] = jnp.full((INTERVALS,), product_m3_per_min * 60.0)
+        params = build.parameter_vector()
+        state = build.initial_state(params.values, initial)
+        transition = build.compile(params.values)
+        keys = jax.random.split(jax.random.key(2), INTERVALS)
+
+        for index in range(INTERVALS):
+            step = transition(state, {name: values[index] for name, values in actions.items()}, {}, keys[index])
+            assert not bool(step.status["held"])
+            assert all(bool(step.status[name]) for name in ("sensors_valid", "exogenous_valid", "plant_valid"))
+            state = step.state
+            inventories = build.inventories(state)
+            assert float(inventories["A.water"]) >= 0.0
+            assert float(inventories["B.water"]) >= 0.0
