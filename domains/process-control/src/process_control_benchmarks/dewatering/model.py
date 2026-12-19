@@ -152,8 +152,6 @@ def build_dewatering_model(config: DewateringConfig) -> BoundModel:
                 "dewatering",
                 {
                     "polymer_mass_kg": "kg/h",
-                    "cake_volume": "m3/h",
-                    "overflow_volume": "m3/h",
                     "filtrate_solids_kg": "kg/h",
                     "press_shortfall": "m3/h",
                 },
@@ -265,14 +263,14 @@ def build_dewatering_model(config: DewateringConfig) -> BoundModel:
     "cake_volume",
     (),
     "m3",
-    IntervalIntegral("dewatering", "cake_volume"),
+    IntervalIntegral("press.cake", "volume"),
 ),
             "overflow_volume": SensorBinding(
     PassthroughInstrument(),
     "overflow_volume",
     (),
     "m3",
-    IntervalIntegral("dewatering", "overflow_volume"),
+    IntervalIntegral("tank.overflow", "volume"),
 ),
             "filtrate_solids_kg": SensorBinding(
     PassthroughInstrument(),
@@ -470,12 +468,9 @@ def _dewatering_rates(
     streams = evaluation.streams
     cake = streams[Port("press", "cake")]
     filtrate = streams[Port("press", "filtrate")]
-    overflow = streams[Port("tank", "overflow")]
     throughput = cake.flow + filtrate.flow
     return {
         "polymer_mass_kg": inputs["polymer_dose"] * throughput / 1000.0,
-        "cake_volume": cake.flow,
-        "overflow_volume": overflow.flow,
         "filtrate_solids_kg": filtrate.components[0] * filtrate.flow / 1000.0,
         "press_shortfall": _PRESS_DRAW_SHORTFALL(state, evaluation, inputs, context)["shortfall"],
     }

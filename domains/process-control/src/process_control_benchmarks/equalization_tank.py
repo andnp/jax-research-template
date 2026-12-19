@@ -5,7 +5,6 @@ import jax
 import jax.numpy as jnp
 from process_control._jax_dataclass import jax_dataclass
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
-from process_control.conservation.transfers import liquid_transfer_ledger
 from process_control.disturbances.generator import (
     DisturbanceSpec,
     DisturbanceState,
@@ -501,8 +500,6 @@ def _build_model(config: EqualizationTankConfig) -> BoundModel:
         {"outlet": Port("tank", "outlet"), "overflow": Port("tank", "overflow")},
         ledgers=(
             LedgerSpec("draw_shortfall", {"shortfall": "m3/h"}, draw_shortfall_read("tank", "outlet", "tank.q_outlet")),
-            liquid_transfer_ledger("outlet", Port("tank", "outlet"), schema),
-            liquid_transfer_ledger("overflow", Port("tank", "overflow"), schema),
         ),
     )
 
@@ -567,14 +564,14 @@ def _build_model(config: EqualizationTankConfig) -> BoundModel:
     "outlet_volume",
     (),
     "m3",
-    IntervalIntegral("outlet", "volume"),
+    IntervalIntegral("tank.outlet", "volume"),
 ),
             "overflow_volume": SensorBinding(
     PassthroughInstrument(),
     "overflow_volume",
     (),
     "m3",
-    IntervalIntegral("overflow", "volume"),
+    IntervalIntegral("tank.overflow", "volume"),
 ),
             "unmet_outlet_volume": SensorBinding(
     PassthroughInstrument(),

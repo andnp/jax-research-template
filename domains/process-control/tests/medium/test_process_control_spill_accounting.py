@@ -7,7 +7,6 @@ import jax.numpy as jnp
 import pytest
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.conservation.balance import check_conservation
-from process_control.conservation.transfers import liquid_transfer_ledger
 from process_control.fields import Phase, PrescribedContext
 from process_control.flowsheet import Flowsheet, Node, Port, build_flowsheet
 from process_control.integration_records import AdvanceResult, AdvanceStatus
@@ -38,10 +37,6 @@ def _plant() -> Flowsheet:
         connections=(),
         inlets={"feed": Port("tank", "feed")},
         outlets={"outlet": Port("tank", "outlet"), "spill": Port("tank", "spill")},
-        ledgers=(
-            liquid_transfer_ledger("spill", Port("tank", "spill"), SCHEMA),
-            liquid_transfer_ledger("outlet", Port("tank", "outlet"), SCHEMA),
-        ),
     )
 
 
@@ -75,7 +70,7 @@ def test_mid_interval_spill_uses_accepted_integral() -> None:
     assert int(result.status) == AdvanceStatus.SUCCESS
     tank = _tank(result)
     assert float(tank.volume_m3) == pytest.approx(12.0, abs=1e-7)
-    spill = result.quadratures["spill"]
+    spill = result.quadratures["tank.spill"]
     assert float(spill["volume"]) == pytest.approx(0.3, abs=2e-5)
     assert float(spill["tracer"]) == pytest.approx(0.6, abs=2e-5)
     volume_check = check_conservation(
@@ -103,7 +98,7 @@ def test_mid_interval_spill_uses_accepted_integral() -> None:
         jnp.asarray([23.6, tank.amount_coordinates[0]]),
         {
             "feed": jnp.asarray([2.6]),
-            "outlet": -result.quadratures["outlet"]["tracer"][None],
+            "outlet": -result.quadratures["tank.outlet"]["tracer"][None],
             "spill": -spill["tracer"][None],
         },
         valid=jnp.asarray([True]),

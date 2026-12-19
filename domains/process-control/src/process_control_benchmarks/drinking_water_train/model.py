@@ -259,7 +259,7 @@ def build_drinking_water_model(config: DrinkingWaterTrainConfig) -> BoundModel:
     "permeate_volume",
     (),
     "m3",
-    IntervalIntegral("membrane", "permeate_volume"),
+    IntervalIntegral("membrane.permeate", "volume"),
 ),
             "pumping_energy": SensorBinding(
     PassthroughInstrument(),

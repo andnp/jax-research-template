@@ -67,15 +67,15 @@ def _equalization_case() -> AcceptanceCase:
     sensor_path = next(path for path in path_values if "level" in path and path.endswith(".t90"))
     parameter_space = ParameterSpace((ParameterCoordinate("level.t90", sensor_path, 0.0, 0.5, unit="h", source="equalization sensor specification"),), params)
     ledgers = {ledger.name: ledger.units for ledger in model.flowsheet.ledgers}
-    assert "outlet" in ledgers and "overflow" in ledgers
+    assert "tank.outlet" in ledgers and "tank.overflow" in ledgers
     build = BoundModelBuild(
         model,
         parameter_space,
         initial_exogenous,
         {"tank.water": InventorySpec("m3", (InventoryTerm("tank.volume_m3"),))},
         (
-            TransferRoute("outlet", "volume", "tank.water.out", -1.0, "m3"),
-            TransferRoute("overflow", "volume", "tank.water.spill", -1.0, "m3"),
+            TransferRoute("tank.outlet", "volume", "tank.water.out", -1.0, "m3"),
+            TransferRoute("tank.overflow", "volume", "tank.water.spill", -1.0, "m3"),
         ),
         (ExternalTransferRoute("tank.water.in", (("inlet", "flow"),), 1.0, "m3"),),
     )

@@ -23,7 +23,7 @@ from process_control.citations import Citation
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.events import CrossingDirection, EventSpec, EventTolerance, Modes
 from process_control.fields import EvaluationGroup, GroupResult, LocalField, Phase, PortSpec, StreamField
-from process_control.flowsheet import Port, RhsEvaluation
+from process_control.flowsheet import RhsEvaluation
 from process_control.fluids.water_viscosity import water_viscosity
 from process_control.integration_policy import IntegrationPolicy
 from process_control.integration_records import check_result
@@ -99,11 +99,9 @@ def membrane_ledger() -> LedgerSpec[Mapping[str, object], RhsEvaluation]:
         context: object,
     ) -> Mapping[str, jax.Array]:
         del state, inputs, context
-        permeate_flow = evaluation.streams[Port("membrane", "permeate")].flow
         return {
             "backwash_time": evaluation.diagnostics[("membrane", "backwash_rate")],
             "cip_time": evaluation.diagnostics[("membrane", "cip_rate")],
-            "permeate_volume": permeate_flow,
             "pumping_energy": evaluation.diagnostics[("membrane", "pumping_power_kw")],
         }
 
@@ -112,7 +110,6 @@ def membrane_ledger() -> LedgerSpec[Mapping[str, object], RhsEvaluation]:
         {
             "backwash_time": "dimensionless",
             "cip_time": "dimensionless",
-            "permeate_volume": "m3/h",
             "pumping_energy": "kW",
         },
         rates,
