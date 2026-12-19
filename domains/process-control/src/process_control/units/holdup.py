@@ -1,15 +1,16 @@
-"""Variable-volume, well-mixed liquid holdup with prescribed draws and an optional overflow.
+"""Variable-volume, well-mixed liquid holdup with prescribed or head-driven draws and optional overflow.
 
 State is the wet volume plus the chart's amount coordinates. All outlets carry the one well-mixed
 concentration, so composition depends on state alone and no outlet reads an inlet; that is what lets a
-recirculation loop through the holdup compile as an acyclic field graph. The overflow follows either a
-finite weir or a fixed-capacity law whose boundary mode is a declared input, never a state leaf.
+recirculation loop through the holdup compile as an acyclic field graph. Head-driven draws evaluate from
+the holdup's state at each integration stage. The overflow follows either a finite weir or a fixed-capacity
+law whose boundary mode is a declared input, never a state leaf.
 """
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import NamedTuple
+from typing import NamedTuple, Protocol
 
 import jax
 import jax.numpy as jnp
@@ -46,6 +47,13 @@ class HoldupParams:
     weir: RectangularWeir | None = None
     capacity_m3: jax.Array | float | None = None
     release_fraction: jax.Array | float = 1e-3
+    draw_law_params: Mapping[str, object] = field(default_factory=dict)
+
+
+class HeadDrivenDraw(Protocol):
+    """A draw law evaluated from a holdup's stage head and its declared parameters."""
+
+    def flow_m3_per_s(self, head_m: jax.Array, params: object) -> jax.Array: ...
 
 
 class Hydraulics(NamedTuple):
@@ -67,10 +75,11 @@ def load_signal(load: str) -> str:
 
 @dataclass(frozen=True)
 class VariableHoldup:
-    """Well-mixed liquid inventory fed by ordered `inlets`, drained by prescribed `draws` and an optional `overflow`.
+    """Well-mixed liquid inventory fed by ordered `inlets`, drained by prescribed or head-driven draws.
 
-    Draw flows come from their `q_<draw>` signals without capping against the contents, so a draw above the
-    feed drains storage. Every draw is interlocked unless listed in `recycle_draws`, which names flows
+    Prescribed draw flows come from their `q_<draw>` signals without capping against the contents, so a draw above the
+    feed drains storage. A draw in `draw_laws` instead follows its declared head law from the holdup's stage state.
+    Every draw is interlocked unless listed in `recycle_draws`, which names flows
     returned to this holdup and therefore removing no net volume. At the wet level the `draw_interlock` mode
     scales service draws proportionally to positive inlet supply; releasing that interlock requires commanded
     net inflow to exceed `release_fraction` of positive inlet supply. Under the weir law the overflow follows from the stored volume over the weir in
@@ -91,6 +100,7 @@ class VariableHoldup:
     chart: InventoryChart = field(default_factory=IdentityChart)
     overflow_law: OverflowLaw = OverflowLaw.WEIR
     recycle_draws: tuple[str, ...] = ()
+    draw_laws: Mapping[str, HeadDrivenDraw] = field(default_factory=dict)
     loads: tuple[str, ...] = ()
     context: PrescribedContext = field(kw_only=True)
 
@@ -107,6 +117,12 @@ class VariableHoldup:
                 raise ValueError(f"a source bound to {source.schema.names} cannot act on a holdup carrying {self.schema.names}")
         if not set(self.recycle_draws) <= set(self.draws):
             raise ValueError(f"recycle draws {self.recycle_draws} must be among the draws {self.draws}")
+        unknown_laws = set(self.draw_laws).difference(self.draws)
+        if unknown_laws:
+            raise ValueError(f"head-driven draw laws {sorted(unknown_laws)} must name declared draws {self.draws}")
+        recycled_laws = set(self.draw_laws).intersection(self.recycle_draws)
+        if recycled_laws:
+            raise ValueError(f"head-driven draws cannot also be recycle draws: {sorted(recycled_laws)}")
         if self.overflow_law is OverflowLaw.CAPACITY and self.overflow is None:
             raise ValueError("VariableHoldup.overflow must name an overflow outlet when overflow_law is CAPACITY")
 
@@ -125,16 +141,31 @@ class VariableHoldup:
     @property
     def evaluation_groups(self) -> tuple[EvaluationGroup, ...]:
         groups: list[EvaluationGroup] = []
-        if self._interlocked_draws:
+        capacity_with_draws = self.overflow_law is OverflowLaw.CAPACITY and self.overflow is not None and bool(self.draws)
+        if self.overflow_law is OverflowLaw.CAPACITY and self.overflow is not None and self.draws:
+            groups.append(
+                EvaluationGroup(
+                    "capacity_overflow",
+                    outputs=(
+                        *(LocalField(draw, StreamField.FLOW) for draw in self.draws),
+                        LocalField(self.overflow, StreamField.FLOW),
+                    ),
+                    reads=self._inlet_flow_fields,
+                    input_names=(*self._draw_inputs, CAPACITY_ACTIVE),
+                    reads_state=bool(self.draw_laws),
+                )
+            )
+        elif self._interlocked_draws:
             groups.append(
                 EvaluationGroup(
                     "draw_flows",
                     outputs=tuple(LocalField(draw, StreamField.FLOW) for draw in self._interlocked_draws),
                     reads=self._inlet_flow_fields,
                     input_names=self._draw_inputs,
+                    reads_state=bool(self.draw_laws),
                 )
             )
-        if self.recycle_draws:
+        if self.recycle_draws and not capacity_with_draws:
             groups.append(
                 EvaluationGroup(
                     "recycle_draw_flows",
@@ -145,13 +176,13 @@ class VariableHoldup:
             )
         if self.overflow is not None and self.overflow_law is OverflowLaw.WEIR:
             groups.append(EvaluationGroup("weir_flow", outputs=(LocalField(self.overflow, StreamField.FLOW),), reads=(), reads_state=True))
-        if self.overflow is not None and self.overflow_law is OverflowLaw.CAPACITY:
+        if self.overflow is not None and self.overflow_law is OverflowLaw.CAPACITY and not self.draws:
             groups.append(
                 EvaluationGroup(
                     "capacity_overflow",
                     outputs=(LocalField(self.overflow, StreamField.FLOW),),
-                    reads=tuple(LocalField(inlet, StreamField.FLOW) for inlet in self.inlets),
-                    input_names=(*self._draw_inputs, CAPACITY_ACTIVE),
+                    reads=self._inlet_flow_fields,
+                    input_names=(CAPACITY_ACTIVE,),
                 )
             )
         groups.append(
@@ -183,16 +214,30 @@ class VariableHoldup:
 
     def hydraulics(self, state: HoldupState, inlet_flows: jax.Array, inputs: Mapping[str, jax.Array], params: HoldupParams) -> Hydraulics:
         """Realized draw and overflow flows, including the wet-floor interlock."""
-        draws = self._draw_flows(inlet_flows, inputs)
+        draws = self._draw_flows(inlet_flows, inputs, state, params)
         return Hydraulics(draws, self._overflow_flow(state, inlet_flows, draws, inputs, params))
 
-    def net_inflow(self, inlet_flows: jax.Array, inputs: Mapping[str, jax.Array]) -> jax.Array:
+    def net_inflow(
+        self,
+        inlet_flows: jax.Array,
+        inputs: Mapping[str, jax.Array],
+        state: HoldupState | None = None,
+        params: HoldupParams | None = None,
+    ) -> jax.Array:
         """Unconstrained net balance b (m³/h): inflow less realized draws, before any overflow."""
-        return jnp.sum(inlet_flows) - jnp.sum(self._draw_flows(inlet_flows, inputs))
+        return jnp.sum(inlet_flows) - jnp.sum(self._draw_flows(inlet_flows, inputs, state, params))
 
-    def commanded_net_inflow(self, inlet_flows: jax.Array, inputs: Mapping[str, jax.Array]) -> jax.Array:
-        """Inflow less every commanded draw, ignoring the wet-level starving (m³/h)."""
-        return jnp.sum(inlet_flows) - sum((inputs[draw_signal(draw)] for draw in self.draws), jnp.zeros(()))
+    def commanded_net_inflow(
+        self,
+        inlet_flows: jax.Array,
+        inputs: Mapping[str, jax.Array],
+        state: HoldupState | None = None,
+        params: HoldupParams | None = None,
+    ) -> jax.Array:
+        """Inflow less commanded and head-driven draws, ignoring wet-floor starving (m³/h)."""
+        commanded = sum((inputs[draw_signal(draw)] for draw in self._commanded_draws), jnp.zeros(()))
+        law_draws = self._law_draw_flows(state, params)
+        return jnp.sum(inlet_flows) - commanded - jnp.sum(law_draws)
 
     def evaluate_group(
         self, group_name: str, state: HoldupState, reads: Mapping[LocalField, jax.Array], inputs: Mapping[str, jax.Array], params: HoldupParams
@@ -200,15 +245,17 @@ class VariableHoldup:
         match group_name:
             case "draw_flows":
                 inlet_flows = self._read_inlet_flows(reads)
-                realized = self._draw_flows(inlet_flows, inputs)
+                realized = self._draw_flows(inlet_flows, inputs, state, params)
                 return GroupResult(tuple(realized[self.draws.index(draw)] for draw in self._interlocked_draws))
+            case "capacity_overflow":
+                inlet_flows = self._read_inlet_flows(reads)
+                realized = self._draw_flows(inlet_flows, inputs, state, params)
+                overflow = self._capacity_flow(inlet_flows, realized, inputs)
+                return GroupResult((*tuple(realized), overflow))
             case "recycle_draw_flows":
                 return GroupResult(tuple(inputs[draw_signal(draw)] for draw in self.recycle_draws))
             case "weir_flow":
                 return GroupResult((self._weir_flow(state, params),))
-            case "capacity_overflow":
-                inlet_flows = self._read_inlet_flows(reads)
-                return GroupResult((self._capacity_flow(inlet_flows, self._draw_flows(inlet_flows, inputs), inputs),))
             case "composition":
                 concentrations = reconstruct(self.chart, state).concentrations
                 return GroupResult((concentrations,) * len(self.outlets))
@@ -255,7 +302,10 @@ class VariableHoldup:
 
     @property
     def _draw_inputs(self) -> tuple[str, ...]:
-        return (*(draw_signal(draw) for draw in self.draws), *((DRAW_INTERLOCK,) if self._interlocked_draws else ()))
+        return (
+            *(draw_signal(draw) for draw in self._commanded_draws),
+            *((DRAW_INTERLOCK,) if self._interlocked_draws else ()),
+        )
 
     @property
     def _mode_ports(self) -> tuple[str, ...]:
@@ -267,25 +317,73 @@ class VariableHoldup:
         return tuple(draw for draw in self.draws if draw not in self.recycle_draws)
 
     @property
+    def _commanded_draws(self) -> tuple[str, ...]:
+        return tuple(draw for draw in self.draws if draw not in self.draw_laws)
+
+    @property
     def _inlet_flow_fields(self) -> tuple[LocalField, ...]:
         return tuple(LocalField(inlet, StreamField.FLOW) for inlet in self.inlets)
 
     def _read_inlet_flows(self, reads: Mapping[LocalField, jax.Array]) -> jax.Array:
         return jnp.stack([reads[field] for field in self._inlet_flow_fields]) if self.inlets else jnp.zeros(0)
 
-    def _draw_flows(self, inlet_flows: jax.Array, inputs: Mapping[str, jax.Array]) -> jax.Array:
-        """Commanded draws, scaled proportionally to positive supply while the wet interlock is active."""
+    def _draw_flows(
+        self,
+        inlet_flows: jax.Array,
+        inputs: Mapping[str, jax.Array],
+        state: HoldupState | None = None,
+        params: HoldupParams | None = None,
+    ) -> jax.Array:
+        """Resolve commanded and head-driven draws, applying the existing wet-floor interlock."""
         if not self.draws:
             return jnp.zeros(0)
-        commanded = jnp.stack([inputs[draw_signal(draw)] for draw in self.draws])
-        interlocked = jnp.asarray([draw not in self.recycle_draws for draw in self.draws])
-        demand = jnp.sum(jnp.where(interlocked, jnp.maximum(commanded, 0.0), 0.0))
-        recycle_return = jnp.sum(jnp.where(interlocked, 0.0, jnp.maximum(commanded, 0.0)))
+        commanded = {draw: inputs[draw_signal(draw)] for draw in self._commanded_draws}
+        interlocked = jnp.asarray([draw not in self.recycle_draws for draw in self._commanded_draws])
+        commanded_values = jnp.stack(tuple(commanded[draw] for draw in self._commanded_draws)) if commanded else jnp.zeros((0,))
+        demand = jnp.sum(jnp.where(interlocked, jnp.maximum(commanded_values, 0.0), 0.0))
+        recycle_return = jnp.sum(jnp.where(interlocked, 0.0, jnp.maximum(commanded_values, 0.0)))
         supply = jnp.maximum(jnp.sum(inlet_flows) - recycle_return, 0.0)
         scale = jnp.where(demand > supply, supply / jnp.where(demand > 0.0, demand, 1.0), 1.0)
-        starved = jnp.where(interlocked, commanded * scale, commanded)
         active = inputs.get(DRAW_INTERLOCK, jnp.asarray(0)) != 0
-        return jnp.where(active, starved, commanded)
+        law_flows = self._law_draw_flows(state, params)
+        flows: list[jax.Array] = []
+        for draw in self.draws:
+            if draw in self.draw_laws:
+                law_flow = law_flows[self._law_draws.index(draw)]
+                flows.append(jnp.where(active, 0.0, law_flow))
+            else:
+                index = self._commanded_draws.index(draw)
+                flow = commanded_values[index]
+                if draw not in self.recycle_draws:
+                    flow = jnp.where(active, flow * scale, flow)
+                flows.append(flow)
+        return jnp.stack(flows)
+
+    def _law_draw_flows(self, state: HoldupState | None, params: HoldupParams | None) -> jax.Array:
+        if not self._law_draws:
+            return jnp.zeros((0,))
+        if state is None or params is None or params.geometry is None:
+            raise ValueError("head-driven draws require stage state, HoldupParams and HoldupParams.geometry")
+        missing = set(self.draw_laws).difference(params.draw_law_params)
+        extra = set(params.draw_law_params).difference(self.draw_laws)
+        if missing or extra:
+            raise ValueError(
+                f"head-driven draw parameters mismatch: missing {sorted(missing)}, extra {sorted(extra)}"
+            )
+        head = jnp.maximum(
+            params.geometry.level_m(jnp.maximum(state.volume_m3, 0.0)),
+            0.0,
+        )
+        return jnp.maximum(jnp.stack(
+            tuple(
+                self.draw_laws[draw].flow_m3_per_s(head, params.draw_law_params[draw]) * 3600.0
+                for draw in self._law_draws
+            )
+        ), 0.0)
+
+    @property
+    def _law_draws(self) -> tuple[str, ...]:
+        return tuple(draw for draw in self.draws if draw in self.draw_laws)
 
     def _overflow_flow(
         self, state: HoldupState, inlet_flows: jax.Array, draws: jax.Array, inputs: Mapping[str, jax.Array], params: HoldupParams
@@ -373,7 +471,7 @@ def holdup_policy(
             state: HoldupState, params: HoldupParams, current: Modes, inputs: Modes, fields: Mapping[LocalField, jax.Array]
         ) -> jax.Array:
             inlet_flows = jnp.stack([fields[read] for read in inflows])
-            net_inflow = unit.commanded_net_inflow(inlet_flows, inputs)
+            net_inflow = unit.commanded_net_inflow(inlet_flows, inputs, state, params)
             supply = jnp.maximum(jnp.sum(inlet_flows), 0.0)
             # The 0.1% release margin is below flow-instrument resolution.
             return net_inflow - params.release_fraction * supply
@@ -408,7 +506,7 @@ def _capacity_events(unit: VariableHoldup, tolerance: HoldupTolerance) -> list[E
         return params.capacity_m3 - state.volume_m3
 
     def net_inflow(state: HoldupState, params: HoldupParams, current: Modes, inputs: Modes, fields: Mapping[LocalField, jax.Array]) -> jax.Array:
-        return unit.net_inflow(jnp.stack([fields[read] for read in inflows]), inputs)
+        return unit.net_inflow(jnp.stack([fields[read] for read in inflows]), inputs, state, params)
 
     return [
         EventSpec(
