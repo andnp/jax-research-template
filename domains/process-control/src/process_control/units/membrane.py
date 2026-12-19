@@ -29,6 +29,7 @@ from process_control.integration_policy import IntegrationPolicy
 from process_control.integration_records import check_result
 from process_control.ledger import LedgerSpec
 from process_control.streams import Stream
+from process_control.unit_registry import SECONDS_PER_HOUR
 
 
 @jax_dataclass
@@ -438,7 +439,8 @@ def _retentate_components(
 
 
 def _unit_tmp(state: MembraneUnitState, inputs: Mapping[str, jax.Array], params: MembraneParams) -> jax.Array:
-    flux_ms = _operating_flux(inputs, params) / 3600.0
+    """Transmembrane pressure in Pa; the operating flux arrives in m/h and is converted to m/s."""
+    flux_ms = _operating_flux(inputs, params) / SECONDS_PER_HOUR
     resistance = params.r_membrane + state.r_reversible + state.r_irreversible
     return _tmp_from_resistance(flux_ms, resistance, params.water_temp_c)
 CITATIONS: tuple[Citation, ...] = (
