@@ -1,0 +1,248 @@
+# Acceptance quickstart
+
+For an engineer with a standalone JAX plant model who wants to check it with the acceptance suite. You write a class that follows the Build shape, declare the parameters, and call `run_acceptance`. The suite scores the model against recorded data; it does not fit or change it.
+
+The example is one tank with an overflow, a gravity drain and a level sensor behind a first-order lag. Every `python` block on this page runs in order under `tests/small/test_process_control_acceptance_quickstart.py`, which asserts that the overall verdict is PASS.
+
+## What the suite checks
+
+Each gate reports `pass`, `fail` or `unavailable`. `unavailable` means the gate could not run, and it never counts as a pass.
+
+- **G1 Boundary alignment.** A wrong boundary count, or readings shifted in time from the recorded rows, including the initial boundary.
+- **G2 Held-out error.** Predictions outside per-sensor limits, and a fitted parameter that moves no sensor.
+- **G3 Compiled and batched transition.** A transition that does not trace under `jit`, `vmap` and `scan`, lanes that depend on each other, and a command with no effect or an effect that arrives too early.
+- **G4 Inventory closure.** Mass created or destroyed by a missing or sign-flipped transfer, or by transfers estimated from endpoint rates.
+- **G5 Spill across a crossing.** Overflow clipped without being booked, or booked at the wrong rate, when the level crosses capacity partway through an interval.
+- **G6 Sensor-delay isolation.** A change to a sensor lag alone that changes the physical state.
+- **G7 Fault injection.** Deliberately faulted builds must each fail some gate. This tests the suite itself.
+- **G8 Interval accounting.** Held, invalid or failed intervals reported wrongly.
+
+## Write the build
+
+No base class is needed. `run_acceptance` uses:
+
+- `sensor_units`, `transfer_units`: unit labels per sensor and per transfer key.
+- `initial_state(params, initial)`: the state at boundary 0. `params` is the flat parameter array.
+- `compile(params)`: returns `transition(state, action, exogenous, key) -> Step`. It must be pure JAX.
+- `sensors(state)`: readings at a boundary, without advancing.
+- `inventories(state)`: the inventory per scope, such as `tank.water`.
+
+A `Step` holds the next state, the sensor readings, the signed transfers over the interval (positive into the scope), and the status flags `held`, `sensors_valid`, `exogenous_valid` and `plant_valid`. A missing flag makes the gate unavailable.
+
+The keyword arguments of `Tank` inject the faults G7 uses; the defaults are the reference model.
+
+```python
+import jax
+import jax.numpy as jnp
+
+from process_control.acceptance import Step
+
+AREA = 2.0  # m2
+CAPACITY = 0.4  # m3, overflow crest
+DT = 2.0  # s per interval
+SUBSTEPS = 20
+TANK_TRANSFERS = ("tank.inflow", "tank.outflow", "tank.spill")
+
+
+class Tank:
+    """One tank: gravity drain, overflow at CAPACITY, level sensor behind a first-order lag."""
+
+    sensor_units = {"level": "m"}
+    transfer_units = {"tank.inflow": "m3", "tank.outflow": "m3", "tank.spill": "m3"}
+
+    def __init__(self, *, sensor_scale=1.0, drain_from_sensor=False, area_scale=1.0):
+        self.sensor_scale = sensor_scale
+        self.drain_from_sensor = drain_from_sensor
+        self.area_scale = area_scale
+
+    def initial_state(self, params, initial):
+        return (AREA * initial["level"], initial["level"])  # (volume m3, lagged level m)
+
+    def sensors(self, state):
+        return {"level": state[1] * self.sensor_scale}
+
+    def inventories(self, state):
+        return {"tank.water": state[0]}
+
+    def compile(self, params):
+        outlet = params[0] / 3600.0  # m3/s per sqrt(m)
+        tau = params[1] * 3600.0  # s
+        area = AREA * self.area_scale
+
+        def transition(state, action, exogenous, key):
+            del exogenous, key
+            volume, lagged = state
+            q_in = action["inflow"] / 3600.0
+
+            def substep(carry, _):
+                volume, lagged, drained, spilled = carry
+                head = lagged if self.drain_from_sensor else volume / AREA
+                q_out = outlet * jnp.sqrt(jnp.maximum(head, 0.0))
+                pre = volume + DT / SUBSTEPS * (q_in - q_out)
+                spill = jnp.maximum(pre - CAPACITY, 0.0)
+                volume = pre - spill
+                lagged = lagged + DT / SUBSTEPS * (volume / area - lagged) / tau
+                return (volume, lagged, drained + DT / SUBSTEPS * q_out, spilled + spill), None
+
+            zero = jnp.zeros(())
+            (volume, lagged, drained, spilled), _ = jax.lax.scan(
+                substep, (volume, lagged, zero, zero), None, length=SUBSTEPS
+            )
+            finite = jnp.all(jnp.isfinite(jnp.stack([volume, lagged])))
+            status = {
+                "held": jnp.array(False),
+                "sensors_valid": finite,
+                "exogenous_valid": jnp.array(True),
+                "plant_valid": finite,
+            }
+            transfers = {"tank.inflow": q_in * DT, "tank.outflow": -drained, "tank.spill": -spilled}
+            return Step((volume, lagged), self.sensors((volume, lagged)), transfers, status)
+
+        return transition
+```
+
+## Declare parameters
+
+Each parameter is a `Coordinate(path, value, unit, low, high, source)`. A `ParameterVector` pairs the coordinates with a flat array in the same order.
+
+- `unit` must be a label from `process_control/unit_registry.py`, such as `m`, `m3`, `m3/h`, `L/min`, `h`, `s`, `V`, `kg` or `mg/L`. An unknown label raises when the vector is built. The registry checks the label, not the physics: `L/min` where the equation expects `m3/h` is accepted and gives wrong flows.
+- `low` and `high` bound the range. G2 steps each coordinate inside it, and a coordinate that cannot be stepped makes G2 unavailable.
+- `source` is required. Name the datasheet or fit report.
+
+## Configure run_acceptance
+
+`AcceptanceConfig` takes the shared inputs (`build`, `params`, `initial`, `actions`, `exogenous`, `key`) and one optional input per gate.
+
+| Field | Gate | What it needs |
+|---|---|---|
+| `boundary` | G1 | recorded `rows` (N+1 per sensor) and a `tolerance` |
+| `heldout` | G2 | held-out `rows`, and `thresholds` whose units equal `sensor_units` |
+| `batched` | G3 | `lanes` (at least 2), `changed_lane`, `change_index`, `command`, `delta`, `first_affected` (boundary index; 0 is the initial state) |
+| `closure` | G4 | `scopes` mapping each inventory to its transfer keys, and `thresholds` keyed by basis |
+| `spill` | G5 | an interval that crosses capacity, its initial state and action, the inventory and transfer keys, and `expected_spill` from an independent oracle |
+| `delay` | G6 | `delayed`, a vector that differs only in sensor coordinates, plus `sensor_paths` and `measurement_sensors` |
+| `accounting` | G8 | `always_changing`: sensors that must move in every interval |
+| `faults` | G7 | `cases`: `FaultCase(name, run)` objects, each returning the gate results of a faulted build |
+
+A `None` input makes its gate `unavailable` with `not configured: <field>`. Acceptance requires every gate to pass, so any unconfigured gate leaves the overall verdict UNAVAILABLE rather than PASS. G7 also needs every other gate to pass first.
+
+The example configures all eight gates. Its recorded rows come from `replay`, a NumPy replay of the same equations that stands in for plant or historian data. Real G2 runs need a held-out schedule the fit did not see; this example reuses one for brevity.
+
+```python
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+from process_control.acceptance import (
+    AcceptanceConfig, AccountingInput, BatchedInput, BoundaryInput, ClosureInput, Coordinate, DelayInput,
+    FaultCase, FaultInput, HeldoutInput, ParameterVector, SensorThreshold, SpillInput, run_acceptance,
+)
+
+HORIZON = 10
+OUTLET, LAG = 36.0, 0.02  # m3/h at 1 m head, h
+LEVEL0, RUN_INFLOW = 0.1, 36.0  # m, m3/h; the run stays below CAPACITY
+CROSSING_LEVEL, CROSSING_INFLOW = 0.195, 72.0  # one interval that overflows
+
+
+def replay(level0: float, inflow: float, steps: int) -> tuple[np.ndarray, float]:
+    """Recorded-data stand-in: a NumPy replay of the same equations, sharing no code with Tank.
+
+    Returns the lagged level at each boundary and the total spill.
+    """
+    volume, lagged, spilled = AREA * level0, level0, 0.0
+    levels = [lagged]
+    for _ in range(steps):
+        for _ in range(SUBSTEPS):
+            q_out = OUTLET / 3600.0 * np.sqrt(max(volume / AREA, 0.0))
+            volume += DT / SUBSTEPS * (inflow / 3600.0 - q_out)
+            spill = max(volume - CAPACITY, 0.0)
+            volume -= spill
+            spilled += spill
+            lagged += DT / SUBSTEPS * (volume / AREA - lagged) / (LAG * 3600.0)
+        levels.append(lagged)
+    return np.array(levels), spilled
+
+
+def coordinates(lag: float) -> ParameterVector:
+    return ParameterVector(
+        jnp.array([OUTLET, lag]),
+        (
+            Coordinate("tank.outlet", OUTLET, "m3/h", 0.0, 3600.0, "illustrative example"),
+            Coordinate("sensor.lag", lag, "h", 0.0, 1.0, "illustrative example"),
+        ),
+    )
+
+
+params = coordinates(LAG)
+delayed = coordinates(2 * LAG)
+rows = {"level": jnp.asarray(replay(LEVEL0, RUN_INFLOW, HORIZON)[0])}
+expected_spill = replay(CROSSING_LEVEL, CROSSING_INFLOW, 1)[1]
+
+
+def configure(build: Tank, faults: FaultInput | None = None) -> AcceptanceConfig:
+    return AcceptanceConfig(
+        build=build,
+        params=params,
+        initial={"level": jnp.asarray(LEVEL0)},
+        actions={"inflow": jnp.full((HORIZON,), RUN_INFLOW)},
+        exogenous={},
+        key=jax.random.key(0),
+        boundary=BoundaryInput(rows=rows, tolerance=1e-4),
+        heldout=HeldoutInput(rows=rows, thresholds={"level": SensorThreshold("m", rmse=0.002, peak=0.005)}),
+        batched=BatchedInput(lanes=2, changed_lane=1, change_index=0, command="inflow", delta=1.0, first_affected=1),
+        closure=ClosureInput(scopes={"tank.water": TANK_TRANSFERS}, thresholds={"water": 1e-4}),
+        spill=SpillInput(
+            initial={"level": jnp.asarray(CROSSING_LEVEL)},
+            action={"inflow": jnp.asarray(CROSSING_INFLOW)},
+            exogenous={},
+            inventory="tank.water",
+            transfer_keys=TANK_TRANSFERS,
+            spill_key="tank.spill",
+            expected_spill=expected_spill,
+            threshold=0.002,
+        ),
+        delay=DelayInput(delayed=delayed, sensor_paths=["sensor.lag"], measurement_sensors=["level"]),
+        accounting=AccountingInput(always_changing=["level"]),
+        faults=faults,
+    )
+
+
+faults = FaultInput(
+    cases=(
+        FaultCase("level sensor in millimetres", lambda: run_acceptance(configure(Tank(sensor_scale=1000.0))).results),
+        FaultCase("drain fed from lagged sensor", lambda: run_acceptance(configure(Tank(drain_from_sensor=True))).results),
+        FaultCase("area doubled in level calculation", lambda: run_acceptance(configure(Tank(area_scale=2.0))).results),
+    )
+)
+report = run_acceptance(configure(Tank(), faults))
+print(report.to_markdown())
+```
+
+## Read the report
+
+`report.to_markdown()` prints the overall verdict and one row per gate. For the example, as printed by the run above:
+
+```text
+Overall: **pass**
+
+| Gate | Verdict | Worst case | Threshold | Intervals | Reason |
+|---|---|---|---|---|---|
+| G1 boundary alignment | pass | 2.98e-08 | 0.0001 | 11 evaluated, 0 held, 0 invalid, 0 failed | all 11 boundaries align within 0.0001 |
+| G2 held-out error | pass | 8.1e-06 | 1 | 10 evaluated, 0 held, 0 invalid, 0 failed | all 11 boundaries within limits; worst level at 0.00 of its limit; every coordinate moves a named sensor (weakest tank.outlet by 0.000212) |
+| G3 batched transition | pass | 0 | 1e-12 | 40 evaluated, 0 held, 0 invalid, 0 failed | lanes isolated within 1e-12; first change at boundary 1 |
+| G4 inventory closure | pass | 1.13e-07 | 0.0001 | 10 evaluated, 0 held, 0 invalid, 0 failed | 1 scopes close over 10 intervals; worst 1.13e-07 in tank.water at interval 8 |
+| G5 mid-interval spill | pass | 8.57e-08 | 0.002 | 1 evaluated, 0 held, 0 invalid, 0 failed | spill 0.0210767 matches oracle 0.0210767 and closes within 0.002 |
+| G6 sensor-delay isolation | pass | 0 | 1e-05 | 20 evaluated, 0 held, 0 invalid, 0 failed | 4 physical quantities agree within 1e-05; sensors ['level'] moved |
+| G7 fault injection | pass | - | - | 3 evaluated, 0 held, 0 invalid, 0 failed | all 3 faults detected and the reference build passes |
+| G8 interval accounting | pass | - | - | 10 evaluated, 0 held, 0 invalid, 0 failed | all 10 intervals agree with the readings; reported and recomputed held/invalid/failed are (0, 0, 0) and (0, 0, 0) |
+```
+
+- **Overall** is FAIL if any gate fails, otherwise UNAVAILABLE if any gate is unavailable, otherwise PASS.
+- **Worst case** and **Threshold** are the measure and its limit. G2 reports the worst ratio of error to limit, where 1 or less passes.
+- **Reason** is the first thing to read when a gate fails: it names the disagreeing interval, the worst error, or the undetected fault.
+
+## Three common mistakes
+
+1. **Units.** A G2 threshold whose unit differs from `sensor_units` makes G2 unavailable with `build sensor units differ from threshold units`, not a FAIL. Declare each threshold with the same label as its sensor.
+2. **Boundary 0.** Return N+1 boundaries: the initial state, then one per interval. G1 reads boundary 0 from `sensors(initial_state)`, so do not supply it separately. A model that returns N boundaries fails with `build returned 11 boundaries but recorded rows are [10]`.
+3. **Lane coupling.** Each lane must depend only on its own state and actions. A Python `float()` or an `if` on a traced value fails to trace, which G3 reports as a FAIL with `transition did not trace`. A reduction across lanes passes tracing but fails the isolation check.
