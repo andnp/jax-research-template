@@ -140,3 +140,21 @@ Thresholds are inherited from synthetic trials and apply to those fixtures only.
 4. Should the suite require explicit initial conditions in the adapter, or accept them only through parameters, as the SDK does today?
 5. The tank and recycle thresholds were proposed by their evaluators. Should they be replaced by physical tolerances, such as the instrument resolution?
 6. Oracle generators use scipy. Does the rule "build in pure JAX" apply to oracles as well? Current answer: no, oracles may use scipy, but must not share code with the build.
+
+## Runner (2026-12-18)
+
+`process_control.acceptance.run_acceptance` runs all eight gates from one `AcceptanceConfig`. The shared inputs (build, parameter vector, initial values, actions, exogenous schedule, key) are required. Each gate's own inputs are an optional field: `boundary`, `heldout`, `batched`, `closure`, `spill`, `delay`, `accounting` and `faults`. A gate whose field is `None` reports UNAVAILABLE with `not configured: <field>`. The runner adds no gate logic, and it defines no defaults for per-gate thresholds or oracles. The overall verdict is FAIL if any gate fails, otherwise UNAVAILABLE if any gate is unavailable, otherwise PASS. `AcceptanceReport.to_markdown()` renders the table for REPORT.md.
+
+```python
+report = run_acceptance(
+    AcceptanceConfig(
+        build=build, params=params, initial=initial, actions=actions, exogenous=exogenous, key=key,
+        boundary=BoundaryInput(rows=recorded, tolerance=1e-4),
+        closure=ClosureInput(scopes=SCOPES, thresholds={"water": 1e-4}),
+        ...,  # heldout, batched, spill, delay, accounting, faults
+    )
+)
+print(report.to_markdown())
+```
+
+G7 runs its fault cases after the other gates and uses their results as the reference. Build each fault case's run with `faults=None` so that it does not recurse.
