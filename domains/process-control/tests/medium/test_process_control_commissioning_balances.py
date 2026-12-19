@@ -32,22 +32,24 @@ class _CommandedFlow:
         return command * params / 3600.0
 
 
-def _initial_state(params: Params, inlets: Mapping[str, Stream]) -> Mapping[str, object]:
+def _initial_state(params: Params, inlets: Mapping[str, Stream], tracer_concentration: float = 0.0) -> Mapping[str, object]:
     del params, inlets
     return {
-        "A": HoldupState(jnp.asarray(10.0), jnp.zeros((1,))),
-        "B": HoldupState(jnp.asarray(8.0), jnp.zeros((1,))),
+        "A": HoldupState(jnp.asarray(10.0), jnp.asarray([10.0 * tracer_concentration])),
+        "B": HoldupState(jnp.asarray(8.0), jnp.asarray([8.0 * tracer_concentration])),
     }
 
 
-def _build_constant_flow_recycle() -> tuple[BoundModelBuild, dict[str, jax.Array], dict[str, jax.Array]]:
+def _build_constant_flow_recycle(
+    tracer_concentration: float = 0.0,
+) -> tuple[BoundModelBuild, dict[str, jax.Array], dict[str, jax.Array]]:
     temperature = Setting(293.15, "K")
     source = Equipment(
         "Feed",
         FeedSource(SCHEMA, 293.15, 101325.0),
         None,
         finite_only_policy(),
-        {"flow": Action("fresh", "m3/h", 0.0, 100.0), "components": Setting(0.0, "kg/m3")},
+        {"flow": Action("fresh", "m3/h", 0.0, 100.0), "components": Setting(tracer_concentration, "kg/m3")},
     )
     vessel_a = VariableHoldup(
         SCHEMA,
@@ -101,7 +103,10 @@ def _build_constant_flow_recycle() -> tuple[BoundModelBuild, dict[str, jax.Array
         {},
         {"product": EquipmentPort("B", "product")},
     )
-    model = plant.bind((60.0, "s"), 1, _initial_state)
+    def initial_state(params: Params, inlets: Mapping[str, Stream]) -> Mapping[str, object]:
+        return _initial_state(params, inlets, tracer_concentration)
+
+    model = plant.bind((60.0, "s"), 1, initial_state)
     model_params = model.default_params()
     # ParameterSpace rejects zero coordinates, so use the fixed wet floor as a zero-width coordinate.
     floor_path = next(
@@ -120,20 +125,25 @@ def _build_constant_flow_recycle() -> tuple[BoundModelBuild, dict[str, jax.Array
         additional_inventory_specs={
             "plant.water": InventorySpec(
                 "m3", (InventoryTerm("A.volume_m3"), InventoryTerm("B.volume_m3"))
-            )
+            ),
+            "plant.tracer": InventorySpec(
+                "kg", (InventoryTerm("A.amount_coordinates", index=0), InventoryTerm("B.amount_coordinates", index=0))
+            ),
         },
         additional_transfer_routes=(
             TransferRoute("plant.water", "Feed.out", "volume", "plant.water.in.fresh", 1.0, "m3"),
             TransferRoute("plant.water", "B.product", "volume", "plant.water.out.product", -1.0, "m3"),
+            TransferRoute("plant.tracer", "Feed.out", "tracer", "plant.tracer.in.fresh", 1.0, "kg"),
+            TransferRoute("plant.tracer", "B.product", "tracer", "plant.tracer.out.product", -1.0, "kg"),
         ),
     )
     hourly = {name: rate * 60.0 for name, rate in FLOW_M3_PER_MIN.items()}
     actions = {name: jnp.full((INTERVALS,), hourly[name]) for name in hourly}
     initial = {
         "A.volume_m3": jnp.asarray(10.0),
-        "A.amount_coordinates": jnp.zeros((1,)),
+        "A.amount_coordinates": jnp.asarray([10.0 * tracer_concentration]),
         "B.volume_m3": jnp.asarray(8.0),
-        "B.amount_coordinates": jnp.zeros((1,)),
+        "B.amount_coordinates": jnp.asarray([8.0 * tracer_concentration]),
     }
     return build, initial, actions
 
@@ -218,3 +228,37 @@ def test_accepted_steps_keep_vessel_inventories_nonnegative_at_split_extremes(
             inventories = build.inventories(state)
             assert float(inventories["A.water"]) >= 0.0
             assert float(inventories["B.water"]) >= 0.0
+
+
+def test_constant_flow_tracer_mass_matches_volume_times_concentration() -> None:
+    """At a uniform 2 kg/m³, final tracer mass is 19 m³ × 2 kg/m³ = 38 kg."""
+    with jax.enable_x64(True):
+        build, initial, actions = _build_constant_flow_recycle(tracer_concentration=2.0)
+        params = build.parameter_vector()
+        state = build.initial_state(params.values, initial)
+        transition = build.compile(params.values)
+        keys = jax.random.split(jax.random.key(3), INTERVALS)
+        expected_tracer_routes = {
+            "A.tracer.in.fresh": 1.2,
+            "A.tracer.in.recycle": 0.6,
+            "A.tracer.out.p12": -1.6,
+            "B.tracer.in.p12": 1.6,
+            "B.tracer.out.recycle": -0.6,
+            "B.tracer.out.product": -0.8,
+            "plant.tracer.in.fresh": 1.2,
+            "plant.tracer.out.product": -0.8,
+        }
+
+        for index in range(INTERVALS):
+            step = transition(state, {name: values[index] for name, values in actions.items()}, {}, keys[index])
+            assert not bool(step.status["held"])
+            for route, amount in expected_tracer_routes.items():
+                assert float(step.transfers[route]) == pytest.approx(amount, abs=1e-6)
+            state = step.state
+
+        final = build.inventories(state)
+        assert float(final["A.water"]) == pytest.approx(10.5, abs=1e-6)
+        assert float(final["B.water"]) == pytest.approx(8.5, abs=1e-6)
+        assert float(final["A.tracer"]) == pytest.approx(10.5 * 2.0, abs=1e-6)
+        assert float(final["B.tracer"]) == pytest.approx(8.5 * 2.0, abs=1e-6)
+        assert float(final["plant.tracer"]) == pytest.approx(19.0 * 2.0, abs=1e-6)
