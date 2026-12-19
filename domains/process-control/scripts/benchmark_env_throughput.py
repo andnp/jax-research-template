@@ -95,14 +95,34 @@ def summarize(name: str, lanes: int, steps: int, compile_s: float, timings: list
     )
 
 
+def compare(before_path: Path, after_path: Path) -> None:
+    before = {(row["benchmark"], row["lanes"]): row for row in json.loads(before_path.read_text())}
+    after = {(row["benchmark"], row["lanes"]): row for row in json.loads(after_path.read_text())}
+    print("ratio is B/A of medians; ranges are min..max env-steps/s")
+    for key, a_row in before.items():
+        if key not in after:
+            continue
+        a, b = a_row["steps_per_s"], after[key]["steps_per_s"]
+        print(
+            f"{key[0]:20s} lanes={key[1]:3d} A {a['median']:10.0f} [{a['min']:.0f}..{a['max']:.0f}]"
+            f"  B {b['median']:10.0f} [{b['min']:.0f}..{b['max']:.0f}]  B/A {b['median'] / a['median']:.3f}"
+        )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lanes", type=int, nargs="+", default=[4, 256])
     parser.add_argument("--steps", type=int, default=600)
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--json", type=Path, help="write the per-case summaries to this file")
+    parser.add_argument(
+        "--compare", type=Path, nargs=2, metavar=("A_JSON", "B_JSON"), help="print the median ratio B/A of two --json files and run nothing"
+    )
     parser.add_argument("names", nargs="*", default=[entry.name for entry in BENCHMARK_REGISTRY])
     args = parser.parse_args()
+    if args.compare is not None:
+        compare(*args.compare)
+        return
     print("benchmark            lanes  wall_s min/median/max             env-steps/s min/median/max          compile")
     cases = []
     for name in args.names:
