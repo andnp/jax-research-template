@@ -57,7 +57,7 @@ class TestIntegratedUnit:
 
     @pytest.mark.parametrize(
         ("rate", "amount"),
-        [("m3/h", "m3"), ("g/h", "g"), ("kg/h", "kg"), ("g COD/h", "g COD"), ("kg N/h", "kg N")],
+        [("m3/h", "m3"), ("g/h", "g"), ("kg/h", "kg"), ("g COD/h", "g COD"), ("kg N/h", "kg N"), ("mol HCO3-/h", "mol HCO3-")],
     )
     def test_hourly_rate_integrates_to_its_amount(self, rate: str, amount: str) -> None:
         """Volume, plain mass and basis-qualified mass rates each name their integrated amount."""
@@ -65,9 +65,24 @@ class TestIntegratedUnit:
 
     @pytest.mark.parametrize(
         ("rate", "message"),
-        [("kg/m3", "ending in '/h'"), ("m/h", "does not integrate"), ("mol/h", "unknown unit 'mol'")],
+        [("kg/m3", "ending in '/h'"), ("m/h", "does not integrate"), ("eq/h", "unknown unit 'eq'")],
     )
     def test_non_flow_or_unregistered_rates_are_rejected(self, rate: str, message: str) -> None:
         """Concentrations, velocities and rates without a registered amount fail with the reason."""
         with pytest.raises(ValueError, match=message):
             integrated_unit(rate)
+
+
+class TestMolarBasisLabels:
+    """Molar amounts and bicarbonate-equivalent amounts share the molar dimension at unit scale."""
+
+    @pytest.mark.parametrize("basis", ["", " HCO3-"])
+    def test_amount_and_hourly_rate_share_the_plain_molar_scale(self, basis: str) -> None:
+        """A molar amount, qualified by its reference when present, is at scale one with its hourly rate at mol/h scale."""
+        amount = unit_definition(f"mol{basis}")
+        rate = unit_definition(f"mol{basis}/h")
+
+        assert amount.dimension == f"molar{'[HCO3-]' if basis else ''}"
+        assert rate.dimension == f"molar_flow{'[HCO3-]' if basis else ''}"
+        assert amount.scale == 1.0
+        assert rate.scale == unit_definition("mol/h").scale
