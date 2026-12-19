@@ -4,15 +4,18 @@ from dataclasses import replace
 import jax
 import jax.numpy as jnp
 import pytest
+from process_control.authoring import Exogenous, Inlet, Plant
 from process_control.feeds.bsm1_profiles import bsm1_influent_profiles
 from process_control.fields import Phase
-from process_control.flowsheet import FlowsheetReport, Port
+from process_control.flowsheet import Flowsheet, FlowsheetReport, Port
 from process_control.integration_records import AdvanceStatus
 from process_control.kinetics import ZERO_CELSIUS
 from process_control.plants.activated_sludge import (
     BSM1_LAYOUT,
+    ActivatedSludgeInputs,
+    ActivatedSludgeLayout,
     AdditionalFeedInlet,
-    activated_sludge_flowsheet,
+    activated_sludge_train,
     settled_state,
 )
 from process_control.streams import Stream
@@ -22,16 +25,16 @@ from process_control_benchmarks.bsm1.model import OPEN_LOOP_LAYER_TSS, OPEN_LOOP
 
 # Alex et al. (2008) open-loop operating point, converted to hours.
 OPEN_LOOP_SIGNALS = {
-    "kla_1": 0.0,
-    "kla_2": 0.0,
-    "kla_3": 240.0 / 24.0,
-    "kla_4": 240.0 / 24.0,
-    "kla_5": 84.0 / 24.0,
-    "q_a": 55338.0 / 24.0,
-    "q_r": 18446.0 / 24.0,
-    "q_underflow": (18446.0 + 385.0) / 24.0,
-    "temperature": 15.0,
-    "temperature_k": 288.15,
+    "reactor_1.kla": 0.0,
+    "reactor_2.kla": 0.0,
+    "reactor_3.kla": 240.0 / 24.0,
+    "reactor_4.kla": 240.0 / 24.0,
+    "reactor_5.kla": 84.0 / 24.0,
+    "recycle_split.internal_recycle": 55338.0 / 24.0,
+    "sludge_split.return_sludge": 18446.0 / 24.0,
+    "settler.q_underflow": (18446.0 + 385.0) / 24.0,
+    "reactor_1.temperature": 15.0,
+    "inlet.temperature_k": 288.15,
 }
 # Table 6, reactors 1-5 in ASM1 schema order.
 TABLE_6 = (
@@ -50,7 +53,25 @@ TABLE_8_EFFLUENT = (30.0, 0.889, 4.39, 0.188, 9.78, 0.573, 1.73, 0.491, 10.4, 1.
 RTOL = 0.01
 ATOL = 1e-3
 
-FLOWSHEET = activated_sludge_flowsheet(BSM1_LAYOUT)
+
+
+def _flowsheet(layout: ActivatedSludgeLayout) -> Flowsheet:
+    """The train with every port driven by a signal, as the BSM1 open-loop operating point supplies them."""
+    train = activated_sludge_train(
+        layout,
+        ActivatedSludgeInputs(
+            kla=tuple(Exogenous(f"kla_{index}", "h-1", 0.0, 1e6) for index in range(1, len(layout.reactors) + 1)),
+            internal_recycle=Exogenous("q_a", "m3/h", 0.0, 1e6),
+            return_sludge=Exogenous("q_r", "m3/h", 0.0, 1e6),
+            underflow=Exogenous("q_underflow", "m3/h", 0.0, 1e6),
+            temperature=Exogenous("temperature", "degC", 0.0, 35.0),
+            temperature_k=Exogenous("temperature_k", "K", 273.15, 323.15),
+        ),
+    )
+    return Plant(train.equipment, train.transfers, {name: Inlet(port) for name, port in train.inlets.items()}, train.outlets).compile()
+
+
+FLOWSHEET = _flowsheet(BSM1_LAYOUT)
 # RK4 substeps of 22.5 s; the anoxic oxygen balance goes unstable above about 30 s.
 STEP_HOURS = 0.25
 SUBSTEPS = 40
@@ -109,7 +130,7 @@ def _array(value: object) -> jax.Array:
 def test_additional_feed_is_mixed_at_its_named_reactor() -> None:
     """A declared external stream joins the upstream stream immediately before its selected reactor."""
     layout = replace(BSM1_LAYOUT, additional_inlets=(AdditionalFeedInlet("carbon", "reactor_2"),))
-    flowsheet = activated_sludge_flowsheet(layout)
+    flowsheet = _flowsheet(layout)
     carbon_components = jnp.zeros((len(ASM1_SCHEMA.names),)).at[ASM1_SCHEMA.index("s_s")].set(100.0)
     carbon = Stream(
         flow=jnp.array(0.5),

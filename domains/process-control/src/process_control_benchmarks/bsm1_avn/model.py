@@ -9,24 +9,14 @@ import numpy as np
 from process_control._jax_dataclass import jax_dataclass
 from process_control.actuators.lagged import BSM1_KLA_ACTUATOR, lag_chain_rates
 from process_control.actuators.lagged import reset as reset_lagged_actuator
+from process_control.authoring import Action, Equipment, EquipmentInput, EquipmentPort, Exogenous, Inlet, Measurement, PIDLoop, Plant, Transfer
 from process_control.components import ComponentSchema
-from process_control.flowsheet import ContinuousInput, Node, Port, build_flowsheet
-from process_control.instrumentation import (
-    ActuatorBinding,
-    ActuatorPort,
-    InputSignalSpec,
-    Instrumentation,
-    LoopBinding,
-    LoopSetpoint,
-    PassthroughInstrument,
-    ResponseAnalyzerInstrument,
-    ResponseAnalyzerParams,
-    SensorBinding,
-    actuator_output_signal,
-)
+from process_control.flowsheet import ContinuousInput
+from process_control.instrumentation import ResponseAnalyzerInstrument, ResponseAnalyzerParams
 from process_control.integration_policy import IntegrationPolicy, finite_only_policy
 from process_control.integration_records import CheckResult, check_result
 from process_control.measurements import (
+    ActuatorOutput,
     IndexReference,
     MeasurementReference,
     StateReference,
@@ -35,8 +25,8 @@ from process_control.measurements import (
     inlet_flow_reference,
     input_signal_reference,
 )
-from process_control.model import ActionSpec, ExogenousSpec, FieldSpec, Interface, Params, SensorSpec, bind
-from process_control.plants.activated_sludge import activated_sludge_flowsheet, settled_state
+from process_control.model import Params
+from process_control.plants.activated_sludge import ActivatedSludgeInputs, activated_sludge_train, settled_state
 from process_control.plants.bsm1_totalizer import BSM1Totalizer, BSM1TotalizerState
 from process_control.streams import Stream
 from process_control.units.bsm1_oxygen import BSM1_PRESSURE_PA
@@ -59,25 +49,11 @@ class KLAParams:
 
 
 @dataclass(frozen=True)
-class BSM1AvNActuator:
-    lagged: bool
+class LaggedKLA:
+    """A kLa actuator whose output follows the command through the BSM1 lag chain, or relaxes to zero when inactive."""
 
-    def reset(self, params: KLAParams):
-        if self.lagged:
-            return BSM1AvNActuatorState(reset_lagged_actuator(params.initial_output, BSM1_KLA_ACTUATOR).stages)
-        return BSM1AvNActuatorState(params.initial_output[None])
-
-    def apply(
-        self, state: BSM1AvNActuatorState, command: jax.Array, params: KLAParams, dt: jax.Array
-    ) -> tuple[BSM1AvNActuatorState, jax.Array]:
-        if self.lagged:
-            del state, command, params, dt
-            raise RuntimeError("BSM1-AvN KLA actuators must be bound through continuous_input")
-        return BSM1AvNActuatorState(command[None]), command
-
-    def commit(self, state: BSM1AvNActuatorState, realized: jax.Array, params: KLAParams) -> BSM1AvNActuatorState:
-        del realized, params
-        return state
+    def reset(self, params: KLAParams) -> BSM1AvNActuatorState:
+        return BSM1AvNActuatorState(reset_lagged_actuator(params.initial_output, BSM1_KLA_ACTUATOR).stages)
 
     def output(self, state: BSM1AvNActuatorState) -> jax.Array:
         return state.stages[-1]
@@ -124,6 +100,27 @@ class BSM1AvNActuator:
         )
 
 
+@dataclass(frozen=True)
+class HeldCommand:
+    """An actuator that delivers each interval's command unchanged and starts at its initial output."""
+
+    def reset(self, params: KLAParams) -> BSM1AvNActuatorState:
+        return BSM1AvNActuatorState(params.initial_output[None])
+
+    def apply(
+        self, state: BSM1AvNActuatorState, command: jax.Array, params: KLAParams, dt: jax.Array
+    ) -> tuple[BSM1AvNActuatorState, jax.Array]:
+        del state, params, dt
+        return BSM1AvNActuatorState(command[None]), command
+
+    def commit(self, state: BSM1AvNActuatorState, realized: jax.Array, params: KLAParams) -> BSM1AvNActuatorState:
+        del realized, params
+        return state
+
+    def output(self, state: BSM1AvNActuatorState) -> jax.Array:
+        return state.stages[-1]
+
+
 @jax_dataclass
 class BSM1AvNActuatorState:
     stages: jax.Array
@@ -138,7 +135,6 @@ def build_bsm1_avn_model(
     layout = avn_layout_with_carbon(config.biology_params)
     schema = layout.biology.schema
     initial, layer_tss, settler_components = _initial_arrays(config, initial_state)
-    base = activated_sludge_flowsheet(layout)
     performance = BSM1Totalizer(schema, layout.biology.composition_matrix(layout.biology.kinetics_params), layout.volumes)
     accounting = AvNAccounting(schema)
     gas_exchange, gas_params, channel_map = next(
@@ -147,157 +143,143 @@ def build_bsm1_avn_model(
         if exchange.gas == "N2O"
     )
     gas_index = schema.index(channel_map["N2O"])
-    nodes = dict(base.nodes)
-    connections: list[tuple[Port, Port]] = []
-    for target, source in base.sources.items():
-        if not isinstance(source, Port):
-            continue
-        if source.node.startswith("reactor_") and source.port == "out":
-            index = int(source.node.removeprefix("reactor_"))
-            source = Port(f"gas_counter_{index}", "out")
-        connections.append((source, target))
-    for index, (reactor, volume) in enumerate(zip(layout.reactors, layout.volumes, strict=True), start=1):
-        nodes[f"gas_counter_{index}"] = Node(
-            GasFluxCounter(schema, gas_exchange, gas_params, gas_index, volume),
-            None,
-            {"kla": f"kla_{index}", "temperature_k": "temperature_k"},
-            policy=finite_only_policy(),
-        )
-        connections.append((Port(reactor, "out"), Port(f"gas_counter_{index}", "in")))
-    nodes["performance"] = Node(performance, None, {name: name for name in performance.input_ports}, policy=finite_only_policy())
-    nodes["avn_accounting"] = Node(
-        accounting,
-        None,
-        {"carbon_flow": "carbon_flow", "influent_n_rate": "influent_n_rate"},
-        policy=finite_only_policy(),
-    )
-    connections.extend(
-        (
-            (Port("settler", "effluent"), Port("performance", "effluent")),
-            (Port("sludge_split", "waste"), Port("performance", "waste")),
-            (Port("performance", "out_effluent"), Port("avn_accounting", "effluent")),
-            (Port("performance", "out_waste"), Port("avn_accounting", "waste")),
-        )
-    )
-    flowsheet = build_flowsheet(
-        nodes,
-        connections,
-        base.external_inlets,
-        {"effluent": Port("avn_accounting", "out_effluent"), "waste": Port("avn_accounting", "out_waste")},
-    )
-
-    sensors, instrument_params = _sensors(schema, config)
-    actuators: dict[str, ActuatorBinding[BSM1AvNActuatorState, KLAParams]] = {
+    initial_oxygen = float(initial[-1, schema.index("s_o")])
+    kla: dict[str, EquipmentInput] = {
+        "kla_1": Exogenous("drive_kla_1", "h-1", 0.0, 15.0),
+        "kla_2": Exogenous("drive_kla_2", "h-1", 0.0, 15.0),
         **{
-            name: ActuatorBinding(
-                BSM1AvNActuator(True),
-                name,
-                f"{name}_actuator",
-                (),
+            f"kla_{index}": PIDLoop(
+                f"kla_{index}_loop",
+                "oxygen_5",
                 "h-1",
-                continuous=BSM1AvNActuator(True).continuous_input,
+                _oxygen_params(),
+                LaggedKLA(),
+                KLAParams(jnp.asarray(initial_output), jnp.asarray(True)),
+                Action(f"do_setpoint_{index}", "mg O2/L", 0.3, 3.0),
+                BSM1PIDLoopInstrument(
+                    modes=_loop_modes(),
+                    initial_measurement=initial_oxygen,
+                    initial_output=initial_output,
+                    tracking_time_h=0.001 * 24.0,
+                ),
             )
-            for name in ("kla_3", "kla_4", "kla_5")
+            for index, initial_output in ((3, 10.0), (4, 10.0), (5, 3.5))
         },
-        "q_a": ActuatorBinding(BSM1AvNActuator(False), "q_a", "q_a_actuator", (), "m3/h"),
-        "carbon_flow": ActuatorBinding(BSM1AvNActuator(False), "carbon_flow", "carbon_flow_actuator", (), "m3/h"),
     }
-    if isinstance(config.wastage, Open):
-        actuators["q_w"] = ActuatorBinding(BSM1AvNActuator(False), "q_w", "q_w_actuator", (), "m3/h")
-
-    loops: dict[str, LoopBinding] = {}
-    action_specs = [
-        ActionSpec(f"do_setpoint_{index}", (), "mg O2/L", 0.3, 3.0, LoopSetpoint(f"kla_{index}"))
-        for index in (3, 4, 5)
-    ]
-    action_specs.append(ActionSpec("carbon_flow", (), "m3/h", 0.0, 5.0 / 24.0, ActuatorPort('carbon_flow')))
-    for index, (initial_output, actuator) in enumerate(zip((10.0, 10.0, 3.5), ("kla_3", "kla_4", "kla_5"), strict=True), start=3):
-        loop_name = f"kla_{index}"
-        loops[loop_name] = LoopBinding(
-            BSM1PIDLoopInstrument(
-                modes=_loop_modes(),
-                initial_measurement=float(initial[-1, schema.index("s_o")]),
-                initial_output=initial_output,
-                tracking_time_h=0.001 * 24.0,
-            ),
-            "oxygen_5",
-            actuator,
-            f"do_setpoint_{index}",
-            f"{loop_name}_loop",
-            (),
-            "mg O2/L",
-        )
-        instrument_params[f"{loop_name}_loop"] = _oxygen_params()
-    loops["q_a"] = LoopBinding(
+    internal_recycle = PIDLoop(
+        "q_a_loop",
+        "s_nox_2_controller",
+        "m3/h",
+        _nitrate_params(),
+        HeldCommand(),
+        KLAParams(jnp.asarray(INITIAL_HANDLES[5]), jnp.asarray(True)),
+        None,
         BSM1PIDLoopInstrument(
             modes=_loop_modes(),
             initial_measurement=float(initial[1, schema.index("s_no2")] + initial[1, schema.index("s_no3")]),
             initial_output=55338.0 / 24.0,
             tracking_time_h=0.015 * 24.0,
         ),
-        "s_nox_2_controller",
-        "q_a",
-        None,
-        "q_a_loop",
-        (),
-        "mg N/L",
     )
-    instrument_params["q_a_loop"] = _nitrate_params()
-    instrument_params.update(
-        {
-            "kla_3_actuator": KLAParams(jnp.asarray(10.0), jnp.asarray(True)),
-            "kla_4_actuator": KLAParams(jnp.asarray(10.0), jnp.asarray(True)),
-            "kla_5_actuator": KLAParams(jnp.asarray(3.5), jnp.asarray(True)),
-            "q_a_actuator": KLAParams(jnp.asarray(INITIAL_HANDLES[5]), jnp.asarray(True)),
-            "carbon_flow_actuator": KLAParams(jnp.asarray(0.0), jnp.asarray(True)),
-        }
-    )
-    if isinstance(config.wastage, Open):
-        action_specs.append(
-            ActionSpec("q_w", (), "m3/h", config.wastage.low or 0.0, config.wastage.high or HANDLE_LIMITS["q_w"][1], ActuatorPort('q_w'))
+    return_sludge = Exogenous("drive_q_r", "m3/h", 0.0, HANDLE_LIMITS["q_r"][1])
+    wastage: EquipmentInput = (
+        Action(
+            "q_w",
+            "m3/h",
+            config.wastage.low or 0.0,
+            config.wastage.high or HANDLE_LIMITS["q_w"][1],
+            HeldCommand(),
+            KLAParams(jnp.asarray(INITIAL_HANDLES[7]), jnp.asarray(True)),
         )
-        actuators["q_w"] = ActuatorBinding(BSM1AvNActuator(False), "q_w", "q_w_actuator", (), "m3/h")
-        instrument_params["q_w_actuator"] = KLAParams(jnp.asarray(INITIAL_HANDLES[7]), jnp.asarray(True))
-    signals = _signals()
-    instrumentation: Instrumentation[SensorBinding, BSM1AvNActuatorState, KLAParams, object, object] = Instrumentation(
-        sensors, actuators, loops, signals, instrument_params
+        if isinstance(config.wastage, Open)
+        else Exogenous("drive_q_w", "m3/h", 0.0, HANDLE_LIMITS["q_w"][1])
     )
-    fields = {
-        "flow": FieldSpec((), "m3/h", 0.0, 1e6),
-        "components": FieldSpec(
-            (len(schema.names),),
-            tuple(basis.unit for basis in schema.bases),
-            tuple(0.0 for _ in schema.names),
-            tuple(1e5 for _ in schema.names),
+    temperature = Exogenous("temperature", "degC", 0.0, 35.0)
+    temperature_k = Exogenous("temperature_k", "K", 273.15, 323.15)
+    train = activated_sludge_train(
+        layout,
+        ActivatedSludgeInputs(
+            kla=tuple(kla.values()),
+            internal_recycle=internal_recycle,
+            return_sludge=return_sludge,
+            underflow=Exogenous("q_underflow", "m3/h", 0.0, 1e6),
+            temperature=temperature,
+            temperature_k=temperature_k,
         ),
-        "temperature_k": FieldSpec((), "K", 273.15, 323.15),
-        "pressure_pa": FieldSpec((), "Pa", BSM1_PRESSURE_PA, BSM1_PRESSURE_PA),
+    )
+    reactor_outlets = {EquipmentPort(reactor, "out"): EquipmentPort(f"gas_counter_{index}", "out") for index, reactor in enumerate(layout.reactors, start=1)}
+    transfers = [Transfer(reactor_outlets.get(transfer.source, transfer.source), transfer.target) for transfer in train.transfers]
+    gas_counters = []
+    for index, (reactor, volume) in enumerate(zip(layout.reactors, layout.volumes, strict=True), start=1):
+        gas_counters.append(
+            Equipment(
+                f"gas_counter_{index}",
+                GasFluxCounter(schema, gas_exchange, gas_params, gas_index, volume),
+                None,
+                finite_only_policy(),
+                {"kla": kla[f"kla_{index}"], "temperature_k": temperature_k},
+            )
+        )
+        transfers.append(Transfer(EquipmentPort(reactor, "out"), EquipmentPort(f"gas_counter_{index}", "in")))
+    totalizer = Equipment(
+        "performance",
+        performance,
+        None,
+        finite_only_policy(),
+        {
+            **kla,
+            "q_a": internal_recycle,
+            "q_r": return_sludge,
+            "q_w": wastage,
+            "influent_flow": Exogenous("influent_flow", "m3/h", 0.0, 1e6),
+            "temperature": temperature,
+        },
+    )
+    carbon_flow = Action(
+        "carbon_flow", "m3/h", 0.0, 5.0 / 24.0, HeldCommand(), KLAParams(jnp.asarray(0.0), jnp.asarray(True))
+    )
+    avn_accounting = Equipment(
+        "avn_accounting",
+        accounting,
+        None,
+        finite_only_policy(),
+        {"carbon_flow": carbon_flow, "influent_n_rate": Exogenous("influent_n_rate", "kg/h", 0.0, 1e6)},
+    )
+    transfers.extend(
+        (
+            Transfer(EquipmentPort("settler", "effluent"), EquipmentPort("performance", "effluent")),
+            Transfer(EquipmentPort("sludge_split", "waste"), EquipmentPort("performance", "waste")),
+            Transfer(EquipmentPort("performance", "out_effluent"), EquipmentPort("avn_accounting", "effluent")),
+            Transfer(EquipmentPort("performance", "out_waste"), EquipmentPort("avn_accounting", "waste")),
+        )
+    )
+    handles = {
+        **kla,
+        "q_a": internal_recycle,
+        "q_r": return_sludge,
+        "q_w": wastage,
     }
-    carbon_fields = {
-        **fields,
-        "components": FieldSpec(
-            (len(schema.names),),
-            tuple(basis.unit for basis in schema.bases),
-            tuple(0.0 for _ in schema.names),
-            tuple(500_000.0 for _ in schema.names),
-        ),
+    handle_signals = {
+        **{name: f"reactor_{index}.kla" for index, name in enumerate(kla, start=1)},
+        "q_a": "recycle_split.internal_recycle",
+        "q_r": "sludge_split.return_sludge",
+        "q_w": "performance.q_w",
     }
-    specs = Interface(
-        exogenous=(
-            ExogenousSpec("influent", "influent", fields=fields),
-            ExogenousSpec("external_carbon", "external_carbon", fields=carbon_fields),
-            ExogenousSpec("drive_kla_1", "kla_1", (), "h-1", 0.0, 15.0),
-            ExogenousSpec("drive_kla_2", "kla_2", (), "h-1", 0.0, 15.0),
-            ExogenousSpec("drive_q_r", "q_r", (), "m3/h", 0.0, HANDLE_LIMITS["q_r"][1]),
-            *(() if isinstance(config.wastage, Open) else (ExogenousSpec("drive_q_w", "q_w", (), "m3/h", 0.0, HANDLE_LIMITS["q_w"][1]),)),
-            ExogenousSpec("q_underflow", "q_underflow", (), "m3/h", 0.0, 1e6),
-            ExogenousSpec("temperature", "temperature", (), "degC", 0.0, 35.0),
-            ExogenousSpec("temperature_k", "temperature_k", (), "K", 273.15, 323.15),
-            ExogenousSpec("influent_flow", "influent_flow", (), "m3/h", 0.0, 1e6),
-            ExogenousSpec("influent_n_rate", "influent_n_rate", (), "kg/h", 0.0, 1e6),
-        ),
-        actions=tuple(action_specs),
-        sensors=tuple(SensorSpec(name, binding.shape, binding.unit, 0.0, 1e12, name) for name, binding in sensors.items()),
+
+    def stream(high: float) -> tuple[tuple[float, ...], tuple[float, ...]]:
+        return tuple(0.0 for _ in schema.names), tuple(high for _ in schema.names)
+
+    plant = Plant(
+        (*train.equipment, *gas_counters, totalizer, avn_accounting),
+        tuple(transfers),
+        {
+            "influent": Inlet(train.inlets["influent"], (0.0, 1e6), stream(1e5), (273.15, 323.15), (BSM1_PRESSURE_PA, BSM1_PRESSURE_PA)),
+            "external_carbon": Inlet(
+                train.inlets["external_carbon"], (0.0, 1e6), stream(500_000.0), (273.15, 323.15), (BSM1_PRESSURE_PA, BSM1_PRESSURE_PA)
+            ),
+        },
+        {"effluent": EquipmentPort("avn_accounting", "out_effluent"), "waste": EquipmentPort("avn_accounting", "out_waste")},
+        _measurements(schema, config, handles, handle_signals),
     )
 
     def initial_plant(params: Params, inlets: Mapping[str, Stream]) -> Mapping[str, object]:
@@ -315,16 +297,7 @@ def build_bsm1_avn_model(
         plant["avn_accounting"] = AvNAccountingState(jnp.asarray(0.0), jnp.asarray(0.0))
         return plant
 
-    return bind(
-        flowsheet,
-        instrumentation,
-        specs,
-        1.0 / 60.0,
-        config.substeps,
-        initial_plant,
-        {},
-        integrator=config.integrator,
-    )
+    return plant.bind((1.0 / 60.0, "h"), config.substeps, initial_plant, {}, config.integrator)
 
 
 def _initial_arrays(
@@ -381,99 +354,53 @@ def _nitrate_params():
     )
 
 
-def _signals() -> dict[str, InputSignalSpec]:
-    values = {
-        **{f"kla_{index}": InputSignalSpec((), "h-1") for index in range(1, 6)},
-        "q_a": InputSignalSpec((), "m3/h"),
-        "q_r": InputSignalSpec((), "m3/h"),
-        "q_w": InputSignalSpec((), "m3/h"),
-        "q_underflow": InputSignalSpec((), "m3/h"),
-        "temperature": InputSignalSpec((), "degC"),
-        "temperature_k": InputSignalSpec((), "K"),
-        "influent_flow": InputSignalSpec((), "m3/h"),
-        "influent_n_rate": InputSignalSpec((), "kg/h"),
-        "carbon_flow": InputSignalSpec((), "m3/h"),
-    }
-    return values
+def _measurements(
+    schema: ComponentSchema,
+    config: BSM1AvNConfig,
+    handles: Mapping[str, EquipmentInput],
+    handle_signals: Mapping[str, str],
+) -> tuple[Measurement, ...]:
+    """BSM1-AvN's readings in their fixed noise order; actuated handles read their actuator output."""
+    measurements: list[Measurement] = []
 
-
-def _sensors(schema: ComponentSchema, config: BSM1AvNConfig) -> tuple[dict[str, SensorBinding], dict[str, object]]:
-    instrument_params: dict[str, object] = {}
-    sensors: dict[str, SensorBinding] = {}
-
-    def add(
-        name: str,
-        source: str,
-        unit: str,
-        read: SensorRead,
-        analyzer: tuple[float, float, float, float] | None = None,
-    ) -> None:
+    def add(name: str, unit: str, read: SensorRead, analyzer: tuple[float, float, float, float] | None = None) -> None:
         if analyzer is None:
-            binding = SensorBinding(
-    PassthroughInstrument(),
-    source,
-    (),
-    unit,
-    read,
-)
-            instrument_params[source] = None
-        else:
-            t90, low, high, noise = analyzer
-            binding = SensorBinding(
-    ResponseAnalyzerInstrument(order=8 if t90 > 0.1 else 2, noise_period_h=1.0 / 60.0),
-    source,
-    (),
-    unit,
-    read,
-)
-            instrument_params[source] = ResponseAnalyzerParams(
-                jnp.asarray(t90), jnp.asarray(low), jnp.asarray(high),
-                jnp.asarray(noise if config.sensor_noise else 0.0), jnp.asarray(0.0),
-            )
-        sensors[name] = binding
+            measurements.append(Measurement(name, read, unit, 0.0, 1e12))
+            return
+        t90, low, high, noise = analyzer
+        params = ResponseAnalyzerParams(
+            jnp.asarray(t90), jnp.asarray(low), jnp.asarray(high), jnp.asarray(noise if config.sensor_noise else 0.0), jnp.asarray(0.0)
+        )
+        instrument = ResponseAnalyzerInstrument(order=8 if t90 > 0.1 else 2, noise_period_h=1.0 / 60.0)
+        measurements.append(Measurement(name, read, unit, 0.0, 1e12, instrument, params))
 
     def reactor(name: str, component: str) -> SensorRead:
         return IndexReference(StateReference(name), schema.index(component))
 
-    add("oxygen_5", "oxygen_5_sensor", "mg O2/L", reactor("reactor_5", "s_o"), (1.0 / 60.0, 0.0, 10.0, 0.25))
-    add("s_no3_2", "s_no3_2_sensor", "mg N/L", reactor("reactor_2", "s_no3"))
+    add("oxygen_5", "mg O2/L", reactor("reactor_5", "s_o"), (1.0 / 60.0, 0.0, 10.0, 0.25))
+    add("s_no3_2", "mg N/L", reactor("reactor_2", "s_no3"))
     add(
         "s_nox_2_controller",
-        "s_nox_2_controller_sensor",
         "mg N/L",
         SumReference(tuple(IndexReference(StateReference("reactor_2"), schema.index(component)) for component in ("s_no2", "s_no3"))),
         (10.0 / 60.0, 0.0, 20.0, 0.5),
     )
-    add("s_nh4_5", "s_nh4_5_sensor", "mg N/L", reactor("reactor_5", "s_nh4"), (1.0 / 6.0, 0.0, 20.0, 0.5))
-    add("s_no2_5", "s_no2_5_sensor", "mg N/L", reactor("reactor_5", "s_no2"), (1.0 / 6.0, 0.0, 20.0, 0.5))
-    add("s_no3_5", "s_no3_5_sensor", "mg N/L", reactor("reactor_5", "s_no3"), (1.0 / 6.0, 0.0, 20.0, 0.5))
+    add("s_nh4_5", "mg N/L", reactor("reactor_5", "s_nh4"), (1.0 / 6.0, 0.0, 20.0, 0.5))
+    add("s_no2_5", "mg N/L", reactor("reactor_5", "s_no2"), (1.0 / 6.0, 0.0, 20.0, 0.5))
+    add("s_no3_5", "mg N/L", reactor("reactor_5", "s_no3"), (1.0 / 6.0, 0.0, 20.0, 0.5))
+    add("influent_flow", "m3/h", inlet_flow_reference("influent"), (1.0 / 60.0, 0.0, 100000.0 / 24.0, 2500.0 / 24.0))
     add(
-        "influent_flow", "influent_flow_sensor", "m3/h",
-        inlet_flow_reference("influent"),
-        (1.0 / 60.0, 0.0, 100000.0 / 24.0, 2500.0 / 24.0),
-    )
-    add(
-        "influent_s_nh4", "influent_s_nh4_sensor", "mg N/L",
+        "influent_s_nh4",
+        "mg N/L",
         inlet_component_reference("influent", schema.index("s_nh4")),
         (1.0 / 6.0, 0.0, 50.0, 1.25),
     )
-    add(
-        "temperature", "temperature_sensor", "degC",
-        input_signal_reference("temperature"),
-        (1.0 / 60.0, 5.0, 35.0, 0.5),
-    )
+    add("temperature", "degC", input_signal_reference("reactor_1.temperature"), (1.0 / 60.0, 5.0, 35.0, 0.5))
     for name in HANDLES:
-        signal = name
-        if name in {"kla_3", "kla_4", "kla_5", "q_a"} or (name == "q_w" and isinstance(config.wastage, Open)):
-            signal = actuator_output_signal(name)
-
-        add(
-            name,
-            name,
-            "h-1" if name.startswith("kla_") else "m3/h",
-            input_signal_reference(signal),
-        )
-    add("carbon_flow", "carbon_flow", "m3/h", input_signal_reference(actuator_output_signal("carbon_flow")))
+        signal = handle_signals[name]
+        read = input_signal_reference(signal) if isinstance(handles[name], Exogenous) else ActuatorOutput(signal)
+        add(name, "h-1" if name.startswith("kla_") else "m3/h", read)
+    add("carbon_flow", "m3/h", ActuatorOutput("avn_accounting.carbon_flow"))
     performance_units = {
         "effluent_flow_m3": "m3", "effluent_load_g": "g", "effluent_quality_kg": "kg",
         "aeration_kwh": "kWh", "pumping_kwh": "kWh", "mixing_kwh": "kWh", "waste_solids_kg": "kg",
@@ -481,20 +408,12 @@ def _sensors(schema: ComponentSchema, config: BSM1AvNConfig) -> tuple[dict[str, 
         "q_w_m3": "m3", "influent_flow_m3": "m3", "temperature_h": "°C·h",
     }
     for field, unit in performance_units.items():
-        add(
-            field, field, unit,
-            StateReference("performance", (field,)),
-        )
+        add(field, unit, StateReference("performance", (field,)))
+    add("carbon_volume_m3", "m3", StateReference("avn_accounting", ("carbon_volume_m3",)))
+    add("influent_n_kg", "kg N", StateReference("avn_accounting", ("influent_n_kg",)))
     add(
-        "carbon_volume_m3", "carbon_volume_m3", "m3",
-        StateReference("avn_accounting", ("carbon_volume_m3",)),
-    )
-    add(
-        "influent_n_kg", "influent_n_kg", "kg N",
-        StateReference("avn_accounting", ("influent_n_kg",)),
-    )
-    add(
-        "stripped_n2o_n_kg", "stripped_n2o_n_kg", "kg N",
+        "stripped_n2o_n_kg",
+        "kg N",
         SumReference(tuple(StateReference(f"gas_counter_{index}", ("stripped_n2o_n_kg",)) for index in range(1, 6))),
     )
-    return sensors, instrument_params
+    return tuple(measurements)

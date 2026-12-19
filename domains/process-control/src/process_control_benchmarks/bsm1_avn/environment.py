@@ -398,7 +398,7 @@ def _interval_params(params: Params, active: jax.Array) -> Params:
     from process_control.controllers.pid_instrument import PIDLoopParams
 
     instruments = dict(params.instruments)
-    for name in ("kla_3_actuator", "kla_4_actuator", "kla_5_actuator"):
+    for name in ("reactor_3.kla", "reactor_4.kla", "reactor_5.kla"):
         actuator_params = instruments[name]
         if not isinstance(actuator_params, KLAParams):
             raise TypeError(f"{name} has an unexpected actuator parameter type")

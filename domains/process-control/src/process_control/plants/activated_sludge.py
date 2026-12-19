@@ -3,9 +3,9 @@
 The influent, internal recycle and return sludge mix into the first reactor. After the last reactor a
 splitter draws the internal recycle (`q_a`) and sends the rest to the settler, whose underflow
 (`q_underflow`) splits into the return sludge (`q_r`) and the waste sludge. Every reactor reads its own
-`kla_<i>` signal, counted from 1, and the shared `temperature` signal (°C). Every reactor, the inlet mixer
-and the settler leave at the layout's prescribed context, whose temperature is the `temperature_k` signal
-(K). Flows are in m³/h and kLa in h⁻¹.
+kLa, counted from 1, and the shared biology temperature (°C). Every reactor, the inlet mixer and the
+settler leave at the layout's prescribed context, whose temperature is the shared context temperature
+(K). The caller declares what drives each of these ports. Flows are in m³/h and kLa in h⁻¹.
 
 The BSM1 layout follows Alex et al. (2008), Sec. 2:
 https://www2.iea.lth.se/publications/Reports/LTH-IEA-7229.pdf
@@ -17,8 +17,9 @@ from dataclasses import dataclass
 import jax
 import jax.numpy as jnp
 
+from process_control.authoring import Equipment, EquipmentInput, EquipmentPort, Transfer
 from process_control.fields import Phase, PortSpec, PrescribedContext
-from process_control.flowsheet import Flowsheet, Mixer, Node, Port, Splitter, build_flowsheet
+from process_control.flowsheet import Mixer, Splitter
 from process_control.integration_policy import finite_only_policy
 from process_control.kinetics import KineticSource
 from process_control.plants.biology import ActivatedSludgeBiology
@@ -99,7 +100,30 @@ BSM1_LAYOUT = ActivatedSludgeLayout(
 )
 
 
-def activated_sludge_flowsheet[P](layout: ActivatedSludgeLayout[P]) -> Flowsheet:
+@dataclass(frozen=True)
+class ActivatedSludgeInputs:
+    """What drives each port of the train: one kLa per reactor (h⁻¹), the internal recycle, return and
+    underflow flows (m³/h), and the biology (°C) and context (K) temperatures."""
+
+    kla: tuple[EquipmentInput, ...]
+    internal_recycle: EquipmentInput
+    return_sludge: EquipmentInput
+    underflow: EquipmentInput
+    temperature: EquipmentInput
+    temperature_k: EquipmentInput
+
+
+@dataclass(frozen=True)
+class ActivatedSludgeTrain:
+    """The train's equipment in flow order, its transfers, and the ports of its boundary streams."""
+
+    equipment: tuple[Equipment, ...]
+    transfers: tuple[Transfer, ...]
+    inlets: Mapping[str, EquipmentPort]
+    outlets: Mapping[str, EquipmentPort]
+
+
+def activated_sludge_train[P](layout: ActivatedSludgeLayout[P], inputs: ActivatedSludgeInputs) -> ActivatedSludgeTrain:
     """The plant with external influent, optional named reactor feeds, effluent, and waste."""
     biology = layout.biology
     schema = biology.schema
@@ -113,67 +137,80 @@ def activated_sludge_flowsheet[P](layout: ActivatedSludgeLayout[P]) -> Flowsheet
     )
     port = PortSpec(schema, Phase.LIQUID)
     reactor = ReactiveCSTR(schema, sources, projection=layout.projection, context=layout.context)
+    policy = finite_only_policy()
     first_reactor = layout.reactors[0]
     first_feeds = tuple(feed.name for feed in layout.additional_inlets if feed.reactor == first_reactor)
-    nodes: dict[str, Node] = {
-        "inlet": Node(
+    temperature_k = {"temperature_k": inputs.temperature_k}
+    equipment = [
+        Equipment(
+            "inlet",
             Mixer(port, ("influent", "internal_recycle", "return_sludge", *first_feeds), layout.context),
             None,
-            {"temperature_k": "temperature_k"},
-            policy=finite_only_policy(),
-        )
-    }
-    for name, signal, volume in zip(layout.reactors, layout.kla_signals, layout.volumes, strict=True):
-        nodes[name] = Node(
-            reactor,
-            ReactiveCSTRParams(volume=volume),
-            {"kla": signal, "temperature": "temperature", "temperature_k": "temperature_k"},
-            policy=finite_only_policy(),
-        )
-    nodes["recycle_split"] = Node(Splitter(port, ("internal_recycle",), "settler_feed"), None, {"internal_recycle": "q_a"}, policy=finite_only_policy())
-    nodes["settler"] = Node(
-        LayeredSettler(schema, layout.particulates, context=layout.context),
-        layout.settler,
-        {"q_underflow": "q_underflow", "temperature_k": "temperature_k"},
-        policy=finite_only_policy(),
-    )
-    nodes["sludge_split"] = Node(Splitter(port, ("return_sludge",), "waste"), None, {"return_sludge": "q_r"}, policy=finite_only_policy())
+            policy,
+            temperature_k,
+        ),
+        *(
+            Equipment(
+                name,
+                reactor,
+                ReactiveCSTRParams(volume=volume),
+                policy,
+                {"kla": kla, "temperature": inputs.temperature, **temperature_k},
+            )
+            for name, kla, volume in zip(layout.reactors, inputs.kla, layout.volumes, strict=True)
+        ),
+        Equipment(
+            "recycle_split",
+            Splitter(port, ("internal_recycle",), "settler_feed"),
+            None,
+            policy,
+            {"internal_recycle": inputs.internal_recycle},
+        ),
+        Equipment(
+            "settler",
+            LayeredSettler(schema, layout.particulates, context=layout.context),
+            layout.settler,
+            policy,
+            {"q_underflow": inputs.underflow, **temperature_k},
+        ),
+        Equipment("sludge_split", Splitter(port, ("return_sludge",), "waste"), None, policy, {"return_sludge": inputs.return_sludge}),
+    ]
 
-    external_inlets = {"influent": Port("inlet", "influent")}
+    inlets = {"influent": EquipmentPort("inlet", "influent")}
     feeds_by_reactor = {
         name: tuple(feed for feed in layout.additional_inlets if feed.reactor == name) for name in layout.reactors
     }
     for feed in feeds_by_reactor[first_reactor]:
-        external_inlets[feed.name] = Port("inlet", feed.name)
+        inlets[feed.name] = EquipmentPort("inlet", feed.name)
 
-    connections = []
-    upstream = Port("inlet", "out")
+    transfers: list[Transfer] = []
+    upstream = EquipmentPort("inlet", "out")
     for index, reactor_name in enumerate(layout.reactors):
         feeds = feeds_by_reactor[reactor_name]
         if index and feeds:
             mixer_name = f"{reactor_name}_feed_mixer"
             mixer_inlets = ("upstream", *(feed.name for feed in feeds))
-            nodes[mixer_name] = Node(Mixer(port, mixer_inlets, layout.context), None, {"temperature_k": "temperature_k"}, policy=finite_only_policy())
-            connections.append((upstream, Port(mixer_name, "upstream")))
+            equipment.append(Equipment(mixer_name, Mixer(port, mixer_inlets, layout.context), None, policy, temperature_k))
+            transfers.append(Transfer(upstream, EquipmentPort(mixer_name, "upstream")))
             for feed in feeds:
-                external_inlets[feed.name] = Port(mixer_name, feed.name)
-            upstream = Port(mixer_name, "out")
-        connections.append((upstream, Port(reactor_name, "in")))
-        upstream = Port(reactor_name, "out")
-    connections.extend(
+                inlets[feed.name] = EquipmentPort(mixer_name, feed.name)
+            upstream = EquipmentPort(mixer_name, "out")
+        transfers.append(Transfer(upstream, EquipmentPort(reactor_name, "in")))
+        upstream = EquipmentPort(reactor_name, "out")
+    transfers.extend(
         (
-            (upstream, Port("recycle_split", "in")),
-            (Port("recycle_split", "internal_recycle"), Port("inlet", "internal_recycle")),
-            (Port("recycle_split", "settler_feed"), Port("settler", "feed")),
-            (Port("settler", "underflow"), Port("sludge_split", "in")),
-            (Port("sludge_split", "return_sludge"), Port("inlet", "return_sludge")),
+            Transfer(upstream, EquipmentPort("recycle_split", "in")),
+            Transfer(EquipmentPort("recycle_split", "internal_recycle"), EquipmentPort("inlet", "internal_recycle")),
+            Transfer(EquipmentPort("recycle_split", "settler_feed"), EquipmentPort("settler", "feed")),
+            Transfer(EquipmentPort("settler", "underflow"), EquipmentPort("sludge_split", "in")),
+            Transfer(EquipmentPort("sludge_split", "return_sludge"), EquipmentPort("inlet", "return_sludge")),
         )
     )
-    return build_flowsheet(
-        nodes,
-        connections,
-        inlets=external_inlets,
-        outlets={"effluent": Port("settler", "effluent"), "waste": Port("sludge_split", "waste")},
+    return ActivatedSludgeTrain(
+        tuple(equipment),
+        tuple(transfers),
+        inlets,
+        {"effluent": EquipmentPort("settler", "effluent"), "waste": EquipmentPort("sludge_split", "waste")},
     )
 
 

@@ -1,10 +1,11 @@
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import override
 
 import jax
 import jax.numpy as jnp
 from process_control.actuators.lagged import BSM1_KLA_ACTUATOR, LaggedActuator
+from process_control.authoring import Action, Equipment, EquipmentInput, EquipmentPort, Exogenous, Inlet, Measurement, PIDLoop, Plant, Transfer
 from process_control.components import ComponentSchema
 from process_control.controllers.derivative import DerivativeParams, DerivativeState
 from process_control.controllers.derivative import step as derivative_step
@@ -12,22 +13,15 @@ from process_control.controllers.loop_mode import LoopModeCodes
 from process_control.controllers.pi_controller import PIControllerParams, track_output
 from process_control.controllers.pi_controller import step as pi_step
 from process_control.controllers.pid_instrument import PIDLoopInstrument, PIDLoopParams, PIDLoopState
-from process_control.flowsheet import FlowsheetReport, Node, Port, build_flowsheet
+from process_control.flowsheet import FlowsheetReport, Port
 from process_control.instrumentation import (
-    ActuatorBinding,
-    ActuatorPort,
-    InputSignalSpec,
-    Instrumentation,
-    LoopBinding,
-    LoopSetpoint,
     PassthroughActuator,
-    PassthroughInstrument,
     ResponseAnalyzerInstrument,
     ResponseAnalyzerParams,
-    SensorBinding,
 )
 from process_control.integration_policy import finite_only_policy
 from process_control.measurements import (
+    ActuatorOutput,
     IndexReference,
     MeasurementReference,
     StateReference,
@@ -40,8 +34,8 @@ from process_control.measurements import (
     outlet_flow_reference,
     total_solids_reference,
 )
-from process_control.model import ActionSpec, BoundModel, ExogenousSpec, FieldSpec, Interface, Params, SensorSpec, bind
-from process_control.plants.activated_sludge import BSM1_LAYOUT, activated_sludge_flowsheet, settled_state
+from process_control.model import BoundModel, Params
+from process_control.plants.activated_sludge import BSM1_LAYOUT, ActivatedSludgeInputs, activated_sludge_train, settled_state
 from process_control.plants.bsm1_totalizer import BSM1Totalizer, BSM1TotalizerState
 from process_control.streams import Stream
 from process_control.units.layered_settler import SettlerParams, blanket_height, reactor_solids, settler_solids
@@ -76,21 +70,6 @@ _OBSERVATION_SENSORS = {
     "mlss": (1.0 / 60.0, 0.0, 10000.0, 250.0),
     "underflow_tss": (1.0 / 60.0, 0.0, 10000.0, 250.0),
     "blanket_height": (1.0 / 60.0, 0.0, 5.0, 0.125),
-}
-_OBSERVATION_SOURCE_NAMES = {
-    "reactor_3.s_o": "oxygen_3",
-    "reactor_4.s_o": "oxygen_4",
-    "reactor_5.s_o": "oxygen_5",
-    "reactor_2.s_nox": "s_nox_2",
-    "reactor_5.s_nox": "s_nox_5",
-    "reactor_5.s_nh": "s_nh_5",
-    "effluent.s_nh": "effluent_s_nh",
-    "effluent.tss": "effluent_tss",
-    "influent.flow": "influent_flow",
-    "influent.s_nh": "influent_s_nh",
-    "reactor_5.tss": "mlss",
-    "settler.underflow.tss": "underflow_tss",
-    "settler.blanket_height": "blanket_height",
 }
 
 
@@ -157,296 +136,59 @@ def build_bsm1_model(config: BSM1Config | None = None) -> BoundModel:
     if not jax.config.jax_enable_x64:
         raise RuntimeError("BSM1 needs float64 so its slow particulate states continue to move over long horizons")
     selected = BSM1Config() if config is None else config
-    base = activated_sludge_flowsheet(BSM1_LAYOUT)
-    performance = BSM1Totalizer(
-        BSM1_LAYOUT.biology.schema,
-        BSM1_LAYOUT.biology.composition_matrix(BSM1_LAYOUT.biology.kinetics_params),
-        BSM1_LAYOUT.volumes,
-    )
-    shared_handles = _shared_handles(selected)
-    nodes = {
-        name: replace(node, inputs={port: shared_handles.get(signal, signal) for port, signal in node.inputs.items()})
-        for name, node in {
-            **base.nodes,
-            "performance": Node(performance, None, {name: name for name in performance.input_ports}, policy=finite_only_policy()),
-        }.items()
-    }
-    connections = [
-        (source, inlet)
-        for inlet, source in base.sources.items()
-        if isinstance(source, Port)
-    ]
-    connections.extend(
-        (
-            (Port("settler", "effluent"), Port("performance", "effluent")),
-            (Port("sludge_split", "waste"), Port("performance", "waste")),
-        )
-    )
-    flowsheet = build_flowsheet(
-        nodes,
-        connections,
-        base.external_inlets,
-        {"effluent": Port("performance", "out_effluent"), "waste": Port("performance", "out_waste")},
-    )
     schema = BSM1_LAYOUT.biology.schema
-    signals = {
-        name: InputSignalSpec((), "h-1" if name.startswith("kla_") else "m3/h") for name in HANDLES if name not in shared_handles
-    }
-    signals.update(
-        {
-            "q_underflow": InputSignalSpec((), "m3/h"),
-            "temperature": InputSignalSpec((), "degC"),
-            "temperature_k": InputSignalSpec((), "K"),
-            "influent_flow": InputSignalSpec((), "m3/h"),
-        }
+    performance = BSM1Totalizer(schema, BSM1_LAYOUT.biology.composition_matrix(BSM1_LAYOUT.biology.kinetics_params), BSM1_LAYOUT.volumes)
+    measurements = _measurements(selected, schema)
+    handles = _handles(selected, schema, {name: measurement.unit for name, measurement in measurements.items()})
+    temperature = Exogenous("temperature", "degC", 0.0, 35.0)
+    train = activated_sludge_train(
+        BSM1_LAYOUT,
+        ActivatedSludgeInputs(
+            kla=tuple(handles[f"kla_{index}"] for index in range(1, 6)),
+            internal_recycle=handles["q_a"],
+            return_sludge=handles["q_r"],
+            underflow=Exogenous("q_underflow", "m3/h", 0.0, 1e6),
+            temperature=temperature,
+            temperature_k=Exogenous("temperature_k", "K", 273.15, 323.15),
+        ),
     )
-    sensors = {
-        **{
-            f"reactor_{index}_state": SensorBinding(
-    PassthroughInstrument(),
-    f"reactor_{index}_state",
-    (len(schema.names),),
-    "g/m3",
-    StateReference(f"reactor_{index}"),
-)
-            for index in range(1, 6)
-        },
-        "oxygen_3": _sensor("reactor_3.s_o", "mg O2/L", 0.0, 20.0, IndexReference(StateReference("reactor_3"), schema.index("s_o"))),
-        "oxygen_4": _sensor("reactor_4.s_o", "mg O2/L", 0.0, 20.0, IndexReference(StateReference("reactor_4"), schema.index("s_o"))),
-        "oxygen_5": _sensor("reactor_5.s_o", "mg O2/L", 0.0, 20.0, IndexReference(StateReference("reactor_5"), schema.index("s_o"))),
-        "s_nox_2": _sensor(
-            "reactor_2.s_nox", "mg N/L", 0.0, 100.0, IndexReference(StateReference("reactor_2"), schema.index("s_no"))
-        ),
-        "s_nox_5": _sensor(
-            "reactor_5.s_nox", "mg N/L", 0.0, 100.0, IndexReference(StateReference("reactor_5"), schema.index("s_no"))
-        ),
-        "s_nh_5": _sensor("reactor_5.s_nh", "mg N/L", 0.0, 100.0, IndexReference(StateReference("reactor_5"), schema.index("s_nh"))),
-        "effluent_s_nh": _sensor("effluent.s_nh", "mg N/L", 0.0, 100.0, outlet_component_reference("effluent", schema.index("s_nh"))),
-        "effluent_tss": _sensor("effluent.tss", "mg/L", 0.0, 200.0, total_solids_reference(StreamLocation.OUTLET, "effluent", schema)),
-        "effluent_flow": _sensor("effluent.flow", "m3/h", 0.0, 1e6, outlet_flow_reference("effluent")),
-        "influent_flow": _sensor("influent.flow", "m3/h", 0.0, 1e6, inlet_flow_reference("influent")),
-        "influent_s_nh": _sensor("influent.s_nh", "mg N/L", 0.0, 100.0, inlet_component_reference("influent", schema.index("s_nh"))),
-        "mlss": _sensor("reactor_5.tss", "mg/L", 0.0, 1e5, TotalSolidsReference(StateReference("reactor_5"), schema)),
-        "underflow_tss": _sensor(
-            "settler.underflow.tss",
-            "mg/L",
-            0.0,
-            1e5,
-            total_solids_reference(StreamLocation.FLOWSHEET_PORT, Port("settler", "underflow"), schema),
-        ),
-        "blanket_height": _sensor(
-            "settler.blanket_height",
-            "m",
-            0.0,
-            4.0,
-            BlanketHeightReference(TotalSolidsReference(StateReference("settler"), schema), BSM1_LAYOUT.settler, 1500.0),
-        ),
-        "solids_inventory_kg": _sensor(
-            "solids_inventory_kg",
-            "kg",
+    totalizer = Equipment(
+        "performance",
+        performance,
+        None,
+        finite_only_policy(),
+        {**handles, "influent_flow": Exogenous("influent_flow", "m3/h", 0.0, 1e6), "temperature": temperature},
+    )
+    signals = {name: _HANDLE_PORTS[next(other for other in HANDLES if handles[other] is handles[name])] for name in HANDLES}
+    handle_measurements = tuple(
+        Measurement(
+            name,
+            input_signal_reference(signals[name]) if isinstance(handles[name], Exogenous) else ActuatorOutput(signals[name]),
+            handles[name].unit,
             0.0,
             1e12,
-            BSM1SolidsInventoryReference(schema, BSM1_LAYOUT.volumes, BSM1_LAYOUT.settler),
-        ),
-        "temperature_h": _totalizer_sensor("temperature_h"),
-        "temperature": SensorBinding(
-    ResponseAnalyzerInstrument(order=2, noise_period_h=selected.control_interval_h),
-    "temperature_analyzer",
-    (),
-    "degC",
-    input_signal_reference("temperature"),
-),
-        **{name: _totalizer_sensor(name) for name in TOTALIZER_FIELDS},
-    }
-    active_loop = any(isinstance(drive, Loop) for drive in selected.drives.values())
-    seen_open_actions: set[str] = set()
-    actuated_handles = {name for name, drive in selected.drives.items() if isinstance(drive, Loop)}
-    for name, drive in selected.drives.items():
-        if isinstance(drive, Open) and drive.action not in seen_open_actions:
-            actuated_handles.add(name)
-            seen_open_actions.add(drive.action)
-    loop_measurements = {
-        drive.measurement for drive in selected.drives.values() if isinstance(drive, Loop)
-    }
-    if active_loop and "s_nox_2" in loop_measurements:
-        sensors["s_nox_2"] = SensorBinding(
-    ResponseAnalyzerInstrument(order=8, noise_period_h=selected.control_interval_h),
-    "s_nox_2_analyzer",
-    (),
-    "mg N/L",
-    IndexReference(StateReference("reactor_2"), schema.index("s_no")),
-)
-    if active_loop and "oxygen_5" in loop_measurements:
-        sensors["oxygen_5"] = SensorBinding(
-    ResponseAnalyzerInstrument(order=2, noise_period_h=selected.control_interval_h),
-    "oxygen_5_analyzer",
-    (),
-    "mg O2/L",
-    IndexReference(StateReference("reactor_5"), schema.index("s_o")),
-)
-    for name in HANDLES:
-        source = shared_handles.get(name, name)
-        unit = _scalar_signal_unit(signals[source])
-        is_actuated = source in actuated_handles
-        sensor_source = f"actuator.{source}.output" if is_actuated else source
-        sensors[name] = SensorBinding(
-    PassthroughInstrument(),
-    name,
-    (),
-    unit,
-    input_signal_reference(sensor_source),
-)
-    actuators: dict[str, ActuatorBinding] = {}
-    loops: dict[str, LoopBinding] = {}
-    instrument_params: dict[str, object] = {
-        binding.params_name: None for binding in sensors.values()
-    }
-    instrument_params.update(
-        {
-            f"{name}_analyzer": ResponseAnalyzerParams(
-                jnp.asarray(t90_h),
-                jnp.asarray(low),
-                jnp.asarray(high),
-                jnp.asarray(noise if selected.sensor_noise else 0.0),
-                jnp.asarray(0.0),
-            )
-            for name, (t90_h, low, high, noise) in _OBSERVATION_SENSORS.items()
-            if f"{name}_analyzer" in instrument_params
-        }
-    )
-    action_specs: list[ActionSpec] = []
-    exogenous_drives: list[ExogenousSpec] = []
-    action_names: set[str] = set()
-    actuator_initial: dict[str, jax.Array] = {}
-    for index, name in enumerate(HANDLES):
-        unit = _scalar_signal_unit(signals[shared_handles.get(name, name)])
-        drive = selected.drives[name]
-        initial_output = OPEN_LOOP_HANDLES[index]
-        if isinstance(drive, Fixed):
-            initial_output = drive.value
-            exogenous_drives.append(_drive_signal_spec(name))
-        elif isinstance(drive, Open):
-            if drive.action not in action_names:
-                action_names.add(drive.action)
-                adapter = LaggedActuator(initial_output, BSM1_KLA_ACTUATOR) if name.startswith("kla_") else PassthroughActuator()
-                actuators[name] = ActuatorBinding(
-                    adapter,
-                    name,
-                    f"{name}_pump",
-                    (),
-                    unit,
-                    continuous=adapter.continuous_input if isinstance(adapter, LaggedActuator) else None,
-                )
-                actuator_initial[name] = jnp.asarray(initial_output)
-                action_specs.append(ActionSpec(drive.action, (), unit, *HANDLE_LIMITS[name], ActuatorPort(name)))
-        else:
-            initial_output = drive.initial_output
-            adapter = LaggedActuator(initial_output, BSM1_KLA_ACTUATOR) if name.startswith("kla_") else PassthroughActuator()
-            actuators[name] = ActuatorBinding(
-                adapter,
-                name,
-                f"{name}_pump",
-                (),
-                unit,
-                continuous=adapter.continuous_input if isinstance(adapter, LaggedActuator) else None,
-            )
-            actuator_initial[name] = jnp.asarray(initial_output)
-            setpoint_action = drive.setpoint.action if isinstance(drive.setpoint, Open) else None
-            setpoint_drive = drive.setpoint if isinstance(drive.setpoint, Open) else None
-            mode = 1 if setpoint_action is not None else 0
-            loop_params_name = f"{name}_loop"
-            loops[name] = LoopBinding(
-                BSM1PIDLoopInstrument(
-                    modes=LoopModeCodes(remote=1, local=0),
-                    initial_measurement=_initial_measurement(drive.measurement, schema),
-                    initial_output=drive.initial_output,
-                    tracking_time_h=drive.tracking_time_h,
-                ),
-                drive.measurement,
-                name,
-                setpoint_action,
-                loop_params_name,
-                (),
-                sensors[drive.measurement].unit,
-            )
-            setpoint = drive.setpoint.value if isinstance(drive.setpoint, Fixed) else 0.0
-            instrument_params[loop_params_name] = PIDLoopParams(
-                kp=jnp.asarray(drive.kp),
-                ki=jnp.asarray(drive.ki),
-                kd=jnp.asarray(0.0),
-                feedforward=jnp.asarray(drive.feedforward),
-                output_low=jnp.asarray(HANDLE_LIMITS[name][0]),
-                output_high=jnp.asarray(HANDLE_LIMITS[name][1]),
-                mode=jnp.asarray(mode, jnp.int32),
-                local_setpoint=jnp.asarray(setpoint),
-            )
-            if setpoint_action is not None:
-                if setpoint_action in action_names:
-                    raise ValueError(f"duplicate BSM1 action name {setpoint_action!r}")
-                action_names.add(setpoint_action)
-                setpoint_low = 0.0 if setpoint_drive is None or setpoint_drive.low is None else setpoint_drive.low
-                setpoint_high = 100.0 if setpoint_drive is None or setpoint_drive.high is None else setpoint_drive.high
-                action_specs.append(
-                    ActionSpec(
-                        setpoint_action,
-                        (),
-                        loops[name].setpoint_unit,
-                        setpoint_low,
-                        setpoint_high,
-                        LoopSetpoint(name),
-                    )
-                )
-    instrument_params.update({f"{name}_pump": value for name, value in actuator_initial.items()})
-    instrument_params.update({binding.params_name: None for binding in sensors.values() if binding.params_name not in instrument_params})
-    if "s_nox_2_analyzer" in instrument_params:
-        instrument_params["s_nox_2_analyzer"] = ResponseAnalyzerParams(
-            jnp.asarray(1.0 / 6.0),
-            jnp.asarray(0.0),
-            jnp.asarray(20.0),
-            jnp.asarray(0.5 if selected.sensor_noise else 0.0),
-            jnp.asarray(0.0),
         )
-    if "oxygen_5_analyzer" in instrument_params:
-        instrument_params["oxygen_5_analyzer"] = ResponseAnalyzerParams(
-            jnp.asarray(1.0 / 60.0),
-            jnp.asarray(0.0),
-            jnp.asarray(10.0),
-            jnp.asarray(0.25 if selected.sensor_noise else 0.0),
-            jnp.asarray(0.0),
-        )
-    if "temperature_analyzer" in instrument_params:
-        instrument_params["temperature_analyzer"] = ResponseAnalyzerParams(
-            jnp.asarray(1.0 / 60.0),
-            jnp.asarray(5.0),
-            jnp.asarray(35.0),
-            jnp.asarray(0.5 if selected.sensor_noise else 0.0),
-            jnp.asarray(0.0),
-        )
-    instrumentation = Instrumentation(
-        sensors=sensors,
-        actuators=actuators,
-        loops=loops,
-        signals=signals,
-        default_params=instrument_params,
+        for name in HANDLES
     )
     component_high = tuple(10000.0 for _ in schema.names)
-    influent_fields = {
-        "flow": FieldSpec((), "m3/h", 0.0, 1e6),
-        "components": FieldSpec((len(schema.names),), tuple(basis.unit for basis in schema.bases), tuple(0.0 for _ in component_high), component_high),
-        "temperature_k": FieldSpec((), "K", 273.15, 323.15),
-        "pressure_pa": FieldSpec((), "Pa", 101325.0, 101325.0),
-    }
-    specs = Interface(
-        exogenous=(
-            ExogenousSpec("influent", "influent", fields=influent_fields),
-            ExogenousSpec("q_underflow", "q_underflow", (), "m3/h", 0.0, 1e6),
-            ExogenousSpec("influent_flow", "influent_flow", (), "m3/h", 0.0, 1e6),
-            ExogenousSpec("temperature", "temperature", (), "degC", 0.0, 35.0),
-            ExogenousSpec("temperature_k", "temperature_k", (), "K", 273.15, 323.15),
-            *exogenous_drives,
+    plant = Plant(
+        (*train.equipment, totalizer),
+        (
+            *train.transfers,
+            Transfer(EquipmentPort("settler", "effluent"), EquipmentPort("performance", "effluent")),
+            Transfer(EquipmentPort("sludge_split", "waste"), EquipmentPort("performance", "waste")),
         ),
-        actions=tuple(action_specs),
-        sensors=tuple(SensorSpec(name, binding.shape, binding.unit, 0.0, 1e12, name) for name, binding in sensors.items()),
+        {
+            "influent": Inlet(
+                train.inlets["influent"],
+                (0.0, 1e6),
+                (tuple(0.0 for _ in component_high), component_high),
+                (273.15, 323.15),
+                (101325.0, 101325.0),
+            )
+        },
+        {"effluent": EquipmentPort("performance", "out_effluent"), "waste": EquipmentPort("performance", "out_waste")},
+        (*measurements.values(), *handle_measurements),
     )
 
     def initial_state(params: Params, inlets: Mapping[str, Stream]) -> Mapping[str, object]:
@@ -469,68 +211,144 @@ def build_bsm1_model(config: BSM1Config | None = None) -> BoundModel:
         )
         return {**settled_state(BSM1_LAYOUT, jnp.asarray(OPEN_LOOP_REACTORS), jnp.asarray(OPEN_LOOP_LAYER_TSS)), "performance": zeros}
 
-    return bind(
-        flowsheet,
-        instrumentation,
-        specs,
-        selected.control_interval_h,
-        selected.substeps,
-        initial_state,
-        {},
-        integrator=selected.integrator,
-    )
+    return plant.bind((selected.control_interval_h, "h"), selected.substeps, initial_state, {}, selected.integrator)
 
 
-def _sensor(
-    name: str,
-    unit: str,
-    low: float,
-    high: float,
-    read: MeasurementReference,
-) -> SensorBinding:
-    del low, high
-    sensor_name = _OBSERVATION_SOURCE_NAMES.get(name, name)
-    if sensor_name in _OBSERVATION_SENSORS:
-        return SensorBinding(
-    ResponseAnalyzerInstrument(order=8 if sensor_name in {"s_nox_2", "s_nox_5", "s_nh_5", "effluent_s_nh", "influent_s_nh"} else 2),
-    f"{sensor_name}_analyzer",
-    (),
-    unit,
-    read,
-)
-    return SensorBinding(
-    PassthroughInstrument(),
-    name,
-    (),
-    unit,
-    read,
-)
+_HANDLE_PORTS = {
+    **{f"kla_{index}": f"reactor_{index}.kla" for index in range(1, 6)},
+    "q_a": "recycle_split.internal_recycle",
+    "q_r": "sludge_split.return_sludge",
+    "q_w": "performance.q_w",
+}
 
 
-def _shared_handles(config: BSM1Config) -> dict[str, str]:
-    """Each handle whose open action an earlier handle already drives, mapped to that earlier handle."""
-    first: dict[str, str] = {}
-    shared: dict[str, str] = {}
-    for name in HANDLES:
+def _handles(config: BSM1Config, schema: ComponentSchema, measured: Mapping[str, str]) -> dict[str, EquipmentInput]:
+    """Each handle's drive: a fixed exogenous drive, an open action, or a loop.
+
+    Handles that name the same open action share its one lagged command.
+    """
+    handles: dict[str, EquipmentInput] = {}
+    open_actions: dict[str, Action] = {}
+    for index, name in enumerate(HANDLES):
         drive = config.drives[name]
-        if isinstance(drive, Open):
-            shared_with = first.setdefault(drive.action, name)
-            if shared_with != name:
-                shared[name] = shared_with
-    return shared
+        unit = "h-1" if name.startswith("kla_") else "m3/h"
+        low, high = HANDLE_LIMITS[name]
+        match drive:
+            case Fixed():
+                handles[name] = Exogenous(f"drive_{name}", unit, low, high)
+            case Open(action=action):
+                initial = OPEN_LOOP_HANDLES[index]
+                handles[name] = open_actions.setdefault(
+                    action, Action(action, unit, low, high, _handle_actuator(name, initial), jnp.asarray(initial))
+                )
+            case Loop():
+                setpoint = None
+                if isinstance(drive.setpoint, Open):
+                    setpoint = Action(
+                        drive.setpoint.action,
+                        measured[drive.measurement],
+                        0.0 if drive.setpoint.low is None else drive.setpoint.low,
+                        100.0 if drive.setpoint.high is None else drive.setpoint.high,
+                    )
+                handles[name] = PIDLoop(
+                    f"{name}_loop",
+                    drive.measurement,
+                    unit,
+                    PIDLoopParams(
+                        kp=jnp.asarray(drive.kp),
+                        ki=jnp.asarray(drive.ki),
+                        kd=jnp.asarray(0.0),
+                        feedforward=jnp.asarray(drive.feedforward),
+                        output_low=jnp.asarray(low),
+                        output_high=jnp.asarray(high),
+                        mode=jnp.asarray(0 if setpoint is None else 1, jnp.int32),
+                        local_setpoint=jnp.asarray(drive.setpoint.value if isinstance(drive.setpoint, Fixed) else 0.0),
+                    ),
+                    _handle_actuator(name, drive.initial_output),
+                    jnp.asarray(drive.initial_output),
+                    setpoint,
+                    BSM1PIDLoopInstrument(
+                        modes=LoopModeCodes(remote=1, local=0),
+                        initial_measurement=_initial_measurement(drive.measurement, schema),
+                        initial_output=drive.initial_output,
+                        tracking_time_h=drive.tracking_time_h,
+                    ),
+                )
+    action_names = {item.name for item in handles.values() if isinstance(item, Action)}
+    setpoint_names = [item.setpoint.name for item in handles.values() if isinstance(item, PIDLoop) and item.setpoint is not None]
+    for name in setpoint_names:
+        if name in action_names or setpoint_names.count(name) > 1:
+            raise ValueError(f"duplicate BSM1 action name {name!r}")
+    return handles
 
 
-def _drive_signal_spec(name: str) -> ExogenousSpec:
-    low, high = HANDLE_LIMITS[name]
-    unit = "h-1" if name.startswith("kla_") else "m3/h"
-    return ExogenousSpec(f"drive_{name}", name, (), unit, low, high)
+def _handle_actuator(name: str, initial_output: float) -> LaggedActuator | PassthroughActuator:
+    return LaggedActuator(initial_output, BSM1_KLA_ACTUATOR) if name.startswith("kla_") else PassthroughActuator()
 
 
-def _scalar_signal_unit(signal: InputSignalSpec) -> str:
-    unit = signal.unit
-    if not isinstance(unit, str):
-        raise ValueError("BSM1 handle signals must declare one scalar unit")
-    return unit
+def _measurements(config: BSM1Config, schema: ComponentSchema) -> dict[str, Measurement]:
+    """BSM1's observations in their fixed noise order, before the handle readings."""
+    loop_measurements = {drive.measurement for drive in config.drives.values() if isinstance(drive, Loop)}
+
+    def analyzer(name: str, order: int, noise_period_h: float | None = None) -> tuple[ResponseAnalyzerInstrument, ResponseAnalyzerParams]:
+        t90_h, low, high, noise = _OBSERVATION_SENSORS[name]
+        instrument = ResponseAnalyzerInstrument(order=order) if noise_period_h is None else ResponseAnalyzerInstrument(order=order, noise_period_h=noise_period_h)
+        params = ResponseAnalyzerParams(
+            jnp.asarray(t90_h), jnp.asarray(low), jnp.asarray(high), jnp.asarray(noise if config.sensor_noise else 0.0), jnp.asarray(0.0)
+        )
+        return instrument, params
+
+    def observed(name: str, unit: str, read: MeasurementReference) -> Measurement:
+        if name not in _OBSERVATION_SENSORS:
+            return Measurement(name, read, unit, 0.0, 1e12)
+        order = 8 if name in {"s_nox_2", "s_nox_5", "s_nh_5", "effluent_s_nh", "influent_s_nh"} else 2
+        if name in loop_measurements and name in {"s_nox_2", "oxygen_5"}:
+            return Measurement(name, read, unit, 0.0, 1e12, *analyzer(name, order, config.control_interval_h))
+        return Measurement(name, read, unit, 0.0, 1e12, *analyzer(name, order))
+
+    def reactor(index: int, component: str) -> MeasurementReference:
+        return IndexReference(StateReference(f"reactor_{index}"), schema.index(component))
+
+    temperature_params = ResponseAnalyzerParams(
+        jnp.asarray(1.0 / 60.0), jnp.asarray(5.0), jnp.asarray(35.0), jnp.asarray(0.5 if config.sensor_noise else 0.0), jnp.asarray(0.0)
+    )
+    measurements = [
+        *(
+            Measurement(f"reactor_{index}_state", StateReference(f"reactor_{index}"), "g/m3", 0.0, 1e12, shape=(len(schema.names),))
+            for index in range(1, 6)
+        ),
+        observed("oxygen_3", "mg O2/L", reactor(3, "s_o")),
+        observed("oxygen_4", "mg O2/L", reactor(4, "s_o")),
+        observed("oxygen_5", "mg O2/L", reactor(5, "s_o")),
+        observed("s_nox_2", "mg N/L", reactor(2, "s_no")),
+        observed("s_nox_5", "mg N/L", reactor(5, "s_no")),
+        observed("s_nh_5", "mg N/L", reactor(5, "s_nh")),
+        observed("effluent_s_nh", "mg N/L", outlet_component_reference("effluent", schema.index("s_nh"))),
+        observed("effluent_tss", "mg/L", total_solids_reference(StreamLocation.OUTLET, "effluent", schema)),
+        observed("effluent_flow", "m3/h", outlet_flow_reference("effluent")),
+        observed("influent_flow", "m3/h", inlet_flow_reference("influent")),
+        observed("influent_s_nh", "mg N/L", inlet_component_reference("influent", schema.index("s_nh"))),
+        observed("mlss", "mg/L", TotalSolidsReference(StateReference("reactor_5"), schema)),
+        observed("underflow_tss", "mg/L", total_solids_reference(StreamLocation.FLOWSHEET_PORT, Port("settler", "underflow"), schema)),
+        observed(
+            "blanket_height",
+            "m",
+            BlanketHeightReference(TotalSolidsReference(StateReference("settler"), schema), BSM1_LAYOUT.settler, 1500.0),
+        ),
+        observed("solids_inventory_kg", "kg", BSM1SolidsInventoryReference(schema, BSM1_LAYOUT.volumes, BSM1_LAYOUT.settler)),
+        _totalizer_measurement("temperature_h", schema),
+        Measurement(
+            "temperature",
+            input_signal_reference("reactor_1.temperature"),
+            "degC",
+            0.0,
+            1e12,
+            ResponseAnalyzerInstrument(order=2, noise_period_h=config.control_interval_h),
+            temperature_params,
+        ),
+        *(_totalizer_measurement(name, schema) for name in TOTALIZER_FIELDS if name != "temperature_h"),
+    ]
+    return {measurement.name: measurement for measurement in measurements}
 
 
 def _initial_measurement(name: str, schema: ComponentSchema) -> float:
@@ -541,7 +359,7 @@ def _initial_measurement(name: str, schema: ComponentSchema) -> float:
     raise ValueError(f"unsupported initial BSM1 loop measurement: {name!r}")
 
 
-def _totalizer_sensor(name: str) -> SensorBinding:
+def _totalizer_measurement(name: str, schema: ComponentSchema) -> Measurement:
     units = {
         "effluent_flow_m3": "m3",
         "effluent_load_g": "g",
@@ -558,14 +376,8 @@ def _totalizer_sensor(name: str) -> SensorBinding:
         "influent_flow_m3": "m3",
         "temperature_h": "°C·h",
     }
-    shape = (len(BSM1_LAYOUT.biology.schema.names),) if name == "effluent_load_g" else (5,) if name == "kla_h" else ()
-    return SensorBinding(
-    PassthroughInstrument(),
-    name,
-    shape,
-    units[name],
-    StateReference("performance", (name,)),
-)
+    shape = (len(schema.names),) if name == "effluent_load_g" else (5,) if name == "kla_h" else ()
+    return Measurement(name, StateReference("performance", (name,)), units[name], 0.0, 1e12, shape=shape)
 
 
 @dataclass(frozen=True)
