@@ -95,8 +95,8 @@ def _chlorine_case() -> AcceptanceCase:
     initial = {f"segment_{index}": jnp.asarray((8.0, 0.0, 0.0, 0.0, 0.0)) for index in range(config.basin_segments)}
     params = model.default_params()
     path_values = {jax.tree_util.keystr(path): value for path, value in jax.tree_util.tree_leaves_with_path(params)}
-    sensor_path = next(path for path in path_values if "residual_sensor" in path and path.endswith(".t90"))
-    parameter_space = ParameterSpace((ParameterCoordinate("residual_sensor.t90", sensor_path, 0.0, 0.5, unit="h", source="chlorine analyzer specification"),), params)
+    sensor_path = next(path for path in path_values if path.endswith(".instruments['residual'].t90"))
+    parameter_space = ParameterSpace((ParameterCoordinate("residual.t90", sensor_path, 0.0, 0.5, unit="h", source="chlorine analyzer specification"),), params)
     build = BoundModelBuild(
         model,
         parameter_space,

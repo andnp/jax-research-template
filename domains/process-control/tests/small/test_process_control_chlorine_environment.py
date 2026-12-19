@@ -17,7 +17,7 @@ def test_chlorine_direct_action_shape_and_bounds() -> None:
 
     assert not bool(done)
     assert info["realized_dose"] <= environment.config.pump_max_dose
-    actuator_state = environment.model.inspect(next_state.handle)["actuator.dose.state"].value
+    actuator_state = environment.model.inspect(next_state.handle)["actuator.segment_0.dose.state"].value
     assert isinstance(actuator_state, RampLimitedActuatorState)
     assert actuator_state.current_output <= environment.config.pump_max_dose
 

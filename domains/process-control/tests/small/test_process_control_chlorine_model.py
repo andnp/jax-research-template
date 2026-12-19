@@ -17,7 +17,7 @@ def test_direct_mode_binds_one_stream_dose_and_instrument_params() -> None:
     assert tuple(spec.name for spec in model.specs.exogenous) == ("influent",)
     assert isinstance(model.flowsheet.nodes["segment_0"].unit, ReactiveCSTR)
     assert set(model.default_params().nodes) == {f"segment_{index}" for index in range(10)}
-    assert {"dose_pump", "residual_sensor", "flow_sensor"} <= set(model.default_params().instruments)
+    assert {"segment_0.dose", "residual", "flow"} <= set(model.default_params().instruments)
 
 
 def test_supervisory_mode_routes_setpoint_through_a_controller() -> None:
@@ -29,7 +29,7 @@ def test_supervisory_mode_routes_setpoint_through_a_controller() -> None:
 
     assert tuple(spec.name for spec in model.specs.actions) == ("residual_setpoint",)
     assert tuple(model.instrumentation.loops) == ("chlorine_dose",)
-    assert "chlorine_loop" in model.default_params().instruments
+    assert "chlorine_dose" in model.default_params().instruments
 
 
 def test_contact_topology_requires_a_static_positive_segment_count() -> None:

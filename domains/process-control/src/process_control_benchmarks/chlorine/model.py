@@ -2,30 +2,21 @@ from collections.abc import Mapping
 
 import jax
 import jax.numpy as jnp
-from process_control.controllers.pid_instrument import PIDLoopInstrument, PIDLoopParams
+from process_control.authoring import Action, Equipment, EquipmentPort, Inlet, Measurement, PIDLoop, Plant, Transfer
+from process_control.controllers.pid_instrument import PIDLoopParams
 from process_control.disturbances.types import (
     DISTURBANCE_DEMAND_SLUG,
     DISTURBANCE_RAIN_STORM,
     RAIN_STORM_FLOW_PER_MAGNITUDE,
 )
 from process_control.fields import ConstantContext
-from process_control.flowsheet import Node, Port, build_flowsheet
 from process_control.instrumentation import (
-    ActuatorBinding,
-    ActuatorPort,
     FlowMeterInstrument,
     FlowMeterParams,
-    InputSignalSpec,
-    Instrumentation,
-    LoopBinding,
-    LoopSetpoint,
-    PassthroughInstrument,
     RampLimitedPump,
     RampPumpParams,
     ResponseAnalyzerInstrument,
     ResponseAnalyzerParams,
-    SensorBinding,
-    actuator_output_signal,
 )
 from process_control.integration_policy import finite_only_policy
 from process_control.kinetics import ZERO_CELSIUS
@@ -34,7 +25,7 @@ from process_control.measurements import (
     input_signal_reference,
     outlet_component_reference,
 )
-from process_control.model import ActionSpec, BoundModel, ExogenousSpec, FieldSpec, Interface, Params, SensorSpec, bind
+from process_control.model import BoundModel, Params
 from process_control.streams import Stream
 from process_control.units.chlorine_demand import CHLORINE_BULK_DECAY_RATE, CHLORINE_DEMAND_TAU, ChlorineDemandSource
 from process_control.units.chlorine_dose import ChlorineDoseSource
@@ -63,22 +54,43 @@ from process_control_benchmarks.chlorine.schema import chlorine_schema
 _DISTURBANCE_BOUND_MEAN_MULTIPLE = 40.0
 
 
+DOSE = "segment_0.dose"
+
+
 def build_chlorine_model(config: ChlorineBenchmarkConfig) -> BoundModel:
     schema = chlorine_schema()
     dose_source = ChlorineDoseSource.bind(schema, "free_chlorine", "dose")
-    nodes = {}
-    for index in range(config.basin_segments):
-        name = f"segment_{index}"
-        sources = (ChlorineDemandSource(schema), *((dose_source,) if index == 0 else ()))
-        unit = ReactiveCSTR(
-            schema,
-            sources,
-            temperature_input=False,
-            projection=nonnegative,
-            context=ConstantContext(DIURNAL_TEMPERATURE_C + ZERO_CELSIUS, 101_325.0),
+    controller_config = config.controller
+    pump = RampPumpParams(
+        jnp.asarray(config.pump_min_dose),
+        jnp.asarray(config.pump_max_dose),
+        jnp.asarray(config.pump_max_ramp_rate),
+        jnp.asarray(controller_config.feedforward),
+    )
+    dose: Action | PIDLoop = Action("dose", "mg/L as Cl2", config.pump_min_dose, config.pump_max_dose, RampLimitedPump(), pump)
+    if config.controller_mode == "supervisory":
+        loop = PIDLoopParams(
+            jnp.asarray(controller_config.kp),
+            jnp.asarray(controller_config.ki),
+            jnp.asarray(controller_config.kd),
+            jnp.asarray(controller_config.feedforward),
+            jnp.asarray(config.pump_min_dose),
+            jnp.asarray(config.pump_max_dose),
+            jnp.asarray(controller_config.mode, dtype=jnp.int32),
+            jnp.asarray(controller_config.local_setpoint),
         )
-        nodes[name] = Node(
-            unit,
+        setpoint = Action("residual_setpoint", "mg/L as Cl2", controller_config.setpoint_min, controller_config.setpoint_max)
+        dose = PIDLoop("chlorine_dose", "residual", "mg/L as Cl2", loop, RampLimitedPump(), pump, setpoint)
+    equipment = tuple(
+        Equipment(
+            f"segment_{index}",
+            ReactiveCSTR(
+                schema,
+                (ChlorineDemandSource(schema), *((dose_source,) if index == 0 else ())),
+                temperature_input=False,
+                projection=nonnegative,
+                context=ConstantContext(DIURNAL_TEMPERATURE_C + ZERO_CELSIUS, 101_325.0),
+            ),
             ReactiveCSTRParams(
                 volume=config.basin_volume_m3 / config.basin_segments,
                 source_params={
@@ -86,166 +98,59 @@ def build_chlorine_model(config: ChlorineBenchmarkConfig) -> BoundModel:
                     CHLORINE_BULK_DECAY_RATE: jnp.asarray(config.bulk_decay_rate_per_h),
                 },
             ),
-            {"dose": "dose"} if index == 0 else {},
-            policy=finite_only_policy(),
+            finite_only_policy(),
+            {"dose": dose} if index == 0 else {},
         )
-    edges = tuple(
-        (Port(f"segment_{index}", "out"), Port(f"segment_{index + 1}", "in"))
-        for index in range(config.basin_segments - 1)
-    )
-    flowsheet = build_flowsheet(
-        nodes,
-        edges,
-        {"influent": Port("segment_0", "in")},
-        {"effluent": Port(f"segment_{config.basin_segments - 1}", "out")},
-    )
-    controller_config = config.controller
-    actions = (
-        (ActionSpec("dose", (), "mg/L as Cl2", config.pump_min_dose, config.pump_max_dose, ActuatorPort('dose')),)
-        if config.controller_mode == "direct"
-        else (
-            ActionSpec(
-                "residual_setpoint",
-                (),
-                "mg/L as Cl2",
-                controller_config.setpoint_min,
-                controller_config.setpoint_max,
-                LoopSetpoint('chlorine_dose'),
-            ),
-        )
-    )
-    loops = (
-        {
-            "chlorine_dose": LoopBinding(
-                PIDLoopInstrument(),
-                "residual",
-                "dose",
-                "residual_setpoint",
-                "chlorine_loop",
-                (),
-                "mg/L as Cl2",
-            )
-        }
-        if config.controller_mode == "supervisory"
-        else {}
+        for index in range(config.basin_segments)
     )
     residual_high = config.residual_range_high
     flow_high = flow_ceiling(config)
-    dose_pump = RampLimitedPump()
-    instrumentation = Instrumentation(
-        sensors={
-            "residual": SensorBinding(
-    ResponseAnalyzerInstrument(order=1),
-    "residual_sensor",
-    (),
-    "mg/L as Cl2",
-    outlet_component_reference("effluent", schema.index("free_chlorine")),
-),
-            "flow": SensorBinding(
-    FlowMeterInstrument(),
-    "flow_sensor",
-    (),
-    "m3/h",
-    inlet_flow_reference(),
-),
-            "realized_dose": SensorBinding(
-    PassthroughInstrument(),
-    "dose_output",
-    (),
-    "mg/L as Cl2",
-    input_signal_reference(actuator_output_signal("dose")),
-),
-        },
-        actuators={
-            "dose": ActuatorBinding(
-                dose_pump,
-                "dose",
-                "dose_pump",
-                (),
-                "mg/L as Cl2",
-                continuous=dose_pump.continuous_input,
-            )
-        },
-        loops=loops,
-        signals={"dose": InputSignalSpec((), "mg/L as Cl2")},
-        default_params={
-            "residual_sensor": ResponseAnalyzerParams(
-                jnp.asarray(config.residual_t90_h),
-                jnp.asarray(0.0),
-                jnp.asarray(residual_high),
-                jnp.asarray(config.residual_noise_std),
-                jnp.asarray(config.residual_drift_std_per_sqrt_h),
-            ),
-            "flow_sensor": FlowMeterParams(
-                jnp.asarray(0.0),
-                jnp.asarray(flow_high),
-                jnp.asarray(config.flow_noise_std),
-                jnp.asarray(config.flow_bias),
-                jnp.asarray(config.flow_dropout_probability),
-            ),
-            "dose_pump": RampPumpParams(
-                jnp.asarray(config.pump_min_dose),
-                jnp.asarray(config.pump_max_dose),
-                jnp.asarray(config.pump_max_ramp_rate),
-                jnp.asarray(config.controller.feedforward),
-            ),
-            "dose_output": None,
-            **(
-                {
-                    "chlorine_loop": PIDLoopParams(
-                        jnp.asarray(controller_config.kp),
-                        jnp.asarray(controller_config.ki),
-                        jnp.asarray(controller_config.kd),
-                        jnp.asarray(controller_config.feedforward),
-                        jnp.asarray(config.pump_min_dose),
-                        jnp.asarray(config.pump_max_dose),
-                        jnp.asarray(controller_config.mode, dtype=jnp.int32),
-                        jnp.asarray(controller_config.local_setpoint),
-                    )
-                }
-                if config.controller_mode == "supervisory"
-                else {}
-            ),
-        },
+    residual = ResponseAnalyzerParams(
+        jnp.asarray(config.residual_t90_h),
+        jnp.asarray(0.0),
+        jnp.asarray(residual_high),
+        jnp.asarray(config.residual_noise_std),
+        jnp.asarray(config.residual_drift_std_per_sqrt_h),
     )
-    component_units = tuple(basis.unit for basis in schema.bases)
-    component_low, component_high = _component_bounds(config)
-    specs = Interface(
-        actions=actions,
-        exogenous=(
-            ExogenousSpec(
-                "influent",
-                "influent",
-                fields={
-                    "flow": FieldSpec((), "m3/h", 0.0, flow_high),
-                    "components": FieldSpec((len(schema.names),), component_units, component_low, component_high),
-                    "temperature_k": FieldSpec(
-                        (), "K", DIURNAL_TEMPERATURE_C + ZERO_CELSIUS, DIURNAL_TEMPERATURE_C + ZERO_CELSIUS
-                    ),
-                    "pressure_pa": FieldSpec((), "Pa", 101_325.0, 101_325.0),
-                },
-            ),
+    flow = FlowMeterParams(
+        jnp.asarray(0.0),
+        jnp.asarray(flow_high),
+        jnp.asarray(config.flow_noise_std),
+        jnp.asarray(config.flow_bias),
+        jnp.asarray(config.flow_dropout_probability),
+    )
+    measurements = (
+        Measurement(
+            "residual", outlet_component_reference("effluent", schema.index("free_chlorine")), "mg/L as Cl2", 0.0, residual_high,
+            ResponseAnalyzerInstrument(order=1), residual,
         ),
-        sensors=(
-            SensorSpec("residual", (), "mg/L as Cl2", 0.0, residual_high, "residual"),
-            SensorSpec("flow", (), "m3/h", 0.0, flow_high, "flow"),
-            SensorSpec("realized_dose", (), "mg/L as Cl2", config.pump_min_dose, config.pump_max_dose, "realized_dose"),
+        Measurement("flow", inlet_flow_reference(), "m3/h", 0.0, flow_high, FlowMeterInstrument(), flow),
+        Measurement("realized_dose", input_signal_reference(DOSE), "mg/L as Cl2", config.pump_min_dose, config.pump_max_dose),
+    )
+    temperature_k = DIURNAL_TEMPERATURE_C + ZERO_CELSIUS
+    influent = Inlet(
+        EquipmentPort("segment_0", "in"),
+        (0.0, flow_high),
+        _component_bounds(config),
+        (temperature_k, temperature_k),
+        (101_325.0, 101_325.0),
+    )
+    plant = Plant(
+        equipment,
+        tuple(
+            Transfer(EquipmentPort(f"segment_{index}", "out"), EquipmentPort(f"segment_{index + 1}", "in"))
+            for index in range(config.basin_segments - 1)
         ),
+        {"influent": influent},
+        {"effluent": EquipmentPort(f"segment_{config.basin_segments - 1}", "out")},
+        measurements,
     )
 
     def initial_state(model_params: Params, inlets: Mapping[str, Stream]) -> Mapping[str, object]:
         del model_params, inlets
         return {f"segment_{index}": jnp.zeros((len(schema.names),)) for index in range(config.basin_segments)}
 
-    return bind(
-        flowsheet,
-        instrumentation,
-        specs,
-        control_period=config.dt_h,
-        substeps=1,
-        initial_state=initial_state,
-        initial_modes={},
-    )
+    return plant.bind((config.dt_h, "h"), 1, initial_state)
 
 
 def flow_ceiling(config: ChlorineBenchmarkConfig) -> float:
