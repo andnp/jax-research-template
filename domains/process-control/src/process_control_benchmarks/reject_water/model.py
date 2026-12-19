@@ -35,12 +35,12 @@ from process_control.units.holdup import DRAW_INTERLOCK, HoldupParams, OverflowL
 from process_control.units.monod_uptake import MonodUptakeSource
 from process_control.units.reactive_cstr import ReactiveCSTR, ReactiveCSTRParams, nonnegative
 
-from process_control_benchmarks.chlorine.composition import DIURNAL_TEMPERATURE_C
 from process_control_benchmarks.reject_water.config import RejectWaterConfig
 
 NITRIFICATION_MAX_RATE = "nitrification_max_rate_mg_n_per_l_h"
 AMMONIA_HALF_SATURATION = "ammonia_half_saturation_mg_n_per_l"
-TEMPERATURE_K = DIURNAL_TEMPERATURE_C + ZERO_CELSIUS
+# Benchmark-local assumption; the value matches the chlorine benchmark's influent but is not shared with it.
+TEMPERATURE_K = 20.0 + ZERO_CELSIUS
 PRESSURE_PA = 101_325.0
 RETURN_DRAW = "return"
 RETURN_FLOW_SIGNAL = "reject_tank.q_return"
