@@ -23,7 +23,7 @@ from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.controllers.pid_instrument import PIDLoopParams
 from process_control.fields import Phase, PortSpec, PrescribedContext, StreamField
 from process_control.flowsheet import Mixer, Port, SampledInputSpec
-from process_control.instrumentation import PassthroughActuator, RampLimitedPump, RampPumpParams
+from process_control.instrumentation import RampLimitedPump, RampPumpParams
 from process_control.integration_policy import finite_only_policy
 from process_control.inventory import HoldupState
 from process_control.measurements import (
@@ -218,6 +218,21 @@ def test_a_loop_parameter_input_shares_a_port_input_of_the_same_name() -> None:
     assert model.instrumentation.loops["LIC"].param_signals == {"mode": "F.flow"}
 
 
+@pytest.mark.parametrize(("initial", "drain"), [(None, 0.0), (20.0, 20.0)])
+def test_an_unactuated_action_starts_at_its_initial_command_or_low(initial: float | None, drain: float) -> None:
+    """Before any command, a directly driven drain starts at its given initial command, else at its 0 m3/h low."""
+    action = Action("drain", "m3/h", 0.0, 50.0, params=None if initial is None else jnp.asarray(initial))
+    plant = _plant(_level(), action)
+    plant = Plant(
+        plant.equipment, plant.transfers, plant.inlets, plant.outlets,
+        (*plant.measurements, Measurement("FT", input_signal_reference("T.q_out"), "m3/h", 0.0, 50.0)),
+    )
+    model = plant.bind((60.0, "s"), 1, _initial)
+    _, sensors, _ = model.init(jax.random.key(0), model.default_params(), {"feed_flow": jnp.asarray(30.0)})
+
+    assert float(sensors["FT"]) == drain
+
+
 @pytest.mark.parametrize(("active", "drain"), [(0.0, 0.0), (1.0, 20.0)])
 def test_an_inactive_actuator_is_commanded_to_zero(active: float, drain: float) -> None:
     """A pump whose active input is below 0.5 delivers nothing whatever its 20 m3/h command."""
@@ -382,7 +397,7 @@ def test_a_loop_shared_by_two_ports_is_one_loop() -> None:
         kp=jnp.asarray(1.0), ki=jnp.asarray(0.0), kd=jnp.asarray(0.0), feedforward=jnp.asarray(293.15),
         output_low=jnp.asarray(273.15), output_high=jnp.asarray(323.15), mode=jnp.asarray(0), local_setpoint=jnp.asarray(1.0),
     )
-    loop = PIDLoop("TIC", "TT", "K", params, PassthroughActuator(), jnp.asarray(293.15))
+    loop = PIDLoop("TIC", "TT", "K", params, None, jnp.asarray(293.15))
     plant = _mixers(loop, loop)
     plant = Plant(
         plant.equipment, plant.transfers, plant.inlets, plant.outlets,

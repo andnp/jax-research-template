@@ -15,7 +15,6 @@ from process_control.controllers.pi_controller import step as pi_step
 from process_control.controllers.pid_instrument import PIDLoopInstrument, PIDLoopParams, PIDLoopState
 from process_control.flowsheet import FlowsheetReport, Port
 from process_control.instrumentation import (
-    PassthroughActuator,
     ResponseAnalyzerInstrument,
     ResponseAnalyzerParams,
 )
@@ -282,8 +281,8 @@ def _handles(config: BSM1Config, schema: ComponentSchema, measured: Mapping[str,
     return handles
 
 
-def _handle_actuator(name: str, initial_output: float) -> LaggedActuator | PassthroughActuator:
-    return LaggedActuator(initial_output, BSM1_KLA_ACTUATOR) if name.startswith("kla_") else PassthroughActuator()
+def _handle_actuator(name: str, initial_output: float) -> LaggedActuator | None:
+    return LaggedActuator(initial_output, BSM1_KLA_ACTUATOR) if name.startswith("kla_") else None
 
 
 def _measurements(config: BSM1Config, schema: ComponentSchema) -> dict[str, Measurement]:

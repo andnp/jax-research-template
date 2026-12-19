@@ -74,7 +74,8 @@ class Exogenous:
 class Action:
     """A command the consumer sets each interval, clipped to [low, high], realized through an actuator.
 
-    Without an actuator the command reaches the port directly and starts at low. While an `active` input is below
+    Without an actuator the command reaches the port directly, starting at `params` when given, else at low. While an
+    `active` input is below
     0.5 the actuator is commanded to zero and its parameters' `active` field is false.
     """
 
@@ -108,7 +109,8 @@ class Setting:
 class PIDLoop:
     """A loop driving its port's actuator from a measurement toward a setpoint.
 
-    Without a setpoint action the loop follows the local setpoint in its parameters. The controller is a PID by
+    Without an actuator the loop's output reaches the port directly, starting at `actuator_params`. Without a setpoint
+    action the loop follows the local setpoint in its parameters. The controller is a PID by
     default; any controller instrument fits, such as an on/off valve. `param_inputs` replace the named controller
     parameters with boundary signals each step, such as an operator's mode or manual output. `active` gates the
     loop's actuator as it does an action's.
@@ -118,7 +120,7 @@ class PIDLoop:
     measurement: str
     unit: str
     params: object
-    actuator: IntervalActuator | IntegratedActuator
+    actuator: IntervalActuator | IntegratedActuator | None
     actuator_params: object = None
     setpoint: Action | None = None
     controller: ControllerInstrument = field(default_factory=PIDLoopInstrument)
@@ -129,6 +131,8 @@ class PIDLoop:
         if not self.name or not self.measurement:
             raise ValueError("loop and measurement names must not be empty")
         unit_definition(self.unit)
+        if self.actuator is None and self.actuator_params is None:
+            raise ValueError(f"loop {self.name!r} without an actuator needs its initial output as actuator_params")
         if self.setpoint is not None and self.setpoint.actuator is not None:
             raise ValueError(f"loop {self.name!r} setpoint is a target, not an actuated command")
 
@@ -446,7 +450,7 @@ class Plant:
 
         for signal, declared in self._input_signals()[1].items():
             match declared:
-                case Action(low=low, actuator=None):
+                case Action(low=low, actuator=None, params=None):
                     declare(signal, None if low is None else jnp.asarray(low))
                 case Action(params=actuator_params):
                     declare(signal, actuator_params)
