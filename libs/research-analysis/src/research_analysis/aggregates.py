@@ -38,6 +38,26 @@ def normalize_scores(values: NDArray[np.floating], reference: ReferenceRange) ->
     return np.ascontiguousarray(normalized)
 
 
+def performance_percentiles(
+    values: NDArray[np.floating], references: Sequence[NDArray[np.floating]]
+) -> NDArray[np.float64]:
+    """Place scores in the equal-weight mixture of the references' empirical CDFs (Jordan et al., 2020).
+
+    Each reference counts equally whatever its sample size, and a tied reference sample counts half.
+    """
+    scores = np.asarray(values, dtype=np.float64)
+    samples = [np.sort(np.asarray(reference, dtype=np.float64).ravel()) for reference in references]
+    if not samples or any(len(sample) < 1 for sample in samples):
+        raise ValueError("performance percentiles need at least one non-empty reference")
+    if not np.isfinite(scores).all() or not all(np.isfinite(sample).all() for sample in samples):
+        raise ValueError("scores and references must contain only finite values")
+    cdfs = [
+        (np.searchsorted(sample, scores, side="left") + np.searchsorted(sample, scores, side="right")) / (2 * len(sample))
+        for sample in samples
+    ]
+    return np.ascontiguousarray(np.mean(cdfs, axis=0))
+
+
 def performance_profile(
     scores: NDArray[np.floating],
     thresholds: Sequence[float],
