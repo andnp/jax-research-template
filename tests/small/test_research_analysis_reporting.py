@@ -29,6 +29,7 @@ from research_analysis.reporting import (
     HyperparameterSliceReport,
     bakeoff_report,
     best_hypers,
+    cross_environment_hypers,
     slice_hypers,
 )
 from research_analysis.statistics import pointwise_tolerance_interval
@@ -1666,3 +1667,89 @@ class TestSmallSampleCoverageOnChampions:
 
         codes = [w.code for w in report.warnings]
         assert codes == ([BakeoffWarningCode.SMALL_SAMPLE_COVERAGE] if warned else [])
+
+
+_ACROSS = ExperimentDimensions(
+    condition="algorithm", environment="env_source", sweep_axes=(SweepAxis("learning_rate", SweepValueType.STRING),)
+)
+# Each environment orders the rates differently, on returns a thousand times apart in scale.
+_ENVIRONMENT_RETURNS = {"big": {"a": 2000.0, "b": 1000.0, "c": 0.0}, "small": {"a": 0.0, "b": 2.0, "c": 1.0}}
+
+
+def _add_across(setup: ExperimentSetup, sign: float = 1.0, seeds: range = range(3)) -> None:
+    for environment, returns in _ENVIRONMENT_RETURNS.items():
+        for learning_rate, value in returns.items():
+            for seed in seeds:
+                metadata: dict[str, ParameterValue] = {
+                    "algorithm": "dqn", "env_source": environment, "learning_rate": learning_rate
+                }
+                _add_observation(setup, metadata, seed, sign * (value + 0.01 * seed))
+
+
+class TestCrossEnvironmentHypers:
+    @pytest.mark.parametrize("higher_is_better", [True, False])
+    def test_picks_the_best_rate_by_percentile_not_by_raw_return(
+        self, temp_experiment_setup: ExperimentSetup, higher_is_better: bool
+    ) -> None:
+        """Rate b, second in the large-scale environment and first in the small one, wins.
+
+        Pooled raw returns would pick a, which only the large-scale environment favours. b's seeds sit at
+        ranks 4-6 and 7-9 of nine runs, so its mean mid-CDF percentile is 2/3, whatever the metric's direction.
+        """
+        _add_across(temp_experiment_setup, 1.0 if higher_is_better else -1.0)
+
+        reports = cross_environment_hypers(
+            _load(temp_experiment_setup, _ACROSS), "metric", ["algorithm"], higher_is_better=higher_is_better
+        )
+
+        assert reports[("dqn",)].winning_config == {"learning_rate": "b"}
+        assert reports[("dqn",)].raw_mean == pytest.approx(2 / 3)
+
+    def test_every_arm_weighs_equally_in_each_environment_s_reference(
+        self, temp_experiment_setup: ExperimentSetup
+    ) -> None:
+        """An arm with twice the runs does not dominate the reference.
+
+        Strong (four rates) beats every run of weak (two rates). Strong's champion d sits at mean mid-CDF 10.5/12
+        in its own runs and 1 in weak's, so 0.9375; weak's champion b sits at 4.5/6 in its own and 0 in strong's,
+        so 0.375. Pooling all eighteen runs would give 16.5/18 and 4.5/18 instead.
+        """
+        for algorithm, offset, rates in (("strong", 100.0, "abcd"), ("weak", 0.0, "ab")):
+            for environment in ("big", "small"):
+                for index, learning_rate in enumerate(rates):
+                    for seed in range(3):
+                        metadata: dict[str, ParameterValue] = {
+                            "algorithm": algorithm, "env_source": environment, "learning_rate": learning_rate
+                        }
+                        _add_observation(temp_experiment_setup, metadata, seed, offset + 10.0 * index + seed)
+
+        reports = cross_environment_hypers(_load(temp_experiment_setup, _ACROSS), "metric", ["algorithm"])
+
+        assert reports[("strong",)].raw_mean == pytest.approx(0.9375)
+        assert reports[("weak",)].raw_mean == pytest.approx(0.375)
+
+    def test_a_seed_missing_an_environment_is_left_out_with_all_its_runs(
+        self, temp_experiment_setup: ExperimentSetup
+    ) -> None:
+        """Seed 3 ran only in the large-scale environment, so its runs are reported as left out."""
+        _add_across(temp_experiment_setup)
+        for learning_rate, value in _ENVIRONMENT_RETURNS["big"].items():
+            metadata: dict[str, ParameterValue] = {"algorithm": "dqn", "env_source": "big", "learning_rate": learning_rate}
+            _add_observation(temp_experiment_setup, metadata, 3, value)
+        dataset = _load(temp_experiment_setup, _ACROSS)
+
+        report = cross_environment_hypers(dataset, "metric", ["algorithm"])[("dqn",)]
+
+        assert set(report.unpaired_run_ids) == set(dataset.runs.filter(pl.col("seed") == 3)["run_id"].to_list())
+        assert report.winning_config == {"learning_rate": "b"}
+
+    def test_needs_an_environment_dimension_it_does_not_group_by(self, temp_experiment_setup: ExperimentSetup) -> None:
+        """Without an environment dimension, or grouping by it, there is nothing to select across."""
+        _add_across(temp_experiment_setup)
+        no_environment = replace(_ACROSS, environment=None)
+
+        with pytest.raises(ValueError, match="environment"):
+            cross_environment_hypers(_load(temp_experiment_setup, no_environment), "metric", ["algorithm"])
+        with pytest.raises(ValueError, match="environment"):
+            cross_environment_hypers(_load(temp_experiment_setup, _ACROSS), "metric", ["env_source"])
+
