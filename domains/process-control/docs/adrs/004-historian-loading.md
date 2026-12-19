@@ -23,7 +23,7 @@ model consumes named mappings and returns finite sensors plus `StepStatus`.
 JAX arrays retain signal roles, validity, source counts, and segment IDs.
 `comparison_arrays`, `comparison_metrics`, and `calibration_residuals` consume
 that trace; their small tests exercise the resampler and trace. The project
-`h2s_chemistry_fit.py` consumes `sysid.calibration.CalibrationParameter`, not a
+`h2s_chemistry_fit.py` consumed `sysid.calibration.CalibrationParameter`, not a
 second trace or resampler. `sysid.replay` and `sysid.runner.run_replay` are a
 separate legacy benchmark-environment adapter contract. They currently have
 focused core tests but no project caller of their own. M4 needs named
@@ -276,7 +276,8 @@ plant-specific derivations remain in the same project module. The callers in
 `process_control_baselines/h2s_batch.py`, `h2s_replay.py`, `h2s_scorecard.py`,
 and `h2s_block_evidence.py` keep their current DataFrame contract and need no
 changes. `h2s_chemistry_fit.py` uses `sysid.calibration` only and is also
-unchanged. Pandas remains a project dependency for this preserved API and its
+unchanged. (Amended 2026-12-18: core `1fac9137` removes `sysid.calibration`; the
+project record moves to `sysid.parameter_space` in a follow-up project change.) Pandas remains a project dependency for this preserved API and its
 analysis/reporting DataFrame/Series operations; pandas resampling and fill
 are removed from the historian path. Polars is declared by the core
 `historian` extra and used by the project connector to build the input
