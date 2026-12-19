@@ -23,6 +23,7 @@ def test_package_root_exports_match_their_implementation_modules() -> None:
     assert process_control.TransferTiming is authoring.TransferTiming
     assert process_control.convert_unit is authoring.convert_unit
 
+    assert process_control.ActuatorOutput is measurements.ActuatorOutput
     assert process_control.ConstantReference is measurements.ConstantReference
     assert process_control.DiagnosticReference is measurements.DiagnosticReference
     assert process_control.IndexReference is measurements.IndexReference

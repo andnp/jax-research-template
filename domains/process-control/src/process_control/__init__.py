@@ -43,6 +43,7 @@ from process_control.authoring import Setting as Setting
 from process_control.authoring import Transfer as Transfer
 from process_control.authoring import TransferTiming as TransferTiming
 from process_control.authoring import convert_unit as convert_unit
+from process_control.measurements import ActuatorOutput as ActuatorOutput
 from process_control.measurements import ConstantReference as ConstantReference
 from process_control.measurements import DiagnosticReference as DiagnosticReference
 from process_control.measurements import IndexReference as IndexReference
