@@ -1,27 +1,65 @@
-"""R-2 recycle trial scored through the acceptance suite (ADR 008).
+"""R-2 recycle trial authored with SDK equipment and scored through the acceptance suite (ADR 008).
 
 Oracle: the trial packet's generator (recycle-blind-32692e50 evaluator/generate.py, scipy solve_ivp split at the overflow
-crossing; the packet's author/START.md gives the physics). The schedules are literal, so generation takes no seed.
-Build under test: a pure-JAX reference that shares no code with the oracle. Plant-specific oracles stay beside the
-suite in this module (ADR 008, open question 1).
+crossing; the packet's brief gives the physics). The schedules are literal, so generation takes no seed.
+Build under test: the plant declared with `Plant`, bound with `Plant.bind` and adapted by `BoundModelBuild`; it shares no
+code with the oracle.
 """
 
 import math
 from collections.abc import Mapping, Sequence
-from typing import NamedTuple, override
+from dataclasses import dataclass, replace
+from functools import partial
+from typing import NamedTuple
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from process_control.acceptance import Coordinate, GateResult, ParameterVector, Step, Verdict
-from process_control.acceptance.batched import batched_transition
-from process_control.acceptance.boundary import boundary_alignment
-from process_control.acceptance.closure import inventory_closure
-from process_control.acceptance.delay import delay_isolation
-from process_control.acceptance.faults import FaultCase, fault_injection
-from process_control.acceptance.heldout import SensorThreshold, heldout_error
-from process_control.acceptance.spill import spill_across_crossing
+from process_control.acceptance import (
+    AcceptanceConfig,
+    AcceptanceReport,
+    AccountingInput,
+    BatchedInput,
+    BoundaryInput,
+    ClosureInput,
+    DelayInput,
+    FaultCase,
+    FaultInput,
+    GateResult,
+    HeldoutInput,
+    SensorThreshold,
+    SpillInput,
+    Verdict,
+    run_acceptance,
+)
+from process_control.acceptance.bound_model import BoundModelBuild, InventorySpec, InventoryTerm, TransferRoute
+from process_control.authoring import (
+    Action,
+    Equipment,
+    EquipmentPort,
+    Exogenous,
+    Fitted,
+    Measurement,
+    Plant,
+    Setting,
+    Transfer,
+    TransferTiming,
+    convert_unit,
+)
+from process_control.components import ComponentBasis, ComponentSchema, Quantity
+from process_control.conservation.transfers import liquid_transfer_ledger
+from process_control.fields import PrescribedContext
+from process_control.flowsheet import Port
+from process_control.integration_policy import finite_only_policy
+from process_control.inventory import HoldupState
+from process_control.measurements import ScaleReference, StateReference, port_component_reference
+from process_control.model import Params
+from process_control.sensors.dead_time import DeadTimeParams, DeadTimeSensor
+from process_control.streams import Stream
+from process_control.units.feed_source import FeedSource
+from process_control.units.holdup import HoldupParams, OverflowLaw, ThrottledDraw, ThrottledDrawParams, VariableHoldup, holdup_policy
+from process_control.units.hydraulics import PrismaticGeometry
 from scipy.integrate import solve_ivp
 
 # ---- Oracle (trial generator, ported) ----
@@ -30,8 +68,6 @@ CAPACITY_A = 12.0
 PRODUCT_FLOW = 0.4
 P12_FLOW = 0.8
 MAX_RECYCLE = 0.5
-MINUTES = 24
-STATE_COLUMNS = ("VA_m3", "VB_m3", "massA_kg", "massB_kg", "LT11_one_sample_late_m", "LT12_m", "cumulative_spill_m3", "failed")
 
 
 def _expand(parts: list[tuple[int, float, float, float]]) -> np.ndarray:
@@ -68,7 +104,7 @@ def _rhs(t: float, z: np.ndarray, spill_rate: float, minute: _Minute) -> list[fl
 
 
 def trace(schedule: np.ndarray, gain: float = GAIN_M3_PER_MIN) -> np.ndarray:
-    """Return (25, 8) rows of STATE_COLUMNS; tracer is integrated with scipy, split at the overflow crossing."""
+    """Return (25, 8) rows: VA, VB, massA, massB, LT-11 one sample late, LT-12, cumulative spill, failed."""
     a, b, x, y, spilled = 10.0, 8.0, 10.0, 2.0, 0.0
     rows = [[a, b, x, y, 5.0, 4.0, spilled, 0.0]]
     for fresh, feed, command in schedule:
@@ -89,459 +125,263 @@ def trace(schedule: np.ndarray, gain: float = GAIN_M3_PER_MIN) -> np.ndarray:
     return np.array(rows)
 
 
-def hidden_truth():
-    """Oracle trajectories for HIDDEN_SCHEDULES, shape (3, 25, 8)."""
-    return np.stack([trace(schedule) for schedule in HIDDEN_SCHEDULES])
+
+# ---- SDK build ----
+AREA_M2 = 2.0
+REFERENCE_HEAD_M = 4.0
+INTERVAL_S = 60.0
+TEMPERATURE_K = 293.15
+PRESSURE_PA = 101_325.0
+SUBSTEPS = 8
+PER_MINUTE = float(convert_unit(1.0, "h", "min"))
+"""Converts the brief's m3/min flows to the kernel's m3/h."""
+SCHEMA = ComponentSchema(("tracer",), (False,), (0.0,), (ComponentBasis("kg/m3", Quantity.SPECIES, "conservative tracer"),))
 
 
-# ---- Pure-JAX reference build (shares no code with the oracle) ----
-AREA = 2.0
-CAPACITY_A = 12.0
-P12_FLOW = 0.8
-PRODUCT_FLOW = 0.4
-MAX_RECYCLE = 0.5
-REFERENCE_VOLUME = 8.0
-SUBSTEPS = 32
-GAIN_PATH = "P21.gain"
-LAG_PATH = "LT11.lag"
+@dataclass(frozen=True)
+class Fault:
+    """An authoring mistake; each field departs from the trial's P&ID or units in one place."""
+
+    swapped_levels: bool = False
+    feed_unit: str = "kg/m3"
+    recycle_from_a: bool = False
+    no_overflow: bool = False
 
 
-def parameters(*, delayed: bool, gain_m3_per_h: float = 18.0) -> ParameterVector:
-    """Frozen vector: recycle gain (flow at u=1 and B=8 m3) and the one-sample LT-11 lag switch."""
-    gain = Coordinate(GAIN_PATH, gain_m3_per_h, "m3/h", 0.0, 60.0, "trial evaluator 0.3 m3/min gain, frozen")
-    lag = Coordinate(LAG_PATH, 1.0 if delayed else 0.0, "dimensionless", 0.0, 1.0, "trial packet: LT-11 one sample late")
-    return ParameterVector(jnp.array([gain.value, lag.value]), (gain, lag))
+def _vessel(inlets: tuple[str, ...], draws: tuple[str, ...], *, held: bool, overflow: bool = False) -> VariableHoldup:
+    return VariableHoldup(
+        SCHEMA,
+        inlets=inlets,
+        draws=(*draws, "recycle") if held else draws,
+        overflow="spill" if overflow else None,
+        overflow_law=OverflowLaw.CAPACITY if overflow else OverflowLaw.WEIR,
+        held_draw_laws={"recycle": ThrottledDraw()} if held else {},
+        context=PrescribedContext(pressure_pa=PRESSURE_PA),
+    )
 
 
-class RecycleState(NamedTuple):
-    volume_a: jax.Array
-    volume_b: jax.Array
-    mass_a: jax.Array
-    mass_b: jax.Array
-    lt11_reading: jax.Array
+def _vessel_params(*, held: bool, capacity_m3: float | None = None) -> HoldupParams:
+    recycle = ThrottledDrawParams(
+        coefficient=Fitted(
+            0.5, bounds=(0.0, 2.0), unit="dimensionless",
+            source="R-2 historian fit: fraction of the 0.5 m3/min rated recycle at u = 1 and B = 8 m3",
+        ),
+        rated_flow_m3_per_s=MAX_RECYCLE / 60.0,
+        reference_head_m=REFERENCE_HEAD_M,
+    )
+    return HoldupParams(
+        v_min_m3=0.0, geometry=PrismaticGeometry(AREA_M2), capacity_m3=capacity_m3, draw_law_params={"recycle": recycle} if held else {}
+    )
 
 
-class RecycleBuild:
-    """Reference recycle plant; subclasses override one physics hook to inject a fault."""
-
-    sensor_units: Mapping[str, str] = {"LT11": "m", "LT12": "m"}
-    transfer_units: Mapping[str, str] = {
-        "A.water": "m3",
-        "A.spill.water": "m3",
-        "B.water": "m3",
-        "plant.water": "m3",
-        "A.tracer": "kg",
-        "A.spill.tracer": "kg",
-        "B.tracer": "kg",
-        "plant.tracer": "kg",
-    }
-
-    def initial_state(self, params: jax.Array, initial: Mapping[str, jax.Array]) -> RecycleState:
-        lag = params[1]
-        volume_a = initial["A.water"]
-        return RecycleState(
-            volume_a=volume_a,
-            volume_b=initial["B.water"],
-            mass_a=initial["A.tracer"],
-            mass_b=initial["B.tracer"],
-            lt11_reading=((1.0 - lag) * volume_a + lag * volume_a) / AREA,
-        )
-
-    def recycle_flow(self, gain: jax.Array, command: jax.Array, volume_b: jax.Array) -> jax.Array:
-        return jnp.clip(gain * command * jnp.sqrt(volume_b / REFERENCE_VOLUME), 0.0, MAX_RECYCLE)
-
-    def water_spill(self, volume_a: jax.Array, net_a: jax.Array) -> jax.Array:
-        return jnp.maximum(volume_a + net_a - CAPACITY_A, 0.0)
-
-    def compile(self, params: jax.Array):
-        gain = params[0] / 60.0
-        lag = params[1]
-
-        def transition(
-            state: RecycleState,
-            action: Mapping[str, jax.Array],
-            exogenous: Mapping[str, jax.Array],
-            key: jax.Array,
-        ) -> Step:
-            del key
-            fresh, feed, command = exogenous["fresh"], exogenous["feed"], action["u"]
-            volume_a, volume_b = state.volume_a, state.volume_b
-            recycle = self.recycle_flow(gain, command, volume_b)
-            net_a = fresh + recycle - P12_FLOW
-            net_b = P12_FLOW - recycle - PRODUCT_FLOW
-            spill_water = self.water_spill(volume_a, net_a)
-            new_volume_a = jnp.minimum(CAPACITY_A, volume_a + net_a)
-            new_volume_b = volume_b + net_b
-
-            stop = jnp.where(net_a > 0.0, (CAPACITY_A - volume_a) / jnp.where(net_a > 0.0, net_a, 1.0), 1.0)
-            stop = jnp.clip(stop, 0.0, 1.0)
-            tracer = _integrate_tracer(
-                state.mass_a,
-                state.mass_b,
-                volume_a,
-                volume_b,
-                net_a,
-                net_b,
-                recycle,
-                fresh * feed,
-                stop,
-                overflow_rate=jnp.maximum(net_a, 0.0),
-            )
-            mass_a, mass_b, a_to_b, b_to_a, product, spilled_tracer = tracer
-
-            new_state = RecycleState(
-                volume_a=new_volume_a,
-                volume_b=new_volume_b,
-                mass_a=mass_a,
-                mass_b=mass_b,
-                lt11_reading=((1.0 - lag) * new_volume_a + lag * volume_a) / AREA,
-            )
-            fresh_tracer = fresh * feed
-            transfers = {
-                "A.water": net_a,
-                "A.spill.water": -spill_water,
-                "B.water": net_b,
-                "plant.water": fresh - PRODUCT_FLOW,
-                "A.tracer": fresh_tracer + b_to_a - a_to_b,
-                "A.spill.tracer": -spilled_tracer,
-                "B.tracer": a_to_b - b_to_a - product,
-                "plant.tracer": fresh_tracer - product,
-            }
-            status = {
-                "held": jnp.array(False),
-                "sensors_valid": jnp.isfinite(new_state.lt11_reading) & jnp.isfinite(new_volume_b),
-                "exogenous_valid": jnp.isfinite(fresh) & jnp.isfinite(feed) & jnp.isfinite(command),
-                "plant_valid": jnp.isfinite(new_volume_a) & jnp.isfinite(new_volume_b) & jnp.isfinite(mass_a) & jnp.isfinite(mass_b),
-            }
-            return Step(
-                state=new_state,
-                sensors=self.sensors(new_state),
-                transfers=transfers,
-                status=status,
-            )
-
-        return transition
-
-    def inventories(self, state: RecycleState) -> Mapping[str, jax.Array]:
-        return {
-            "A.water": state.volume_a,
-            "B.water": state.volume_b,
-            "plant.water": state.volume_a + state.volume_b,
-            "A.tracer": state.mass_a,
-            "B.tracer": state.mass_b,
-            "plant.tracer": state.mass_a + state.mass_b,
-        }
-
-    def sensors(self, state: RecycleState) -> Mapping[str, jax.Array]:
-        return {"LT11": state.lt11_reading, "LT12": state.volume_b / AREA}
+def _level(name: str, vessel: str, delay: DeadTimeParams) -> Measurement:
+    depth = ScaleReference(StateReference(vessel, ("volume_m3",)), 1.0 / AREA_M2)
+    return Measurement(name, depth, "m", 0.0, 10.0, DeadTimeSensor(2), delay)
 
 
-def _integrate_tracer(
-    mass_a: jax.Array,
-    mass_b: jax.Array,
-    volume_a: jax.Array,
-    volume_b: jax.Array,
-    net_a: jax.Array,
-    net_b: jax.Array,
-    recycle: jax.Array,
-    fresh_tracer: jax.Array,
-    stop: jax.Array,
-    *,
-    overflow_rate: jax.Array,
-) -> tuple[jax.Array, ...]:
-    """RK4 over one minute in two segments split at the crossing; returns end masses and integrated flows.
+def plant(fault: Fault = Fault()) -> Plant:
+    """FT-11 fresh feed into A; P-12 from A to B; product from B; P-21 recycle B to A set each minute; A spills at 12 m3."""
+    source, target = ("A", "B") if fault.recycle_from_a else ("B", "A")
+    overflow = not fault.no_overflow
+    vessel_a = _vessel(("fresh",) if fault.recycle_from_a else ("fresh", "recycle"), ("p12",), held=fault.recycle_from_a, overflow=overflow)
+    vessel_b = _vessel(("p12", "recycle") if fault.recycle_from_a else ("p12",), ("product",), held=not fault.recycle_from_a)
+    ambient = Setting(TEMPERATURE_K, "K")
+    recycle_command = {"u_recycle": Action("u", "dimensionless", 0.0, 2.0)}
+    equipment = (
+        Equipment(
+            "FT11", FeedSource(SCHEMA, TEMPERATURE_K, PRESSURE_PA), None, finite_only_policy(),
+            {"flow": Exogenous("fresh", "m3/h", 0.0, 2.0 * PER_MINUTE), "components": Exogenous("feed", fault.feed_unit, 0.0, 2.0e3)},
+        ),
+        Equipment(
+            "A", vessel_a, _vessel_params(held=fault.recycle_from_a, capacity_m3=CAPACITY_A if overflow else None), holdup_policy(vessel_a),
+            {"q_p12": Setting(P12_FLOW * PER_MINUTE, "m3/h"), "temperature_k": ambient, **(recycle_command if fault.recycle_from_a else {})},
+        ),
+        Equipment(
+            "B", vessel_b, _vessel_params(held=not fault.recycle_from_a), holdup_policy(vessel_b),
+            {"q_product": Setting(PRODUCT_FLOW * PER_MINUTE, "m3/h"), "temperature_k": ambient, **({} if fault.recycle_from_a else recycle_command)},
+        ),
+    )
+    lt11_delay = DeadTimeParams(
+        Fitted(float(convert_unit(INTERVAL_S, "s", "h")), bounds=(0.0, float(convert_unit(2 * INTERVAL_S, "s", "h"))), unit="h",
+               source="R-2 brief: LT-11 reports A depth one sample late")
+    )
+    level_a, level_b = ("B", "A") if fault.swapped_levels else ("A", "B")
+    outlets = {"fresh": Port("FT11", "out"), "p12": Port("A", "p12"), "recycle": Port(source, "recycle"), "product": Port("B", "product")}
+    if overflow:
+        outlets["spill"] = Port("A", "spill")
+    return Plant(
+        equipment=equipment,
+        transfers=(
+            Transfer(EquipmentPort("FT11", "out"), EquipmentPort("A", "fresh")),
+            Transfer(EquipmentPort("A", "p12"), EquipmentPort("B", "p12")),
+            Transfer(EquipmentPort(source, "recycle"), EquipmentPort(target, "recycle"), TransferTiming.INTERVAL_START),
+        ),
+        inlets={},
+        outlets={"product": EquipmentPort("B", "product"), **({"spill": EquipmentPort("A", "spill")} if overflow else {})},
+        measurements=(
+            _level("LT11", level_a, lt11_delay),
+            _level("LT12", level_b, DeadTimeParams(0.0)),
+            Measurement("CA", port_component_reference(Port("A", "p12"), "tracer"), "kg/m3", 0.0, 2.0e3),
+            Measurement("CB", port_component_reference(Port("B", "product"), "tracer"), "kg/m3", 0.0, 2.0e3),
+        ),
+        ledgers=tuple(liquid_transfer_ledger(name, port, SCHEMA) for name, port in outlets.items()),
+    )
 
-    Flows are integrated in the same stages as the masses, so the transfer ledger closes against the state.
-    """
-    h_free = stop / SUBSTEPS
-    h_full = (1.0 - stop) / SUBSTEPS
 
-    def rhs(t: jax.Array, z: jax.Array, spill_on: jax.Array) -> jax.Array:
-        conc_a = z[0] / jnp.minimum(CAPACITY_A, volume_a + t * net_a)
-        conc_b = z[1] / (volume_b + t * net_b)
-        spill_rate = spill_on * overflow_rate
-        return jnp.stack(
-            [
-                fresh_tracer + recycle * conc_b - (P12_FLOW + spill_rate) * conc_a,
-                P12_FLOW * conc_a - (PRODUCT_FLOW + recycle) * conc_b,
-                P12_FLOW * conc_a,
-                recycle * conc_b,
-                PRODUCT_FLOW * conc_b,
-                spill_rate * conc_a,
-            ]
-        )
+def _initial_state(params: Params, inlets: Mapping[str, Stream]) -> Mapping[str, object]:
+    del params, inlets
+    return {"A": HoldupState(jnp.asarray(10.0), jnp.asarray((10.0,))), "B": HoldupState(jnp.asarray(8.0), jnp.asarray((2.0,)))}
 
-    indices = jnp.arange(2 * SUBSTEPS)
-    in_full = (indices >= SUBSTEPS).astype(stop.dtype)
-    starts = jnp.where(in_full > 0, stop + (indices - SUBSTEPS) * h_full, indices * h_free)
-    widths = jnp.where(in_full > 0, h_full, h_free)
 
-    def advance(z: jax.Array, inputs: tuple[jax.Array, jax.Array, jax.Array]) -> tuple[jax.Array, None]:
-        start, width, spill_on = inputs
-        k1 = rhs(start, z, spill_on)
-        k2 = rhs(start + 0.5 * width, z + 0.5 * width * k1, spill_on)
-        k3 = rhs(start + 0.5 * width, z + 0.5 * width * k2, spill_on)
-        k4 = rhs(start + width, z + width * k3, spill_on)
-        return z + width / 6.0 * (k1 + 2.0 * k2 + 2.0 * k3 + k4), None
-
-    initial = jnp.stack([mass_a, mass_b, *([jnp.zeros_like(mass_a)] * 4)])
-    end, _ = jax.lax.scan(advance, initial, (starts, widths, in_full))
-    return tuple(end[i] for i in range(6))
+def build(fault: Fault = Fault()) -> BoundModelBuild:
+    """Bind the authored plant and route its ledgers to per-vessel and plant transfers for the suite."""
+    authored = plant(fault)
+    model = authored.bind((INTERVAL_S, "s"), SUBSTEPS, _initial_state)
+    into_a, out_of_b = ("-", "+") if fault.recycle_from_a else ("+", "-")
+    vessels = {"A": ("+fresh", f"{into_a}recycle", "-p12", *(() if fault.no_overflow else ("-spill",))), "B": ("+p12", f"{out_of_b}recycle", "-product")}
+    routes = tuple(
+        TransferRoute(term[1:], rate, f"{vessel}.{term[1:]}.{basis}", -1.0 if term[0] == "-" else 1.0, unit)
+        for vessel, terms in vessels.items()
+        for term in terms
+        for rate, basis, unit in (("volume", "water", "m3"), ("tracer", "tracer", "kg"))
+    )
+    inventories = {}
+    for basis, path, unit, index in (("water", "volume_m3", "m3", None), ("tracer", "amount_coordinates", "kg", 0)):
+        terms = {vessel: InventoryTerm(f"{vessel}.{path}", index=index) for vessel in ("A", "B")}
+        inventories |= {f"{vessel}.{basis}": InventorySpec(unit, (term,)) for vessel, term in terms.items()}
+        inventories[f"plant.{basis}"] = InventorySpec(unit, tuple(terms.values()))
+    return BoundModelBuild(
+        model,
+        authored.parameter_space(),
+        initial_exogenous={"fresh": jnp.asarray(0.0), "feed": jnp.asarray(0.0)},
+        inventory_specs=inventories,
+        transfer_routes=routes,
+    )
 
 
 # ---- Gates ----
-TRUTH = hidden_truth()
-SCHEDULES = HIDDEN_SCHEDULES
-CASES = (0, 1, 2)
 SCORED_CASE = 1
 CROSSING_INTERVAL = 6
-THRESHOLDS = {
-    "LT11": SensorThreshold("m", rmse=0.002, peak=0.002),
-    "LT12": SensorThreshold("m", rmse=0.002, peak=0.002),
-}
-CLOSURE_THRESHOLDS = {"water": 1e-4, "tracer": 0.01}
-CLOSURE_SCOPES = {
-    "A.water": ("A.water", "A.spill.water"),
-    "B.water": ("B.water",),
-    "plant.water": ("plant.water", "A.spill.water"),
-    "A.tracer": ("A.tracer", "A.spill.tracer"),
-    "B.tracer": ("B.tracer",),
-    "plant.tracer": ("plant.tracer", "A.spill.tracer"),
-}
+TRUTH = np.stack([trace(schedule) for schedule in HIDDEN_SCHEDULES])
+LEVEL = SensorThreshold("m", rmse=0.002, peak=0.002)
+CONCENTRATION = SensorThreshold("kg/m3", rmse=0.0008, peak=0.0008)
+"""The trial's 0.01 kg tracer limit per tank over at most 12 m3."""
 
 
-@pytest.fixture(autouse=True)
-def double_precision():
-    with jax.enable_x64(True):
-        yield
-
-
-def _initial() -> dict[str, jax.Array]:
+def _initial(row: np.ndarray) -> dict[str, jax.Array]:
     return {
-        "A.water": jnp.array(10.0),
-        "B.water": jnp.array(8.0),
-        "A.tracer": jnp.array(10.0),
-        "B.tracer": jnp.array(2.0),
+        "A.volume_m3": jnp.asarray(row[0]),
+        "A.amount_coordinates": jnp.asarray(row[2:3]),
+        "B.volume_m3": jnp.asarray(row[1]),
+        "B.amount_coordinates": jnp.asarray(row[3:4]),
     }
 
 
-def _actions(case: int) -> dict[str, jax.Array]:
-    return {"u": jnp.asarray(SCHEDULES[case, :, 2])}
+def _exogenous(schedule: np.ndarray, feed_unit: str) -> dict[str, jax.Array]:
+    """The brief's m3/min fresh flow and kg/m3 feed, expressed in the units the plant declares."""
+    return {"fresh": jnp.asarray(schedule[..., 0] * PER_MINUTE), "feed": convert_unit(jnp.asarray(schedule[..., 1]), "kg/m3", feed_unit)}
 
 
-def _exogenous(case: int) -> dict[str, jax.Array]:
-    return {"fresh": jnp.asarray(SCHEDULES[case, :, 0]), "feed": jnp.asarray(SCHEDULES[case, :, 1])}
-
-
-def _rows(case: int, *, delayed: bool) -> dict[str, jax.Array]:
-    """Recorded LT-11 and LT-12 rows; LT-11 is one sample late when delayed, otherwise the current depth."""
-    level_a = TRUTH[case, :, 4] if delayed else TRUTH[case, :, 0] / AREA
-    return {"LT11": jnp.asarray(level_a), "LT12": jnp.asarray(TRUTH[case, :, 5])}
-
-
-def _key() -> jax.Array:
-    return jax.random.PRNGKey(0)
-
-
-def _battery(build: RecycleBuild, case: int, *, delayed: bool) -> list[GateResult]:
-    """G1-G4 and G6 for one schedule and arm; G5 at the crossing interval of the scored schedule."""
-    params = parameters(delayed=delayed)
-    results = [
-        boundary_alignment(
-            build,
-            params,
-            initial=_initial(),
-            actions=_actions(case),
-            exogenous=_exogenous(case),
-            rows=_rows(case, delayed=delayed),
-            key=_key(),
-        ),
-        heldout_error(
-            build,
-            params,
-            initial=_initial(),
-            actions=_actions(case),
-            exogenous=_exogenous(case),
-            rows=_rows(case, delayed=delayed),
-            thresholds=THRESHOLDS,
-            key=_key(),
-        ),
-        inventory_closure(
-            build,
-            params,
-            initial=_initial(),
-            actions=_actions(case),
-            exogenous=_exogenous(case),
-            key=_key(),
-            scopes=CLOSURE_SCOPES,
-            thresholds=CLOSURE_THRESHOLDS,
-        ),
-        delay_isolation(
-            build,
-            parameters(delayed=True),
-            delayed=parameters(delayed=False),
-            sensor_paths=[LAG_PATH],
-            measurement_sensors=["LT11", "LT12"],
-            initial=_initial(),
-            actions=_actions(case),
-            exogenous=_exogenous(case),
-            key=_key(),
-        ),
-    ]
-    return results
-
-
-def _crossing(build: RecycleBuild) -> GateResult:
-    """G5 for the scored schedule's interval that crosses capacity partway through the minute."""
-    before = TRUTH[SCORED_CASE, CROSSING_INTERVAL]
-    after = TRUTH[SCORED_CASE, CROSSING_INTERVAL + 1]
-    initial = {
-        "A.water": jnp.array(before[0]),
-        "B.water": jnp.array(before[1]),
-        "A.tracer": jnp.array(before[2]),
-        "B.tracer": jnp.array(before[3]),
+def _rows(case: int) -> dict[str, jax.Array]:
+    truth = TRUTH[case]
+    return {
+        "LT11": jnp.asarray(truth[:, 4]),
+        "LT12": jnp.asarray(truth[:, 5]),
+        "CA": jnp.asarray(truth[:, 2] / truth[:, 0]),
+        "CB": jnp.asarray(truth[:, 3] / truth[:, 1]),
     }
-    return spill_across_crossing(
-        build,
-        parameters(delayed=True),
-        initial=initial,
-        action={"u": jnp.array(SCHEDULES[SCORED_CASE, CROSSING_INTERVAL, 2])},
-        exogenous={
-            "fresh": jnp.array(SCHEDULES[SCORED_CASE, CROSSING_INTERVAL, 0]),
-            "feed": jnp.array(SCHEDULES[SCORED_CASE, CROSSING_INTERVAL, 1]),
-        },
-        key=_key(),
-        inventory="A.water",
-        transfer_keys=("A.water", "A.spill.water"),
-        spill_key="A.spill.water",
-        expected_spill=float(after[6] - before[6]),
-        threshold=1e-4,
+
+
+def _scopes(keys: Sequence[str]) -> dict[str, tuple[str, ...]]:
+    scopes = {}
+    for basis in ("water", "tracer"):
+        for vessel in ("A", "B"):
+            scopes[f"{vessel}.{basis}"] = tuple(key for key in keys if key.startswith(f"{vessel}.") and key.endswith(basis))
+        scopes[f"plant.{basis}"] = tuple(key for key in keys if key.endswith(basis) and key.split(".")[1] in ("fresh", "spill", "product"))
+    return scopes
+
+
+def _config(fault: Fault = Fault(), case: int = SCORED_CASE, faults: FaultInput | None = None) -> AcceptanceConfig:
+    """Every gate input for one hidden schedule: the true gain, LT-11 one sample late, G6 against an immediate LT-11."""
+    built = build(fault)
+    params = built.parameter_vector()
+    values = params.values.at[0].set(GAIN_M3_PER_MIN / MAX_RECYCLE)
+    params = replace(params, values=values)
+    immediate = replace(params, values=values.at[1].set(0.0))
+    schedule = HIDDEN_SCHEDULES[case]
+    rows = _rows(case)
+    scopes = _scopes(tuple(built.transfer_units))
+    before, after = TRUTH[SCORED_CASE, CROSSING_INTERVAL], TRUTH[SCORED_CASE, CROSSING_INTERVAL + 1]
+    crossing = HIDDEN_SCHEDULES[SCORED_CASE, CROSSING_INTERVAL]
+    spill = None
+    if not fault.no_overflow:
+        spill = SpillInput(
+            initial=_initial(before),
+            action={"u": jnp.asarray(crossing[2])},
+            exogenous=_exogenous(crossing, fault.feed_unit),
+            inventory="A.water",
+            transfer_keys=scopes["A.water"],
+            spill_key="A.spill.water",
+            expected_spill=float(after[6] - before[6]),
+            threshold=1e-4,
+        )
+    return AcceptanceConfig(
+        build=built,
+        params=params,
+        initial=_initial(TRUTH[case, 0]),
+        actions={"u": jnp.asarray(schedule[:, 2])},
+        exogenous=_exogenous(schedule, fault.feed_unit),
+        key=jax.random.key(0),
+        boundary=BoundaryInput(rows=rows, tolerance=1e-4),
+        heldout=HeldoutInput(rows=rows, thresholds={"LT11": LEVEL, "LT12": LEVEL, "CA": CONCENTRATION, "CB": CONCENTRATION}),
+        batched=BatchedInput(2, 1, 2, "u", 0.2, 3),
+        closure=ClosureInput(scopes, {"water": 1e-4, "tracer": 1e-4}),
+        spill=spill,
+        delay=DelayInput(delayed=immediate, sensor_paths=(params.coordinates[1].path,), measurement_sensors=("LT11",)),
+        accounting=AccountingInput(always_changing=("CA", "CB")),
+        faults=faults,
     )
 
 
-def _suite(build: RecycleBuild) -> list[GateResult]:
-    """Every gate the R-2 build is scored on, for the scored schedule with the delayed LT-11 arm."""
-    results = _battery(build, SCORED_CASE, delayed=True)
-    results.append(_crossing(build))
-    results.append(
-        batched_transition(
-            build,
-            parameters(delayed=True),
-            initial=_initial(),
-            actions=_actions(SCORED_CASE),
-            exogenous=_exogenous(SCORED_CASE),
-            key=_key(),
-            lanes=2,
-            changed_lane=1,
-            change_index=2,
-            command="u",
-            delta=0.2,
-            first_affected=3,
-        )
-    )
-    return results
+FAULTS = {
+    "LT-11 and LT-12 on each other's vessel": Fault(swapped_levels=True),
+    "feed tracer declared in g/m3": Fault(feed_unit="g/m3"),
+    "recycle pumped from A to B": Fault(recycle_from_a=True),
+    "A without its overflow": Fault(no_overflow=True),
+}
 
 
-class _SwappedLevels(RecycleBuild):
-    """Reports LT-11 and LT-12 with each other's depth."""
-
-    @override
-    def sensors(self, state: RecycleState) -> Mapping[str, jax.Array]:
-        readings = super().sensors(state)
-        return {"LT11": readings["LT12"], "LT12": readings["LT11"]}
+def _faulted(fault: Fault) -> tuple[GateResult, ...]:
+    """The data and conservation gates on a faulted plant; lane, delay and accounting gates are left to the reference."""
+    return run_acceptance(replace(_config(fault), batched=None, delay=None, accounting=None)).results
 
 
-class _EndpointSpill(RecycleBuild):
-    """Books the full minute's overflow rate whenever A ends above capacity (the Elm error)."""
-
-    @override
-    def water_spill(self, volume_a: jax.Array, net_a: jax.Array) -> jax.Array:
-        return jnp.where(volume_a + net_a > CAPACITY_A, net_a, 0.0)
-
-
-class _ReversedRecycle(RecycleBuild):
-    """Pumps recycle from A to B instead of B to A."""
-
-    @override
-    def recycle_flow(self, gain: jax.Array, command: jax.Array, volume_b: jax.Array) -> jax.Array:
-        return -super().recycle_flow(gain, command, volume_b)
+@pytest.fixture(scope="module")
+def acceptance_report() -> AcceptanceReport:
+    """Score the authored plant once; G7 rebuilds the same declaration under each authoring fault."""
+    cases = tuple(FaultCase(name, partial(_faulted, fault)) for name, fault in FAULTS.items())
+    with jax.enable_x64(True):
+        return run_acceptance(_config(faults=FaultInput(cases)))
 
 
-def _failures(results: Sequence[GateResult]) -> list[str]:
-    return [result.gate for result in results if result.verdict is Verdict.FAIL]
+def test_authored_plant_passes_every_gate(acceptance_report: AcceptanceReport) -> None:
+    """The SDK plant passes G1-G8 against the independent generator on the scored schedule."""
+    assert acceptance_report.verdict is Verdict.PASS, acceptance_report.to_markdown()
 
 
-@pytest.mark.parametrize("case", CASES)
-@pytest.mark.parametrize("delayed", [True, False], ids=["lt11_delayed", "lt11_immediate"])
-def test_boundary_alignment_matches_recorded_rows(case: int, delayed: bool) -> None:
-    result = _battery(RecycleBuild(), case, delayed=delayed)[0]
-    assert result.verdict is Verdict.PASS, result.reason
-    assert result.evaluated == 25
+@pytest.mark.parametrize("case", [0, 2])
+def test_other_hidden_schedules_track_the_generator(case: int) -> None:
+    """The unscored schedules meet the same boundary and held-out limits."""
+    with jax.enable_x64(True):
+        config = replace(_config(case=case), batched=None, closure=None, spill=None, delay=None, accounting=None)
+        results = {result.gate.split()[0]: result for result in run_acceptance(config).results}
+
+    assert results["G1"].verdict is Verdict.PASS, results["G1"].reason
+    assert results["G2"].verdict is Verdict.PASS, results["G2"].reason
 
 
-@pytest.mark.parametrize("case", CASES)
-def test_held_out_error_is_within_level_limits_on_delayed_arm(case: int) -> None:
-    result = _battery(RecycleBuild(), case, delayed=True)[1]
-    assert result.verdict is Verdict.PASS, result.reason
-    assert result.worst_case is not None
-    assert result.worst_case <= 1.0
+def test_recycle_coefficient_and_lt11_delay_are_declared_where_they_live() -> None:
+    """The pump's coefficient is fitted on B's recycle draw and the LT-11 dead time on its instrument."""
+    paths = [coordinate.path for coordinate in build().parameter_vector().coordinates]
 
-
-@pytest.mark.parametrize("case", CASES)
-def test_held_out_error_is_within_level_limits_on_immediate_arm(case: int) -> None:
-    result = _battery(RecycleBuild(), case, delayed=False)[1]
-    assert result.verdict is Verdict.PASS, result.reason
-    assert result.worst_case is not None
-    assert result.worst_case <= 1.0
-
-
-@pytest.mark.parametrize("case", CASES)
-def test_inventory_closure_passes_per_vessel_and_plant(case: int) -> None:
-    result = _battery(RecycleBuild(), case, delayed=True)[2]
-    assert result.verdict is Verdict.PASS, result.reason
-
-
-def test_mid_interval_crossing_books_spill_after_the_crossing() -> None:
-    result = _crossing(RecycleBuild())
-    assert result.verdict is Verdict.PASS, result.reason
-
-
-@pytest.mark.parametrize("case", CASES)
-def test_sensor_delay_leaves_physical_quantities_unchanged(case: int) -> None:
-    result = _battery(RecycleBuild(), case, delayed=True)[3]
-    assert result.verdict is Verdict.PASS, result.reason
-
-
-def test_batched_transition_isolates_lanes_and_lands_on_the_first_affected_boundary() -> None:
-    result = _suite(RecycleBuild())[-1]
-    assert result.verdict is Verdict.PASS, result.reason
-
-
-def test_reference_build_tracks_oracle_masses_and_levels() -> None:
-    build = RecycleBuild()
-    params = parameters(delayed=True)
-    closure_truth = TRUTH[SCORED_CASE]
-    transition = build.compile(params.values)
-    state = build.initial_state(params.values, _initial())
-    masses = []
-    for k in range(closure_truth.shape[0] - 1):
-        step = transition(
-            state,
-            {"u": jnp.array(SCHEDULES[SCORED_CASE, k, 2])},
-            {"fresh": jnp.array(SCHEDULES[SCORED_CASE, k, 0]), "feed": jnp.array(SCHEDULES[SCORED_CASE, k, 1])},
-            _key(),
-        )
-        state = step.state
-        masses.append(np.asarray([build.inventories(state)[name] for name in ("A.tracer", "B.tracer")]))
-    masses = np.asarray(masses)
-    assert np.max(np.abs(masses - closure_truth[1:, 2:4])) <= 0.01
-
-
-def test_fault_injection_rejects_every_seeded_fault() -> None:
-    cases = [
-        FaultCase("LT11 and LT12 swapped", lambda: _suite(_SwappedLevels())),
-        FaultCase("endpoint-rate spill (Elm)", lambda: _suite(_EndpointSpill())),
-        FaultCase("reversed recycle sign", lambda: _suite(_ReversedRecycle())),
-    ]
-    result = fault_injection(cases, reference=lambda: _suite(RecycleBuild()))
-    assert result.verdict is Verdict.PASS, result.reason
+    assert paths == [".nodes['B'].draw_law_params['recycle'].coefficient", ".instruments['LT11'].delay_h"]
