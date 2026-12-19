@@ -15,11 +15,11 @@ def test_bound_scrubber_declares_legacy_actions_and_operation_inputs():
 
     assert tuple(action.name for action in model.specs.actions) == ("ph_setpoint", "orp_setpoint", "makeup_setpoint")
     assert len(model.specs.sensors) == 20
-    exogenous_targets = {spec.target for spec in model.specs.exogenous}
-    assert {"caustic_mode", "caustic_local_setpoint", "caustic_manual_output"} <= exogenous_targets
-    assert {"bleach_mode", "bleach_local_setpoint", "bleach_manual_output"} <= exogenous_targets
-    assert {"makeup_mode", "makeup_local_setpoint", "makeup_manual_output"} <= exogenous_targets
-    assert {"caustic_active", "caustic_device", "bleach_active", "bleach_device"} <= exogenous_targets
+    exogenous_names = {spec.name for spec in model.specs.exogenous}
+    assert {"caustic_mode", "caustic_local_setpoint", "caustic_manual_output"} <= exogenous_names
+    assert {"bleach_mode", "bleach_local_setpoint", "bleach_manual_output"} <= exogenous_names
+    assert {"makeup_mode", "makeup_local_setpoint", "makeup_manual_output"} <= exogenous_names
+    assert {"caustic_active", "caustic_device", "bleach_active", "bleach_device"} <= exogenous_names
 
 
 def test_scrubber_rejects_a_supervisory_period_between_process_steps():

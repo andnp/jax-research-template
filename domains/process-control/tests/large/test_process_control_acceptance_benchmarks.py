@@ -59,7 +59,7 @@ CASES = (
     BenchmarkCase(
         "h2s_scrubber",
         lambda: make_h2s_scrubber_environment().model,
-        "ph_sensor",
+        "ph",
         "ph",
         # The ph_setpoint action only applies in the loop's remote mode (code 32); a mid-range mode code is local.
         pinned_exogenous={"caustic_mode": 32.0},

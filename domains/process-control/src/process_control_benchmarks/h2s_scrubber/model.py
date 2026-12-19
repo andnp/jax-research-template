@@ -1,35 +1,23 @@
-"""Flowsheet binding for the identified H2S scrubber."""
+"""Plant binding for the identified H2S scrubber."""
 
 from collections.abc import Mapping
 
 import jax
 import jax.numpy as jnp
+from process_control.authoring import Action, Equipment, EquipmentPort, Exogenous, Measurement, PIDLoop, Plant
 from process_control.controllers.loop_mode import LoopModeCodes
 from process_control.controllers.pi_controller import PIControllerParams
 from process_control.controllers.pid_instrument import PIDLoopInstrument, PIDLoopParams
-from process_control.flowsheet import Node, Port, build_flowsheet
 from process_control.instrumentation import (
-    ActuatorBinding,
-    InputSignalSpec,
-    Instrumentation,
-    LoopBinding,
-    LoopSetpoint,
-    PassthroughInstrument,
     RampLimitedPump,
     RampPumpParams,
     ResponseAnalyzerInstrument,
     ResponseAnalyzerParams,
-    SensorBinding,
-    actuator_output_signal,
 )
 from process_control.integration_policy import finite_only_policy
-from process_control.measurements import (
-    DiagnosticReference,
-    input_signal_reference,
-)
-from process_control.model import ActionSpec, BoundModel, ExogenousSpec, Interface, Params, SensorSpec, bind
+from process_control.measurements import ActuatorOutput, DiagnosticReference, input_signal_reference
+from process_control.model import BoundModel, Params
 from process_control.streams import Stream
-from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA
 from process_control.units.h2s_scrubber.plant import (
     BLEACH_ACTIVE,
     BLEACH_DEVICE,
@@ -57,7 +45,6 @@ from process_control.units.h2s_scrubber.plant import (
     MAKEUP_MODE,
     MAKEUP_VALVE_OPEN,
     RECIRC_FLOW,
-    STEP_COLUMN,
     STEP_HOURS,
     TIME_FRACTION,
     ScrubberPlantParams,
@@ -68,9 +55,10 @@ from process_control.units.holdup import HoldupParams
 from process_control_benchmarks.h2s_scrubber.config import H2SScrubberConfig
 from process_control_benchmarks.h2s_scrubber.makeup_valve import MakeupValveActuator, MakeupValveController, MakeupValveParams
 
+SCRUBBER = "scrubber"
+
 
 def build_h2s_scrubber_model(config: H2SScrubberConfig) -> BoundModel:
-    unit = ScrubberPlantUnit(config.sulfate_fraction)
     node_params = ScrubberPlantParams(
         sump=_sump_params(config),
         liquid=config.liquid,
@@ -81,64 +69,19 @@ def build_h2s_scrubber_model(config: H2SScrubberConfig) -> BoundModel:
         energy_kwh_per_m3=jnp.asarray(config.costs.recirc_kwh_per_m3),
         energy_kwh_per_l_dose=jnp.asarray(config.costs.pump_kwh_per_l),
     )
-    routes = {
-        RECIRC_FLOW: RECIRC_FLOW,
-        CAUSTIC_FLOW: CAUSTIC_FLOW,
-        BLEACH_FLOW: BLEACH_FLOW,
-        CAUSTIC_ACTIVE: CAUSTIC_ACTIVE,
-        CAUSTIC_DEVICE: CAUSTIC_DEVICE,
-        BLEACH_ACTIVE: BLEACH_ACTIVE,
-        BLEACH_DEVICE: BLEACH_DEVICE,
-        BLEACH_PUMP_FLOW_RATES: BLEACH_PUMP_FLOW_RATES,
-        MAKEUP_FLOW: MAKEUP_FLOW,
-        MAKEUP_VALVE_OPEN: MAKEUP_VALVE_OPEN,
-        GAS_FLOW: GAS_FLOW,
-        INLET_H2S: INLET_H2S,
-        GAS_TEMPERATURE: GAS_TEMPERATURE,
-        INLET_CO2: INLET_CO2,
-        MAKEUP_ALKALINITY: MAKEUP_ALKALINITY,
-        CONTACTOR_SCALE: CONTACTOR_SCALE,
-        STEP_HOURS: STEP_HOURS,
-        STEP_COLUMN: STEP_COLUMN,
-        TIME_FRACTION: TIME_FRACTION,
-        CAUSTIC_MODE: CAUSTIC_MODE,
-        CAUSTIC_SETPOINT_WEIGHT: CAUSTIC_SETPOINT_WEIGHT,
-        CAUSTIC_LOCAL_SETPOINT: CAUSTIC_LOCAL_SETPOINT,
-        CAUSTIC_MANUAL_OUTPUT: CAUSTIC_MANUAL_OUTPUT,
-        BLEACH_MODE: BLEACH_MODE,
-        BLEACH_LOCAL_SETPOINT: BLEACH_LOCAL_SETPOINT,
-        BLEACH_MANUAL_OUTPUT: BLEACH_MANUAL_OUTPUT,
-        MAKEUP_MODE: MAKEUP_MODE,
-        MAKEUP_LOCAL_SETPOINT: MAKEUP_LOCAL_SETPOINT,
-        MAKEUP_MANUAL_OUTPUT: MAKEUP_MANUAL_OUTPUT,
-    }
-    flowsheet = build_flowsheet(
-        {
-            "scrubber": Node(
-                unit,
-                node_params,
-                routes,
-                step_sampler=unit,
-                sampled_inputs=(STEP_COLUMN,),
-                policy=finite_only_policy(),
-            )
-        },
-        (),
-        {},
-        {"overflow": Port("scrubber", "overflow"), "recirculation": Port("scrubber", "recirculation")},
+    scrubber = Equipment(
+        SCRUBBER, ScrubberPlantUnit(config.sulfate_fraction), node_params, finite_only_policy(), _inputs(config)
     )
-    instrumentation = _instrumentation(config)
-    interface = _interface(config)
 
     def initial_state(params: Params, _inlets: Mapping[str, Stream]) -> Mapping[str, object]:
-        node = params.nodes["scrubber"]
+        node = params.nodes[SCRUBBER]
         if not isinstance(node, ScrubberPlantParams):
             raise TypeError("scrubber node parameters must be ScrubberPlantParams")
         sump = node.sump
         if sump.geometry is None:
             raise ValueError("scrubber sump requires level geometry")
         return {
-            "scrubber": initial_plant_state(
+            SCRUBBER: initial_plant_state(
                 sump.geometry.volume_m3(config.sump.nominal_level_m),
                 jnp.asarray(config.sump.initial_temperature_c),
                 config.sulfate_fraction,
@@ -148,16 +91,14 @@ def build_h2s_scrubber_model(config: H2SScrubberConfig) -> BoundModel:
             )
         }
 
-    return bind(
-        flowsheet,
-        instrumentation,
-        interface,
-        control_period=config.dt,
-        substeps=16,
-        initial_state=initial_state,
-        initial_modes={},
-        integrator="rk4",
+    plant = Plant(
+        (scrubber,),
+        (),
+        {},
+        {"overflow": _port("overflow"), "recirculation": _port("recirculation")},
+        _measurements(config),
     )
+    return plant.bind((config.dt, "h"), 16, initial_state)
 
 
 def _sump_params(config: H2SScrubberConfig) -> HoldupParams:
@@ -172,338 +113,138 @@ def _sump_params(config: H2SScrubberConfig) -> HoldupParams:
     )
 
 
-def _instrumentation(config: H2SScrubberConfig) -> Instrumentation:
+def _inputs(config: H2SScrubberConfig) -> dict[str, Action | Exogenous | PIDLoop]:
+    """The scrubber's boundary signals and loops, declared in the interface's exogenous order."""
     modes = config.loop_modes
     ph = config.caustic
     orp = config.bleach
     makeup = config.makeup
-    sensors = {
-        "true_ph": SensorBinding(
-    PassthroughInstrument(),
-    "true_ph_sensor",
-    (),
-    "pH",
-    _diagnostic_read("ph"),
-),
-        "true_orp": SensorBinding(
-    PassthroughInstrument(),
-    "true_orp_sensor",
-    (),
-    "mV",
-    _diagnostic_read("orp"),
-),
-        "ph": SensorBinding(
-    ResponseAnalyzerInstrument(noise_period_h=config.dt),
-    "ph_sensor",
-    (),
-    "pH",
-    _diagnostic_read("ph"),
-),
-        "orp": SensorBinding(
-    ResponseAnalyzerInstrument(noise_period_h=config.dt),
-    "orp_sensor",
-    (),
-    "mV",
-    _diagnostic_read("orp"),
-),
-        "outlet_h2s": SensorBinding(
-    ResponseAnalyzerInstrument(noise_period_h=config.dt),
-    "outlet_h2s_sensor",
-    (),
-    "ppmv",
-    _diagnostic_read("outlet_h2s"),
-),
-        "inlet_h2s": SensorBinding(
-    ResponseAnalyzerInstrument(noise_period_h=config.dt),
-    "inlet_h2s_sensor",
-    (),
-    "ppmv",
-    input_signal_reference(INLET_H2S),
-),
-        "gas_flow": SensorBinding(
-    PassthroughInstrument(),
-    "gas_flow_sensor",
-    (),
-    "m3/h",
-    input_signal_reference(GAS_FLOW),
-),
-        "removal": SensorBinding(
-    PassthroughInstrument(),
-    "removal_sensor",
-    (),
-    "fraction",
-    _diagnostic_read("removal_efficiency"),
-),
-        "level": SensorBinding(
-    PassthroughInstrument(),
-    "level_sensor",
-    (),
-    "m",
-    _diagnostic_read("level_m"),
-),
-        "caustic_flow": SensorBinding(
-    PassthroughInstrument(),
-    "caustic_flow_sensor",
-    (),
-    "L/h",
-    _diagnostic_read("caustic_flow_l_h"),
-),
-        "bleach_flow": SensorBinding(
-    PassthroughInstrument(),
-    "bleach_flow_sensor",
-    (),
-    "L/h",
-    _diagnostic_read("bleach_flow_l_h"),
-),
-        "makeup_flow": SensorBinding(
-    PassthroughInstrument(),
-    "makeup_flow_sensor",
-    (),
-    "L/min",
-    _diagnostic_read("makeup_flow_l_min"),
-),
-        "caustic_volume_total": SensorBinding(
-    PassthroughInstrument(),
-    "caustic_volume_total_sensor",
-    (),
-    "L",
-    _diagnostic_read("caustic_volume_l"),
-),
-        "bleach_volume_total": SensorBinding(
-    PassthroughInstrument(),
-    "bleach_volume_total_sensor",
-    (),
-    "L",
-    _diagnostic_read("bleach_volume_l"),
-),
-        "makeup_volume_total": SensorBinding(
-    PassthroughInstrument(),
-    "makeup_volume_total_sensor",
-    (),
-    "L",
-    _diagnostic_read("makeup_volume_l"),
-),
-        "energy_total": SensorBinding(
-    PassthroughInstrument(),
-    "energy_total_sensor",
-    (),
-    "kWh",
-    _diagnostic_read("energy_kwh"),
-),
-        "sump_temperature": SensorBinding(
-    PassthroughInstrument(),
-    "sump_temperature_sensor",
-    (),
-    "degC",
-    _diagnostic_read("sump_temperature_c"),
-),
-        "caustic_pump": SensorBinding(
-    PassthroughInstrument(),
-    "caustic_pump_sensor",
-    (),
-    "rpm",
-    _actuator_read("caustic"),
-),
-        "bleach_pump": SensorBinding(
-    PassthroughInstrument(),
-    "bleach_pump_sensor",
-    (),
-    "rpm",
-    _actuator_read("bleach"),
-),
-        "time_fraction": SensorBinding(
-    PassthroughInstrument(),
-    "time_fraction_sensor",
-    (),
-    "fraction",
-    input_signal_reference(TIME_FRACTION),
-),
+    operation = {
+        CAUSTIC_ACTIVE: Exogenous("caustic_active", "fraction", 0.0, 1.0),
+        CAUSTIC_DEVICE: Exogenous("caustic_device", "dimensionless", 0.0, 1.0),
+        BLEACH_ACTIVE: Exogenous("bleach_active", "fraction", 0.0, 1.0),
+        BLEACH_DEVICE: Exogenous("bleach_device", "dimensionless", 0.0, 1.0),
+        BLEACH_PUMP_FLOW_RATES: Exogenous("bleach_pump_flow_rates", "L/h/rpm", (0.0, 0.0), (10.0, 10.0), shape=(2,)),
+        CAUSTIC_MODE: Exogenous("caustic_mode", "dimensionless", 0.0, 100.0),
+        CAUSTIC_SETPOINT_WEIGHT: Exogenous("caustic_setpoint_weight", "dimensionless", 0.0, 3.0),
+        CAUSTIC_LOCAL_SETPOINT: Exogenous("caustic_local_setpoint", "pH", 0.0, 14.0),
+        CAUSTIC_MANUAL_OUTPUT: Exogenous("caustic_manual_output", "rpm", 0.0, 125.0),
+        BLEACH_MODE: Exogenous("bleach_mode", "dimensionless", 0.0, 100.0),
+        BLEACH_LOCAL_SETPOINT: Exogenous("bleach_local_setpoint", "mV", -1000.0, 1000.0),
+        BLEACH_MANUAL_OUTPUT: Exogenous("bleach_manual_output", "rpm", 0.0, 125.0),
+        MAKEUP_MODE: Exogenous("makeup_mode", "dimensionless", 0.0, 100.0),
+        MAKEUP_LOCAL_SETPOINT: Exogenous("makeup_local_setpoint", "L/min", 0.0, config.makeup.flow_max_l_per_min),
+        MAKEUP_MANUAL_OUTPUT: Exogenous("makeup_manual_output", "%", 0.0, 100.0),
     }
-    caustic_pump = RampLimitedPump()
-    bleach_pump = RampLimitedPump()
-    makeup_pump = RampLimitedPump()
-    actuators = {
-        "caustic": ActuatorBinding(
-            caustic_pump,
-            CAUSTIC_FLOW,
-            "caustic_actuator",
-            (),
-            "rpm",
-            active_signal=CAUSTIC_ACTIVE,
-            continuous=caustic_pump.continuous_input,
-        ),
-        "bleach": ActuatorBinding(
-            bleach_pump,
-            BLEACH_FLOW,
-            "bleach_actuator",
-            (),
-            "rpm",
-            active_signal=BLEACH_ACTIVE,
-            continuous=bleach_pump.continuous_input,
-        ),
-        "makeup": ActuatorBinding(
-            makeup_pump,
-            MAKEUP_FLOW,
-            "makeup_actuator",
-            (),
-            "%",
-            continuous=makeup_pump.continuous_input,
-        ),
-        "makeup_valve": ActuatorBinding(
-            MakeupValveActuator(), MAKEUP_VALVE_OPEN, "makeup_valve", (), "fraction",
-        ),
-    }
-    loops = {
-        "caustic": LoopBinding(
-            PIDLoopInstrument(modes), "ph", "caustic", "ph_setpoint", "caustic_loop", (), "pH",
-            param_signals={
-                "mode": CAUSTIC_MODE,
-                "local_setpoint": CAUSTIC_LOCAL_SETPOINT,
-                "manual_output": CAUSTIC_MANUAL_OUTPUT,
-                "setpoint_weight": CAUSTIC_SETPOINT_WEIGHT,
-            },
-        ),
-        "bleach": LoopBinding(
-            PIDLoopInstrument(modes), "orp", "bleach", "orp_setpoint", "bleach_loop", (), "mV",
-            param_signals={
-                "mode": BLEACH_MODE,
-                "local_setpoint": BLEACH_LOCAL_SETPOINT,
-                "manual_output": BLEACH_MANUAL_OUTPUT,
-            },
-        ),
-        "makeup": LoopBinding(
-            PIDLoopInstrument(modes), "makeup_flow", "makeup", "makeup_setpoint", "makeup_loop", (), "L/min",
-            param_signals={
-                "mode": MAKEUP_MODE,
-                "local_setpoint": MAKEUP_LOCAL_SETPOINT,
-                "manual_output": MAKEUP_MANUAL_OUTPUT,
-            },
-        ),
-        "makeup_valve": LoopBinding(
-            MakeupValveController(), "level", "makeup_valve", None, "makeup_valve", (), "m",
-        ),
-    }
-    signals = {
-        RECIRC_FLOW: InputSignalSpec((), "m3/h"),
-        CAUSTIC_ACTIVE: InputSignalSpec((), "fraction"),
-        CAUSTIC_DEVICE: InputSignalSpec((), "dimensionless"),
-        BLEACH_ACTIVE: InputSignalSpec((), "fraction"),
-        BLEACH_DEVICE: InputSignalSpec((), "dimensionless"),
-        BLEACH_PUMP_FLOW_RATES: InputSignalSpec((2,), "L/h/rpm"),
-        GAS_FLOW: InputSignalSpec((), "m3/h"),
-        INLET_H2S: InputSignalSpec((), "ppmv"),
-        GAS_TEMPERATURE: InputSignalSpec((), "degC"),
-        INLET_CO2: InputSignalSpec((), "ppmv"),
-        MAKEUP_ALKALINITY: InputSignalSpec((), "mol/m3"),
-        CONTACTOR_SCALE: InputSignalSpec((), "dimensionless"),
-        STEP_HOURS: InputSignalSpec((), "h"),
-        TIME_FRACTION: InputSignalSpec((), "fraction"),
-        CAUSTIC_MODE: InputSignalSpec((), "dimensionless"),
-        CAUSTIC_SETPOINT_WEIGHT: InputSignalSpec((), "dimensionless"),
-        CAUSTIC_LOCAL_SETPOINT: InputSignalSpec((), "pH"),
-        CAUSTIC_MANUAL_OUTPUT: InputSignalSpec((), "rpm"),
-        BLEACH_MODE: InputSignalSpec((), "dimensionless"),
-        BLEACH_LOCAL_SETPOINT: InputSignalSpec((), "mV"),
-        BLEACH_MANUAL_OUTPUT: InputSignalSpec((), "rpm"),
-        MAKEUP_MODE: InputSignalSpec((), "dimensionless"),
-        MAKEUP_LOCAL_SETPOINT: InputSignalSpec((), "L/min"),
-        MAKEUP_MANUAL_OUTPUT: InputSignalSpec((), "%"),
-        MAKEUP_VALVE_OPEN: InputSignalSpec((), "fraction"),
-        STEP_COLUMN: InputSignalSpec(
-            (len(LIQUID_SCHEMA.names) + 6,),
-            ("pH", "mV", "ppmv", "fraction", *("mol/h",) * len(LIQUID_SCHEMA.names), "mol/h", "dimensionless"),
-        ),
-        **{binding.signal: InputSignalSpec(binding.shape, binding.command_unit) for binding in actuators.values()},
-    }
-    default_params = {
-        "ph_sensor": _response_params(ph.sensor_t90, ph.sensor_noise, 14.0),
-        "orp_sensor": _response_params(orp.sensor_t90, orp.sensor_noise, 1000.0),
-        "inlet_h2s_sensor": _analyzer_params(config.analyzers.inlet_min_ppm, config.analyzers.inlet_max_ppm),
-        "outlet_h2s_sensor": _analyzer_params(config.analyzers.outlet_min_ppm, config.analyzers.outlet_max_ppm),
-        **{f"{name}_sensor": None for name in (
-            "true_ph", "true_orp", "gas_flow", "removal", "level", "caustic_flow", "bleach_flow",
-            "makeup_flow", "sump_temperature", "caustic_pump", "bleach_pump", "time_fraction",
-            "caustic_volume_total", "bleach_volume_total", "makeup_volume_total", "energy_total",
-        )},
-        "caustic_actuator": _ramp_params(
-            ph.controller.output_min, ph.controller.output_max, ph.max_ramp, ph.controller.ff, ph.stop_rpm,
-        ),
-        "bleach_actuator": _ramp_params(
-            orp.controller.output_min, orp.controller.output_max, orp.max_ramp, orp.controller.ff, orp.stop_rpm,
-        ),
-        "makeup_actuator": _ramp_params(makeup.controller.output_min, makeup.controller.output_max, makeup.max_ramp, makeup.controller.ff),
-        "caustic_loop": _pi_params(ph.controller, modes),
-        "bleach_loop": _pi_params(orp.controller, modes),
-        "makeup_loop": _pi_params(makeup.controller, modes),
-        "makeup_valve": MakeupValveParams(
-            jnp.asarray(makeup.close_level_mm),
-            jnp.asarray(makeup.reopen_level_mm),
-            jnp.asarray(config.sump.nominal_level_m * 1000.0 >= makeup.close_level_mm),
-        ),
-    }
-    return Instrumentation(sensors, actuators, loops, signals, default_params)
-
-
-def _interface(config: H2SScrubberConfig) -> Interface:
-    action_specs = (
-        ActionSpec("ph_setpoint", (), "pH", config.caustic.setpoint.low, config.caustic.setpoint.high, LoopSetpoint('caustic')),
-        ActionSpec("orp_setpoint", (), "mV", config.bleach.setpoint.low, config.bleach.setpoint.high, LoopSetpoint('bleach')),
-        ActionSpec("makeup_setpoint", (), "L/min", config.makeup.setpoint.low, config.makeup.setpoint.high, LoopSetpoint('makeup')),
+    caustic = PIDLoop(
+        "caustic", "ph", "rpm", _pi_params(ph.controller, modes), RampLimitedPump(),
+        _ramp_params(ph.controller.output_min, ph.controller.output_max, ph.max_ramp, ph.controller.ff, ph.stop_rpm),
+        Action("ph_setpoint", "pH", ph.setpoint.low, ph.setpoint.high),
+        PIDLoopInstrument(modes),
+        {
+            "mode": operation[CAUSTIC_MODE],
+            "local_setpoint": operation[CAUSTIC_LOCAL_SETPOINT],
+            "manual_output": operation[CAUSTIC_MANUAL_OUTPUT],
+            "setpoint_weight": operation[CAUSTIC_SETPOINT_WEIGHT],
+        },
+        active=operation[CAUSTIC_ACTIVE],
     )
-    exogenous_specs = (
-        ExogenousSpec("recirc_flow", RECIRC_FLOW, (), "m3/h", 0.0, max(100.0, config.recirc_flow)),
-        ExogenousSpec("caustic_active", CAUSTIC_ACTIVE, (), "fraction", 0.0, 1.0),
-        ExogenousSpec("caustic_device", CAUSTIC_DEVICE, (), "dimensionless", 0.0, 1.0),
-        ExogenousSpec("bleach_active", BLEACH_ACTIVE, (), "fraction", 0.0, 1.0),
-        ExogenousSpec("bleach_device", BLEACH_DEVICE, (), "dimensionless", 0.0, 1.0),
-        ExogenousSpec("bleach_pump_flow_rates", BLEACH_PUMP_FLOW_RATES, (2,), "L/h/rpm", (0.0, 0.0), (10.0, 10.0)),
-        ExogenousSpec("caustic_mode", CAUSTIC_MODE, (), "dimensionless", 0.0, 100.0),
-        ExogenousSpec("caustic_setpoint_weight", CAUSTIC_SETPOINT_WEIGHT, (), "dimensionless", 0.0, 3.0),
-        ExogenousSpec("caustic_local_setpoint", CAUSTIC_LOCAL_SETPOINT, (), "pH", 0.0, 14.0),
-        ExogenousSpec("caustic_manual_output", CAUSTIC_MANUAL_OUTPUT, (), "rpm", 0.0, 125.0),
-        ExogenousSpec("bleach_mode", BLEACH_MODE, (), "dimensionless", 0.0, 100.0),
-        ExogenousSpec("bleach_local_setpoint", BLEACH_LOCAL_SETPOINT, (), "mV", -1000.0, 1000.0),
-        ExogenousSpec("bleach_manual_output", BLEACH_MANUAL_OUTPUT, (), "rpm", 0.0, 125.0),
-        ExogenousSpec("makeup_mode", MAKEUP_MODE, (), "dimensionless", 0.0, 100.0),
-        ExogenousSpec("makeup_local_setpoint", MAKEUP_LOCAL_SETPOINT, (), "L/min", 0.0, config.makeup.flow_max_l_per_min),
-        ExogenousSpec("makeup_manual_output", MAKEUP_MANUAL_OUTPUT, (), "%", 0.0, 100.0),
-        ExogenousSpec("gas_flow", GAS_FLOW, (), "m3/h", 0.0, config.gas_source.max_gas_flow),
-        ExogenousSpec("inlet_h2s", INLET_H2S, (), "ppmv", 0.0, 100_000.0),
-        ExogenousSpec("gas_temperature", GAS_TEMPERATURE, (), "degC", -50.0, 100.0),
-        ExogenousSpec("inlet_co2", INLET_CO2, (), "ppmv", 0.0, 100_000.0),
-        ExogenousSpec("makeup_alkalinity", MAKEUP_ALKALINITY, (), "mol/m3", 0.0, 10_000.0),
-        ExogenousSpec("contactor_scale", CONTACTOR_SCALE, (), "dimensionless", 0.0, 100.0),
-        ExogenousSpec("step_hours", STEP_HOURS, (), "h", config.dt, config.dt),
-        ExogenousSpec("time_fraction", TIME_FRACTION, (), "fraction", 0.0, 1.0),
+    bleach = PIDLoop(
+        "bleach", "orp", "rpm", _pi_params(orp.controller, modes), RampLimitedPump(),
+        _ramp_params(orp.controller.output_min, orp.controller.output_max, orp.max_ramp, orp.controller.ff, orp.stop_rpm),
+        Action("orp_setpoint", "mV", orp.setpoint.low, orp.setpoint.high),
+        PIDLoopInstrument(modes),
+        {
+            "mode": operation[BLEACH_MODE],
+            "local_setpoint": operation[BLEACH_LOCAL_SETPOINT],
+            "manual_output": operation[BLEACH_MANUAL_OUTPUT],
+        },
+        active=operation[BLEACH_ACTIVE],
     )
-    sensor_specs = tuple(
-        SensorSpec(name, (), unit, low, high, name)
-        for name, unit, low, high in (
-            ("true_ph", "pH", 0.0, 14.0), ("true_orp", "mV", -1000.0, 1000.0),
-            ("ph", "pH", 0.0, 14.0), ("orp", "mV", -1000.0, 1000.0),
-            ("outlet_h2s", "ppmv", 0.0, config.analyzers.outlet_max_ppm),
-            ("inlet_h2s", "ppmv", 0.0, config.analyzers.inlet_max_ppm),
-            ("gas_flow", "m3/h", 0.0, config.gas_source.max_gas_flow),
-            ("removal", "fraction", 0.0, 1.0), ("level", "m", 0.0, config.sump.level_max_m),
-            ("caustic_flow", "L/h", 0.0, 1000.0), ("bleach_flow", "L/h", 0.0, 1000.0),
-            ("makeup_flow", "L/min", 0.0, config.makeup.flow_max_l_per_min),
-            ("caustic_volume_total", "L", 0.0, 1.0e12),
-            ("bleach_volume_total", "L", 0.0, 1.0e12),
-            ("makeup_volume_total", "L", 0.0, 1.0e12),
-            ("energy_total", "kWh", 0.0, 1.0e12),
-            ("sump_temperature", "degC", -50.0, 100.0), ("caustic_pump", "rpm", 0.0, 125.0),
-            ("bleach_pump", "rpm", 0.0, 125.0), ("time_fraction", "fraction", 0.0, 1.0),
-        )
+    makeup_loop = PIDLoop(
+        "makeup", "makeup_flow", "%", _pi_params(makeup.controller, modes), RampLimitedPump(),
+        _ramp_params(makeup.controller.output_min, makeup.controller.output_max, makeup.max_ramp, makeup.controller.ff),
+        Action("makeup_setpoint", "L/min", makeup.setpoint.low, makeup.setpoint.high),
+        PIDLoopInstrument(modes),
+        {
+            "mode": operation[MAKEUP_MODE],
+            "local_setpoint": operation[MAKEUP_LOCAL_SETPOINT],
+            "manual_output": operation[MAKEUP_MANUAL_OUTPUT],
+        },
     )
-    return Interface(action_specs, exogenous_specs, sensor_specs)
+    # The valve's controller and actuator read the same thresholds and initial position, so both carry a copy.
+    valve = MakeupValveParams(
+        jnp.asarray(makeup.close_level_mm),
+        jnp.asarray(makeup.reopen_level_mm),
+        jnp.asarray(config.sump.nominal_level_m * 1000.0 >= makeup.close_level_mm),
+    )
+    makeup_valve = PIDLoop(
+        "makeup_valve", "level", "fraction", valve, MakeupValveActuator(), valve, controller=MakeupValveController()
+    )
+    return {
+        RECIRC_FLOW: Exogenous("recirc_flow", "m3/h", 0.0, max(100.0, config.recirc_flow)),
+        CAUSTIC_FLOW: caustic,
+        BLEACH_FLOW: bleach,
+        MAKEUP_FLOW: makeup_loop,
+        MAKEUP_VALVE_OPEN: makeup_valve,
+        **operation,
+        GAS_FLOW: Exogenous("gas_flow", "m3/h", 0.0, config.gas_source.max_gas_flow),
+        INLET_H2S: Exogenous("inlet_h2s", "ppmv", 0.0, 100_000.0),
+        GAS_TEMPERATURE: Exogenous("gas_temperature", "degC", -50.0, 100.0),
+        INLET_CO2: Exogenous("inlet_co2", "ppmv", 0.0, 100_000.0),
+        MAKEUP_ALKALINITY: Exogenous("makeup_alkalinity", "mol/m3", 0.0, 10_000.0),
+        CONTACTOR_SCALE: Exogenous("contactor_scale", "dimensionless", 0.0, 100.0),
+        STEP_HOURS: Exogenous("step_hours", "h", config.dt, config.dt),
+        TIME_FRACTION: Exogenous("time_fraction", "fraction", 0.0, 1.0),
+    }
 
 
-def _diagnostic_read(name: str):
-    return DiagnosticReference("scrubber", name)
+def _measurements(config: H2SScrubberConfig) -> tuple[Measurement, ...]:
+    ph = config.caustic
+    orp = config.bleach
+    analyzer = ResponseAnalyzerInstrument(noise_period_h=config.dt)
+    return (
+        Measurement("true_ph", _diagnostic("ph"), "pH", 0.0, 14.0),
+        Measurement("true_orp", _diagnostic("orp"), "mV", -1000.0, 1000.0),
+        Measurement("ph", _diagnostic("ph"), "pH", 0.0, 14.0, analyzer, _response_params(ph.sensor_t90, ph.sensor_noise, 14.0)),
+        Measurement(
+            "orp", _diagnostic("orp"), "mV", -1000.0, 1000.0, analyzer, _response_params(orp.sensor_t90, orp.sensor_noise, 1000.0)
+        ),
+        Measurement(
+            "outlet_h2s", _diagnostic("outlet_h2s"), "ppmv", 0.0, config.analyzers.outlet_max_ppm, analyzer,
+            _analyzer_params(config.analyzers.outlet_min_ppm, config.analyzers.outlet_max_ppm),
+        ),
+        Measurement(
+            "inlet_h2s", input_signal_reference(_signal(INLET_H2S)), "ppmv", 0.0, config.analyzers.inlet_max_ppm, analyzer,
+            _analyzer_params(config.analyzers.inlet_min_ppm, config.analyzers.inlet_max_ppm),
+        ),
+        Measurement("gas_flow", input_signal_reference(_signal(GAS_FLOW)), "m3/h", 0.0, config.gas_source.max_gas_flow),
+        Measurement("removal", _diagnostic("removal_efficiency"), "fraction", 0.0, 1.0),
+        Measurement("level", _diagnostic("level_m"), "m", 0.0, config.sump.level_max_m),
+        Measurement("caustic_flow", _diagnostic("caustic_flow_l_h"), "L/h", 0.0, 1000.0),
+        Measurement("bleach_flow", _diagnostic("bleach_flow_l_h"), "L/h", 0.0, 1000.0),
+        Measurement("makeup_flow", _diagnostic("makeup_flow_l_min"), "L/min", 0.0, config.makeup.flow_max_l_per_min),
+        Measurement("caustic_volume_total", _diagnostic("caustic_volume_l"), "L", 0.0, 1.0e12),
+        Measurement("bleach_volume_total", _diagnostic("bleach_volume_l"), "L", 0.0, 1.0e12),
+        Measurement("makeup_volume_total", _diagnostic("makeup_volume_l"), "L", 0.0, 1.0e12),
+        Measurement("energy_total", _diagnostic("energy_kwh"), "kWh", 0.0, 1.0e12),
+        Measurement("sump_temperature", _diagnostic("sump_temperature_c"), "degC", -50.0, 100.0),
+        Measurement("caustic_pump", ActuatorOutput(_signal(CAUSTIC_FLOW)), "rpm", 0.0, 125.0),
+        Measurement("bleach_pump", ActuatorOutput(_signal(BLEACH_FLOW)), "rpm", 0.0, 125.0),
+        Measurement("time_fraction", input_signal_reference(_signal(TIME_FRACTION)), "fraction", 0.0, 1.0),
+    )
 
 
-def _actuator_read(name: str):
-    return input_signal_reference(actuator_output_signal(name))
+def _port(port: str) -> EquipmentPort:
+    return EquipmentPort(SCRUBBER, port)
+
+
+def _signal(port: str) -> str:
+    return f"{SCRUBBER}.{port}"
+
+
+def _diagnostic(name: str) -> DiagnosticReference:
+    return DiagnosticReference(SCRUBBER, name)
 
 
 def _response_params(t90: float, noise_std: float, high: float) -> ResponseAnalyzerParams:
