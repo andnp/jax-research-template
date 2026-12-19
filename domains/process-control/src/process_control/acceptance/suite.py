@@ -1,0 +1,304 @@
+"""One-call acceptance runner: supply a build and its gate inputs once, get every gate's verdict (ADR 008).
+
+    config = AcceptanceConfig(
+        build=build, params=params, initial=initial, actions=actions, exogenous=exogenous, key=key,
+        boundary=BoundaryInput(rows=recorded, tolerance=1e-4),
+        heldout=HeldoutInput(rows=held_out, thresholds={"lt_a": SensorThreshold("m", rmse=0.002, peak=0.005)}),
+        batched=BatchedInput(lanes=2, changed_lane=1, change_index=0, command="inflow_a", delta=1.0, first_affected=1),
+        closure=ClosureInput(scopes={"tank_a.water": ("a.inflow", "a.outflow", "a.spill")}, thresholds={"water": 1e-4}),
+        spill=SpillInput(initial=crossing, action=action, exogenous=step_exogenous, inventory="tank_a.water",
+                         transfer_keys=("a.inflow", "a.outflow", "a.spill"), spill_key="a.spill",
+                         expected_spill=0.3, threshold=0.002),
+        delay=DelayInput(delayed=slower_lag, sensor_paths=("sensor.lag_a",), measurement_sensors=("lt_a",)),
+        accounting=AccountingInput(always_changing=("lt_a", "lt_b")),
+        faults=FaultInput(cases=(FaultCase("swapped sensors", run_swapped),)),
+    )
+    report = run_acceptance(config)
+    print(report.to_markdown())
+
+A gate whose input is None reports UNAVAILABLE with "not configured: <field>". Acceptance requires every gate to PASS.
+No published source: implements ADR 008.
+"""
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+
+import jax
+
+from process_control.acceptance import accounting, batched, boundary, closure, delay, faults, heldout, spill
+from process_control.acceptance.adapter import Build, ParameterVector
+from process_control.acceptance.faults import FaultCase
+from process_control.acceptance.heldout import SensorThreshold
+from process_control.acceptance.report import GateResult, Verdict, unavailable
+
+
+@dataclass(frozen=True, slots=True)
+class BoundaryInput:
+    """Recorded rows for G1 (N+1 boundaries per sensor) and the alignment tolerance."""
+
+    rows: Mapping[str, jax.Array]
+    tolerance: float
+
+
+@dataclass(frozen=True, slots=True)
+class HeldoutInput:
+    """Held-out recorded rows for G2 and the per-sensor limits they must meet."""
+
+    rows: Mapping[str, jax.Array]
+    thresholds: Mapping[str, SensorThreshold]
+
+
+@dataclass(frozen=True, slots=True)
+class BatchedInput:
+    """G3 lane setup: the perturbed command, its lane, interval and size, and the first boundary it must reach."""
+
+    lanes: int
+    changed_lane: int
+    change_index: int
+    command: str
+    delta: float
+    first_affected: int
+
+
+@dataclass(frozen=True, slots=True)
+class ClosureInput:
+    """G4 inventory scopes with their transfer keys, and thresholds keyed by basis."""
+
+    scopes: Mapping[str, Sequence[str]]
+    thresholds: Mapping[str, float]
+
+
+@dataclass(frozen=True, slots=True)
+class SpillInput[ExogenousT]:
+    """G5 single interval that crosses capacity, with the oracle's spill volume."""
+
+    initial: Mapping[str, jax.Array]
+    action: Mapping[str, jax.Array]
+    exogenous: ExogenousT
+    inventory: str
+    transfer_keys: Sequence[str]
+    spill_key: str
+    expected_spill: float
+    threshold: float
+
+
+@dataclass(frozen=True, slots=True)
+class DelayInput:
+    """G6: a vector that differs from the base only in sensor-dynamics coordinates, and the sensors that must move."""
+
+    delayed: ParameterVector
+    sensor_paths: Sequence[str]
+    measurement_sensors: Sequence[str]
+
+
+@dataclass(frozen=True, slots=True)
+class AccountingInput:
+    """G8: sensors whose bitwise repeat marks an interval as held."""
+
+    always_changing: Sequence[str]
+
+
+@dataclass(frozen=True, slots=True)
+class FaultInput:
+    """G7: faulted runs that must each produce a FAIL; each run is a FaultCase callable."""
+
+    cases: Sequence[FaultCase]
+
+
+@dataclass(frozen=True, slots=True)
+class AcceptanceConfig[ExogenousT]:
+    """Everything an author supplies once. Each optional input enables its gate; None leaves the gate UNAVAILABLE."""
+
+    build: Build[ExogenousT]
+    params: ParameterVector
+    initial: Mapping[str, jax.Array]
+    actions: Mapping[str, jax.Array]
+    exogenous: ExogenousT
+    key: jax.Array
+    boundary: BoundaryInput | None = None
+    heldout: HeldoutInput | None = None
+    batched: BatchedInput | None = None
+    closure: ClosureInput | None = None
+    spill: SpillInput[ExogenousT] | None = None
+    delay: DelayInput | None = None
+    accounting: AccountingInput | None = None
+    faults: FaultInput | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class AcceptanceReport:
+    """Gate results in G1..G8 order with the overall verdict and a markdown rendering."""
+
+    results: tuple[GateResult, ...]
+
+    @property
+    def verdict(self) -> Verdict:
+        """FAIL if any gate fails, otherwise UNAVAILABLE if any gate is unavailable, otherwise PASS."""
+        verdicts = {result.verdict for result in self.results}
+        if Verdict.FAIL in verdicts:
+            return Verdict.FAIL
+        if Verdict.UNAVAILABLE in verdicts:
+            return Verdict.UNAVAILABLE
+        return Verdict.PASS
+
+    def to_markdown(self) -> str:
+        """Overall verdict and one table row per gate, ready to paste into a report."""
+        lines = [
+            f"Overall: **{self.verdict.value}**",
+            "",
+            "| Gate | Verdict | Worst case | Threshold | Intervals | Reason |",
+            "|---|---|---|---|---|---|",
+        ]
+        for result in self.results:
+            intervals = (
+                f"{result.evaluated} evaluated, {result.held} held, {result.invalid} invalid, {result.failed} failed"
+            )
+            reason = result.reason.replace("|", "\\|")
+            lines.append(
+                f"| {result.gate} | {result.verdict.value} | {_number(result.worst_case)} | "
+                f"{_number(result.threshold)} | {intervals} | {reason} |"
+            )
+        return "\n".join(lines)
+
+
+def _number(value: float | None) -> str:
+    return "-" if value is None else f"{value:.3g}"
+
+
+def _not_configured(gate: str, field: str) -> GateResult:
+    return unavailable(gate, f"not configured: {field}")
+
+
+def _boundary[ExogenousT](config: AcceptanceConfig[ExogenousT]) -> GateResult:
+    if config.boundary is None:
+        return _not_configured(boundary.GATE, "boundary")
+    return boundary.boundary_alignment(
+        config.build,
+        config.params,
+        initial=config.initial,
+        actions=config.actions,
+        exogenous=config.exogenous,
+        rows=config.boundary.rows,
+        key=config.key,
+        tolerance=config.boundary.tolerance,
+    )
+
+
+def _heldout[ExogenousT](config: AcceptanceConfig[ExogenousT]) -> GateResult:
+    if config.heldout is None:
+        return _not_configured(heldout.GATE, "heldout")
+    return heldout.heldout_error(
+        config.build,
+        config.params,
+        initial=config.initial,
+        actions=config.actions,
+        exogenous=config.exogenous,
+        rows=config.heldout.rows,
+        thresholds=config.heldout.thresholds,
+        key=config.key,
+    )
+
+
+def _batched[ExogenousT](config: AcceptanceConfig[ExogenousT]) -> GateResult:
+    if config.batched is None:
+        return _not_configured(batched.GATE, "batched")
+    lane = config.batched
+    return batched.batched_transition(
+        config.build,
+        config.params,
+        initial=config.initial,
+        actions=config.actions,
+        exogenous=config.exogenous,
+        key=config.key,
+        lanes=lane.lanes,
+        changed_lane=lane.changed_lane,
+        change_index=lane.change_index,
+        command=lane.command,
+        delta=lane.delta,
+        first_affected=lane.first_affected,
+    )
+
+
+def _closure[ExogenousT](config: AcceptanceConfig[ExogenousT]) -> GateResult:
+    if config.closure is None:
+        return _not_configured(closure.GATE, "closure")
+    return closure.inventory_closure(
+        config.build,
+        config.params,
+        initial=config.initial,
+        actions=config.actions,
+        exogenous=config.exogenous,
+        key=config.key,
+        scopes=config.closure.scopes,
+        thresholds=config.closure.thresholds,
+    )
+
+
+def _spill[ExogenousT](config: AcceptanceConfig[ExogenousT]) -> GateResult:
+    if config.spill is None:
+        return _not_configured(spill.GATE, "spill")
+    crossing = config.spill
+    return spill.spill_across_crossing(
+        config.build,
+        config.params,
+        initial=crossing.initial,
+        action=crossing.action,
+        exogenous=crossing.exogenous,
+        key=config.key,
+        inventory=crossing.inventory,
+        transfer_keys=crossing.transfer_keys,
+        spill_key=crossing.spill_key,
+        expected_spill=crossing.expected_spill,
+        threshold=crossing.threshold,
+    )
+
+
+def _delay[ExogenousT](config: AcceptanceConfig[ExogenousT]) -> GateResult:
+    if config.delay is None:
+        return _not_configured(delay.GATE, "delay")
+    return delay.delay_isolation(
+        config.build,
+        config.params,
+        delayed=config.delay.delayed,
+        sensor_paths=config.delay.sensor_paths,
+        measurement_sensors=config.delay.measurement_sensors,
+        initial=config.initial,
+        actions=config.actions,
+        exogenous=config.exogenous,
+        key=config.key,
+    )
+
+
+def _accounting[ExogenousT](config: AcceptanceConfig[ExogenousT]) -> GateResult:
+    if config.accounting is None:
+        return _not_configured(accounting.GATE, "accounting")
+    return accounting.interval_accounting(
+        config.build,
+        config.params,
+        initial=config.initial,
+        actions=config.actions,
+        exogenous=config.exogenous,
+        key=config.key,
+        always_changing=config.accounting.always_changing,
+    )
+
+
+def _faults[ExogenousT](config: AcceptanceConfig[ExogenousT], reference: tuple[GateResult, ...]) -> GateResult:
+    if config.faults is None:
+        return _not_configured(faults.GATE, "faults")
+    return faults.fault_injection(config.faults.cases, reference=lambda: reference)
+
+
+def run_acceptance[ExogenousT](config: AcceptanceConfig[ExogenousT]) -> AcceptanceReport:
+    """Run every gate whose input is configured; G7 checks its faults against the other gates' results on this build."""
+    measured = (
+        _boundary(config),
+        _heldout(config),
+        _batched(config),
+        _closure(config),
+        _spill(config),
+        _delay(config),
+    )
+    accounting_result = _accounting(config)
+    fault_result = _faults(config, (*measured, accounting_result))
+    return AcceptanceReport((*measured, fault_result, accounting_result))
