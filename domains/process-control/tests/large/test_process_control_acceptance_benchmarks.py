@@ -217,19 +217,14 @@ def test_g1_boundary_alignment_on_benchmark(case: BenchmarkCase) -> None:
     assert result.verdict is Verdict.PASS, result.reason
 
 
-G3_NO_REACH_XFAIL = pytest.mark.xfail(
+G3_H2S_XFAIL = pytest.mark.xfail(
     strict=True,
     reason=(
-        "command change at interval 0 reached no sensor in lane 1 over 3 intervals (evaluated 12, worst_case 0.0); "
-        "the gate's first_affected=1 expectation does not hold for this first command; cause not yet diagnosed"
+        "caustic loop mode is the range midpoint (50), not the remote code (32), so the ph_setpoint command "
+        "never reaches the pump; see _exogenous in this module"
     ),
 )
-G3_CASES = [
-    pytest.param(case, marks=G3_NO_REACH_XFAIL, id=case.name)
-    if case.name in {"bsm1", "bsm1_avn", "h2s_scrubber"}
-    else case
-    for case in CASES
-]
+G3_CASES = [pytest.param(case, marks=G3_H2S_XFAIL, id=case.name) if case.name == "h2s_scrubber" else case for case in CASES]
 
 
 @pytest.mark.parametrize("case", G3_CASES, ids=lambda case: case.name)

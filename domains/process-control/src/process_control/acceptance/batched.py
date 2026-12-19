@@ -114,7 +114,12 @@ def batched_transition[ExogenousT](
     isolation = _lane_deviation((base_sensors, base_final), (changed_sensors, changed_final), lanes)
     worst_case = float(jnp.max(jnp.where(others, isolation, 0.0)))
 
-    moved = jnp.stack([jnp.abs(base_sensors[name][changed_lane] - changed_sensors[name][changed_lane]) for name in base_sensors])
+    moved = jnp.stack(
+        [
+            jnp.max(jnp.abs(base_sensors[name][changed_lane] - changed_sensors[name][changed_lane]).reshape(horizon, -1), axis=1)
+            for name in base_sensors
+        ]
+    )
     changed_samples = jnp.any(moved > TOLERANCE, axis=0)
 
     integrity = interval_failure(held, invalid, failed)

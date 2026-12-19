@@ -131,6 +131,29 @@ class KeyedTank:
         return self._tank.sensors(state["level"])
 
 
+class ProfileTank(TankBuild):
+    """Adds a two-point vector sensor beside the scalar level, as published benchmarks do for reactor states."""
+
+    @override
+    def compile(self, params: jax.Array):
+        transition = super().compile(params)
+
+        def with_profile(
+            level: jax.Array,
+            action: Mapping[str, jax.Array],
+            exogenous: Mapping[str, jax.Array],
+            key: jax.Array,
+        ) -> Step:
+            step = transition(level, action, exogenous, key)
+            return Step(step.state, {**step.sensors, "profile": jnp.stack([step.state, 2.0 * step.state])}, step.transfers, step.status)
+
+        return with_profile
+
+    @override
+    def sensors(self, state: jax.Array) -> Mapping[str, jax.Array]:
+        return {"level": state, "profile": jnp.stack([state, 2.0 * state])}
+
+
 def _params() -> ParameterVector:
     coordinate = Coordinate("tank.outlet.cd", 0.2, "m3/h", 0.0, 1.0, "test fixture")
     return ParameterVector(jnp.array([0.2]), (coordinate,))
@@ -215,3 +238,11 @@ def test_numeric_leaves_are_still_compared_beside_a_typed_key_leaf() -> None:
     result = _run(KeyedTank(LeakingTank()))
 
     assert result.verdict is Verdict.FAIL
+
+
+def test_vector_sensor_beside_scalar_sensors_is_scored_per_boundary() -> None:
+    """A sensor with a trailing axis is reduced per boundary, so mixed sensor shapes still pass."""
+    result = _run(ProfileTank())
+
+    assert result.verdict is Verdict.PASS, result.reason
+    assert result.worst_case is not None and result.worst_case <= 1e-12
