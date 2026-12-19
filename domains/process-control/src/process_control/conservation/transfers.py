@@ -5,11 +5,36 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 import jax
-from process_control.components import ComponentSchema
+from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.fields import Phase
 from process_control.flowsheet import Port, RhsEvaluation
 from process_control.integration_records import IntegrationContext
 from process_control.ledger import LedgerSpec
+from process_control.unit_registry import unit_definition
+
+_PLAIN_MASS = (Quantity.SPECIES, Quantity.PROXY)
+_BASIS_QUALIFIED = (Quantity.ELEMENT, Quantity.COD)
+
+
+def _component_rate_unit(name: str, basis: ComponentBasis) -> str:
+    """Return the hourly rate label of a component's mass, qualified by its basis when it is an element or COD."""
+    if basis.quantity not in _PLAIN_MASS + _BASIS_QUALIFIED:
+        raise ValueError(
+            f"liquid transfer ledger cannot integrate component {name!r} with {basis.quantity.value} basis "
+            f"{basis.reference!r} in {basis.unit!r}; declare a mass, element or COD basis"
+        )
+    if not basis.unit.endswith("/m3") or unit_definition(basis.unit).dimension != "mass_concentration":
+        raise ValueError(
+            f"liquid transfer ledger cannot integrate component {name!r} with {basis.quantity.value} basis "
+            f"{basis.reference!r} in {basis.unit!r}; declare a mass concentration per m3"
+        )
+    qualifier = f" {basis.reference}" if basis.quantity in _BASIS_QUALIFIED else ""
+    rate = f"{basis.unit.removesuffix('/m3')}{qualifier}/h"
+    try:
+        unit_definition(rate)
+    except ValueError as error:
+        raise ValueError(f"liquid transfer ledger cannot integrate component {name!r}: {error}") from error
+    return rate
 
 
 def liquid_transfer_ledger(
@@ -20,10 +45,11 @@ def liquid_transfer_ledger(
         raise ValueError("ledger name must be nonempty")
     if "volume" in schema.names:
         raise ValueError("component name 'volume' is reserved by the transfer ledger")
-    if any(basis.unit != "kg/m3" for basis in schema.bases):
-        raise ValueError("liquid transfer ledgers require kg/m3 component bases")
 
-    units = {"volume": "m3/h", **{component: "kg/h" for component in schema.names}}
+    units = {
+        "volume": "m3/h",
+        **{component: _component_rate_unit(component, basis) for component, basis in zip(schema.names, schema.bases, strict=True)},
+    }
 
     def rates(
         state: Mapping[str, object],
