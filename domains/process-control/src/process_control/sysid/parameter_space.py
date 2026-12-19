@@ -3,6 +3,7 @@
 from dataclasses import dataclass, field
 from difflib import get_close_matches
 from math import isfinite
+from typing import Any
 
 import jax
 import jax.numpy as jnp
@@ -97,7 +98,7 @@ class ParameterSpace:
     def encode(self, params: object) -> jax.Array:
         """Extract the selected scalar leaves from a parameter pytree."""
         _validate_paths(params, self.coordinates)
-        leaves = {jax.tree_util.keystr(path): value for path, value in jax.tree_util.tree_leaves_with_path(params)}
+        leaves = leaves_by_path(params)
         values = [jnp.asarray(leaves[item.path]) for item in self.coordinates]
         if any(value.shape != () for value in values):
             raise ValueError("search coordinates must select scalar parameter leaves")
@@ -119,10 +120,13 @@ class ParameterSpace:
         return jax.tree_util.tree_map_with_path(replace_leaf, params)
 
 
+def leaves_by_path(params: object) -> dict[str, Any]:
+    """Map each pytree leaf's keystr path, the form coordinates use, to its value."""
+    return {jax.tree_util.keystr(path): value for path, value in jax.tree_util.tree_leaves_with_path(params)}
+
+
 def _validate_paths(params: object, coordinates: tuple[ParameterCoordinate, ...]) -> None:
-    valid_paths = tuple(
-        jax.tree_util.keystr(path) for path, _ in jax.tree_util.tree_leaves_with_path(params)
-    )
+    valid_paths = tuple(leaves_by_path(params))
     missing = [coordinate.path for coordinate in coordinates if coordinate.path not in valid_paths]
     if not missing:
         return
