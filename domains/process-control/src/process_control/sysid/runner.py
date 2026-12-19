@@ -10,6 +10,7 @@ import jax.numpy as jnp
 from process_control._jax_dataclass import jax_dataclass
 from process_control.model import BoundModel, Handle, Params, StepStatus
 from process_control.sysid.trace import SamplingKind, UniformTrace
+from process_control.unit_registry import SECONDS_PER_HOUR
 
 
 @jax_dataclass
@@ -133,8 +134,10 @@ def replay_bound_model(
     historian boundary timestamps, so compare a point-sampled prediction at row i with recorded sensor
     row i + 1. Bucket traces request sensor readings at each nominal substep boundary. The final
     prediction has no corresponding point sample unless the historian includes the next boundary.
+
+    The trace sample period is in seconds and is converted to hours to match the model's control period.
     """
-    sample_period_hours = trace.sample_period / 3600.0
+    sample_period_hours = trace.sample_period / SECONDS_PER_HOUR
     if not isclose(sample_period_hours, model.control_period, rel_tol=1e-9, abs_tol=1e-12):
         raise ValueError(
             f"historian sample_period {trace.sample_period:g} s does not match "
