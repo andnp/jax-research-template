@@ -72,6 +72,106 @@ batched_levels = jax.jit(jax.vmap(lambda commands: levels(fitted_cd, commands)))
 `ParameterSpace.encode` and `decode` against a short level trace, then checks recovery of the synthetic
 coefficient. The batched rollout starts each command sequence from the same tank state.
 
+## Recycle between two vessels
+
+This R-2 example pumps recycle from B to A at each interval start. A has a capacity spill, and both
+holdups carry a conservative tracer. `BoundModelBuild` derives the inventory scopes and transfer routes
+from the holdups' accepted ledgers; the conservation gate reports closure for each scope. Only G4 is
+configured here, so the other acceptance gates remain unavailable.
+
+```python
+import jax
+import jax.numpy as jnp
+import process_control as pc
+from process_control.components import ComponentBasis, ComponentSchema, Quantity
+from process_control.fields import PrescribedContext
+from process_control.integration_policy import finite_only_policy
+from process_control.inventory import HoldupState
+from process_control.units.feed_source import FeedSource
+from process_control.units.holdup import (
+    HoldupParams, OverflowLaw, ThrottledDraw, ThrottledDrawParams, VariableHoldup, holdup_policy,
+)
+from process_control.units.hydraulics import PrismaticGeometry
+
+AREA_M2 = 2.0
+MINUTE = 60.0
+SCHEMA = ComponentSchema(
+    ("tracer",), (False,), (0.0,), (ComponentBasis("kg/m3", Quantity.SPECIES, "conservative tracer"),),
+)
+def vessel(inlets, draws, *, recycle=False, overflow=False):
+    return VariableHoldup(
+        SCHEMA, inlets=inlets, draws=draws,
+        held_draw_laws={"recycle": ThrottledDraw()} if recycle else {},
+        overflow="spill" if overflow else None,
+        overflow_law=OverflowLaw.CAPACITY if overflow else OverflowLaw.WEIR,
+        context=PrescribedContext(pressure_pa=101325.0),
+    )
+
+vessel_a = vessel(("fresh", "recycle"), ("p12",), overflow=True)
+vessel_b = vessel(("p12",), ("product", "recycle"), recycle=True)
+recycle_params = ThrottledDrawParams(
+    pc.Fitted(0.5, (0.0, 2.0), unit="dimensionless", source="R-2 synthetic historian fit"),
+    rated_flow_m3_per_s=0.5 / MINUTE, reference_head_m=4.0,
+)
+params_a = HoldupParams(0.0, PrismaticGeometry(AREA_M2), capacity_m3=12.0)
+params_b = HoldupParams(
+    0.0, PrismaticGeometry(AREA_M2), draw_law_params={"recycle": recycle_params},
+)
+equipment = (
+    pc.Equipment("FT11", FeedSource(SCHEMA, 293.15, 101325.0), None, finite_only_policy(), {
+        "flow": pc.Exogenous("fresh", "m3/h", 0.0, 120.0),
+        "components": pc.Exogenous("feed", "kg/m3", 0.0, 2.0),
+    }),
+    pc.Equipment("A", vessel_a, params_a, holdup_policy(vessel_a), {
+        "q_p12": pc.Setting(0.8 * MINUTE, "m3/h"), "temperature_k": pc.Setting(293.15, "K"),
+    }),
+    pc.Equipment("B", vessel_b, params_b, holdup_policy(vessel_b), {
+        "q_product": pc.Setting(0.4 * MINUTE, "m3/h"),
+        "u_recycle": pc.Action("u", "dimensionless", 0.0, 2.0),
+        "temperature_k": pc.Setting(293.15, "K"),
+    }),
+)
+plant = pc.Plant(
+    equipment,
+    (
+        pc.Transfer(pc.EquipmentPort("FT11", "out"), pc.EquipmentPort("A", "fresh")),
+        pc.Transfer(pc.EquipmentPort("A", "p12"), pc.EquipmentPort("B", "p12")),
+        pc.Transfer(
+            pc.EquipmentPort("B", "recycle"), pc.EquipmentPort("A", "recycle"),
+            pc.TransferTiming.INTERVAL_START,
+        ),
+    ),
+    {},
+    {"product": pc.EquipmentPort("B", "product"), "spill": pc.EquipmentPort("A", "spill")},
+    (
+        pc.Measurement("LT11", pc.ScaleReference(pc.StateReference("A", ("volume_m3",)), 1 / AREA_M2), "m", 0.0, 6.0),
+        pc.Measurement("LT12", pc.ScaleReference(pc.StateReference("B", ("volume_m3",)), 1 / AREA_M2), "m", 0.0, 6.0),
+    ),
+)
+def initial_state(params, inlets) -> dict[str, HoldupState]:
+    del params, inlets
+    return {"A": HoldupState(jnp.asarray(10.0), jnp.asarray((10.0,))),
+            "B": HoldupState(jnp.asarray(8.0), jnp.asarray((2.0,)))}
+
+model = plant.bind((MINUTE, "s"), 8, initial_state)
+build = pc.BoundModelBuild(
+    model, plant.parameter_space(), {"fresh": jnp.asarray(0.0), "feed": jnp.asarray(0.0)},
+)
+params = build.parameter_vector()
+initial = {
+    "A.volume_m3": jnp.asarray(10.0), "A.amount_coordinates": jnp.asarray((10.0,)),
+    "B.volume_m3": jnp.asarray(8.0), "B.amount_coordinates": jnp.asarray((2.0,)),
+}
+report = pc.run_acceptance(pc.AcceptanceConfig(
+    build=build, params=params, initial=initial,
+    actions={"u": jnp.asarray((1.0, 1.0))},
+    exogenous={"fresh": jnp.asarray((90.0, 90.0)), "feed": jnp.asarray((1.0, 1.0))},
+    key=jax.random.key(0),
+    closure=pc.ClosureInput(build.closure_scopes, {"water": 1e-4, "tracer": 1e-4}),
+))
+print(report.to_markdown())
+```
+
 ## Historian replay and fidelity notes
 
 The historian extra is installed with `uv run --extra historian python path/to/your_script.py` (or

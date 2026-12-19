@@ -4,6 +4,7 @@ from pathlib import Path
 import jax.numpy as jnp
 import pytest
 from jax import Array
+from process_control import AcceptanceReport, BoundModelBuild, Verdict
 from process_control.sysid.parameter_space import ParameterSpace
 
 
@@ -30,3 +31,26 @@ def test_getting_started_tank_example_executes() -> None:
     assert isinstance(levels, Array)
     assert levels.shape == (2, 4)
     assert bool(jnp.all(jnp.isfinite(levels)))
+
+
+def test_getting_started_r2_example_reports_derived_holdup_closure() -> None:
+    """The R-2 docs execute and close the automatically derived holdup scopes.
+
+    The example intentionally configures only the inventory-closure gate.
+    """
+    guide = Path(__file__).parents[2] / "docs" / "getting-started.md"
+    blocks = re.findall(r"```python\n(.*?)\n```", guide.read_text(), re.DOTALL)
+    assert len(blocks) == 2
+
+    namespace: dict[str, object] = {}
+    exec(compile(blocks[1], str(guide), "exec"), namespace)
+
+    build = namespace["build"]
+    report = namespace["report"]
+    assert isinstance(build, BoundModelBuild)
+    assert isinstance(report, AcceptanceReport)
+    assert {"A.water", "A.tracer", "B.water", "B.tracer"} <= set(build.closure_scopes)
+    assert any("spill" in key for key in build.closure_scopes["A.water"])
+    closure = next(result for result in report.results if result.gate.startswith("G4"))
+    assert closure.verdict is Verdict.PASS, closure.reason
+    assert report.verdict is Verdict.UNAVAILABLE
