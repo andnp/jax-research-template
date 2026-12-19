@@ -376,14 +376,14 @@ class Plant:
         )
 
     def _input_signals(self) -> tuple[dict[str, dict[str, str]], dict[str, EquipmentInput]]:
-        """Route each declared port to its `<equipment>.<port>` signal; ports sharing a public input share the first port's."""
+        """Route each declared port to its `<equipment>.<port>` signal; ports sharing an input or loop share the first port's."""
         routes: dict[str, dict[str, str]] = {item.name: {} for item in self.equipment}
         declarations: dict[str, EquipmentInput] = {}
         shared: dict[str, str] = {}
         for item in self.equipment:
             for port, declared in item.inputs.items():
                 signal = f"{item.name}.{port}"
-                if isinstance(declared, (Action, Exogenous)):
+                if isinstance(declared, (Action, Exogenous, PIDLoop)):
                     signal = shared.setdefault(declared.name, signal)
                 first = declarations.setdefault(signal, declared)
                 if first is not declared and first != declared:

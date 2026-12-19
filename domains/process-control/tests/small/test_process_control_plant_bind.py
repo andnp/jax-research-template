@@ -23,7 +23,7 @@ from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.controllers.pid_instrument import PIDLoopParams
 from process_control.fields import Phase, PortSpec, PrescribedContext
 from process_control.flowsheet import Mixer
-from process_control.instrumentation import RampLimitedPump, RampPumpParams
+from process_control.instrumentation import PassthroughActuator, RampLimitedPump, RampPumpParams
 from process_control.integration_policy import finite_only_policy
 from process_control.inventory import HoldupState
 from process_control.measurements import ActuatorOutput, IntervalIntegral, ScaleReference, StateReference, input_signal_reference
@@ -277,7 +277,7 @@ def _feed(equipment: str, port: str) -> Inlet:
     return Inlet(EquipmentPort(equipment, port), (0.0, 10.0), ((0.0,), (1.0,)), (273.15, 323.15), (101_325.0, 101_325.0))
 
 
-def _mixers(first: Action, second: Action) -> Plant:
+def _mixers(first: Action | PIDLoop, second: Action | PIDLoop) -> Plant:
     port = PortSpec(SCHEMA, Phase.LIQUID)
     mixers = tuple(
         Equipment(name, Mixer(port, ("left", "right"), PrescribedContext(101_325.0)), None, finite_only_policy(), {"temperature_k": temperature})
@@ -296,6 +296,24 @@ def test_an_action_shared_by_two_ports_is_one_action() -> None:
     model = _mixers(Action("ambient", "K", 273.15, 323.15), Action("ambient", "K", 273.15, 323.15)).bind((60.0, "s"), 1, _stateless)
 
     assert [spec.name for spec in model.specs.actions] == ["ambient"]
+    assert model.flowsheet.routes["M2"]["temperature_k"] == "M1.temperature_k"
+
+
+def test_a_loop_shared_by_two_ports_is_one_loop() -> None:
+    """A loop routed to two ports drives both through its first port's signal and actuator."""
+    params = PIDLoopParams(
+        kp=jnp.asarray(1.0), ki=jnp.asarray(0.0), kd=jnp.asarray(0.0), feedforward=jnp.asarray(293.15),
+        output_low=jnp.asarray(273.15), output_high=jnp.asarray(323.15), mode=jnp.asarray(0), local_setpoint=jnp.asarray(1.0),
+    )
+    loop = PIDLoop("TIC", "TT", "K", params, PassthroughActuator(), jnp.asarray(293.15))
+    plant = _mixers(loop, loop)
+    plant = Plant(
+        plant.equipment, plant.transfers, plant.inlets, plant.outlets,
+        (Measurement("TT", input_signal_reference("M1.temperature_k"), "K", 0.0, 400.0),),
+    )
+    model = plant.bind((60.0, "s"), 1, _stateless)
+
+    assert (list(model.instrumentation.loops), list(model.instrumentation.actuators)) == (["TIC"], ["M1.temperature_k"])
     assert model.flowsheet.routes["M2"]["temperature_k"] == "M1.temperature_k"
 
 
