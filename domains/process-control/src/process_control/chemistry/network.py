@@ -16,8 +16,8 @@ from process_control.chemistry.speciation import (
     solve_ideal_charge_balance,
 )
 from process_control.components import ComponentBasis, Quantity
+from process_control.unit_registry import SECONDS_PER_HOUR
 
-SECONDS_PER_HOUR = 3600.0
 _PROTON, _HYDROXIDE = "H+", "OH-"
 
 
@@ -99,7 +99,10 @@ class AqueousReactionNetwork[P]:
     retained: tuple[tuple[str, int, float], ...]
 
     def evaluate(self, reads: jax.Array, temperature_k: jax.Array, params: P):
-        """Rates, extents and speciation at one state; leading batch axes broadcast."""
+        """Rates, extents and speciation at one state; leading batch axes broadcast.
+
+        Extents are in mol/m3/s, so the rates they produce are converted to mol/m3/h.
+        """
         concentrations = jnp.zeros((*reads.shape[:-1], len(self.basis.rows)), dtype=reads.dtype)
         concentrations = concentrations.at[..., jnp.array(self.read_rows, dtype=int)].set(reads)
 
