@@ -376,6 +376,20 @@ class TestFlowConservation:
         assert jnp.allclose(report.streams[Port("mix", "out")].flow, FEED_FLOW + RECYCLE_FLOW)
         assert jnp.allclose(report.split_deficits["split"], 0.0)
 
+    @pytest.mark.parametrize(("draw", "waste", "rest"), ((0.0, 0.0, 1.0), (1.0, 1.0, 0.0)))
+    def test_splitter_handles_zero_and_full_draw(self, draw: float, waste: float, rest: float) -> None:
+        """The split endpoints send all influent to the remainder or selected draw."""
+        plant = build_flowsheet(
+            nodes={"split": Node(Splitter(LIQUID, draws=("waste",), remainder="rest"), None, inputs={"waste": "waste"}, policy=finite_only_policy())},
+            connections=[], inlets={"influent": Port("split", "in")},
+            outlets={"waste": Port("split", "waste"), "rest": Port("split", "rest")},
+        )
+        report = plant.report({}, _feed(flow=1.0), {"waste": jnp.array(draw)})
+
+        assert float(report.outlets["waste"].flow) == pytest.approx(waste)
+        assert float(report.outlets["rest"].flow) == pytest.approx(rest)
+        assert float(report.split_deficits["split"]) == pytest.approx(0.0)
+
     def test_infeasible_draw_reports_a_deficit(self) -> None:
         """A draw larger than the inflow is honoured, the remainder clamps at zero and the shortfall is reported."""
         plant = build_flowsheet(
