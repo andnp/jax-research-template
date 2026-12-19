@@ -16,11 +16,12 @@ from research_analysis.comparison import BakeoffSpec
 from research_analysis.dataset.types import ExperimentDimensions, SweepAxis, SweepValueType
 from research_analysis.declared_plan import plan_fingerprint
 from research_analysis.diagnostics.bakeoff import IncompleteCell
+from research_analysis.divergence import DivergenceBound
 from research_analysis.performance import FinalValue, ReturnRate
-from research_analysis.plan import AnalysisPlan, BakeoffAnalysis, against_baseline
+from research_analysis.plan import AnalysisPlan, BakeoffAnalysis, SurfaceAnalysis, against_baseline
 from research_analysis.plan_report import run_plan
 from research_analysis.plan_snapshots import PLAN_HISTORY_FILE, PlanSnapshot, read_plan_snapshots, record_plan_snapshot
-from research_analysis.report import BakeoffResult, PlanStatus, ReportStatus
+from research_analysis.report import BakeoffResult, PlanStatus, ReportStatus, SurfaceResult
 from research_analysis.report_json import report_to_json, to_jsonable
 
 STARTED = "2026-01-02T00:00:00+00:00"
@@ -187,6 +188,38 @@ class TestPerAnalysisMeasure:
         assert (headline.measure, whole_run.measure) == (FinalValue(), ReturnRate())
         assert headline.difference("new", "base").estimate == pytest.approx(0.0)
         assert whole_run.difference("new", "base").estimate == pytest.approx(0.6)
+
+
+class TestSurfacePlan:
+    def test_a_surface_counts_the_runs_a_second_metric_takes_past_its_bound(self, tmp_path: Path) -> None:
+        """The grid reads its cells from the plan's metric, and counts divergence on a second declared metric."""
+        experiment = _Experiment(tmp_path)
+        for lr in (0.1, 0.2):
+            for width in (4.0, 8.0):
+                for seed in range(2):
+                    run_id = experiment.add_run(
+                        "base", seed, lr + width / 100, hyperparameters={"lr": lr, "width": width}
+                    )
+                    q_max = 5000.0 if (lr, width, seed) == (0.2, 8.0, 0) else 1.0
+                    with sqlite3.connect(experiment.metrics_path) as connection:
+                        connection.execute(
+                            "INSERT INTO metrics SELECT run_id, execution_id, 'q_max', 0, ? FROM metrics WHERE run_id = ?",
+                            (q_max, run_id),
+                        )
+        plan = AnalysisPlan(
+            "return",
+            (SurfaceAnalysis("grid", "lr", "width", divergence=DivergenceBound("q_max", 1000.0)),),
+            ExperimentDimensions(
+                sweep_axes=(SweepAxis("lr", SweepValueType.FLOAT), SweepAxis("width", SweepValueType.FLOAT))
+            ),
+        )
+
+        document = run_plan(experiment.db_path, "demo", plan, (PlanSnapshot(plan_fingerprint(plan), BEFORE, "{}"),))
+
+        assert document.status is ReportStatus.OK
+        [grid] = document.analyses
+        assert isinstance(grid, SurfaceResult)
+        assert [(cell.n, cell.diverged) for cell in grid.report.cells] == [(2, 0), (2, 0), (2, 0), (2, 1)]
 
 
 class TestPlanStatus:

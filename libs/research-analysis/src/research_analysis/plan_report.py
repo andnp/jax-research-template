@@ -8,6 +8,7 @@ from pathlib import Path
 
 from research_analysis._reporting_bakeoff import bakeoff_report
 from research_analysis._reporting_hypers import best_hypers, cross_environment_hypers, slice_hypers
+from research_analysis._reporting_surface import surface
 from research_analysis.dataset.loading import load_experiment_dataset
 from research_analysis.dataset.types import ExecutionProvenance, ExperimentDataset
 from research_analysis.declared_plan import plan_fingerprint
@@ -22,6 +23,7 @@ from research_analysis.plan import (
     CrossEnvironmentHypersAnalysis,
     HypersDifferenceAnalysis,
     SliceHypersAnalysis,
+    SurfaceAnalysis,
 )
 from research_analysis.plan_snapshots import PlanSnapshot
 from research_analysis.report import (
@@ -33,6 +35,7 @@ from research_analysis.report import (
     HypersDifferenceResult,
     ReportDocument,
     SliceHypersResult,
+    SurfaceResult,
     _document,
 )
 
@@ -186,6 +189,21 @@ def _run_analysis(dataset: ExperimentDataset, plan: AnalysisPlan, analysis: Anal
                 SliceHypersResult(analysis.name, dict(zip(group_by, key, strict=True)), report)
                 for key, report in sensitivities.items()
             ]
+        case SurfaceAnalysis(group_by=group_by):
+            surfaces = surface(
+                dataset,
+                plan.metric,
+                analysis.rows,
+                analysis.columns,
+                group_by,
+                confidence_level=stats.confidence_level,
+                measure=measure,
+                divergence=analysis.divergence,
+            )
+            return [
+                SurfaceResult(analysis.name, dict(zip(group_by, key, strict=True)), report)
+                for key, report in surfaces.items()
+            ]
 
 
 def run_plan(
@@ -196,13 +214,18 @@ def run_plan(
     It is still labelled exploratory when ``snapshots`` cannot show this plan was in force when every
     included execution started. Loading problems and failed analyses yield a document without results.
     """
+    divergence_metrics = (
+        analysis.divergence.metric
+        for analysis in plan.analyses
+        if isinstance(analysis, SurfaceAnalysis) and analysis.divergence is not None
+    )
     dataset = load_experiment_dataset(
         experiments_db,
         slug,
         dimensions=plan.dimensions,
         version_selection=plan.version_selection,
         cohort=plan.cohort,
-        metrics=(plan.metric,),
+        metrics=tuple(dict.fromkeys((plan.metric, *divergence_metrics))),
         partial=True,
     )
     fingerprint = plan_fingerprint(plan)

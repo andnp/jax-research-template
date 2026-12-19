@@ -19,6 +19,7 @@ from research_analysis.plan import (
     CrossEnvironmentHypersAnalysis,
     HypersDifferenceAnalysis,
     SliceHypersAnalysis,
+    SurfaceAnalysis,
 )
 from research_analysis.report import (
     BakeoffResult,
@@ -27,6 +28,7 @@ from research_analysis.report import (
     HypersDifferenceResult,
     ReportDocument,
     SliceHypersResult,
+    SurfaceResult,
 )
 
 type JsonValue = None | bool | int | float | str | list[JsonValue] | dict[str, JsonValue]
@@ -42,11 +44,13 @@ KIND_TAGS: dict[type, str] = {
     CrossEnvironmentHypersAnalysis: "cross_environment_hypers",
     HypersDifferenceAnalysis: "hypers_difference",
     SliceHypersAnalysis: "slice_hypers",
+    SurfaceAnalysis: "surface",
     BakeoffResult: "bakeoff",
     BestHypersResult: "best_hypers",
     CrossEnvironmentHypersResult: "cross_environment_hypers",
     HypersDifferenceResult: "hypers_difference",
     SliceHypersResult: "slice_hypers",
+    SurfaceResult: "surface",
 }
 
 

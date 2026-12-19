@@ -5,7 +5,13 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Mapping, Sequence
 
-from research_analysis._reporting_models import BakeoffReport, CellSummary, HyperparameterConfigReport, PairedDifference
+from research_analysis._reporting_models import (
+    BakeoffReport,
+    CellSummary,
+    HyperparameterConfigReport,
+    PairedDifference,
+    SurfaceCell,
+)
 from research_analysis.comparison import BakeoffSpec
 from research_analysis.dataset.types import RunAccounting
 from research_analysis.diagnostics.bakeoff import BakeoffWarning
@@ -19,6 +25,7 @@ from research_analysis.plan import (
     CrossEnvironmentHypersAnalysis,
     HypersDifferenceAnalysis,
     SliceHypersAnalysis,
+    SurfaceAnalysis,
 )
 from research_analysis.report import (
     AnalysisFailure,
@@ -30,6 +37,7 @@ from research_analysis.report import (
     PlanStatus,
     ReportDocument,
     SliceHypersResult,
+    SurfaceResult,
 )
 from research_analysis.toolchain import AnalysisToolchain
 
@@ -107,6 +115,9 @@ def _describe_analysis_kind(analysis: Analysis) -> str:
             return f"`{name}`: champion difference {axis}={minuend} minus {axis}={subtrahend}"
         case SliceHypersAnalysis(name=name, vary=vary, group_by=group_by):
             return f"`{name}`: sensitivity to {vary} per {', '.join(group_by) or 'whole grid'}"
+        case SurfaceAnalysis(name=name, rows=rows, columns=columns, group_by=group_by, divergence=divergence):
+            bound = "" if divergence is None else f"; diverged: {divergence.metric} beyond ±{_number(divergence.limit)}"
+            return f"`{name}`: {rows} by {columns} surface per {', '.join(group_by) or 'whole grid'}{bound}"
 
 
 def _describe_interval(spec: BakeoffSpec) -> str:
@@ -348,6 +359,11 @@ def _champion_lines(report: HyperparameterConfigReport) -> list[str]:
     ]
 
 
+def _surface_entry(cell: SurfaceCell) -> str:
+    diverged = f", {cell.diverged} diverged" if cell.diverged else ""
+    return f"{_number(cell.mean)} {_interval(cell.ci)} (n={cell.n}{diverged})"
+
+
 def _analysis_section(result: AnalysisResult) -> list[str]:
     match result:
         case BakeoffResult(name=name, report=report):
@@ -378,6 +394,20 @@ def _analysis_section(result: AnalysisResult) -> list[str]:
             ]
             header = [report.vary, "Best achievable (selection-corrected)", "Champion-pinned slice (raw mean)"]
             return [f"## {name}: sensitivity to {report.vary} for {_group_label(group)}", "", *_table(header, rows)]
+        case SurfaceResult(name=name, group=group, report=report):
+            columns = list(dict.fromkeys(cell.column for cell in report.cells))
+            grid = {(cell.row, cell.column): cell for cell in report.cells}
+            rows = [
+                [str(row), *(_surface_entry(grid[row, column]) if (row, column) in grid else "—" for column in columns)]
+                for row in dict.fromkeys(cell.row for cell in report.cells)
+            ]
+            return [
+                f"## {name}: {report.rows} by {report.columns} for {_group_label(group)}",
+                "",
+                *_table([report.rows, *map(str, columns)], rows),
+                "",
+                f"Cells: mean over every run, diverged runs included; {_percent(report.confidence_level)} Student-t interval.",
+            ]
 
 
 def _figures_section(document: ReportDocument) -> list[str]:
@@ -433,6 +463,8 @@ def _headline_lines(result: AnalysisResult) -> list[str]:
             ]
         case SliceHypersResult(name=name, group=group, report=report):
             return [f"- `{name}` ({_group_label(group)}): sensitivity to {report.vary} over {len(report.values)} values"]
+        case SurfaceResult(name=name, group=group, report=report):
+            return [f"- `{name}` ({_group_label(group)}): {len(report.cells)} cells"]
 
 
 def render_summary(document: ReportDocument) -> str:

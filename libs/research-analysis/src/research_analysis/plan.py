@@ -9,6 +9,7 @@ from types import ModuleType
 
 from research_analysis.comparison import BakeoffSpec
 from research_analysis.dataset.types import CohortSelection, ExperimentDimensions, SweepValue, VersionSelection
+from research_analysis.divergence import DivergenceBound
 from research_analysis.performance import FINAL_VALUE, PerformanceMeasure
 
 
@@ -75,8 +76,28 @@ class SliceHypersAnalysis:
     measure: PerformanceMeasure | None = None
 
 
+@dataclass(frozen=True)
+class SurfaceAnalysis:
+    """Every cell of a ``rows`` by ``columns`` grid, per ``group_by`` combination, with no configuration selected.
+
+    With ``divergence``, each cell also counts its runs that left the bound.
+    """
+
+    name: str
+    rows: str
+    columns: str
+    group_by: tuple[str, ...] = ()
+    measure: PerformanceMeasure | None = None
+    divergence: DivergenceBound | None = None
+
+
 type Analysis = (
-    BakeoffAnalysis | BestHypersAnalysis | CrossEnvironmentHypersAnalysis | HypersDifferenceAnalysis | SliceHypersAnalysis
+    BakeoffAnalysis
+    | BestHypersAnalysis
+    | CrossEnvironmentHypersAnalysis
+    | HypersDifferenceAnalysis
+    | SliceHypersAnalysis
+    | SurfaceAnalysis
 )
 
 

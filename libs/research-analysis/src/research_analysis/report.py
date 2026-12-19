@@ -13,6 +13,7 @@ from research_analysis._reporting_models import (
     HyperparameterConfigReport,
     HyperparameterDifferenceReport,
     HyperparameterSliceReport,
+    SurfaceReport,
 )
 from research_analysis.dataset.types import (
     ComponentVersionProvenance,
@@ -93,8 +94,22 @@ class SliceHypersResult:
     report: HyperparameterSliceReport
 
 
+@dataclass(frozen=True)
+class SurfaceResult:
+    """Every cell of one two-axis grid, each averaged over all its runs with no configuration selected."""
+
+    name: str
+    group: dict[str, SweepValue]
+    report: SurfaceReport
+
+
 type AnalysisResult = (
-    BakeoffResult | BestHypersResult | CrossEnvironmentHypersResult | HypersDifferenceResult | SliceHypersResult
+    BakeoffResult
+    | BestHypersResult
+    | CrossEnvironmentHypersResult
+    | HypersDifferenceResult
+    | SliceHypersResult
+    | SurfaceResult
 )
 
 

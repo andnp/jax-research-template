@@ -26,6 +26,7 @@ from research_analysis.dataset.types import (
 )
 from research_analysis.declared_plan import PlanInterpretationError, plan_fingerprint, recorded_plan_fingerprint
 from research_analysis.diagnostics.types import DatasetDiagnostic, DiagnosticCode
+from research_analysis.divergence import DivergenceBound
 from research_analysis.performance import FinalValue, ReturnRate, StoredValue, TailMean
 from research_analysis.plan import (
     AnalysisPlan,
@@ -34,6 +35,7 @@ from research_analysis.plan import (
     CrossEnvironmentHypersAnalysis,
     HypersDifferenceAnalysis,
     SliceHypersAnalysis,
+    SurfaceAnalysis,
     against_baseline,
 )
 from research_analysis.report import (
@@ -44,13 +46,20 @@ from research_analysis.report import (
     HypersDifferenceResult,
     PlanStatus,
     ReportStatus,
+    SurfaceResult,
     exploratory_report,
 )
 from research_analysis.report_files import report_directory, write_report_document
 from research_analysis.report_json import JsonValue, report_to_json, to_jsonable
 from research_analysis.report_markdown import render_markdown, render_summary
 from research_analysis.report_plots import write_report_plots
-from research_analysis.reporting import HyperparameterConfigReport, HyperparameterDifferenceReport, bakeoff_report
+from research_analysis.reporting import (
+    HyperparameterConfigReport,
+    HyperparameterDifferenceReport,
+    SurfaceCell,
+    SurfaceReport,
+    bakeoff_report,
+)
 
 
 def _dataset(scores: dict[str, list[float]], diagnostics: tuple[DatasetDiagnostic, ...] = ()) -> ExperimentDataset:
@@ -265,6 +274,13 @@ class TestRecordedPlanFingerprint:
     def test_a_cross_environment_analysis_round_trips_in_a_recorded_plan(self) -> None:
         """A snapshot of a cross-environment declaration reads back to the fingerprint of the plan it records."""
         plan = AnalysisPlan("return", (CrossEnvironmentHypersAnalysis("across", ("algorithm",)),), ExperimentDimensions())
+
+        assert recorded_plan_fingerprint(to_jsonable(plan)) == plan_fingerprint(plan)
+
+    def test_a_surface_with_a_divergence_bound_round_trips_in_a_recorded_plan(self) -> None:
+        """A declared grid with a divergence bound reads back to the fingerprint of the plan it records."""
+        surface = SurfaceAnalysis("grid", "lr", "width", ("algorithm",), divergence=DivergenceBound("q_max", 1000.0))
+        plan = AnalysisPlan("return", (surface,), ExperimentDimensions())
 
         assert recorded_plan_fingerprint(to_jsonable(plan)) == plan_fingerprint(plan)
 
@@ -490,6 +506,32 @@ class TestReportMarkdown:
         assert "## across: champion across environments for algorithm=ppo" in text
         assert "Scores are mean performance percentiles over environments (0 to 1)" in text
         assert payload["analyses"][0]["kind"] == "cross_environment_hypers"
+
+    def test_a_surface_shows_each_cell_its_runs_and_any_diverged_count_with_missing_pairs_dashed(self) -> None:
+        """The grid reader sees every cell's mean, interval and diverged count, a dash where a pair was never run."""
+        cells = (
+            SurfaceCell("lr_a", "w1", 5, 1.5, (1.0, 2.0), 2),
+            SurfaceCell("lr_a", "w2", 5, 2.5, (2.0, 3.0), 0),
+            SurfaceCell("lr_b", "w1", 5, 3.0, (2.5, 3.5), 0),
+        )
+        results: list[AnalysisResult] = [SurfaceResult("grid", {"algorithm": "ppo"}, SurfaceReport("lr", "w", cells, 0.95))]
+
+        text = _markdown(_dataset(_SCORES), results)
+        payload = json.loads(report_to_json(exploratory_report(_dataset(_SCORES), Path("db"), results)))
+
+        assert "## grid: lr by w for algorithm=ppo" in text
+        assert "| lr | w1 | w2 |" in text
+        assert "| lr_a | 1.5 [1, 2] (n=5, 2 diverged) | 2.5 [2, 3] (n=5) |" in text
+        assert "| lr_b | 3 [2.5, 3.5] (n=5) | — |" in text
+        assert "Cells: mean over every run, diverged runs included; 95% Student-t interval." in text
+        assert payload["analyses"][0]["kind"] == "surface"
+
+    def test_a_surface_plan_line_names_its_divergence_bound(self) -> None:
+        """A reader of the declared plan sees which metric counts as diverged, and past what magnitude."""
+        surface = SurfaceAnalysis("grid", "lr", "w", ("algorithm",), divergence=DivergenceBound("q_max", 1000.0))
+        document = replace(exploratory_report(_dataset(_SCORES), Path("db"), []), plan=AnalysisPlan("return", (surface,), ExperimentDimensions()))
+
+        assert "`grid`: lr by w surface per algorithm; diverged: q_max beyond ±1000" in render_markdown(document)
 
     def test_the_declared_plan_is_rendered_so_the_markdown_is_self_auditable(self) -> None:
         """A reader of report.md alone can see which metric, statistics, and analyses produced the numbers."""
