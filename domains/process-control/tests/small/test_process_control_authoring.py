@@ -18,6 +18,8 @@ from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.fields import Phase, PortSpec, PrescribedContext
 from process_control.flowsheet import Mixer
 from process_control.integration_policy import finite_only_policy
+from process_control.units.holdup import HoldupParams, ThrottledDraw, ThrottledDrawParams, VariableHoldup, holdup_policy
+from process_control.units.hydraulics import PrismaticGeometry
 
 
 @jax_dataclass
@@ -74,23 +76,66 @@ def test_plant_compiles_equipment_and_explicit_shared_action_routes() -> None:
     assert flowsheet.routes["M2"]["temperature_k"] == "shared.temperature"
 
 
-def test_plant_keeps_interval_start_transfer_timing_explicit() -> None:
-    """Do not compile a sampled transfer as a stage-resolved connection."""
+def test_stage_outlet_cannot_be_declared_interval_start() -> None:
+    """An outlet resolved at integration stages has no interval-start sample to hold."""
     schema = ComponentSchema(
         names=("tracer",), particulate=(False,), tss_factor=(0.0,),
         bases=(ComponentBasis("kg/m3", Quantity.SPECIES, "tracer"),),
     )
     mixer = Mixer(PortSpec(schema, Phase.LIQUID), ("left", "right"), PrescribedContext(101325.0))
-    equipment = Equipment("M", mixer, None, finite_only_policy())
+    equipment = (Equipment("M", mixer, None, finite_only_policy()), Equipment("N", mixer, None, finite_only_policy()))
     plant = Plant(
-        (equipment,),
-        (Transfer(EquipmentPort("M", "left"), EquipmentPort("M", "right"), TransferTiming.INTERVAL_START),),
-        {"feed": EquipmentPort("M", "left")},
-        {"product": EquipmentPort("M", "out")},
+        equipment,
+        (Transfer(EquipmentPort("M", "out"), EquipmentPort("N", "left"), TransferTiming.INTERVAL_START),),
+        {"feed": EquipmentPort("M", "left"), "other": EquipmentPort("M", "right"), "third": EquipmentPort("N", "right")},
+        {"product": EquipmentPort("N", "out")},
     )
 
-    with pytest.raises(NotImplementedError, match="interval-start transfers"):
+    with pytest.raises(ValueError, match="interval_start but its source is resolved at integration stages"):
         plant.compile()
+
+
+def _recycle_plant(timing: TransferTiming) -> Plant:
+    schema = ComponentSchema(
+        names=("tracer",), particulate=(False,), tss_factor=(0.0,),
+        bases=(ComponentBasis("kg/m3", Quantity.SPECIES, "tracer"),),
+    )
+    vessel = VariableHoldup(
+        schema,
+        inlets=("feed", "return"),
+        draws=("recycle",),
+        held_draw_laws={"recycle": ThrottledDraw()},
+        context=PrescribedContext(pressure_pa=101325.0),
+    )
+    params = HoldupParams(
+        v_min_m3=0.0,
+        geometry=PrismaticGeometry(2.0),
+        draw_law_params={"recycle": ThrottledDrawParams(0.6, 0.5 / 60.0, 4.0)},
+    )
+    mixer = Mixer(PortSpec(schema, Phase.LIQUID), ("left", "right"), PrescribedContext(101325.0))
+    return Plant(
+        (Equipment("V", vessel, params, holdup_policy(vessel)), Equipment("M", mixer, None, finite_only_policy())),
+        (
+            Transfer(EquipmentPort("V", "recycle"), EquipmentPort("M", "left"), timing),
+            Transfer(EquipmentPort("M", "out"), EquipmentPort("V", "return")),
+        ),
+        {"feed": EquipmentPort("V", "feed"), "makeup": EquipmentPort("M", "right")},
+        {},
+    )
+
+
+def test_interval_start_transfer_holds_its_source_sample() -> None:
+    """A held draw's transfer compiles its source as the step sampler of the held flow."""
+    node = _recycle_plant(TransferTiming.INTERVAL_START).compile().nodes["V"]
+
+    assert node.step_sampler is node.unit
+    assert node.sampled_inputs == ("q_recycle",)
+
+
+def test_transfer_clock_must_match_its_source() -> None:
+    """A held draw cannot be declared as a stage transfer, nor a stage outlet as interval-start."""
+    with pytest.raises(ValueError, match="integration_stage but its source holds an interval-start sample"):
+        _recycle_plant(TransferTiming.INTEGRATION_STAGE).compile()
 
 
 def test_fitted_equipment_values_build_qualified_parameter_space() -> None:

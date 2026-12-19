@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import Enum
 from math import isfinite
+from typing import Protocol, runtime_checkable
 
 import jax
 import jax.numpy as jnp
@@ -12,6 +13,7 @@ from process_control.flowsheet import Flowsheet, Node, Port, RhsEvaluation, buil
 from process_control.integration_policy import IntegrationPolicy
 from process_control.ledger import LedgerSpec
 from process_control.model import Params
+from process_control.streams import Stream
 from process_control.sysid.parameter_space import ParameterCoordinate, ParameterSpace
 from process_control.unit_registry import unit_definition
 from process_control.units.contract import ContinuousUnit
@@ -51,6 +53,16 @@ class EquipmentField:
 class TransferTiming(Enum):
     INTEGRATION_STAGE = "integration_stage"
     INTERVAL_START = "interval_start"
+
+
+@runtime_checkable
+class HeldOutlets(Protocol):
+    """Equipment whose named outlets hold an interval-start sample, mapped to the input port carrying it."""
+
+    @property
+    def held_outlets(self) -> Mapping[str, str]: ...
+
+    def sample(self, state: object, inlets: Mapping[str, Stream], inputs: Mapping[str, jax.Array], params: object) -> Mapping[str, jax.Array]: ...
 
 
 @dataclass(frozen=True)
@@ -151,14 +163,24 @@ class Plant:
                 )
 
     def compile(self) -> Flowsheet:
-        if any(transfer.timing is not TransferTiming.INTEGRATION_STAGE for transfer in self.transfers):
-            raise NotImplementedError("interval-start transfers are declared but not compiled yet")
+        held = {item.name: _held_outlets(item.unit) for item in self.equipment}
+        for transfer in self.transfers:
+            source = transfer.source
+            sampled = source.port in held.get(source.equipment, {})
+            if sampled != (transfer.timing is TransferTiming.INTERVAL_START):
+                clock = "holds an interval-start sample" if sampled else "is resolved at integration stages"
+                raise ValueError(
+                    f"transfer {source.equipment}.{source.port} -> {transfer.target.equipment}.{transfer.target.port} "
+                    f"is declared {transfer.timing.value} but its source {clock}"
+                )
         nodes = {
             item.name: Node(
                 item.unit,
                 _initial_values(item.params),
                 inputs={port: action.name for port, action in item.actions.items()},
                 policy=item.policy,
+                step_sampler=item.unit if isinstance(item.unit, HeldOutlets) and held[item.name] else None,
+                sampled_inputs=tuple(held[item.name].values()),
             )
             for item in self.equipment
         }
@@ -185,6 +207,10 @@ class Plant:
         if not coordinates:
             raise ValueError("plant declares no fitted equipment parameters")
         return ParameterSpace(coordinates, template)
+
+
+def _held_outlets(unit: ContinuousUnit) -> Mapping[str, str]:
+    return unit.held_outlets if isinstance(unit, HeldOutlets) else {}
 
 
 def _initial_values(params: object) -> object:
