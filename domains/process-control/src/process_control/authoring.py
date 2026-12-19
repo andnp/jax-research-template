@@ -9,7 +9,7 @@ from typing import Protocol, runtime_checkable
 import jax
 import jax.numpy as jnp
 
-from process_control.fields import Phase
+from process_control.fields import Phase, StreamField
 from process_control.flowsheet import Flowsheet, Node, Port, RhsEvaluation, build_flowsheet
 from process_control.instrumentation import (
     ActuatorBinding,
@@ -180,6 +180,16 @@ class Equipment:
         for port, declared in self.inputs.items():
             if not port or not isinstance(declared, (Action, Exogenous, Setting)):
                 raise ValueError("equipment inputs must map non-empty ports to Action, Exogenous or Setting declarations")
+        for group in self.unit.evaluation_groups:
+            if len(group.input_names) != 1 or len(group.outputs) != 1 or group.reads or group.reads_state:
+                continue
+            port, output = group.input_names[0], group.outputs[0]
+            declared = self.inputs.get(port)
+            if declared is None or output.field is not StreamField.COMPONENTS:
+                continue
+            bases = {basis.unit for basis in self.unit.outlet_ports[output.port].schema.bases}
+            if bases != {declared.unit}:
+                raise ValueError(f"{self.name}.{port} is declared in {declared.unit!r} but sets {output.port!r} components in {sorted(bases)}")
 
 
 @dataclass(frozen=True)

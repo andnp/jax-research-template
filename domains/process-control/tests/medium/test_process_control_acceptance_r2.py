@@ -143,7 +143,6 @@ class Fault:
     """An authoring mistake; each field departs from the trial's P&ID or units in one place."""
 
     swapped_levels: bool = False
-    feed_unit: str = "kg/m3"
     recycle_from_a: bool = False
     no_overflow: bool = False
 
@@ -190,7 +189,7 @@ def plant(fault: Fault = Fault()) -> Plant:
     equipment = (
         Equipment(
             "FT11", FeedSource(SCHEMA, TEMPERATURE_K, PRESSURE_PA), None, finite_only_policy(),
-            {"flow": Exogenous("fresh", "m3/h", 0.0, 2.0 * PER_MINUTE), "components": Exogenous("feed", fault.feed_unit, 0.0, 2.0e3)},
+            {"flow": Exogenous("fresh", "m3/h", 0.0, 2.0 * PER_MINUTE), "components": Exogenous("feed", "kg/m3", 0.0, 2.0e3)},
         ),
         Equipment(
             "A", vessel_a, _vessel_params(held=fault.recycle_from_a, capacity_m3=CAPACITY_A if overflow else None), holdup_policy(vessel_a),
@@ -276,9 +275,9 @@ def _initial(row: np.ndarray) -> dict[str, jax.Array]:
     }
 
 
-def _exogenous(schedule: np.ndarray, feed_unit: str) -> dict[str, jax.Array]:
+def _exogenous(schedule: np.ndarray) -> dict[str, jax.Array]:
     """The brief's m3/min fresh flow and kg/m3 feed, expressed in the units the plant declares."""
-    return {"fresh": jnp.asarray(schedule[..., 0] * PER_MINUTE), "feed": convert_unit(jnp.asarray(schedule[..., 1]), "kg/m3", feed_unit)}
+    return {"fresh": jnp.asarray(schedule[..., 0] * PER_MINUTE), "feed": jnp.asarray(schedule[..., 1])}
 
 
 def _rows(case: int) -> dict[str, jax.Array]:
@@ -309,7 +308,7 @@ def _config(fault: Fault = Fault(), case: int = SCORED_CASE, faults: FaultInput 
         spill = SpillInput(
             initial=_initial(before),
             action={"u": jnp.asarray(crossing[2])},
-            exogenous=_exogenous(crossing, fault.feed_unit),
+            exogenous=_exogenous(crossing),
             inventory="A.water",
             transfer_keys=scopes["A.water"],
             spill_key=spill_key,
@@ -321,7 +320,7 @@ def _config(fault: Fault = Fault(), case: int = SCORED_CASE, faults: FaultInput 
         params=params,
         initial=_initial(TRUTH[case, 0]),
         actions={"u": jnp.asarray(schedule[:, 2])},
-        exogenous=_exogenous(schedule, fault.feed_unit),
+        exogenous=_exogenous(schedule),
         key=jax.random.key(0),
         boundary=BoundaryInput(rows=rows, tolerance=1e-4),
         heldout=HeldoutInput(rows=rows, thresholds={"LT11": LEVEL, "LT12": LEVEL, "CA": CONCENTRATION, "CB": CONCENTRATION}),
@@ -336,7 +335,6 @@ def _config(fault: Fault = Fault(), case: int = SCORED_CASE, faults: FaultInput 
 
 FAULTS = {
     "LT-11 and LT-12 on each other's vessel": Fault(swapped_levels=True),
-    "feed tracer declared in g/m3": Fault(feed_unit="g/m3"),
     "recycle pumped from A to B": Fault(recycle_from_a=True),
     "A without its overflow": Fault(no_overflow=True),
 }

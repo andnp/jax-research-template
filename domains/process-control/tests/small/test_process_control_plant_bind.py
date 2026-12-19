@@ -110,6 +110,14 @@ def test_action_needs_bounds_to_bind() -> None:
         Plant((plant.equipment[0], unbounded), plant.transfers, plant.inlets, plant.outlets, plant.measurements).bind((60.0, "s"), 4, _initial)
 
 
+def test_a_component_input_must_use_its_port_basis_unit() -> None:
+    """A feed concentration declared in g/m3 cannot set a stream whose tracer basis is kg/m3."""
+    feed = FeedSource(SCHEMA, 293.15, 101_325.0)
+
+    with pytest.raises(ValueError, match="F.components is declared in 'g/m3' but sets 'out' components in \\['kg/m3'\\]"):
+        Equipment("F", feed, None, finite_only_policy(), {"components": Exogenous("feed", "g/m3", 0.0, 1.0e3)})
+
+
 def test_fitted_instrument_parameters_join_the_parameter_space() -> None:
     """A measurement's Fitted instrument parameter becomes a coordinate scoped to the measurement."""
     delay = Fitted(1.0 / 60.0, bounds=(0.0, 1.0 / 30.0), unit="h", source="datasheet")
