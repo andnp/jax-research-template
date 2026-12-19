@@ -1,6 +1,7 @@
 """Plant.bind generates the interface and instruments from equipment declarations."""
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 
 import jax
 import jax.numpy as jnp
@@ -25,7 +26,7 @@ from process_control.flowsheet import Mixer
 from process_control.instrumentation import RampLimitedPump, RampPumpParams
 from process_control.integration_policy import finite_only_policy
 from process_control.inventory import HoldupState
-from process_control.measurements import IntervalIntegral, ScaleReference, StateReference, input_signal_reference
+from process_control.measurements import ActuatorOutput, IntervalIntegral, ScaleReference, StateReference, input_signal_reference
 from process_control.model import Params
 from process_control.sensors.dead_time import DeadTimeParams, DeadTimeSensor
 from process_control.streams import Stream
@@ -168,6 +169,46 @@ def test_a_loop_must_measure_a_declared_measurement() -> None:
 
     with pytest.raises(ValueError, match="loop 'LIC' measures undeclared 'LT9'"):
         plant.bind((60.0, "s"), 4, _initial)
+
+
+@dataclass(frozen=True)
+class _HalfDelivery:
+    """An interval actuator whose output reaches the port at half strength."""
+
+    def reset(self, params: None) -> jax.Array:
+        del params
+        return jnp.asarray(0.0)
+
+    def apply(self, state: jax.Array, command: jax.Array, params: None, dt: jax.Array) -> tuple[jax.Array, jax.Array]:
+        del state, params, dt
+        return command, command / 2.0
+
+    def commit(self, state: jax.Array, realized: jax.Array, params: None) -> jax.Array:
+        del realized, params
+        return state
+
+    def output(self, state: jax.Array) -> jax.Array:
+        return state
+
+
+def test_an_actuator_output_is_measured_apart_from_the_signal_it_delivers() -> None:
+    """A 40 m3/h output delivered at half strength reads 40 at the actuator and 20 on the port signal."""
+    plant = _plant(_level(), Action("drain", "m3/h", 0.0, 50.0, _HalfDelivery()))
+    plant = Plant(
+        plant.equipment, plant.transfers, plant.inlets, plant.outlets,
+        (
+            *plant.measurements,
+            Measurement("pump", ActuatorOutput("T.q_out"), "m3/h", 0.0, 50.0),
+            Measurement("delivered", input_signal_reference("T.q_out"), "m3/h", 0.0, 50.0),
+        ),
+    )
+    with jax.enable_x64(True):
+        model = plant.bind((60.0, "s"), 4, _initial)
+        params = model.default_params()
+        handle, _, _ = model.init(jax.random.key(0), params, {"feed_flow": jnp.asarray(30.0)})
+        _, sensors, _ = model.step(handle, {"drain": jnp.asarray(40.0)}, {"feed_flow": jnp.asarray(30.0)}, jax.random.key(1), params)
+
+    assert (float(sensors["pump"]), float(sensors["delivered"])) == (40.0, 20.0)
 
 
 def test_observed_measurement_needs_bounds_to_bind() -> None:

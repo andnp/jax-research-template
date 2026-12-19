@@ -82,6 +82,28 @@ class SignalReference:
 
 
 @dataclass(frozen=True)
+class ActuatorOutput:
+    """The output of the actuator driving a `<equipment>.<port>` signal, which a delivery delay can hold apart from it."""
+
+    signal: str
+    scale: float = 1.0
+
+    @property
+    def key(self) -> str:
+        return f"actuator.{self.signal}.output"
+
+    def resolve(
+        self,
+        plant: Mapping[str, object],
+        inlets: Mapping[str, object],
+        inputs: Mapping[str, jax.Array],
+        report: FlowsheetReport,
+    ) -> jax.Array:
+        del plant, inlets, report
+        return inputs[self.key] * self.scale
+
+
+@dataclass(frozen=True)
 class ConstantReference:
     value: float
 

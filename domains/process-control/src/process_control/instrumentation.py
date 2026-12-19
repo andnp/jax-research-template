@@ -19,6 +19,7 @@ from process_control.flowsheet import ContinuousInput, Port, RhsEvaluation
 from process_control.integration_policy import IntegrationPolicy
 from process_control.integration_records import CheckResult, IntegrationContext, check_result
 from process_control.measurements import (
+    ActuatorOutput,
     IntervalIntegral,
     MeasurementReference,
 )
@@ -234,7 +235,7 @@ class LoopSetpoint:
 
 
 def actuator_output_signal(name: str) -> str:
-    return f"actuator.{name}.output"
+    return ActuatorOutput(name).key
 
 
 @dataclass(frozen=True)
