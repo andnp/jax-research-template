@@ -25,7 +25,7 @@ def test_dewatering_step_closes_tank_water_and_solids() -> None:
     environment = make_dewatering_environment(config)
     params = environment.default_params().model_params
     instruments = dict(params.instruments)
-    for pump_name in ("polymer_pump", "belt_pump"):
+    for pump_name in ("press.polymer_dose", "press.belt_flow"):
         pump_params = instruments[pump_name]
         assert isinstance(pump_params, RampPumpParams)
         instruments[pump_name] = replace(pump_params, ramp_rate=jnp.asarray(1e9))

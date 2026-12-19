@@ -4,20 +4,15 @@ from dataclasses import dataclass
 import jax
 import jax.numpy as jnp
 from process_control._jax_dataclass import jax_dataclass
+from process_control.authoring import Action, Equipment, EquipmentPort, Exogenous, Inlet, Measurement, Plant, Transfer
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.fields import PrescribedContext
-from process_control.flowsheet import Node, Port, RhsEvaluation, build_flowsheet
+from process_control.flowsheet import Port, RhsEvaluation
 from process_control.instrumentation import (
-    ActuatorBinding,
-    ActuatorPort,
-    InputSignalSpec,
-    Instrumentation,
-    PassthroughInstrument,
     RampLimitedPump,
     RampPumpParams,
     ResponseAnalyzerInstrument,
     ResponseAnalyzerParams,
-    SensorBinding,
     draw_shortfall_read,
 )
 from process_control.integration_policy import finite_only_policy
@@ -37,7 +32,7 @@ from process_control.measurements import (
     port_component_reference,
     port_flow_reference,
 )
-from process_control.model import ActionSpec, BoundModel, ExogenousSpec, FieldSpec, Interface, Params, SensorSpec, bind
+from process_control.model import BoundModel, Params
 from process_control.sensors.response_time import SensorState
 from process_control.streams import Stream
 from process_control.units.dewatering import DewateringPress
@@ -53,7 +48,8 @@ from process_control_benchmarks.dewatering.config import DewateringConfig
 ATMOSPHERIC_PRESSURE_PA = 101_325.0
 TEMPERATURE_K = 20.0 + ZERO_CELSIUS
 PRESS_DRAW = "press_feed"
-_PRESS_DRAW_SHORTFALL = draw_shortfall_read("tank", PRESS_DRAW, "belt_flow")
+POLYMER_DOSE = "press.polymer_dose"
+_PRESS_DRAW_SHORTFALL = draw_shortfall_read("tank", PRESS_DRAW, "press.belt_flow")
 
 
 @jax_dataclass
@@ -117,275 +113,102 @@ def build_dewatering_model(config: DewateringConfig) -> BoundModel:
         context=context,
     )
     press = DewateringPress(schema, context)
-    flowsheet = build_flowsheet(
-        {
-            "tank": Node(
-                tank,
-                HoldupParams(v_min_m3=jnp.asarray(config.tank_min_volume), capacity_m3=jnp.asarray(config.tank_volume_max)),
-                inputs={"q_press_feed": "belt_flow", "temperature_k": "temperature"},
-                policy=holdup_policy(tank),
+    temperature = Exogenous("temperature", "K", TEMPERATURE_K, TEMPERATURE_K)
+    belt = Action(
+        "belt_flow", "m3/h", 0.0, config.press.max_throughput, RampLimitedPump(),
+        RampPumpParams(jnp.asarray(0.0), jnp.asarray(config.press.max_throughput), jnp.asarray(1e6)),
+    )
+    demand_clip = float(jnp.exp(config.polymer_demand_clip))
+    equipment = (
+        Equipment(
+            "press",
+            press,
+            config.press,
+            finite_only_policy(),
+            {
+                "polymer_dose": Action(
+                    "polymer_dose", "mg/L", 0.0, config.dose_max, RampLimitedPump(),
+                    RampPumpParams(jnp.asarray(0.0), jnp.asarray(config.dose_max), jnp.asarray(1e6)),
+                ),
+                "belt_flow": belt,
+                "polymer_demand": Exogenous("polymer_demand", "dimensionless", float(jnp.exp(-config.polymer_demand_clip)), demand_clip),
+                "temperature_k": temperature,
+            },
+        ),
+        Equipment(
+            "tank",
+            tank,
+            HoldupParams(v_min_m3=jnp.asarray(config.tank_min_volume), capacity_m3=jnp.asarray(config.tank_volume_max)),
+            holdup_policy(tank),
+            {"q_press_feed": belt, "temperature_k": temperature},
+        ),
+    )
+
+    def analyzer(t90_h: float, high: float, noise_std: float) -> ResponseAnalyzerParams:
+        return ResponseAnalyzerParams(jnp.asarray(t90_h), jnp.asarray(0.0), jnp.asarray(high), jnp.asarray(noise_std), jnp.asarray(0.0))
+
+    throughput_high = config.press.max_throughput
+    measurements = (
+        Measurement(
+            "dryness", _cake_dryness(), "fraction", 0.0, config.press.max_dryness,
+            GatedDewateringAnalyzer(
+                initial_value=0.5 * (config.press.base_dryness + config.press.max_dryness),
+                sample_interval_h=0.0,
+                noise_period_h=config.dt_h,
             ),
-            "press": Node(
-                press,
-                config.press,
-                inputs={
-                    "polymer_dose": "polymer_dose",
-                    "belt_flow": "belt_flow",
-                    "polymer_demand": "polymer_demand",
-                    "temperature_k": "temperature",
-                },
-                policy=finite_only_policy(),
-            ),
-        },
-        [
-            (Port("tank", PRESS_DRAW), Port("press", "feed")),
-        ],
-        {"feed": Port("tank", "feed")},
+            analyzer(config.dryness_t90_h, config.press.max_dryness, config.dryness_noise_std),
+        ),
+        Measurement("dryness_ideal", _cake_dryness_ideal(), "fraction", 0.0, config.press.max_dryness),
+        Measurement(
+            "filtrate_tss", _filtrate_tss(), "g/m3", 0.0, config.filtrate_range_high,
+            GatedDewateringAnalyzer(0.0, config.filtrate_sample_interval_h, config.dt_h),
+            analyzer(config.filtrate_t90_h, config.filtrate_range_high, config.filtrate_noise_std),
+        ),
+        Measurement("filtrate_ideal", _filtrate_tss_ideal(), "g/m3", 0.0, config.filtrate_range_high),
+        Measurement("throughput", _throughput(), "m3/h", 0.0, throughput_high),
+        Measurement(
+            "press_shortfall_volume", IntervalIntegral("dewatering", "press_shortfall"), "m3", 0.0, throughput_high * config.dt_h
+        ),
+        Measurement("cake_flow", _cake_flow(), "m3/h", 0.0, throughput_high),
+        Measurement("filtrate_flow", _filtrate_flow(), "m3/h", 0.0, throughput_high),
+        Measurement("polymer_dose", input_signal_reference(POLYMER_DOSE), "mg/L", 0.0, config.dose_max),
+        Measurement("tank_tss", _tank_tss(), "g/m3", 0.0, config.feed_tss_max),
+        Measurement("tank_volume", StateReference("tank", ("volume_m3",)), "m3", 0.0, config.tank_volume_max),
+        Measurement("overflow", port_flow_reference(Port("tank", "overflow")), "m3/h", 0.0, config.q_in_max),
+        Measurement(
+            "polymer_mass", IntervalIntegral("dewatering", "polymer_mass_kg"), "kg",
+            0.0, config.dose_max * throughput_high * config.dt_h / 1000.0,
+        ),
+        Measurement("cake_volume", IntervalIntegral("press.cake", "volume"), "m3", 0.0, throughput_high * config.dt_h),
+        Measurement("overflow_volume", IntervalIntegral("tank.overflow", "volume"), "m3", 0.0, config.q_in_max * config.dt_h),
+        Measurement(
+            "filtrate_solids_kg", IntervalIntegral("dewatering", "filtrate_solids_kg"), "kg",
+            0.0, config.feed_tss_max * config.q_in_max * config.dt_h / 1000.0,
+        ),
+    )
+    feed = Inlet(
+        EquipmentPort("tank", "feed"),
+        (config.q_in_min, config.q_in_max),
+        ((config.feed_tss_min,), (config.feed_tss_max,)),
+        (TEMPERATURE_K, TEMPERATURE_K),
+        (ATMOSPHERIC_PRESSURE_PA, ATMOSPHERIC_PRESSURE_PA),
+    )
+    plant = Plant(
+        equipment,
+        (Transfer(EquipmentPort("tank", PRESS_DRAW), EquipmentPort("press", "feed")),),
+        {"feed": feed},
         {
-            "cake": Port("press", "cake"),
-            "filtrate": Port("press", "filtrate"),
-            "bypass": Port("press", "bypass"),
-            "overflow": Port("tank", "overflow"),
+            "cake": EquipmentPort("press", "cake"),
+            "filtrate": EquipmentPort("press", "filtrate"),
+            "bypass": EquipmentPort("press", "bypass"),
+            "overflow": EquipmentPort("tank", "overflow"),
         },
-        ledgers=(
+        measurements,
+        (
             LedgerSpec(
                 "dewatering",
-                {
-                    "polymer_mass_kg": "kg/h",
-                    "filtrate_solids_kg": "kg/h",
-                    "press_shortfall": "m3/h",
-                },
+                {"polymer_mass_kg": "kg/h", "filtrate_solids_kg": "kg/h", "press_shortfall": "m3/h"},
                 _dewatering_rates,
-            ),
-        ),
-    )
-    polymer_pump = RampLimitedPump()
-    belt_pump = RampLimitedPump()
-    instrumentation = Instrumentation(
-        sensors={
-            "dryness": SensorBinding(
-    GatedDewateringAnalyzer(
-                        initial_value=0.5 * (config.press.base_dryness + config.press.max_dryness),
-                        sample_interval_h=0.0,
-                        noise_period_h=config.dt_h,
-                    ),
-    "dryness_analyzer",
-    (),
-    "fraction",
-    _cake_dryness(),
-),
-            "dryness_ideal": SensorBinding(
-    PassthroughInstrument(),
-    "dryness_ideal",
-    (),
-    "fraction",
-    _cake_dryness_ideal(),
-),
-            "filtrate_tss": SensorBinding(
-    GatedDewateringAnalyzer(0.0, config.filtrate_sample_interval_h, config.dt_h),
-    "filtrate_analyzer",
-    (),
-    "g/m3",
-    _filtrate_tss(),
-),
-            "filtrate_ideal": SensorBinding(
-    PassthroughInstrument(),
-    "filtrate_ideal",
-    (),
-    "g/m3",
-    _filtrate_tss_ideal(),
-),
-            "throughput": SensorBinding(
-    PassthroughInstrument(),
-    "throughput",
-    (),
-    "m3/h",
-    _throughput(),
-),
-            "press_shortfall_volume": SensorBinding(
-    PassthroughInstrument(),
-    "press_shortfall_volume",
-    (),
-    "m3",
-    IntervalIntegral("dewatering", "press_shortfall"),
-),
-            "cake_flow": SensorBinding(
-    PassthroughInstrument(),
-    "cake_flow",
-    (),
-    "m3/h",
-    _cake_flow(),
-),
-            "filtrate_flow": SensorBinding(
-    PassthroughInstrument(),
-    "filtrate_flow",
-    (),
-    "m3/h",
-    _filtrate_flow(),
-),
-            "polymer_dose": SensorBinding(
-    PassthroughInstrument(),
-    "polymer_dose_sensor",
-    (),
-    "mg/L",
-    _polymer_dose(),
-),
-            "tank_tss": SensorBinding(
-    PassthroughInstrument(),
-    "tank_tss_sensor",
-    (),
-    "g/m3",
-    _tank_tss(),
-),
-            "tank_volume": SensorBinding(
-    PassthroughInstrument(),
-    "tank_volume_sensor",
-    (),
-    "m3",
-    _tank_volume(),
-),
-            "overflow": SensorBinding(
-    PassthroughInstrument(),
-    "overflow_sensor",
-    (),
-    "m3/h",
-    _overflow(),
-),
-            "polymer_mass": SensorBinding(
-    PassthroughInstrument(),
-    "polymer_mass",
-    (),
-    "kg",
-    IntervalIntegral("dewatering", "polymer_mass_kg"),
-),
-            "cake_volume": SensorBinding(
-    PassthroughInstrument(),
-    "cake_volume",
-    (),
-    "m3",
-    IntervalIntegral("press.cake", "volume"),
-),
-            "overflow_volume": SensorBinding(
-    PassthroughInstrument(),
-    "overflow_volume",
-    (),
-    "m3",
-    IntervalIntegral("tank.overflow", "volume"),
-),
-            "filtrate_solids_kg": SensorBinding(
-    PassthroughInstrument(),
-    "filtrate_solids_kg",
-    (),
-    "kg",
-    IntervalIntegral("dewatering", "filtrate_solids_kg"),
-),
-        },
-        actuators={
-            "polymer": ActuatorBinding(
-                polymer_pump,
-                "polymer_dose",
-                "polymer_pump",
-                (),
-                "mg/L",
-                continuous=polymer_pump.continuous_input,
-            ),
-            "belt": ActuatorBinding(
-                belt_pump,
-                "belt_flow",
-                "belt_pump",
-                (),
-                "m3/h",
-                continuous=belt_pump.continuous_input,
-            ),
-        },
-        loops={},
-        signals={
-            "polymer_dose": InputSignalSpec((), "mg/L"),
-            "belt_flow": InputSignalSpec((), "m3/h"),
-            "polymer_demand": InputSignalSpec((), "dimensionless"),
-            "temperature": InputSignalSpec((), "K"),
-        },
-        default_params={
-            "dryness_analyzer": ResponseAnalyzerParams(
-                jnp.asarray(config.dryness_t90_h),
-                jnp.asarray(0.0),
-                jnp.asarray(config.press.max_dryness),
-                jnp.asarray(config.dryness_noise_std),
-                jnp.asarray(0.0),
-            ),
-            "dryness_ideal": None,
-            "filtrate_analyzer": ResponseAnalyzerParams(
-                jnp.asarray(config.filtrate_t90_h),
-                jnp.asarray(0.0),
-                jnp.asarray(config.filtrate_range_high),
-                jnp.asarray(config.filtrate_noise_std),
-                jnp.asarray(0.0),
-            ),
-            "filtrate_ideal": None,
-            "throughput": None,
-            "press_shortfall_volume": None,
-            "cake_flow": None,
-            "filtrate_flow": None,
-            "polymer_dose_sensor": None,
-            "tank_tss_sensor": None,
-            "tank_volume_sensor": None,
-            "overflow_sensor": None,
-            "polymer_mass": None,
-            "cake_volume": None,
-            "overflow_volume": None,
-            "filtrate_solids_kg": None,
-            "polymer_pump": RampPumpParams(jnp.asarray(0.0), jnp.asarray(config.dose_max), jnp.asarray(1e6)),
-            "belt_pump": RampPumpParams(jnp.asarray(0.0), jnp.asarray(config.press.max_throughput), jnp.asarray(1e6)),
-        },
-    )
-
-    def stream(flow_low: float, flow_high: float, tss_low: float, tss_high: float) -> dict[str, FieldSpec]:
-        return {
-            "flow": FieldSpec((), "m3/h", flow_low, flow_high),
-            "components": FieldSpec((1,), ("g/m3",), (tss_low,), (tss_high,)),
-            "temperature_k": FieldSpec((), "K", TEMPERATURE_K, TEMPERATURE_K),
-            "pressure_pa": FieldSpec((), "Pa", ATMOSPHERIC_PRESSURE_PA, ATMOSPHERIC_PRESSURE_PA),
-        }
-
-    specs = Interface(
-        actions=(
-            ActionSpec("polymer_dose", (), "mg/L", 0.0, config.dose_max, ActuatorPort('polymer')),
-            ActionSpec("belt_flow", (), "m3/h", 0.0, config.press.max_throughput, ActuatorPort('belt')),
-        ),
-        exogenous=(
-            ExogenousSpec(
-                "feed", "feed", fields=stream(config.q_in_min, config.q_in_max, config.feed_tss_min, config.feed_tss_max)
-            ),
-            ExogenousSpec(
-                "polymer_demand",
-                "polymer_demand",
-                (),
-                "dimensionless",
-                float(jnp.exp(-config.polymer_demand_clip)),
-                float(jnp.exp(config.polymer_demand_clip)),
-            ),
-            ExogenousSpec("temperature", "temperature", (), "K", TEMPERATURE_K, TEMPERATURE_K),
-        ),
-        sensors=(
-            SensorSpec("dryness", (), "fraction", 0.0, config.press.max_dryness, "dryness"),
-            SensorSpec("dryness_ideal", (), "fraction", 0.0, config.press.max_dryness, "dryness_ideal"),
-            SensorSpec("filtrate_tss", (), "g/m3", 0.0, config.filtrate_range_high, "filtrate_tss"),
-            SensorSpec("filtrate_ideal", (), "g/m3", 0.0, config.filtrate_range_high, "filtrate_ideal"),
-            SensorSpec("throughput", (), "m3/h", 0.0, config.press.max_throughput, "throughput"),
-            SensorSpec("press_shortfall_volume", (), "m3", 0.0, config.press.max_throughput * config.dt_h, "press_shortfall_volume"),
-            SensorSpec("cake_flow", (), "m3/h", 0.0, config.press.max_throughput, "cake_flow"),
-            SensorSpec("filtrate_flow", (), "m3/h", 0.0, config.press.max_throughput, "filtrate_flow"),
-            SensorSpec("polymer_dose", (), "mg/L", 0.0, config.dose_max, "polymer_dose"),
-            SensorSpec("tank_tss", (), "g/m3", 0.0, config.feed_tss_max, "tank_tss"),
-            SensorSpec("tank_volume", (), "m3", 0.0, config.tank_volume_max, "tank_volume"),
-            SensorSpec("overflow", (), "m3/h", 0.0, config.q_in_max, "overflow"),
-            SensorSpec(
-                "polymer_mass", (), "kg", 0.0, config.dose_max * config.press.max_throughput * config.dt_h / 1000.0, "polymer_mass"
-            ),
-            SensorSpec("cake_volume", (), "m3", 0.0, config.press.max_throughput * config.dt_h, "cake_volume"),
-            SensorSpec("overflow_volume", (), "m3", 0.0, config.q_in_max * config.dt_h, "overflow_volume"),
-            SensorSpec(
-                "filtrate_solids_kg", (), "kg", 0.0, config.feed_tss_max * config.q_in_max * config.dt_h / 1000.0, "filtrate_solids_kg"
             ),
         ),
     )
@@ -396,16 +219,7 @@ def build_dewatering_model(config: DewateringConfig) -> BoundModel:
         volume = config.tank_volume_max * config.tank_init_fraction
         return {"tank": tank.initial_state(volume, jnp.asarray([volume * feed.components[0]]))}
 
-    return bind(
-        flowsheet,
-        instrumentation,
-        specs,
-        control_period=config.dt_h,
-        substeps=1,
-        initial_state=initial_state,
-        initial_modes={"tank.capacity_active": 0, f"tank.{DRAW_INTERLOCK}": 0},
-        integrator="rk4",
-    )
+    return plant.bind((config.dt_h, "h"), 1, initial_state, {"tank.capacity_active": 0, f"tank.{DRAW_INTERLOCK}": 0})
 
 
 def _cake_dryness():
@@ -440,23 +254,11 @@ def _filtrate_flow():
     return port_flow_reference(Port("press", "filtrate"))
 
 
-def _polymer_dose():
-    return input_signal_reference("polymer_dose")
-
-
 def _tank_tss():
     return RatioReference(
         IndexReference(StateReference("tank", ("amount_coordinates",)), 0),
         StateReference("tank", ("volume_m3",)),
     )
-
-
-def _tank_volume():
-    return StateReference("tank", ("volume_m3",))
-
-
-def _overflow():
-    return port_flow_reference(Port("tank", "overflow"))
 
 
 def _dewatering_rates(
@@ -470,7 +272,7 @@ def _dewatering_rates(
     filtrate = streams[Port("press", "filtrate")]
     throughput = cake.flow + filtrate.flow
     return {
-        "polymer_mass_kg": inputs["polymer_dose"] * throughput / 1000.0,
+        "polymer_mass_kg": inputs[POLYMER_DOSE] * throughput / 1000.0,
         "filtrate_solids_kg": filtrate.components[0] * filtrate.flow / 1000.0,
         "press_shortfall": _PRESS_DRAW_SHORTFALL(state, evaluation, inputs, context)["shortfall"],
     }
