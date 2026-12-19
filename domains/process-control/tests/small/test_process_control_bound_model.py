@@ -937,6 +937,27 @@ def test_bound_model_acceptance_adapter_closes_a_synthetic_holdup() -> None:
     assert result.evaluated == 2
 
 
+def test_bound_model_rejects_holdup_inlet_ledger_missing_component() -> None:
+    """Reject inlet ledgers that do not carry every holdup component rate.
+
+    The error identifies the affected node, port, and component.
+    """
+    build = _acceptance_holdup_build()
+    flowsheet = build.model.flowsheet
+    inlet_ledger = next(ledger for ledger in flowsheet.ledgers if ledger.name == "tank.inlet@in")
+    incomplete = replace(inlet_ledger, units={"volume": inlet_ledger.units["volume"]})
+    broken_model = replace(
+        build.model,
+        flowsheet=replace(
+            flowsheet,
+            ledgers=tuple(incomplete if ledger is inlet_ledger else ledger for ledger in flowsheet.ledgers),
+        ),
+    )
+
+    with pytest.raises(ValueError, match="tank.*inlet.*inert"):
+        BoundModelBuild(broken_model, build.parameter_space, build.initial_exogenous)
+
+
 def test_bound_model_acceptance_adapter_requires_unit_and_source_per_coordinate() -> None:
     """Require a unit and provenance on every coordinate the acceptance adapter exposes."""
     build = _acceptance_holdup_build()

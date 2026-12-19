@@ -303,12 +303,15 @@ def _holdup_transfer_routes(model: BoundModel) -> tuple[TransferRoute, ...]:
             ledger = f"{name}.{port}@in" if isinstance(source, str) else f"{source.node}.{source.port}"
             for scope in scopes:
                 rate = "volume" if scope.endswith(".water") else scope.removeprefix(f"{name}.")
-                if rate in ledger_units[ledger]:
-                    routes.append(
-                        TransferRoute(
-                            scope, ledger, rate, f"{scope}.in.{port}", 1.0, integrated_unit(ledger_units[ledger][rate])
-                        )
+                if rate not in ledger_units[ledger]:
+                    raise ValueError(
+                        f"holdup {name!r} inlet port {port!r} ledger is missing rate {rate!r}"
                     )
+                routes.append(
+                    TransferRoute(
+                        scope, ledger, rate, f"{scope}.in.{port}", 1.0, integrated_unit(ledger_units[ledger][rate])
+                    )
+                )
         for port in unit.outlet_ports:
             ledger = f"{name}.{port}"
             for scope in scopes:
