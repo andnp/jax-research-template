@@ -35,6 +35,14 @@ def test_engineering_units_convert_to_kernel_units_once() -> None:
     assert convert_unit(20.0, "degC", "K") == pytest.approx(293.15)
 
 
+def test_unit_conversion_between_equal_labels_is_exact() -> None:
+    """Converting a label to itself returns the value, not a round trip through SI."""
+    value = 0.9014274576114836
+    assert (value * 3600.0) / 3600.0 != value
+    with jax.enable_x64(True):
+        assert float(convert_unit(value, "h", "h")) == value
+
+
 def test_unit_conversion_rejects_incompatible_dimensions() -> None:
     """Reject dimensionally invalid values instead of silently scaling them."""
     with pytest.raises(ValueError, match="cannot convert"):

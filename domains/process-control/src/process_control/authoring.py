@@ -249,6 +249,8 @@ def _path_part(key: object) -> str | int:
 def convert_unit(value: float | jax.Array, source: str, target: str) -> jax.Array:
     source_definition = unit_definition(source)
     target_definition = unit_definition(target)
+    if source == target:
+        return jnp.asarray(value)
     if source_definition.dimension != target_definition.dimension:
         raise ValueError(f"cannot convert {source!r} ({source_definition.dimension}) to {target!r} ({target_definition.dimension})")
     si_value = jnp.asarray(value) * source_definition.scale + source_definition.offset
