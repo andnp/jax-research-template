@@ -3,7 +3,7 @@ from dataclasses import replace
 import jax.numpy as jnp
 import pytest
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
-from process_control.conservation.transfers import liquid_transfer_ledger
+from process_control.conservation.transfers import liquid_inlet_transfer_ledger, liquid_transfer_ledger
 from process_control.fields import Phase
 from process_control.flowsheet import Port, RhsEvaluation
 from process_control.integration_records import IntegrationContext
@@ -45,6 +45,28 @@ def test_liquid_transfer_ledger_reports_volume_and_component_mass_rates() -> Non
 
     assert ledger.units == {"volume": "m3/h", "salt": "kg/h", "tracer": "kg/h"}
     assert jnp.allclose(jnp.asarray([rates["volume"], rates["salt"], rates["tracer"]]), jnp.asarray([2.0, 6.0, 1.0]))
+
+
+def test_liquid_inlet_transfer_ledger_reports_external_stream_rates() -> None:
+    """A named external inlet uses the same volume and component rates as an outlet ledger."""
+    inlet = Port("tank", "inlet")
+    stream = Stream(jnp.asarray(2.0), jnp.asarray([3.0, 0.5]), jnp.asarray(293.15), jnp.asarray(101325.0), SCHEMA, Phase.LIQUID)
+    evaluation = RhsEvaluation(derivative={}, streams={}, diagnostics={}, inlets={"feed": stream})
+    ledger = liquid_inlet_transfer_ledger("tank.inlet@in", "feed", inlet, SCHEMA)
+
+    rates = ledger.evaluate({}, evaluation, {}, IntegrationContext({}))
+
+    assert ledger.units == {"volume": "m3/h", "salt": "kg/h", "tracer": "kg/h"}
+    assert jnp.allclose(jnp.asarray([rates["volume"], rates["salt"], rates["tracer"]]), jnp.asarray([2.0, 6.0, 1.0]))
+
+
+def test_liquid_inlet_transfer_ledger_rejects_missing_external_stream() -> None:
+    """An inlet ledger names the missing external stream and its destination port."""
+    inlet = Port("tank", "inlet")
+    ledger = liquid_inlet_transfer_ledger("tank.inlet@in", "feed", inlet, SCHEMA)
+
+    with pytest.raises(ValueError, match="external liquid inlet 'feed'.*tank.inlet"):
+        ledger.evaluate({}, RhsEvaluation(derivative={}, streams={}, diagnostics={}), {}, IntegrationContext({}))
 
 
 def test_liquid_transfer_ledger_rejects_wrong_phase_schema_and_port() -> None:

@@ -798,6 +798,36 @@ def _continuous_flow_inputs(model: BoundModel) -> tuple[Mapping[str, Stream], ja
     return {"inlet": stream}, jnp.asarray(293.15)
 
 
+def test_flowsheet_integrates_external_liquid_inlets_automatically() -> None:
+    """External inlet quadratures capture the accepted volume and component amounts."""
+    model = _continuous_flow_model()
+    flowsheet = model.flowsheet
+    inlet = Stream(
+        jnp.asarray(2.0),
+        jnp.asarray([1.0]),
+        jnp.asarray(293.15),
+        jnp.asarray(101_325.0),
+        flowsheet.nodes["tank"].unit.inlet_ports["inlet"].schema,
+        Phase.LIQUID,
+    )
+    inlets = {"inlet": inlet}
+    state = model.initial_state(model.default_params(), inlets)
+    name = "tank.inlet@in"
+
+    result = flowsheet.advance(
+        state,
+        inlets,
+        {"q_outlet": jnp.asarray(0.0), "temperature": jnp.asarray(293.15)},
+        model.control_period,
+        model.substeps,
+        flowsheet.initial_context(model.initial_modes),
+    )
+
+    assert name in result.quadratures
+    assert float(result.quadratures[name]["volume"]) == pytest.approx(0.5)
+    assert float(result.quadratures[name]["inert"]) == pytest.approx(0.5)
+
+
 def _tank_volume(state: Mapping[str, object]) -> jax.Array:
     tank = state["tank"]
     assert isinstance(tank, HoldupState)

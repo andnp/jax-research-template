@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING
 
 import jax
@@ -14,6 +14,7 @@ from process_control.unit_registry import label_for, unit_definition
 
 if TYPE_CHECKING:
     from process_control.flowsheet import Port, RhsEvaluation
+    from process_control.streams import Stream
 
 _PLAIN = (Quantity.SPECIES, Quantity.PROXY)
 _BASIS_QUALIFIED = (Quantity.ELEMENT, Quantity.COD, Quantity.EQUIVALENT)
@@ -52,6 +53,34 @@ def liquid_transfer_ledger(
     Only components whose basis is a concentration are integrated. Intensive properties such as turbidity, pH or
     temperature carry no amount, so they get no key.
     """
+    def stream(evaluation: RhsEvaluation) -> Stream:
+        try:
+            return evaluation.streams[outlet]
+        except KeyError as error:
+            raise ValueError(f"ledger {name!r} cannot find liquid outlet {outlet}") from error
+
+    return _liquid_transfer_ledger(name, schema, stream)
+
+
+def liquid_inlet_transfer_ledger(
+    name: str, inlet_name: str, inlet: Port, schema: ComponentSchema
+) -> LedgerSpec[Mapping[str, object], RhsEvaluation]:
+    """Declare accepted quadratures for one named external liquid inlet stream."""
+
+    def stream(evaluation: RhsEvaluation) -> Stream:
+        try:
+            return evaluation.inlets[inlet_name]
+        except KeyError as error:
+            raise ValueError(f"ledger {name!r} cannot find external liquid inlet {inlet_name!r} at {inlet}") from error
+
+    return _liquid_transfer_ledger(name, schema, stream)
+
+
+def _liquid_transfer_ledger(
+    name: str,
+    schema: ComponentSchema,
+    resolve_stream: Callable[[RhsEvaluation], Stream],
+) -> LedgerSpec[Mapping[str, object], RhsEvaluation]:
     if not name:
         raise ValueError("ledger name must be nonempty")
     if "volume" in schema.names:
@@ -71,12 +100,9 @@ def liquid_transfer_ledger(
         context: IntegrationContext,
     ) -> Mapping[str, jax.Array]:
         del state, inputs, context
-        try:
-            stream = evaluation.streams[outlet]
-        except KeyError as error:
-            raise ValueError(f"ledger {name!r} cannot find liquid outlet {outlet}") from error
+        stream = resolve_stream(evaluation)
         if stream.phase is not Phase.LIQUID or stream.schema != schema:
-            raise ValueError(f"ledger {name!r} outlet {outlet} does not match its liquid component schema")
+            raise ValueError(f"ledger {name!r} stream does not match its liquid component schema")
         component_rates = stream.flow * stream.components
         return {"volume": stream.flow, **{component: component_rates[index] for index, component, _ in amounts}}
 

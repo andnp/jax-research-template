@@ -9,7 +9,7 @@ import jax.numpy as jnp
 from jax.flatten_util import ravel_pytree
 
 from process_control._jax_dataclass import jax_dataclass
-from process_control.conservation.transfers import liquid_transfer_ledger
+from process_control.conservation.transfers import liquid_inlet_transfer_ledger, liquid_transfer_ledger
 from process_control.event_registry import compile_registry
 from process_control.events import EventPoint
 from process_control.field_graph import CompiledGroups, External, GroupId, Source, compile_groups
@@ -318,6 +318,7 @@ class RhsEvaluation:
     derivative: Mapping[str, object]
     streams: dict[Port, Stream]
     diagnostics: dict[tuple[str, str], jax.Array]
+    inlets: Mapping[str, Stream] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, eq=False)
@@ -359,7 +360,7 @@ class Flowsheet:
             )
             for name in self.stateful_nodes
         }
-        return RhsEvaluation(derivative, streams, diagnostics)
+        return RhsEvaluation(derivative, streams, diagnostics, inlets)
 
     def derivatives(self, state: Mapping[str, object], inlets: Mapping[str, Stream], inputs: Signals) -> Mapping[str, object]:
         return self.evaluate_rhs(state, inlets, inputs).derivative
@@ -846,7 +847,14 @@ def build_flowsheet(
         # Gas outlets have no molar transfer rule yet, so they are not integrated.
         if spec.phase is Phase.LIQUID
     ]
-    ledgers = (*outlet_ledgers, *ledgers)
+    inlet_ledgers = [
+        liquid_inlet_transfer_ledger(
+            f"{target.node}.{target.port}@in", name, target, nodes[target.node].unit.inlet_ports[target.port].schema
+        )
+        for name, target in inlets.items()
+        if nodes[target.node].unit.inlet_ports[target.port].phase is Phase.LIQUID
+    ]
+    ledgers = (*outlet_ledgers, *inlet_ledgers, *ledgers)
     names = [ledger.name for ledger in ledgers]
     if len(set(names)) != len(names) or PROJECTION in names:
         raise ValueError(f"ledger names must be unique and not {PROJECTION!r}: {names}")
