@@ -4,6 +4,7 @@ from dataclasses import dataclass, replace
 import jax
 import jax.numpy as jnp
 from process_control._jax_dataclass import jax_dataclass
+from process_control.authoring import Action, Equipment, EquipmentPort, Exogenous, Inlet, Measurement, Plant
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.disturbances.generator import (
     DisturbanceSpec,
@@ -13,18 +14,11 @@ from process_control.disturbances.generator import (
     required_disturbance_slots,
 )
 from process_control.fields import PrescribedContext
-from process_control.flowsheet import Node, Port, build_flowsheet
 from process_control.instrumentation import (
-    ActuatorBinding,
-    ActuatorPort,
-    InputSignalSpec,
-    Instrumentation,
     LevelSensor,
     LevelSensorParams,
-    PassthroughInstrument,
     RampLimitedPump,
     RampPumpParams,
-    SensorBinding,
     draw_shortfall_read,
 )
 from process_control.inventory import HoldupState, IdentityChart
@@ -37,18 +31,7 @@ from process_control.measurements import (
     input_signal_reference,
     outlet_flow_reference,
 )
-from process_control.model import (
-    ActionSpec,
-    BoundModel,
-    ExogenousSpec,
-    FieldSpec,
-    Handle,
-    Interface,
-    Params,
-    SensorSpec,
-    StepStatus,
-    bind,
-)
+from process_control.model import BoundModel, Handle, Params, StepStatus
 from process_control.scenarios.diurnal_source import DiurnalFlowParams, DiurnalFlowState
 from process_control.scenarios.diurnal_source import step as flow_step
 from process_control.streams import Stream
@@ -65,6 +48,8 @@ from process_control_benchmarks.rollout import (
 )
 from process_control_benchmarks.spaces import BoundedArraySpace
 from process_control_benchmarks.status import initial_status, status_info
+
+PUMP = "tank.q_outlet"
 
 
 @dataclass(frozen=True)
@@ -483,158 +468,63 @@ def _build_model(config: EqualizationTankConfig) -> BoundModel:
         overflow_law=OverflowLaw.CAPACITY,
         context=PrescribedContext(pressure_pa=101_325.0),
     )
-    flowsheet = build_flowsheet(
-        {
-            "tank": Node(
-                unit,
-                HoldupParams(
-                    v_min_m3=jnp.asarray(config.wet_volume_m3),
-                    capacity_m3=jnp.asarray(config.tank_area * config.tank_max_level),
-                ),
-                inputs={"temperature_k": "temperature"},
-                policy=holdup_policy(unit),
-            )
-        },
-        [],
-        {"inlet": Port("tank", "inlet")},
-        {"outlet": Port("tank", "outlet"), "overflow": Port("tank", "overflow")},
-        ledgers=(
-            LedgerSpec("draw_shortfall", {"shortfall": "m3/h"}, draw_shortfall_read("tank", "outlet", "tank.q_outlet")),
+    pump = RampPumpParams(
+        jnp.asarray(config.pump_min_flow),
+        jnp.asarray(config.pump_max_flow),
+        jnp.asarray(config.pump_max_ramp_rate),
+    )
+    tank = Equipment(
+        "tank",
+        unit,
+        HoldupParams(
+            v_min_m3=jnp.asarray(config.wet_volume_m3),
+            capacity_m3=jnp.asarray(config.tank_area * config.tank_max_level),
         ),
+        holdup_policy(unit),
+        {
+            "temperature_k": Exogenous("temperature", "K", 273.0, 330.0),
+            "q_outlet": Action("outlet", "m3/h", config.pump_min_flow, config.pump_max_flow, RampLimitedPump(), pump),
+        },
     )
 
-    sensor_defaults = LevelSensorParams(
-        jnp.asarray(config.level_t90),
-        jnp.asarray(config.tank_min_level),
-        jnp.asarray(config.tank_max_level),
-        jnp.asarray(config.level_noise_std),
-    )
-    flow_defaults = LevelSensorParams(
-        jnp.asarray(0.0),
-        jnp.asarray(0.0),
-        jnp.asarray(config.pump_max_flow),
-        jnp.asarray(0.0),
-    )
-    inlet_flow_defaults = LevelSensorParams(
-        jnp.asarray(0.0),
-        jnp.asarray(0.0),
-        jnp.asarray(inlet_flow_high),
-        jnp.asarray(0.0),
-    )
-    outlet_pump = RampLimitedPump()
-    instrumentation = Instrumentation(
-        sensors={
-            "level": SensorBinding(
-    LevelSensor(config.dt),
-    "level",
-    (),
-    "m",
-    ScaleReference(StateReference("tank", ("volume_m3",)), 1.0 / config.tank_area),
-),
-            "inlet_flow": SensorBinding(
-    LevelSensor(config.dt),
-    "inlet_sensor",
-    (),
-    "m3/h",
-    inlet_flow_reference("inlet"),
-),
-            "outlet_flow": SensorBinding(
-    LevelSensor(config.dt),
-    "outlet_sensor",
-    (),
-    "m3/h",
-    outlet_flow_reference("outlet"),
-),
-            "outlet_command": SensorBinding(
-    LevelSensor(config.dt),
-    "outlet_command_sensor",
-    (),
-    "m3/h",
-    input_signal_reference("tank.q_outlet"),
-),
-            "overflow_flow": SensorBinding(
-    LevelSensor(config.dt),
-    "overflow_sensor",
-    (),
-    "m3/h",
-    outlet_flow_reference("overflow"),
-),
-            "outlet_volume": SensorBinding(
-    PassthroughInstrument(),
-    "outlet_volume",
-    (),
-    "m3",
-    IntervalIntegral("tank.outlet", "volume"),
-),
-            "overflow_volume": SensorBinding(
-    PassthroughInstrument(),
-    "overflow_volume",
-    (),
-    "m3",
-    IntervalIntegral("tank.overflow", "volume"),
-),
-            "unmet_outlet_volume": SensorBinding(
-    PassthroughInstrument(),
-    "unmet_outlet_volume",
-    (),
-    "m3",
-    IntervalIntegral("draw_shortfall", "shortfall"),
-),
-        },
-        actuators={
-            "outlet": ActuatorBinding(
-                outlet_pump,
-                "tank.q_outlet",
-                "pump",
-                (),
-                "m3/h",
-                outlet_flow_reference("outlet"),
-                continuous=outlet_pump.continuous_input,
-            )
-        },
-        loops={},
-        signals={
-            "tank.q_outlet": InputSignalSpec((), "m3/h"),
-            "temperature": InputSignalSpec((), "K"),
-        },
-        default_params={
-            "level": sensor_defaults,
-            "inlet_sensor": inlet_flow_defaults,
-            "outlet_sensor": flow_defaults,
-            "outlet_command_sensor": flow_defaults,
-            "overflow_sensor": inlet_flow_defaults,
-            "outlet_volume": None,
-            "overflow_volume": None,
-            "unmet_outlet_volume": None,
-            "pump": RampPumpParams(
-                jnp.asarray(config.pump_min_flow),
-                jnp.asarray(config.pump_max_flow),
-                jnp.asarray(config.pump_max_ramp_rate),
-            ),
-        },
-    )
-    stream_fields = {
-        "flow": FieldSpec((), "m3/h", 0.0, inlet_flow_high),
-        "components": FieldSpec((1,), ("kg/m3",), (0.0,), (10.0,)),
-        "temperature_k": FieldSpec((), "K", 273.0, 330.0),
-        "pressure_pa": FieldSpec((), "Pa", 80_000.0, 120_000.0),
-    }
-    specs = Interface(
-        actions=(ActionSpec("outlet", (), "m3/h", config.pump_min_flow, config.pump_max_flow, ActuatorPort('outlet')),),
-        exogenous=(
-            ExogenousSpec("inlet", "inlet", fields=stream_fields),
-            ExogenousSpec("temperature", "temperature", (), "K", 273.0, 330.0),
+    def lagged(value_high: float, t90: float = 0.0, low: float = 0.0, noise_std: float = 0.0) -> LevelSensorParams:
+        return LevelSensorParams(jnp.asarray(t90), jnp.asarray(low), jnp.asarray(value_high), jnp.asarray(noise_std))
+
+    level = lagged(config.tank_max_level, config.level_t90, config.tank_min_level, config.level_noise_std)
+    sensor = LevelSensor(config.dt)
+    measurements = (
+        Measurement(
+            "level",
+            ScaleReference(StateReference("tank", ("volume_m3",)), 1.0 / config.tank_area),
+            "m",
+            config.tank_min_level,
+            config.tank_max_level,
+            sensor,
+            level,
         ),
-        sensors=(
-            SensorSpec("level", (), "m", config.tank_min_level, config.tank_max_level, "level"),
-            SensorSpec("inlet_flow", (), "m3/h", 0.0, inlet_flow_high, "inlet_flow"),
-            SensorSpec("outlet_flow", (), "m3/h", config.pump_min_flow, config.pump_max_flow, "outlet_flow"),
-            SensorSpec("outlet_command", (), "m3/h", config.pump_min_flow, config.pump_max_flow, "outlet_command"),
-            SensorSpec("overflow_flow", (), "m3/h", 0.0, inlet_flow_high, "overflow_flow"),
-            SensorSpec("outlet_volume", (), "m3", 0.0, config.pump_max_flow * config.dt, "outlet_volume"),
-            SensorSpec("overflow_volume", (), "m3", 0.0, inlet_flow_high * config.dt, "overflow_volume"),
-            SensorSpec("unmet_outlet_volume", (), "m3", 0.0, config.pump_max_flow * config.dt, "unmet_outlet_volume"),
+        Measurement("inlet_flow", inlet_flow_reference("inlet"), "m3/h", 0.0, inlet_flow_high, sensor, lagged(inlet_flow_high)),
+        Measurement(
+            "outlet_flow", outlet_flow_reference("outlet"), "m3/h", config.pump_min_flow, config.pump_max_flow, sensor,
+            lagged(config.pump_max_flow),
         ),
+        Measurement(
+            "outlet_command", input_signal_reference(PUMP), "m3/h", config.pump_min_flow, config.pump_max_flow,
+            sensor, lagged(config.pump_max_flow),
+        ),
+        Measurement("overflow_flow", outlet_flow_reference("overflow"), "m3/h", 0.0, inlet_flow_high, sensor, lagged(inlet_flow_high)),
+        Measurement("outlet_volume", IntervalIntegral("tank.outlet", "volume"), "m3", 0.0, config.pump_max_flow * config.dt),
+        Measurement("overflow_volume", IntervalIntegral("tank.overflow", "volume"), "m3", 0.0, inlet_flow_high * config.dt),
+        Measurement(
+            "unmet_outlet_volume", IntervalIntegral("draw_shortfall", "shortfall"), "m3", 0.0, config.pump_max_flow * config.dt
+        ),
+    )
+    plant = Plant(
+        (tank,),
+        (),
+        {"inlet": Inlet(EquipmentPort("tank", "inlet"), (0.0, inlet_flow_high), ((0.0,), (10.0,)), (273.0, 330.0), (80_000.0, 120_000.0))},
+        {"outlet": EquipmentPort("tank", "outlet"), "overflow": EquipmentPort("tank", "overflow")},
+        measurements,
+        (LedgerSpec("draw_shortfall", {"shortfall": "m3/h"}, draw_shortfall_read("tank", "outlet", PUMP)),),
     )
 
     def initial_state(params: Params, inlets: Mapping[str, Stream]) -> Mapping[str, object]:
@@ -642,16 +532,11 @@ def _build_model(config: EqualizationTankConfig) -> BoundModel:
         initial_volume = config.tank_area * (config.tank_min_level + config.tank_max_level) / 2.0
         return {"tank": unit.initial_state(initial_volume, jnp.asarray([initial_volume]))}
 
-    initial_modes = {"tank.capacity_active": 0, f"tank.{DRAW_INTERLOCK}": 0}
-    return bind(
-        flowsheet,
-        instrumentation,
-        specs,
-        control_period=config.dt,
-        substeps=1,
-        integrator="rk4",
-        initial_state=initial_state,
-        initial_modes=initial_modes,
+    return plant.bind(
+        (config.dt, "h"),
+        1,
+        initial_state,
+        {"tank.capacity_active": 0, f"tank.{DRAW_INTERLOCK}": 0},
     )
 
 
@@ -717,14 +602,14 @@ def _effective_model_params(
     scenario: EqualizationScenarioState,
     scenario_params: EqualizationScenarioParams,
 ) -> Params:
-    pump = model_params.instruments["pump"]
+    pump = model_params.instruments[PUMP]
     if not isinstance(pump, RampPumpParams):
         raise TypeError("equalization pump parameters must be RampPumpParams")
     scale = scenario_params.parameter_draw_scale
     factor = jnp.maximum(1.0 - scale, 0.01) + scale * (1.0 + jnp.tanh(scenario.parameter_draw + scenario.parameter_drift))
     randomized_pump = replace(pump, ramp_rate=pump.ramp_rate * factor)
     instruments = dict(model_params.instruments)
-    instruments["pump"] = randomized_pump
+    instruments[PUMP] = randomized_pump
     return replace(model_params, instruments=instruments)
 
 
