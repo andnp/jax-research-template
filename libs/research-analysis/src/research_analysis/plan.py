@@ -47,12 +47,14 @@ class CrossEnvironmentHypersAnalysis:
     """Select one bias-corrected champion per ``group_by`` combination for every environment at once.
 
     Runs are scored by performance percentile within their environment, so no environment's return scale
-    decides the pick; ``group_by`` may not name the environment.
+    decides the pick; ``group_by`` may not name the environment. Each environment's raw result at the champion is
+    reported too, with its runs past ``divergence`` counted when a bound is declared.
     """
 
     name: str
     group_by: tuple[str, ...] = ()
     measure: PerformanceMeasure | None = None
+    divergence: DivergenceBound | None = None
 
 
 @dataclass(frozen=True)

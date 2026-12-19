@@ -11,6 +11,7 @@ from research_analysis._reporting_models import (
     HyperparameterConfigReport,
     PairedDifference,
     SurfaceCell,
+    SurfaceReport,
 )
 from research_analysis.comparison import BakeoffSpec
 from research_analysis.dataset.types import RunAccounting
@@ -364,18 +365,36 @@ def _surface_entry(cell: SurfaceCell) -> str:
     return f"{_number(cell.mean)} {_interval(cell.ci)} (n={cell.n}{diverged})"
 
 
+def _surface_table(report: SurfaceReport) -> list[str]:
+    columns = list(dict.fromkeys(cell.column for cell in report.cells))
+    grid = {(cell.row, cell.column): cell for cell in report.cells}
+    rows = [
+        [str(row), *(_surface_entry(grid[row, column]) if (row, column) in grid else "—" for column in columns)]
+        for row in dict.fromkeys(cell.row for cell in report.cells)
+    ]
+    return [
+        *_table([report.rows, *map(str, columns)], rows),
+        "",
+        f"Cells: mean over every run, diverged runs included; {_percent(report.confidence_level)} Student-t interval.",
+    ]
+
+
 def _analysis_section(result: AnalysisResult) -> list[str]:
     match result:
         case BakeoffResult(name=name, report=report):
             return _bakeoff_section(name, report)
         case BestHypersResult(name=name, group=group, report=report):
             return [f"## {name}: champion for {_group_label(group)}", "", *_champion_lines(report)]
-        case CrossEnvironmentHypersResult(name=name, group=group, report=report):
+        case CrossEnvironmentHypersResult(name=name, group=group, report=report, environments=environments):
             return [
                 f"## {name}: champion across environments for {_group_label(group)}",
                 "",
                 "- Scores are mean performance percentiles over environments (0 to 1), not raw metric values",
                 *_champion_lines(report),
+                "",
+                "Raw metric at the champion in each environment:",
+                "",
+                *_surface_table(environments),
             ]
         case HypersDifferenceResult(name=name, report=report):
             return [
@@ -395,19 +414,7 @@ def _analysis_section(result: AnalysisResult) -> list[str]:
             header = [report.vary, "Best achievable (selection-corrected)", "Champion-pinned slice (raw mean)"]
             return [f"## {name}: sensitivity to {report.vary} for {_group_label(group)}", "", *_table(header, rows)]
         case SurfaceResult(name=name, group=group, report=report):
-            columns = list(dict.fromkeys(cell.column for cell in report.cells))
-            grid = {(cell.row, cell.column): cell for cell in report.cells}
-            rows = [
-                [str(row), *(_surface_entry(grid[row, column]) if (row, column) in grid else "—" for column in columns)]
-                for row in dict.fromkeys(cell.row for cell in report.cells)
-            ]
-            return [
-                f"## {name}: {report.rows} by {report.columns} for {_group_label(group)}",
-                "",
-                *_table([report.rows, *map(str, columns)], rows),
-                "",
-                f"Cells: mean over every run, diverged runs included; {_percent(report.confidence_level)} Student-t interval.",
-            ]
+            return [f"## {name}: {report.rows} by {report.columns} for {_group_label(group)}", "", *_surface_table(report)]
 
 
 def _figures_section(document: ReportDocument) -> list[str]:

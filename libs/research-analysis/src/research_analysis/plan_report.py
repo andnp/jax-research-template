@@ -129,7 +129,10 @@ def _run_analysis(dataset: ExperimentDataset, plan: AnalysisPlan, analysis: Anal
                 BestHypersResult(analysis.name, dict(zip(group_by, key, strict=True)), report)
                 for key, report in champions.items()
             ]
-        case CrossEnvironmentHypersAnalysis(group_by=group_by):
+        case CrossEnvironmentHypersAnalysis(group_by=group_by, divergence=divergence):
+            environment = dataset.dimensions.environment
+            if environment is None:
+                raise ValueError("cross-environment selection needs a declared environment dimension")
             across = cross_environment_hypers(
                 dataset,
                 plan.metric,
@@ -141,10 +144,21 @@ def _run_analysis(dataset: ExperimentDataset, plan: AnalysisPlan, analysis: Anal
                 random_seed=stats.random_seed,
                 measure=measure,
             )
-            return [
-                CrossEnvironmentHypersResult(analysis.name, dict(zip(group_by, key, strict=True)), report)
-                for key, report in across.items()
-            ]
+            results: list[AnalysisResult] = []
+            for key, report in across.items():
+                group = dict(zip(group_by, key, strict=True))
+                [environments] = surface(
+                    dataset,
+                    plan.metric,
+                    environment,
+                    dataset.dimensions.condition,
+                    confidence_level=stats.confidence_level,
+                    measure=measure,
+                    divergence=divergence,
+                    where={**group, **report.winning_config},
+                ).values()
+                results.append(CrossEnvironmentHypersResult(analysis.name, group, report, environments))
+            return results
         case HypersDifferenceAnalysis():
             difference = best_hypers(
                 dataset,
@@ -217,7 +231,7 @@ def run_plan(
     divergence_metrics = (
         analysis.divergence.metric
         for analysis in plan.analyses
-        if isinstance(analysis, SurfaceAnalysis) and analysis.divergence is not None
+        if isinstance(analysis, SurfaceAnalysis | CrossEnvironmentHypersAnalysis) and analysis.divergence is not None
     )
     dataset = load_experiment_dataset(
         experiments_db,

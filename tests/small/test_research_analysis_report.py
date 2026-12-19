@@ -490,7 +490,7 @@ class TestReportMarkdown:
 
 
     def test_a_cross_environment_champion_is_reported_by_its_mean_percentile(self) -> None:
-        """Cross-environment scores are percentiles, so the report says so and labels the result in both formats."""
+        """Cross-environment scores are percentiles, so the report says so, shows each environment's raw result, and labels the kind."""
         champion = HyperparameterConfigReport(
             winning_config={"lr": 0.1},
             raw_mean=0.9,
@@ -498,13 +498,17 @@ class TestReportMarkdown:
             maximization_bias=0.1,
             estimate_ci=(0.7, 0.9),
         )
-        results: list[AnalysisResult] = [CrossEnvironmentHypersResult("across", {"algorithm": "ppo"}, champion)]
+        environments = SurfaceReport(
+            "env", "algorithm", (SurfaceCell("cartpole", "ppo", 5, 400.0, (350.0, 450.0), 0), SurfaceCell("acrobot", "ppo", 5, -90.0, (-120.0, -60.0), 1)), 0.95
+        )
+        results: list[AnalysisResult] = [CrossEnvironmentHypersResult("across", {"algorithm": "ppo"}, champion, environments)]
 
         text = _markdown(_dataset(_SCORES), results)
         payload = json.loads(report_to_json(exploratory_report(_dataset(_SCORES), Path("db"), results)))
 
         assert "## across: champion across environments for algorithm=ppo" in text
         assert "Scores are mean performance percentiles over environments (0 to 1)" in text
+        assert "| acrobot | -90 [-120, -60] (n=5, 1 diverged) |" in text
         assert payload["analyses"][0]["kind"] == "cross_environment_hypers"
 
     def test_a_surface_shows_each_cell_its_runs_and_any_diverged_count_with_missing_pairs_dashed(self) -> None:

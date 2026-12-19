@@ -74,11 +74,15 @@ class BestHypersResult:
 
 @dataclass(frozen=True)
 class CrossEnvironmentHypersResult:
-    """One champion chosen for every environment at once; its scores are mean performance percentiles."""
+    """One champion chosen for every environment at once; its scores are mean performance percentiles.
+
+    ``environments`` holds each environment's raw metric at the champion, by environment and condition.
+    """
 
     name: str
     group: dict[str, SweepValue]
     report: HyperparameterConfigReport
+    environments: SurfaceReport
 
 
 @dataclass(frozen=True)
