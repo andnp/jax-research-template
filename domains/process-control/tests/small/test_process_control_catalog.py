@@ -10,10 +10,12 @@ from process_control.catalog import (
     render_unit_type_catalog_json,
     render_unit_type_catalog_markdown,
 )
+from process_control.catalog_guidance import CatalogParameterGuidance
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.fields import Phase, PortSpec, PrescribedContext
 from process_control.flowsheet import Mixer, Splitter
 from process_control.units.feed_source import FeedSource
+from process_control.units.holdup import VariableHoldup
 from process_control_benchmarks.equalization_tank import make_equalization_environment
 from process_control_benchmarks.h2s_scrubber.environment import make_h2s_scrubber_environment
 
@@ -67,17 +69,33 @@ def test_catalog_discovers_unit_and_plant_model_types_from_the_package() -> None
     assert splitter.guidance.port_configuration == "The liquid inlet is always `in`; liquid outlets are the names in `draws` plus the configured `remainder` name."
     for name in ("Mixer", "Splitter", "ScrubberPlantUnit"):
         assert query_unit_type(declarations, name).implementation.endswith(f".{name}")
+    holdup = query_unit_type(declarations, "VariableHoldup")
+    assert holdup.guidance is not None
+    parameters = {parameter.path: parameter for parameter in holdup.guidance.parameters}
+    assert parameters["v_min_m3"].unit == "m3"
+    assert parameters["v_min_m3"].physical_domain is not None
+    assert parameters["v_min_m3"].physical_domain.describe("v_min_m3") == "0 <= v_min_m3 < +∞"
+    assert parameters["release_fraction"].unit == "dimensionless"
+    assert parameters["release_fraction"].physical_domain is not None
+    assert parameters["release_fraction"].physical_domain.describe("release_fraction") == "0 <= release_fraction < +∞"
+    assert parameters["release_fraction"].equipment_operating_limits is None
+    assert parameters["release_fraction"].study_search_bounds is None
+    assert CatalogParameterGuidance(
+        "legacy_parameter", "unknown quantity", None, None, "No source declares its domain.", "No unit is declared."
+    ).unit is None
 
     serialized = json.loads(render_unit_type_catalog_json(declarations))
     by_name = {item["implementation"].rsplit(".", 1)[-1]: item for item in serialized}
     assert by_name["FeedSource"]["guidance"]["example"] == feed_source.guidance.example
     assert by_name["Mixer"]["guidance"]["port_configuration"] == mixer.guidance.port_configuration
     assert by_name["Splitter"]["guidance"]["example_outlet_ports"] == list(splitter.guidance.example_outlet_ports)
+    assert by_name["VariableHoldup"]["guidance"]["parameters"][1]["unit"] == "dimensionless"
     markdown = render_unit_type_catalog_markdown(declarations)
     assert f"## {feed_source.implementation}" in markdown
     assert f"Purpose: {feed_source.purpose}" in markdown
     assert f"Valid example: `{mixer.guidance.example}`" in markdown
     assert f"Port configuration: {splitter.guidance.port_configuration}" in markdown
+    assert "| release_fraction | relative draw-interlock release margin | dimensionless |" in markdown
     assert json.loads(render_unit_type_catalog_json(declarations))[0]["implementation"] == declarations[0].implementation
 
     schema = ComponentSchema(
@@ -88,11 +106,12 @@ def test_catalog_discovers_unit_and_plant_model_types_from_the_package() -> None
         "FeedSource": FeedSource,
         "Mixer": Mixer,
         "Splitter": Splitter,
+        "VariableHoldup": VariableHoldup,
         "PortSpec": PortSpec,
         "Phase": Phase,
         "PrescribedContext": PrescribedContext,
     }
-    examples = ((feed_source, FeedSource), (mixer, Mixer), (splitter, Splitter))
+    examples = ((feed_source, FeedSource), (mixer, Mixer), (splitter, Splitter), (holdup, VariableHoldup))
     for declaration, expected_type in examples:
         assert declaration.guidance is not None
         instance = eval(declaration.guidance.example, namespace)
@@ -120,6 +139,6 @@ def test_h2s_catalog_roundtrips_nested_parameters_as_json_values() -> None:
 
 
 def _port_names(unit: object) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    if not isinstance(unit, FeedSource | Mixer | Splitter):
+    if not isinstance(unit, FeedSource | Mixer | Splitter | VariableHoldup):
         raise AssertionError(f"catalog example constructed unexpected type {type(unit).__name__}")
     return tuple(unit.inlet_ports), tuple(unit.outlet_ports)

@@ -12,12 +12,13 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import TYPE_CHECKING, NamedTuple, Protocol
+from typing import TYPE_CHECKING, ClassVar, NamedTuple, Protocol
 
 import jax
 import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
+from process_control.catalog_guidance import CatalogParameterGuidance, PhysicalDomain, UnitGuidance
 from process_control.chemistry.fast_closure import FastReactionClosure
 from process_control.components import ComponentSchema
 from process_control.events import CrossingDirection, EventSpec, EventTolerance, Modes
@@ -144,6 +145,30 @@ class VariableHoldup:
     once. The chart stores either the full inventories or an invariant reduction. Outlets leave at the
     prescribed `context`, whose Kelvin temperature signal is also what the sources receive.
     """
+
+    CATALOG: ClassVar[UnitGuidance] = UnitGuidance(
+        required_connections="Connect sources to configured inlets and sinks to each draw plus any overflow; provide temperature context and prescribed draw/load signals.",
+        port_configuration="Liquid inlets follow `inlets`; liquid outlets are `draws` plus the optional `overflow` name.",
+        example="VariableHoldup(SCHEMA, inlets=('feed',), draws=('drain',), context=PrescribedContext(pressure_pa=101325.0))",
+        example_inlet_ports=("feed",),
+        example_outlet_ports=("drain",),
+        parameters=(
+            CatalogParameterGuidance(
+                path="v_min_m3",
+                quantity="minimum wet volume",
+                unit="m3",
+                physical_domain=PhysicalDomain(lower=0.0, lower_inclusive=True),
+                physical_domain_reason="A volume floor cannot be negative; no finite equipment design limit is declared.",
+            ),
+            CatalogParameterGuidance(
+                path="release_fraction",
+                quantity="relative draw-interlock release margin",
+                unit="dimensionless",
+                physical_domain=PhysicalDomain(lower=0.0, lower_inclusive=True),
+                physical_domain_reason="The margin is a nonnegative multiplier of positive inlet supply; no upper physical limit is specified.",
+            ),
+        ),
+    )
 
     schema: ComponentSchema
     inlets: tuple[str, ...]

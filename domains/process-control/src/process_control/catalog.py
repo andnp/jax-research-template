@@ -191,9 +191,29 @@ def render_unit_type_catalog_markdown(units: tuple[CatalogUnitType, ...]) -> str
                 f"- Inlet declarations: `{unit.inlet_ports_from}`",
                 f"- Outlet declarations: `{unit.outlet_ports_from}`",
                 f"- Parameters: `{unit.parameters_from}`",
-                "- Valid ranges: undeclared unless stated in a configured unit record",
+                "- Configured values: joined after instantiation; physical domains, operating limits, and study bounds are separate.",
             )
         )
+        if unit.guidance and unit.guidance.parameters:
+            lines.extend(
+                (
+                    "",
+                    "| Parameter | Quantity | Unit | Physical domain | Domain basis | Equipment limits | Study bounds |",
+                    "|---|---|---|---|---|---|---|",
+                )
+            )
+            lines.extend(
+                "| {} | {} | {} | {} | {} | {} | {} |".format(
+                    parameter.path,
+                    parameter.quantity,
+                    parameter.unit or "Undeclared",
+                    parameter.physical_domain.describe(parameter.path) if parameter.physical_domain else "Unknown",
+                    parameter.physical_domain_reason,
+                    parameter.equipment_operating_limits or "Not declared",
+                    parameter.study_search_bounds or "Not declared",
+                )
+                for parameter in unit.guidance.parameters
+            )
         lines.extend(f"- Citation: {citation}" for citation in unit.citations)
         if unit.citation_exception:
             lines.append(f"- Citation exception: {unit.citation_exception}")
