@@ -11,6 +11,7 @@ from process_control._jax_dataclass import jax_dataclass
 from process_control.chemistry.redox import ElectrodeCalibration
 from process_control.chemistry.thermo import STANDARD_PRESSURE_PA
 from process_control.fields import EvaluationGroup, GroupResult, LocalField, Phase, PortSpec, StreamField
+from process_control.flowsheet import SampledInputSpec
 from process_control.inventory import HoldupState
 from process_control.streams import Stream
 from process_control.units.contract import ContinuousUnit
@@ -167,6 +168,16 @@ class ScrubberPlantUnit(ContinuousUnit[ScrubberPlantState, ScrubberPlantParams])
     @property
     def stateful(self) -> bool:
         return True
+
+    @property
+    def sampled_inputs(self) -> Mapping[str, SampledInputSpec]:
+        """Column pH, ORP, outlet H2S, removal, absorbed loads, absorbed CO2 and solver convergence, sampled per step."""
+        loads = ("mol/h",) * len(LIQUID_SCHEMA.names)
+        return {
+            STEP_COLUMN: SampledInputSpec(
+                (len(LIQUID_SCHEMA.names) + 6,), ("pH", "mV", "ppmv", "fraction", *loads, "mol/h", "dimensionless")
+            )
+        }
 
     @property
     def ledger_rates(self) -> Mapping[str, str]:
