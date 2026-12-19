@@ -56,6 +56,12 @@ class Port(NamedTuple):
 
 
 class StepInputSampler[S, P](Protocol):
+    """Inputs held through the next advance, sampled from a node's boundary state.
+
+    `inlets` holds the external inlets and those resolved before the node's first group; an inlet that closes a
+    loop through the sampled node is absent, which is what lets a sampled flow break that loop.
+    """
+
     def sample(
         self,
         state: S,
@@ -520,7 +526,7 @@ class Flowsheet:
                     source = self.sources[Port(gid.node, port)]
                     if isinstance(source, str):
                         local_inlets[port] = inlets[source]
-                    else:
+                    elif all(LocalField(source.port, item) in values[source.node] for item in StreamField):
                         source_node = self.nodes[source.node]
                         local_inlets[port] = outlet_streams(
                             {source.port: source_node.unit.outlet_ports[source.port]}, values[source.node]

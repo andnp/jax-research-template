@@ -480,6 +480,25 @@ class TestStepSampler:
         assert float(seen[0]) == 3.0
         assert int(result.status) == AdvanceStatus.SUCCESS
 
+    def test_sampler_closing_a_loop_samples_before_its_return_resolves(self) -> None:
+        """A sampled node whose own outlet returns to it is sampled without the unresolved return inlet."""
+        plant = build_flowsheet(
+            nodes={
+                "tank": Node(
+                    SampledTank(input_ports=("held",)), None, step_sampler=BoundarySampler(), sampled_inputs=("held",),
+                    policy=finite_only_policy(),
+                ),
+                "split": Node(Splitter(LIQUID, draws=("effluent",), remainder="sample"), None, inputs={"effluent": "effluent"}, policy=finite_only_policy()),
+            },
+            connections=[(Port("tank", "out"), Port("split", "in")), (Port("split", "sample"), Port("tank", "sample"))],
+            inlets={"influent": Port("tank", "feed")},
+            outlets={"effluent": Port("split", "effluent")},
+        )
+
+        result = plant.advance({"tank": jnp.array([1.0])}, _feed(), {"effluent": jnp.array(0.5)}, jnp.array(1.0), 8, plant.initial_context({}))
+
+        assert int(result.status) == AdvanceStatus.SUCCESS
+
     def test_sampler_reads_the_node_mode_from_the_context(self) -> None:
         """A sampler sees the node's persistent mode entries just as the node's own evaluation does."""
         node = Node(
