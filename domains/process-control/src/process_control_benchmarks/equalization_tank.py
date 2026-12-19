@@ -10,7 +10,7 @@ from process_control.disturbances.generator import (
     DisturbanceSpec,
     DisturbanceState,
     advance_disturbances,
-    apply_disturbances,
+    disturbed_flow,
     required_disturbance_slots,
 )
 from process_control.fields import PrescribedContext
@@ -50,17 +50,11 @@ from process_control.model import (
     StepStatus,
     bind,
 )
-from process_control.scenarios.diurnal_source import DiurnalFlowParams
+from process_control.scenarios.diurnal_source import DiurnalFlowParams, DiurnalFlowState
+from process_control.scenarios.diurnal_source import step as flow_step
 from process_control.streams import Stream
 from process_control.units.holdup import DRAW_INTERLOCK, HoldupParams, OverflowLaw, VariableHoldup, holdup_policy
 
-from process_control_benchmarks.chlorine.composition import (
-    CHLORINE_DISTURBANCE_EFFECTS,
-    ChlorineInfluentState,
-    DemandCompositionParams,
-    influent_step,
-    reset_influent,
-)
 from process_control_benchmarks.environment import EnvParams, EnvState
 from process_control_benchmarks.observations import normalize_observation
 from process_control_benchmarks.rollout import (
@@ -219,7 +213,7 @@ class EqualizationMetrics:
 
 @jax_dataclass
 class EqualizationScenarioState:
-    source: ChlorineInfluentState
+    source: DiurnalFlowState
     disturbance_state: DisturbanceState
     parameter_draw: jax.Array
     parameter_drift: jax.Array
@@ -274,7 +268,7 @@ class EqualizationTankEnvironment:
         parameter_draw = jax.random.normal(draw_key)
         parameter_drift = jnp.asarray(0.0)
         scenario_state = EqualizationScenarioState(
-            source=reset_influent(jax.random.fold_in(key, 2)),
+            source=DiurnalFlowState.create(),
             disturbance_state=DisturbanceState.create(
                 self.config.disturbance_specs,
                 jax.random.fold_in(key, 3),
@@ -692,27 +686,20 @@ def _scenario_step(
         drift_scale=params.drift_scale,
         steps_per_day=config.steps_per_day,
     )
-    composition = DemandCompositionParams(
-        demand_offset=params.demand_offset,
-        flow_demand_coefficient=params.flow_demand_coefficient,
-        demand_noise_std=params.demand_noise_std,
-    )
-    next_source, stream = influent_step(
-        state.source, time_index, flow_params, composition, jax.random.fold_in(key, 3)
-    )
+    next_source, flow = flow_step(state.source, time_index, flow_params, jax.random.fold_in(key, 3))
     disturbance_state = state.disturbance_state
     if config.disturbance_specs:
         disturbance_state, _ = advance_disturbances(
             disturbance_state,
             config.disturbance_specs,
             jax.random.fold_in(key, 4),
-            arrival_weight=stream.flow / params.mean_flow,
+            arrival_weight=flow / params.mean_flow,
             max_arrival_weight=max(config.max_flow / config.mean_flow, 1e-6),
         )
-        stream = apply_disturbances(disturbance_state, stream, CHLORINE_DISTURBANCE_EFFECTS)
+        flow = disturbed_flow(disturbance_state, flow)
     inlet = {
         "inlet": {
-            "flow": stream.flow,
+            "flow": flow,
             "components": jnp.asarray((1.0,)),
             "temperature_k": jnp.asarray(293.15),
             "pressure_pa": jnp.asarray(101_325.0),
