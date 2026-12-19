@@ -75,6 +75,26 @@ def orifice_flow(cd: jax.Array | float, diameter_m: jax.Array | float, head_m: j
     per_second = cd * area_m2 * jnp.sqrt(2.0 * GRAVITY_M_PER_S2 * safe_head)
     return jnp.where(wet, per_second, 0.0)
 
+
+def throttled_flow(
+    coefficient: jax.Array | float,
+    opening: jax.Array | float,
+    rated_flow_m3_per_s: jax.Array | float,
+    head_m: jax.Array,
+    reference_head_m: jax.Array | float,
+) -> jax.Array:
+    """Discharge (m³/s) through a linear-characteristic throttle under head h (m), limited to the rated flow.
+
+    Q = Q_r min(k x sqrt(h / h_r), 1), zero for a non-positive opening x or head: the incompressible
+    liquid sizing equation Q ∝ C sqrt(Δp) with Δp = ρ g h and a linear inherent characteristic C ∝ x.
+    The dimensionless k is the fraction of the rated flow Q_r passed at unit opening and reference head h_r.
+    The square root is taken at a safe head without head, so value and gradients stay finite.
+    """
+    head = jnp.maximum(head_m, 0.0)
+    wet = head > 0.0
+    root = jnp.where(wet, jnp.sqrt(jnp.where(wet, head, 1.0) / reference_head_m), 0.0)
+    return rated_flow_m3_per_s * jnp.clip(coefficient * opening * root, 0.0, 1.0)
+
 CITATIONS: tuple[Citation, ...] = (
     Citation(
         authors=('U.S. Bureau of Reclamation',),
@@ -89,5 +109,12 @@ CITATIONS: tuple[Citation, ...] = (
         title='Fundamentals of Fluid Mechanics',
         venue='Wiley; Torricelli efflux from a sharp-edged orifice',
         note='Edition and section not verified; confirm before release.',
+    ),
+    Citation(
+        authors=('International Electrotechnical Commission',),
+        year=2011,
+        title='Industrial-process control valves - Part 2-1: Flow capacity - Sizing equations for fluid flow under installed conditions',
+        venue='IEC 60534-2-1:2011; incompressible turbulent flow, Q = N1 C sqrt(dp / (rho / rho0))',
+        note='Linear inherent characteristic per IEC 60534-2-4; the rated-flow limit is a modelling rule, not from the standard.',
     ),
 )
