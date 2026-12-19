@@ -8,10 +8,6 @@ import pytest
 from process_control.acceptance.adapter import Exogenous, Step
 from process_control.acceptance.bound_model import (
     BoundModelBuild,
-    ExternalTransferRoute,
-    InventorySpec,
-    InventoryTerm,
-    TransferRoute,
 )
 from process_control.acceptance.closure import inventory_closure
 from process_control.acceptance.report import Verdict
@@ -858,7 +854,7 @@ def _acceptance_holdup_build(
     capacity_overflow: bool = False,
     initial_flow: float = 0.0,
 ) -> BoundModelBuild:
-    """Build a synthetic holdup with an explicit inlet source and outlet ledgers."""
+    """Build a synthetic holdup whose acceptance scopes come from its declarations."""
     base = _equalization_model(
         initial_volume=initial_volume,
         capacity_overflow=capacity_overflow,
@@ -875,25 +871,7 @@ def _acceptance_holdup_build(
         },
     )
 
-    def flow_rate(port: str):
-        def rates(
-            _: Mapping[str, object],
-            evaluation: RhsEvaluation,
-            __: Mapping[str, jax.Array],
-            ___: IntegrationContext,
-        ) -> Mapping[str, jax.Array]:
-            return {"volume": evaluation.streams[Port("tank", port)].flow}
-
-        return rates
-
-    ledgers = [LedgerSpec("outlet", {"volume": "m3/h"}, flow_rate("outlet"))]
-    if capacity_overflow:
-        ledgers.append(LedgerSpec("overflow", {"volume": "m3/h"}, flow_rate("overflow")))
-    model = replace(
-        base,
-        instrumentation=instrumentation,
-        flowsheet=replace(base.flowsheet, ledgers=tuple(ledgers)),
-    )
+    model = replace(base, instrumentation=instrumentation)
     params = model.default_params()
     leaf_paths = {
         jax.tree_util.keystr(path): value for path, value in jax.tree_util.tree_leaves_with_path(params)
@@ -903,21 +881,10 @@ def _acceptance_holdup_build(
         (ParameterCoordinate("level.t90", t90_path, 0.0, 0.5, unit="h", source="synthetic sensor datasheet"),),
         params,
     )
-    routes = (
-        TransferRoute("outlet", "volume", "tank.water.out", -1.0, "m3"),
-        *((TransferRoute("overflow", "volume", "tank.water.spill", -1.0, "m3"),) if capacity_overflow else ()),
-    )
     return BoundModelBuild(
         model=model,
         parameter_space=parameter_space,
         initial_exogenous=_inlet(initial_flow),
-        inventory_specs={
-            "tank.water": InventorySpec("m3", (InventoryTerm("tank.volume_m3"),)),
-        },
-        transfer_routes=routes,
-        external_transfer_routes=(
-            ExternalTransferRoute("tank.water.in", (("inlet", "flow"),), 1.0, "m3"),
-        ),
     )
 
 
@@ -962,12 +929,12 @@ def test_bound_model_acceptance_adapter_closes_a_synthetic_holdup() -> None:
             actions=actions,
             exogenous=exogenous,
             key=key,
-            scopes={"tank.water": ("tank.water.in", "tank.water.out")},
-            thresholds={"water": 1e-6},
+            scopes=build.closure_scopes,
+            thresholds={"water": 1e-6, "inert": 1e-6},
         )
 
     assert result.verdict is Verdict.PASS, result.reason
-    assert result.evaluated == 1
+    assert result.evaluated == 2
 
 
 def test_bound_model_acceptance_adapter_requires_unit_and_source_per_coordinate() -> None:

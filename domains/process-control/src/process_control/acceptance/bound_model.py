@@ -1,7 +1,7 @@
 """Generic adapter from a BoundModel to the acceptance Build protocol."""
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import NamedTuple
 
 import jax
@@ -9,11 +9,13 @@ import jax.numpy as jnp
 import numpy as np
 
 from process_control.acceptance.adapter import Coordinate, Exogenous, ParameterVector, Step
+from process_control.flowsheet import Port
 from process_control.integration_records import AdvanceStatus
 from process_control.model import BoundModel, Handle, Params, StepStatus
 from process_control.streams import Stream
 from process_control.sysid.parameter_space import ParameterCoordinate, ParameterSpace
-from process_control.unit_registry import validate_unit
+from process_control.unit_registry import integrated_unit, unit_definition, validate_unit
+from process_control.units.holdup import VariableHoldup
 
 
 @dataclass(frozen=True, slots=True)
@@ -21,6 +23,7 @@ class InventoryTerm:
     path: str
     factor: float = 1.0
     index: int | None = None
+    transform: Callable[[jax.Array], jax.Array] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,26 +34,12 @@ class InventorySpec:
 
 @dataclass(frozen=True, slots=True)
 class TransferRoute:
+    scope: str
     ledger: str
     rate: str
     key: str
     sign: float
     unit: str
-
-
-@dataclass(frozen=True, slots=True)
-class ExternalTransferRoute:
-    """Route an exogenous rate integrated as a zero-order hold over one control interval.
-
-    Use this only when the benchmark defines the source as held for the full interval; equalization's
-    inlet flow uses that convention. For time-varying sources, record the flow in an SDK ledger instead.
-    """
-
-    key: str
-    exogenous_factors: tuple[tuple[str, ...], ...]
-    sign: float
-    unit: str
-    coefficient: float = 1.0
 
 
 class BoundModelState(NamedTuple):
@@ -63,17 +52,26 @@ class BoundModelBuild:
     model: BoundModel
     parameter_space: ParameterSpace
     initial_exogenous: Exogenous
-    inventory_specs: Mapping[str, InventorySpec]
-    transfer_routes: tuple[TransferRoute, ...]
-    external_transfer_routes: tuple[ExternalTransferRoute, ...] = ()
+    additional_inventory_specs: Mapping[str, InventorySpec] = field(default_factory=dict)
+    additional_transfer_routes: tuple[TransferRoute, ...] = ()
+    inventory_specs: Mapping[str, InventorySpec] = field(init=False)
+    transfer_routes: tuple[TransferRoute, ...] = field(init=False)
 
     def __post_init__(self) -> None:
+        inventory_specs = dict(_holdup_inventory_specs(self.model))
+        duplicate_specs = sorted(set(inventory_specs) & set(self.additional_inventory_specs))
+        if duplicate_specs:
+            raise ValueError(f"inventory specs are derived for holdup scopes {duplicate_specs}")
+        inventory_specs.update(self.additional_inventory_specs)
+        transfer_routes = (*_holdup_transfer_routes(self.model), *self.additional_transfer_routes)
+        object.__setattr__(self, "inventory_specs", inventory_specs)
+        object.__setattr__(self, "transfer_routes", tuple(transfer_routes))
         for coordinate in self.parameter_space.coordinates:
             _acceptance_metadata(coordinate)
         for spec in self.inventory_specs.values():
             validate_unit(spec.unit)
         ledger_units = {ledger.name: ledger.units for ledger in self.model.flowsheet.ledgers}
-        transfer_keys = [route.key for route in (*self.transfer_routes, *self.external_transfer_routes)]
+        transfer_keys = [route.key for route in self.transfer_routes]
         if len(set(transfer_keys)) != len(transfer_keys):
             raise ValueError("transfer route keys must be unique")
         for route in self.transfer_routes:
@@ -85,13 +83,6 @@ class BoundModelBuild:
                 raise ValueError(f"transfer route {route.key!r} names an unknown ledger rate") from error
             validate_unit(rate_unit)
             validate_unit(route.unit)
-        exogenous_names = {spec.name for spec in self.model.specs.exogenous}
-        for route in self.external_transfer_routes:
-            if route.sign not in (-1.0, 1.0):
-                raise ValueError(f"external transfer route {route.key!r} sign must be -1 or 1")
-            if not route.exogenous_factors or any(not path or path[0] not in exogenous_names for path in route.exogenous_factors):
-                raise ValueError(f"external transfer route {route.key!r} needs declared exogenous paths")
-            validate_unit(route.unit)
 
     @property
     def sensor_units(self) -> Mapping[str, str]:
@@ -99,9 +90,13 @@ class BoundModelBuild:
 
     @property
     def transfer_units(self) -> Mapping[str, str]:
+        return {route.key: route.unit for route in self.transfer_routes}
+
+    @property
+    def closure_scopes(self) -> Mapping[str, tuple[str, ...]]:
         return {
-            route.key: route.unit
-            for route in (*self.transfer_routes, *self.external_transfer_routes)
+            scope: tuple(route.key for route in self.transfer_routes if route.scope == scope)
+            for scope in self.inventory_specs
         }
 
     def parameter_vector(self) -> ParameterVector:
@@ -164,15 +159,6 @@ class BoundModelBuild:
                 route.key: route.sign * status.ledger_quadratures[route.ledger][route.rate]
                 for route in self.transfer_routes
             }
-            transfers.update(
-                {
-                    route.key: route.sign
-                    * route.coefficient
-                    * self.model.control_period
-                    * _exogenous_product(exogenous, route.exogenous_factors)
-                    for route in self.external_transfer_routes
-                }
-            )
             return Step(
                 state=BoundModelState(handle, sensors),
                 sensors=sensors,
@@ -201,6 +187,8 @@ class BoundModelBuild:
             total = jnp.zeros_like(first)
             for term in spec.terms:
                 value = values[term.path]
+                if term.transform is not None:
+                    value = term.transform(value)
                 if term.index is not None:
                     value = value[term.index]
                 total = total + term.factor * value
@@ -275,23 +263,60 @@ def _status_flags(status: StepStatus) -> Mapping[str, jax.Array]:
     }
 
 
-def _exogenous_product(
-    exogenous: Exogenous, paths: tuple[tuple[str, ...], ...]
-) -> jax.Array:
-    values = [_exogenous_value(exogenous, path) for path in paths]
-    product = jnp.ones_like(values[0])
-    for value in values:
-        product = product * value
-    return product
+def _holdup_inventory_specs(model: BoundModel) -> Mapping[str, InventorySpec]:
+    specs: dict[str, InventorySpec] = {}
+    ledger_units = {ledger.name: ledger.units for ledger in model.flowsheet.ledgers}
+    for name, node in model.flowsheet.nodes.items():
+        if not isinstance(node.unit, VariableHoldup):
+            continue
+        unit = node.unit
+        specs[f"{name}.water"] = InventorySpec("m3", (InventoryTerm(f"{name}.volume_m3"),))
+        outlet = next(iter(unit.outlet_ports))
+        ledger = ledger_units[f"{name}.{outlet}"]
+        for index, (component, basis) in enumerate(zip(unit.schema.names, unit.schema.bases, strict=True)):
+            dimension = unit_definition(basis.unit).dimension.partition("[")[0]
+            if not dimension.endswith("_concentration"):
+                continue
+            amount_unit = integrated_unit(ledger[component])
+            specs[f"{name}.{component}"] = InventorySpec(
+                amount_unit,
+                (InventoryTerm(f"{name}.amount_coordinates", index=index, transform=unit.chart.amounts),),
+            )
+    return specs
 
 
-def _exogenous_value(exogenous: Exogenous, path: tuple[str, ...]) -> jax.Array:
-    value: object = exogenous
-    for part in path:
-        if isinstance(value, Mapping):
-            value = value[part]
-        elif part.isdecimal():
-            value = jnp.asarray(value)[int(part)]
-        else:
-            raise ValueError(f"exogenous path {'.'.join(path)!r} is not present")
-    return jnp.asarray(value)
+def _holdup_transfer_routes(model: BoundModel) -> tuple[TransferRoute, ...]:
+    ledger_units = {ledger.name: ledger.units for ledger in model.flowsheet.ledgers}
+    routes: list[TransferRoute] = []
+    for name, node in model.flowsheet.nodes.items():
+        if not isinstance(node.unit, VariableHoldup):
+            continue
+        unit = node.unit
+        scopes = [f"{name}.water"]
+        scopes.extend(
+            f"{name}.{component}"
+            for component, basis in zip(unit.schema.names, unit.schema.bases, strict=True)
+            if unit_definition(basis.unit).dimension.partition("[")[0].endswith("_concentration")
+        )
+        for port in unit.inlet_ports:
+            source = model.flowsheet.sources[Port(name, port)]
+            ledger = f"{name}.{port}@in" if isinstance(source, str) else f"{source.node}.{source.port}"
+            for scope in scopes:
+                rate = "volume" if scope.endswith(".water") else scope.removeprefix(f"{name}.")
+                if rate in ledger_units[ledger]:
+                    routes.append(
+                        TransferRoute(
+                            scope, ledger, rate, f"{scope}.in.{port}", 1.0, integrated_unit(ledger_units[ledger][rate])
+                        )
+                    )
+        for port in unit.outlet_ports:
+            ledger = f"{name}.{port}"
+            for scope in scopes:
+                rate = "volume" if scope.endswith(".water") else scope.removeprefix(f"{name}.")
+                if rate in ledger_units[ledger]:
+                    routes.append(
+                        TransferRoute(
+                            scope, ledger, rate, f"{scope}.out.{port}", -1.0, integrated_unit(ledger_units[ledger][rate])
+                        )
+                    )
+    return tuple(routes)

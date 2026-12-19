@@ -7,7 +7,7 @@ code with the oracle.
 """
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from functools import partial
 from typing import NamedTuple
@@ -237,25 +237,24 @@ def build(fault: Fault = Fault()) -> BoundModelBuild:
     """Bind the authored plant and route its ledgers to per-vessel and plant transfers for the suite."""
     authored = plant(fault)
     model = authored.bind((INTERVAL_S, "s"), SUBSTEPS, _initial_state)
-    into_a, out_of_b = ("-", "+") if fault.recycle_from_a else ("+", "-")
-    vessels = {"A": ("+fresh", f"{into_a}recycle", "-p12", *(() if fault.no_overflow else ("-spill",))), "B": ("+p12", f"{out_of_b}recycle", "-product")}
     routes = tuple(
-        TransferRoute(term[1:], rate, f"{vessel}.{term[1:]}.{basis}", -1.0 if term[0] == "-" else 1.0, unit)
-        for vessel, terms in vessels.items()
-        for term in terms
-        for rate, basis, unit in (("volume", "water", "m3"), ("tracer", "tracer", "kg"))
+        TransferRoute(f"plant.{basis}", ledger, rate, f"plant.{ledger}.{basis}", sign, unit)
+        for ledger, sign in (("FT11.out", 1.0), ("A.spill", -1.0), ("B.product", -1.0))
+        if ledger in {item.name for item in model.flowsheet.ledgers}
+        for basis, rate, unit in (("water", "volume", "m3"), ("tracer", "tracer", "kg"))
     )
-    inventories = {}
-    for basis, path, unit, index in (("water", "volume_m3", "m3", None), ("tracer", "amount_coordinates", "kg", 0)):
-        terms = {vessel: InventoryTerm(f"{vessel}.{path}", index=index) for vessel in ("A", "B")}
-        inventories |= {f"{vessel}.{basis}": InventorySpec(unit, (term,)) for vessel, term in terms.items()}
-        inventories[f"plant.{basis}"] = InventorySpec(unit, tuple(terms.values()))
+    inventories = {
+        "plant.water": InventorySpec("m3", (InventoryTerm("A.volume_m3"), InventoryTerm("B.volume_m3"))),
+        "plant.tracer": InventorySpec(
+            "kg", (InventoryTerm("A.amount_coordinates", index=0), InventoryTerm("B.amount_coordinates", index=0))
+        ),
+    }
     return BoundModelBuild(
         model,
         authored.parameter_space(),
         initial_exogenous={"fresh": jnp.asarray(0.0), "feed": jnp.asarray(0.0)},
-        inventory_specs=inventories,
-        transfer_routes=routes,
+        additional_inventory_specs=inventories,
+        additional_transfer_routes=routes,
     )
 
 
@@ -292,15 +291,6 @@ def _rows(case: int) -> dict[str, jax.Array]:
     }
 
 
-def _scopes(keys: Sequence[str]) -> dict[str, tuple[str, ...]]:
-    scopes = {}
-    for basis in ("water", "tracer"):
-        for vessel in ("A", "B"):
-            scopes[f"{vessel}.{basis}"] = tuple(key for key in keys if key.startswith(f"{vessel}.") and key.endswith(basis))
-        scopes[f"plant.{basis}"] = tuple(key for key in keys if key.endswith(basis) and key.split(".")[1] in ("fresh", "spill", "product"))
-    return scopes
-
-
 def _config(fault: Fault = Fault(), case: int = SCORED_CASE, faults: FaultInput | None = None) -> AcceptanceConfig:
     """Every gate input for one hidden schedule: the true gain, LT-11 one sample late, G6 against an immediate LT-11."""
     built = build(fault)
@@ -310,18 +300,19 @@ def _config(fault: Fault = Fault(), case: int = SCORED_CASE, faults: FaultInput 
     immediate = replace(params, values=values.at[1].set(0.0))
     schedule = HIDDEN_SCHEDULES[case]
     rows = _rows(case)
-    scopes = _scopes(tuple(built.transfer_units))
+    scopes = built.closure_scopes
     before, after = TRUTH[SCORED_CASE, CROSSING_INTERVAL], TRUTH[SCORED_CASE, CROSSING_INTERVAL + 1]
     crossing = HIDDEN_SCHEDULES[SCORED_CASE, CROSSING_INTERVAL]
     spill = None
     if not fault.no_overflow:
+        spill_key = next(key for key in scopes["A.water"] if key.endswith(".out.spill"))
         spill = SpillInput(
             initial=_initial(before),
             action={"u": jnp.asarray(crossing[2])},
             exogenous=_exogenous(crossing, fault.feed_unit),
             inventory="A.water",
             transfer_keys=scopes["A.water"],
-            spill_key="A.spill.water",
+            spill_key=spill_key,
             expected_spill=float(after[6] - before[6]),
             threshold=1e-4,
         )

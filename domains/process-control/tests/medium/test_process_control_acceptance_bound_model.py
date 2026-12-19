@@ -9,10 +9,8 @@ from process_control.acceptance.adapter import Exogenous
 from process_control.acceptance.bound_model import (
     BoundModelBuild,
     BoundModelState,
-    ExternalTransferRoute,
     InventorySpec,
     InventoryTerm,
-    TransferRoute,
 )
 from process_control.acceptance.boundary import boundary_alignment
 from process_control.acceptance.closure import inventory_closure
@@ -66,19 +64,7 @@ def _equalization_case() -> AcceptanceCase:
     path_values = {jax.tree_util.keystr(path): value for path, value in jax.tree_util.tree_leaves_with_path(params)}
     sensor_path = next(path for path in path_values if "level" in path and path.endswith(".t90"))
     parameter_space = ParameterSpace((ParameterCoordinate("level.t90", sensor_path, 0.0, 0.5, unit="h", source="equalization sensor specification"),), params)
-    ledgers = {ledger.name: ledger.units for ledger in model.flowsheet.ledgers}
-    assert "tank.outlet" in ledgers and "tank.overflow" in ledgers
-    build = BoundModelBuild(
-        model,
-        parameter_space,
-        initial_exogenous,
-        {"tank.water": InventorySpec("m3", (InventoryTerm("tank.volume_m3"),))},
-        (
-            TransferRoute("tank.outlet", "volume", "tank.water.out", -1.0, "m3"),
-            TransferRoute("tank.overflow", "volume", "tank.water.spill", -1.0, "m3"),
-        ),
-        (ExternalTransferRoute("tank.water.in", (("inlet", "flow"),), 1.0, "m3"),),
-    )
+    build = BoundModelBuild(model, parameter_space, initial_exogenous)
     return build, initial, exogenous, {"outlet": jnp.asarray((0.0,))}
 
 
@@ -115,13 +101,12 @@ def _chlorine_case() -> AcceptanceCase:
         model,
         parameter_space,
         initial_exogenous,
-        {
+        additional_inventory_specs={
             "basin.free_chlorine": InventorySpec(
                 "mg/L as Cl2",
                 tuple(InventoryTerm(f"segment_{index}", index=0) for index in range(config.basin_segments)),
             )
         },
-        (),
     )
     return build, initial, exogenous, {"dose": jnp.asarray((0.0,))}
 
@@ -215,10 +200,10 @@ def _exercise_acceptance_gates(
         actions=actions,
         exogenous=exogenous,
         key=key,
-        scopes={"tank.water": ("tank.water.in", "tank.water.out", "tank.water.spill")}
+        scopes=build.closure_scopes
         if expects_closure
         else {"basin.free_chlorine": ("basin.influent",)},
-        thresholds={"water": 1e-5, "free_chlorine": 1e-3},
+        thresholds={"water": 1e-5, "inert": 1e-5, "free_chlorine": 1e-3},
     )
     if expects_closure:
         assert closure.verdict is Verdict.PASS, closure.reason

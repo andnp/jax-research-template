@@ -22,13 +22,11 @@ from process_control.acceptance import (
     Verdict,
     run_acceptance,
 )
-from process_control.acceptance.bound_model import BoundModelBuild, InventorySpec, InventoryTerm, TransferRoute
+from process_control.acceptance.bound_model import BoundModelBuild
 from process_control.actuators.calibrated_flow import CalibratedFlowActuator
 from process_control.authoring import Action, Equipment, EquipmentPort, Fitted, Measurement, Plant, Transfer, convert_unit
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
-from process_control.conservation.transfers import liquid_transfer_ledger
 from process_control.fields import PrescribedContext
-from process_control.flowsheet import Port
 from process_control.instrumentation import (
     ActuatorBinding,
     ActuatorPort,
@@ -183,15 +181,12 @@ def _build(*, sensor_scale: float = 1.0, area_scale: float = 1.0) -> BoundModelB
             {"temperature_k": Action("T101.temperature_k", "K")},
         ),
     )
-    schema_ledger = liquid_transfer_ledger("pump_flow", Port("P101", "out"), schema)
-    drain_ledger = liquid_transfer_ledger("tank_drain", Port("T101", "drain"), schema)
     plant = Plant(
         equipment=equipment,
         transfers=(Transfer(EquipmentPort("P101", "out"), EquipmentPort("T101", "inlet")),),
         inlets={},
         outlets={"drain": EquipmentPort("T101", "drain")},
         measurements=(Measurement("LT101", StateReference("T101", ("volume_m3",)), "m"),),
-        ledgers=(schema_ledger, drain_ledger),
     )
     flowsheet = plant.compile()
     signal = "P101_V"
@@ -264,11 +259,6 @@ def _build(*, sensor_scale: float = 1.0, area_scale: float = 1.0) -> BoundModelB
         model,
         space,
         initial_exogenous={},
-        inventory_specs={"T101.water": InventorySpec("m3", (InventoryTerm("T101.volume_m3"),))},
-        transfer_routes=(
-            TransferRoute("pump_flow", "volume", "T101.inflow", 1.0, "m3"),
-            TransferRoute("tank_drain", "volume", "T101.outflow", -1.0, "m3"),
-        ),
     )
 
 
@@ -305,7 +295,7 @@ def _config(
         boundary=BoundaryInput(rows=rows, tolerance=1e-4),
         heldout=HeldoutInput(rows=rows, thresholds={"LT101": SensorThreshold("m", rmse=0.002, peak=0.005)}),
         batched=BatchedInput(2, 1, 15, "P101_V", 1.0, 16),
-        closure=ClosureInput({"T101.water": ("T101.inflow", "T101.outflow")}, {"water": 1e-4}),
+        closure=ClosureInput(build.closure_scopes, {"water": 1e-4, "water_marker": 1e-4}),
         delay=DelayInput(
             delayed=type(params)(delayed_values, params.coordinates),
             sensor_paths=(params.coordinates[1].path,),
@@ -373,8 +363,9 @@ def test_blocked_outlet_gains_the_pumped_volume_from_the_sdk_ledger() -> None:
         )
         gained = build.inventories(step.state)["T101.water"] - build.inventories(state)["T101.water"]
 
-    assert float(step.transfers["T101.inflow"]) == pytest.approx(26.4e-6, rel=1e-9)
-    assert float(gained) == pytest.approx(float(step.transfers["T101.inflow"]), rel=1e-9)
+    inflow = step.transfers["T101.water.in.inlet"]
+    assert float(inflow) == pytest.approx(26.4e-6, rel=1e-9)
+    assert float(gained) == pytest.approx(float(inflow), rel=1e-9)
 
 
 def test_held_out_trace_has_181_boundaries_two_seconds_apart() -> None:
