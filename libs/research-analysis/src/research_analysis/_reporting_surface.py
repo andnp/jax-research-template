@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 import numpy as np
@@ -35,15 +35,19 @@ def surface(
     confidence_level: float = 0.95,
     measure: PerformanceMeasure = FINAL_VALUE,
     divergence: DivergenceBound | None = None,
+    where: Mapping[str, Any] | None = None,
 ) -> dict[tuple[Any, ...], SurfaceReport]:
     """Each (rows, columns) cell's mean over all its runs with a Student-t interval, per ``group_by`` combination.
 
     Nothing is selected, so no estimate needs correcting for selection. With ``divergence``, each cell also counts
-    its runs that left the bound; those runs stay in the mean.
+    its runs that left the bound; those runs stay in the mean. ``where`` keeps only runs with those axis values.
     """
     if len({rows, columns, *group_by}) != 2 + len(group_by):
         raise ValueError(f"rows {rows!r}, columns {columns!r} and group_by {list(group_by)!r} must name distinct axes")
-    records = _load_dataset_hyperparameter_records(dataset, sorted({rows, columns, *group_by}), metric_name, measure)
+    where = where or {}
+    keys = sorted({rows, columns, *group_by, *where})
+    records = _load_dataset_hyperparameter_records(dataset, keys, metric_name, measure)
+    records = [record for record in records if all(record["hypers"][key] == value for key, value in where.items())]
     diverged = None if divergence is None else diverged_runs(dataset, divergence)
 
     grids: dict[tuple[Any, ...], dict[tuple[Any, Any], list[dict[str, Any]]]] = {}

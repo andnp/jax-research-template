@@ -71,6 +71,14 @@ class TestSurface:
 
         assert {group: report.cells[0].mean for group, report in reports.items()} == {("dqn",): 1.0, ("qrc",): 7.0}
 
+    def test_where_keeps_only_runs_with_those_axis_values(self, tmp_path: Path) -> None:
+        """Pinning an axis leaves one slice of the grid, such as a chosen setting across the other axes."""
+        runs = [("dqn", "low", "small", 1.0, 0.0), ("dqn", "high", "small", 5.0, 0.0), ("dqn", "high", "wide", 9.0, 0.0)]
+
+        report = surface(_dataset(tmp_path, runs), "return", "width", "algorithm", where={"rate": "high"})[()]
+
+        assert [(cell.row, cell.column, cell.mean) for cell in report.cells] == [("small", "dqn", 5.0), ("wide", "dqn", 9.0)]
+
     def test_rows_columns_and_groups_must_be_distinct_axes(self, tmp_path: Path) -> None:
         """Tabulating an axis against itself is a declaration error, not an empty grid."""
         dataset = _dataset(tmp_path, [("dqn", "low", "small", 1.0, 0.0)])
