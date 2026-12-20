@@ -109,20 +109,28 @@ Each parameter is a `Coordinate(path, value, unit, low, high, source)`. A `Param
 - `low` and `high` bound the range. G2 steps each coordinate inside it, and a coordinate that cannot be stepped makes G2 unavailable.
 - `source` is required. Name the datasheet or fit report.
 
+Unit labels are the keys of `UNIT_REGISTRY` in `process_control.unit_registry`. List them with `sorted(UNIT_REGISTRY)`, or check one with `unit_definition(label)`, which raises on an unknown label. The registry's spellings:
+
+- Volume is `m3`, not `m^3`.
+- Flow is `m3/h`, `m3/d`, `L/h` or `L/min`. There is no `m3/min` or `m3/s`; multiply a per-minute value by 60 to get `m3/h`.
+- Dimensionless values are `dimensionless`, `fraction`, `%`, `mol/mol` or `ppmv`, not `1`.
+
+The "nearest known unit" in the error is a string match, so it can mislead: `1` suggests `h-1`.
+
 ## Configure run_acceptance
 
 `AcceptanceConfig` takes the shared inputs (`build`, `params`, `initial`, `actions`, `exogenous`, `key`) and one optional input per gate.
 
-| Field | Gate | What it needs |
-|---|---|---|
-| `boundary` | G1 | recorded `rows` (N+1 per sensor) and a `tolerance` |
-| `heldout` | G2 | held-out `rows`, and `thresholds` whose units equal `sensor_units` |
-| `batched` | G3 | `lanes` (at least 2), `changed_lane`, `change_index`, `command`, `delta`, `first_affected` (boundary index; 0 is the initial state) |
-| `closure` | G4 | `scopes` mapping each inventory to its transfer keys, and `thresholds` keyed by basis |
-| `spill` | G5 | an interval that crosses capacity, its initial state and action, the inventory and transfer keys, and `expected_spill` from an independent oracle |
-| `delay` | G6 | `delayed`, a vector that differs only in sensor coordinates, plus `sensor_paths` and `measurement_sensors` |
-| `accounting` | G8 | `always_changing`: sensors that must move in every interval |
-| `faults` | G7 | `cases`: `FaultCase(name, run)` objects, each returning the gate results of a faulted build |
+| Gate | Name | Field | Input type | What it needs |
+|---|---|---|---|---|
+| G1 | boundary alignment | `boundary` | `BoundaryInput` | recorded `rows` (N+1 per sensor) and a `tolerance` |
+| G2 | held-out error | `heldout` | `HeldoutInput` | held-out `rows` (N+1 per sensor), and `thresholds` whose units equal `sensor_units` |
+| G3 | batched transition | `batched` | `BatchedInput` | `lanes` (at least 2), `changed_lane`, `change_index`, `command`, `delta`, `first_affected` (boundary index; 0 is the initial state) |
+| G4 | inventory closure | `closure` | `ClosureInput` | `scopes` mapping each inventory to its transfer keys, and `thresholds` keyed by basis |
+| G5 | mid-interval spill | `spill` | `SpillInput` | an interval that crosses capacity, its initial state and action, the inventory and transfer keys, and `expected_spill` from an independent oracle |
+| G6 | sensor-delay isolation | `delay` | `DelayInput` | `delayed`, a vector that differs only in sensor coordinates, plus `sensor_paths` and `measurement_sensors` |
+| G7 | fault injection | `faults` | `FaultInput` | `cases`: `FaultCase(name, run)` objects, each returning the gate results of a faulted build |
+| G8 | interval accounting | `accounting` | `AccountingInput` | `always_changing`: sensors that must move in every interval |
 
 A `None` input makes its gate `unavailable` with `not configured: set AcceptanceConfig.<field> (<InputType>)`. Acceptance requires every gate to pass, so any unconfigured gate leaves the overall verdict UNAVAILABLE rather than PASS. G7 checks that every available reference gate passes and every injected fault fails at least one gate; unavailable gates remain unavailable in the overall report but do not block this self-test.
 
