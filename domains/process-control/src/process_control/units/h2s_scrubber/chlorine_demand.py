@@ -6,6 +6,7 @@ import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
 from process_control.components import ComponentSchema
+from process_control.fields import InputFieldSpec
 from process_control.rate_laws.monod import monod
 from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA
 
@@ -35,6 +36,13 @@ class FreeChlorineDemand:
 
     schema: ComponentSchema = LIQUID_SCHEMA
     signals: tuple[str, ...] = (FREE_CHLORINE_DEMAND, FREE_CHLORINE_DEMAND_HALF_SATURATION)
+
+    @property
+    def signal_fields(self) -> Mapping[str, InputFieldSpec]:
+        return {
+            FREE_CHLORINE_DEMAND: InputFieldSpec((), "mol/m3/h"),
+            FREE_CHLORINE_DEMAND_HALF_SATURATION: InputFieldSpec((), "mol/m3"),
+        }
 
     def add_to(
         self, total: jax.Array, state: jax.Array, signals: Mapping[str, jax.Array], temperature_k: jax.Array, flow_m3_per_h: jax.Array, volume_m3: jax.Array

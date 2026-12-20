@@ -10,8 +10,8 @@ import jax
 import jax.numpy as jnp
 
 from process_control.controllers.pid_instrument import PIDLoopInstrument
-from process_control.fields import Phase, StreamField
-from process_control.flowsheet import Flowsheet, Node, Port, RhsEvaluation, SampledInputs, SampledInputSpec, build_flowsheet
+from process_control.fields import InputFieldSpec, Phase, StreamField
+from process_control.flowsheet import Flowsheet, Node, Port, RhsEvaluation, SampledInputs, build_flowsheet
 from process_control.instrumentation import (
     ControllerInstrument,
     IntegratedActuator,
@@ -39,8 +39,8 @@ from process_control.model import (
 )
 from process_control.streams import Stream
 from process_control.sysid.parameter_space import ParameterCoordinate, ParameterSpace
-from process_control.unit_registry import unit_definition
-from process_control.units.contract import ContinuousUnit
+from process_control.unit_registry import convert_unit, unit_definition
+from process_control.units.contract import ContinuousUnit, InputFields
 
 
 @dataclass(frozen=True)
@@ -445,6 +445,7 @@ class Plant:
     def _instrument_params(self) -> dict[str, object]:
         """Instrument parameters as declared: actuators under their signal, loops and measurements under their name."""
         params: dict[str, object] = {}
+        input_fields = self._input_fields()
 
         def declare(name: str, value: object) -> None:
             if name in params:
@@ -457,14 +458,40 @@ class Plant:
                     declare(signal, None if low is None else jnp.asarray(low))
                 case Action(params=actuator_params):
                     declare(signal, actuator_params)
-                case Setting(value=value):
-                    declare(signal, jnp.asarray(value))
+                case Setting(value=value, unit=unit):
+                    field = input_fields[signal]
+                    field_unit = _scalar_input_unit(field, signal)
+                    try:
+                        resolved = convert_unit(value, unit, field_unit)
+                    except ValueError as error:
+                        raise ValueError(f"setting on input {signal!r} declares {unit!r} but its field expects {field_unit!r}") from error
+                    declare(signal, resolved)
+                case Exogenous():
+                    pass
                 case PIDLoop(name=name, params=loop_params, actuator_params=actuator_params):
                     declare(signal, actuator_params)
                     declare(name, loop_params)
         for measurement in self.measurements:
             declare(measurement.name, measurement.params)
         return params
+
+    def _input_fields(self) -> dict[str, InputFieldSpec]:
+        routes, _, _ = self._input_signals()
+        fields: dict[str, InputFieldSpec] = {}
+        for item in self.equipment:
+            if not isinstance(item.unit, InputFields):
+                raise ValueError(f"equipment {item.name!r} must declare input field units")
+            specs = item.unit.input_fields
+            if set(specs) != set(item.unit.input_ports):
+                raise ValueError(
+                    f"equipment {item.name!r} input fields must be exactly {sorted(item.unit.input_ports)}, got {sorted(specs)}"
+                )
+            for port, signal in routes[item.name].items():
+                spec = specs[port]
+                previous = fields.setdefault(signal, spec)
+                if previous != spec:
+                    raise ValueError(f"input {signal!r} targets equipment fields with different shapes or units")
+        return fields
 
     def parameter_space(self) -> ParameterSpace:
         instruments = self._instrument_params()
@@ -521,8 +548,8 @@ def _held_outlets(unit: ContinuousUnit) -> Mapping[str, str]:
     return unit.held_outlets if isinstance(unit, HeldOutlets) else {}
 
 
-def _sampled_inputs(unit: ContinuousUnit) -> Mapping[str, SampledInputSpec]:
-    return unit.sampled_inputs if isinstance(unit, SampledInputs) else {}
+def _sampled_inputs(unit: ContinuousUnit) -> tuple[str, ...]:
+    return unit.sampled_input_ports if isinstance(unit, SampledInputs) else ()
 
 
 def _initial_values(params: object) -> object:
@@ -561,12 +588,11 @@ def _hours(value: float, unit: str) -> float:
     return value if unit == "h" else value * source.scale / hour.scale
 
 
-def convert_unit(value: float | jax.Array, source: str, target: str) -> jax.Array:
-    source_definition = unit_definition(source)
-    target_definition = unit_definition(target)
-    if source == target:
-        return jnp.asarray(value)
-    if source_definition.dimension != target_definition.dimension:
-        raise ValueError(f"cannot convert {source!r} ({source_definition.dimension}) to {target!r} ({target_definition.dimension})")
-    si_value = jnp.asarray(value) * source_definition.scale + source_definition.offset
-    return (si_value - target_definition.offset) / target_definition.scale
+def _scalar_input_unit(field: InputFieldSpec, signal: str) -> str:
+    if field.shape not in ((), (1,)):
+        raise ValueError(f"input {signal!r} needs a scalar field")
+    if isinstance(field.unit, tuple):
+        if len(field.unit) != 1:
+            raise ValueError(f"input {signal!r} needs a scalar field unit")
+        return field.unit[0]
+    return field.unit

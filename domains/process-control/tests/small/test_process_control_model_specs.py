@@ -2,7 +2,8 @@ import jax
 import jax.numpy as jnp
 import pytest
 from process_control.authoring import Action, Exogenous, Measurement, PIDLoop
-from process_control.flowsheet import FlowsheetReport, SampledInputSpec
+from process_control.fields import InputFieldSpec
+from process_control.flowsheet import FlowsheetReport
 from process_control.instrumentation import (
     RampLimitedPump,
 )
@@ -141,13 +142,13 @@ def test_unit_registry_records_temperature_offsets(label: str, offset: float) ->
     assert unit_definition(label).scale == 1.0
 
 
-def test_sampled_input_can_declare_units_per_array_column() -> None:
-    """Describe packed array columns with their own physical units.
+def test_input_field_can_declare_units_per_array_column() -> None:
+    """Describe packed input array columns with their own physical units.
 
     Reject a unit tuple whose length differs from the array's final dimension.
     """
-    signal = SampledInputSpec((3,), ("m3/h", "mol/m3", "K"))
+    signal = InputFieldSpec((3,), ("m3/h", "mol/m3", "K"))
 
     assert signal.unit == ("m3/h", "mol/m3", "K")
     with pytest.raises(ValueError, match="unit labels must match the final signal dimension"):
-        SampledInputSpec((3,), ("m3/h", "K"))
+        InputFieldSpec((3,), ("m3/h", "K"))

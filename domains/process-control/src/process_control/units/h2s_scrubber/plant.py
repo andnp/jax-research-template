@@ -10,8 +10,7 @@ import jax.numpy as jnp
 from process_control._jax_dataclass import jax_dataclass
 from process_control.chemistry.redox import ElectrodeCalibration
 from process_control.chemistry.thermo import STANDARD_PRESSURE_PA
-from process_control.fields import EvaluationGroup, GroupResult, LocalField, Phase, PortSpec, StreamField
-from process_control.flowsheet import SampledInputSpec
+from process_control.fields import EvaluationGroup, GroupResult, InputFieldSpec, LocalField, Phase, PortSpec, StreamField
 from process_control.inventory import HoldupState
 from process_control.streams import Stream
 from process_control.units.contract import ContinuousUnit
@@ -170,13 +169,29 @@ class ScrubberPlantUnit(ContinuousUnit[ScrubberPlantState, ScrubberPlantParams])
         return True
 
     @property
-    def sampled_inputs(self) -> Mapping[str, SampledInputSpec]:
-        """Column pH, ORP, outlet H2S, removal, absorbed loads, absorbed CO2 and solver convergence, sampled per step."""
+    def sampled_input_ports(self) -> tuple[str, ...]:
+        return (STEP_COLUMN,)
+
+    @property
+    def input_fields(self) -> Mapping[str, InputFieldSpec]:
         loads = ("mol/h",) * len(LIQUID_SCHEMA.names)
         return {
-            STEP_COLUMN: SampledInputSpec(
-                (len(LIQUID_SCHEMA.names) + 6,), ("pH", "mV", "ppmv", "fraction", *loads, "mol/h", "dimensionless")
-            )
+            RECIRC_FLOW: InputFieldSpec((), "m3/h"), CAUSTIC_FLOW: InputFieldSpec((), "rpm"),
+            BLEACH_FLOW: InputFieldSpec((), "rpm"), CAUSTIC_ACTIVE: InputFieldSpec((), "fraction"),
+            CAUSTIC_DEVICE: InputFieldSpec((), "dimensionless"), BLEACH_ACTIVE: InputFieldSpec((), "fraction"),
+            BLEACH_DEVICE: InputFieldSpec((), "dimensionless"),
+            BLEACH_PUMP_FLOW_RATES: InputFieldSpec((2,), ("L/h/rpm", "L/h/rpm")),
+            MAKEUP_FLOW: InputFieldSpec((), "%"), MAKEUP_VALVE_OPEN: InputFieldSpec((), "fraction"),
+            GAS_FLOW: InputFieldSpec((), "m3/h"), INLET_H2S: InputFieldSpec((), "ppmv"),
+            GAS_TEMPERATURE: InputFieldSpec((), "degC"), INLET_CO2: InputFieldSpec((), "ppmv"),
+            MAKEUP_ALKALINITY: InputFieldSpec((), "mol/m3"), CONTACTOR_SCALE: InputFieldSpec((), "dimensionless"),
+            STEP_HOURS: InputFieldSpec((), "h"), TIME_FRACTION: InputFieldSpec((), "fraction"),
+            CAUSTIC_MODE: InputFieldSpec((), "dimensionless"), CAUSTIC_SETPOINT_WEIGHT: InputFieldSpec((), "dimensionless"),
+            CAUSTIC_LOCAL_SETPOINT: InputFieldSpec((), "pH"), CAUSTIC_MANUAL_OUTPUT: InputFieldSpec((), "rpm"),
+            BLEACH_MODE: InputFieldSpec((), "dimensionless"), BLEACH_LOCAL_SETPOINT: InputFieldSpec((), "mV"),
+            BLEACH_MANUAL_OUTPUT: InputFieldSpec((), "rpm"), MAKEUP_MODE: InputFieldSpec((), "dimensionless"),
+            MAKEUP_LOCAL_SETPOINT: InputFieldSpec((), "L/min"), MAKEUP_MANUAL_OUTPUT: InputFieldSpec((), "%"),
+            STEP_COLUMN: InputFieldSpec((len(LIQUID_SCHEMA.names) + 6,), ("pH", "mV", "ppmv", "fraction", *loads, "mol/h", "dimensionless")),
         }
 
     @property

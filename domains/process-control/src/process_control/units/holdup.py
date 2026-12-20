@@ -22,12 +22,12 @@ from process_control.catalog_guidance import CatalogParameterGuidance, Parameter
 from process_control.chemistry.fast_closure import FastReactionClosure
 from process_control.components import ComponentSchema
 from process_control.events import CrossingDirection, EventSpec, EventTolerance, Modes
-from process_control.fields import CONTEXT_TEMPERATURE, EvaluationGroup, GroupResult, LocalField, Phase, PortSpec, PrescribedContext, StreamField
+from process_control.fields import CONTEXT_TEMPERATURE, EvaluationGroup, GroupResult, InputFieldSpec, LocalField, Phase, PortSpec, PrescribedContext, StreamField
 from process_control.integration_policy import IntegrationPolicy
 from process_control.integration_records import CheckResult, check_result
 from process_control.inventory import HoldupState, IdentityChart, InventoryChart, inventory_balance, reconstruct
 from process_control.streams import Stream
-from process_control.unit_registry import SECONDS_PER_HOUR
+from process_control.unit_registry import SECONDS_PER_HOUR, label_for, unit_definition
 from process_control.units.hydraulics import LevelGeometry, RectangularWeir, orifice_flow, throttled_flow, weir_overflow_m3_per_s
 from process_control.units.reactive_cstr import Source
 
@@ -122,6 +122,24 @@ def command_signal(draw: str) -> str:
 def load_signal(load: str) -> str:
     """The plant signal (amount/h per component, physical basis) prescribing the named load."""
     return f"n_{load}"
+
+
+def _load_unit(unit: str) -> str:
+    definition = unit_definition(unit)
+    dimensions = {
+        "mass_concentration": "mass_flow",
+        "molar_concentration": "molar_flow",
+        "equivalent_concentration": "equivalent_flow",
+    }
+    base, bracket, qualifier = definition.dimension.partition("[")
+    flow_base = dimensions.get(base)
+    if flow_base is None:
+        raise ValueError(f"cannot derive load unit from component basis {unit!r}")
+    if flow_base == "equivalent_flow" and not bracket:
+        flow_base = "equivalent_flow[charge]"
+        bracket, qualifier = "", ""
+    dimension = f"{flow_base}{bracket}{qualifier}"
+    return label_for(dimension, definition.scale / SECONDS_PER_HOUR)
 
 
 @dataclass(frozen=True)
@@ -290,6 +308,26 @@ class VariableHoldup:
         loads = tuple(load_signal(load) for load in self.loads)
         commands = tuple(command_signal(draw) for draw in self.held_draw_laws)
         return (*self._draw_inputs, *commands, *loads, *signals, CONTEXT_TEMPERATURE, *self._mode_ports)
+
+    @property
+    def input_fields(self) -> Mapping[str, InputFieldSpec]:
+        fields = {
+            name: InputFieldSpec((), "dimensionless" if name == DRAW_INTERLOCK else "m3/h")
+            for name in self._draw_inputs
+        }
+        fields.update({command_signal(draw): InputFieldSpec((), "dimensionless") for draw in self.held_draw_laws})
+        fields.update({
+            load_signal(load): InputFieldSpec((len(self.schema.names),), tuple(_load_unit(basis.unit) for basis in self.schema.bases))
+            for load in self.loads
+        })
+        fields.update({name: InputFieldSpec((), "dimensionless") for name in self._mode_ports})
+        fields[CONTEXT_TEMPERATURE] = InputFieldSpec((), "K")
+        for source in self.sources:
+            for name, spec in source.signal_fields.items():
+                if name in fields and fields[name] != spec:
+                    raise ValueError(f"source signal {name!r} has conflicting input field units")
+                fields[name] = spec
+        return fields
 
     @property
     def held_outlets(self) -> Mapping[str, str]:

@@ -11,7 +11,7 @@ from process_control._jax_dataclass import jax_dataclass
 from process_control.chemistry.drinking_water_quality import chlorine_demand
 from process_control.citations import Citation
 from process_control.components import ComponentSchema
-from process_control.fields import EvaluationGroup, GroupResult, LocalField, Phase, PortSpec, PrescribedContext, StreamField
+from process_control.fields import EvaluationGroup, GroupResult, InputFieldSpec, LocalField, Phase, PortSpec, PrescribedContext, StreamField
 from process_control.streams import Stream
 from process_control.units.chlorine_demand import CHLORINE_BULK_DECAY_RATE
 
@@ -54,6 +54,13 @@ class ChlorineDoseTreatment:
     @property
     def input_ports(self) -> tuple[str, ...]:
         return (CHLORINE_DOSE_INPUT, *self.context.input_signals)
+
+    @property
+    def input_fields(self) -> Mapping[str, InputFieldSpec]:
+        return {
+            CHLORINE_DOSE_INPUT: InputFieldSpec((), "mg/L as Cl2"),
+            **{name: InputFieldSpec((), "K") for name in self.context.input_signals},
+        }
 
     @property
     def stateful(self) -> bool:
@@ -108,6 +115,10 @@ class ChlorineBulkDecaySource:
     @property
     def signals(self) -> tuple[str, ...]:
         return ()
+
+    @property
+    def signal_fields(self) -> Mapping[str, InputFieldSpec]:
+        return {}
 
     @property
     def parameter_names(self) -> tuple[str, ...]:

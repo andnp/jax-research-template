@@ -10,7 +10,7 @@ import jax.numpy as jnp
 from process_control.actuators.calibrated_flow import CalibratedFlowActuator
 from process_control.catalog_guidance import UnitGuidance
 from process_control.components import ComponentSchema
-from process_control.fields import EvaluationGroup, GroupResult, LocalField, Phase, PortSpec, StreamField
+from process_control.fields import EvaluationGroup, GroupResult, InputFieldSpec, LocalField, Phase, PortSpec, StreamField
 from process_control.streams import Stream
 
 CITATION_EXCEPTION: str = (
@@ -60,6 +60,13 @@ class FeedSource:
     @property
     def input_ports(self) -> tuple[str, ...]:
         return ("flow", "components")
+
+    @property
+    def input_fields(self) -> Mapping[str, InputFieldSpec]:
+        return {
+            "flow": InputFieldSpec((), "m3/h"),
+            "components": InputFieldSpec((len(self.schema.names),), tuple(basis.unit for basis in self.schema.bases)),
+        }
 
     @property
     def stateful(self) -> bool:
@@ -139,6 +146,10 @@ class CalibratedPumpSource:
     @property
     def input_ports(self) -> tuple[str, ...]:
         return ("command",)
+
+    @property
+    def input_fields(self) -> Mapping[str, InputFieldSpec]:
+        return {"command": InputFieldSpec((), "V")}
 
     @property
     def stateful(self) -> bool:

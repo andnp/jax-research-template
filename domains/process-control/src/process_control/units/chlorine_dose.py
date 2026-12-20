@@ -8,6 +8,7 @@ import jax.numpy as jnp
 
 from process_control.binding import Binding, NamedAccess, Requirement
 from process_control.components import ComponentSchema
+from process_control.fields import InputFieldSpec
 
 
 @dataclass(frozen=True)
@@ -33,6 +34,10 @@ class ChlorineDoseSource:
     @property
     def signals(self) -> tuple[str, ...]:
         return (self.signal,)
+
+    @property
+    def signal_fields(self) -> Mapping[str, InputFieldSpec]:
+        return {self.signal: InputFieldSpec((), "mg/L as Cl2")}
 
     def add_to(
         self,

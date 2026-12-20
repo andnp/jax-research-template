@@ -11,6 +11,9 @@ from math import isclose, pi
 from types import MappingProxyType
 from typing import NamedTuple
 
+import jax
+import jax.numpy as jnp
+
 
 class UnitDefinition(NamedTuple):
     dimension: str
@@ -91,7 +94,9 @@ UNIT_REGISTRY: Mapping[str, UnitDefinition] = MappingProxyType(
         "mol HCO3-/h": UnitDefinition("molar_flow[HCO3-]", 1.0 / 3600.0),
         "mol/h": UnitDefinition("molar_flow", 1.0 / 3600.0),
         "mol/m3": UnitDefinition("molar_concentration", 1.0),
+        "mol/m3/h": UnitDefinition("molar_concentration_rate", 1.0 / 3600.0),
         "mol/min": UnitDefinition("molar_flow", 1.0 / 60.0),
+        "m3/mol/h": UnitDefinition("volume_per_molar_rate", 1.0 / 3600.0),
         "mol/mol": UnitDefinition("dimensionless", 1.0),
         "pH": UnitDefinition("pH", 1.0),
         "ppmv": UnitDefinition("dimensionless", 1e-6),
@@ -143,3 +148,14 @@ def validate_unit(unit: str | tuple[str, ...]) -> None:
     labels = (unit,) if isinstance(unit, str) else unit
     for label in labels:
         unit_definition(label)
+
+
+def convert_unit(value: float | jax.Array, source: str, target: str) -> jax.Array:
+    if source == target:
+        return jnp.asarray(value)
+    source_definition = unit_definition(source)
+    target_definition = unit_definition(target)
+    if source_definition.dimension != target_definition.dimension:
+        raise ValueError(f"cannot convert {source!r} ({source_definition.dimension}) to {target!r} ({target_definition.dimension})")
+    si_value = jnp.asarray(value) * source_definition.scale + source_definition.offset
+    return (si_value - target_definition.offset) / target_definition.scale

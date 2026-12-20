@@ -22,7 +22,7 @@ from process_control.authoring import (
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.controllers.pid_instrument import PIDLoopParams
 from process_control.fields import Phase, PortSpec, PrescribedContext, StreamField
-from process_control.flowsheet import Mixer, Port, SampledInputSpec
+from process_control.flowsheet import Mixer, Port
 from process_control.instrumentation import RampLimitedPump, RampPumpParams
 from process_control.integration_policy import finite_only_policy
 from process_control.inventory import HoldupState
@@ -103,6 +103,24 @@ def test_input_signals_are_named_after_their_equipment_port() -> None:
 
     assert [spec.target for spec in model.specs.exogenous] == ["F.flow"]
     assert model.flowsheet.routes["T"]["q_out"] == "T.q_out"
+
+
+def test_setting_values_convert_to_the_target_input_field_unit() -> None:
+    """A one-hour 1 L/min feed adds 0.06 m³ to the tank's m³/h flow input."""
+    plant = _plant(_level())
+    feed = replace(
+        plant.equipment[0],
+        inputs={"flow": Setting(1.0, "L/min"), "components": Exogenous("components", "kg/m3", 0.0, 2.0, (1,))},
+    )
+    plant = replace(plant, equipment=(feed, plant.equipment[1]))
+    model = plant.bind((1.0, "h"), 1, _initial)
+    params = model.default_params()
+    exogenous = {"components": jnp.asarray((1.0,))}
+    handle, _, _ = model.init(jax.random.key(0), params, exogenous)
+
+    _, sensors, _ = model.step(handle, {"drain": jnp.asarray(0.0)}, exogenous, jax.random.key(1), params)
+
+    assert float(sensors["LT"]) == pytest.approx((4.0 + 0.06) / AREA_M2)
 
 
 def test_bound_plant_steps_with_settings_held_and_actions_clipped() -> None:

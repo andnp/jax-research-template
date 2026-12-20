@@ -22,7 +22,7 @@ from process_control._jax_dataclass import jax_dataclass
 from process_control.citations import Citation
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.events import CrossingDirection, EventSpec, EventTolerance, Modes
-from process_control.fields import EvaluationGroup, GroupResult, LocalField, Phase, PortSpec, StreamField
+from process_control.fields import EvaluationGroup, GroupResult, InputFieldSpec, LocalField, Phase, PortSpec, StreamField
 from process_control.flowsheet import RhsEvaluation
 from process_control.fluids.water_viscosity import water_viscosity
 from process_control.integration_policy import IntegrationPolicy
@@ -192,6 +192,15 @@ class MembraneFiltration:
     @property
     def input_ports(self) -> tuple[str, ...]:
         return (FLUX_INPUT, SCOUR_INPUT, BACKWASH_INPUT, *self.mode_ports.values())
+
+    @property
+    def input_fields(self) -> Mapping[str, InputFieldSpec]:
+        return {
+            FLUX_INPUT: InputFieldSpec((), "m/h"),
+            SCOUR_INPUT: InputFieldSpec((), "dimensionless"),
+            BACKWASH_INPUT: InputFieldSpec((), "dimensionless"),
+            **{name: InputFieldSpec((), "dimensionless") for name in self.mode_ports.values()},
+        }
 
     @property
     def stateful(self) -> bool:

@@ -17,7 +17,7 @@ from process_control.authoring import Action, Equipment, EquipmentPort, Exogenou
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
 from process_control.controllers.loop_mode import LoopModeCodes
 from process_control.controllers.pid_instrument import PIDLoopInstrument, PIDLoopParams
-from process_control.fields import EvaluationGroup, GroupResult, LocalField, Phase, PortSpec, PrescribedContext, StreamField
+from process_control.fields import EvaluationGroup, GroupResult, InputFieldSpec, LocalField, Phase, PortSpec, PrescribedContext, StreamField
 from process_control.flowsheet import ContinuousInput, RhsEvaluation, build_flowsheet
 from process_control.instrumentation import (
     LevelSensor,
@@ -167,6 +167,17 @@ class _LoopProbeUnit(ContinuousUnit[jax.Array, None]):
     @property
     def input_ports(self) -> tuple[str, ...]:
         return ("q_outlet", "mode", "local_setpoint", "manual_output", "setpoint_weight", "temperature")
+
+    @property
+    def input_fields(self) -> Mapping[str, InputFieldSpec]:
+        return {
+            "q_outlet": InputFieldSpec((), "m3/h"),
+            "mode": InputFieldSpec((), "dimensionless"),
+            "local_setpoint": InputFieldSpec((), "m"),
+            "manual_output": InputFieldSpec((), "m3/h"),
+            "setpoint_weight": InputFieldSpec((), "dimensionless"),
+            "temperature": InputFieldSpec((), "K"),
+        }
 
     @property
     def stateful(self) -> bool:

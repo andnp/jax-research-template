@@ -7,7 +7,7 @@ import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
 from process_control.components import ComponentSchema
-from process_control.fields import EvaluationGroup, GroupResult, LocalField, Phase, PortSpec, StreamField
+from process_control.fields import EvaluationGroup, GroupResult, InputFieldSpec, LocalField, Phase, PortSpec, StreamField
 from process_control.plants.biology import BIOLOGY_QUALITIES
 from process_control.streams import Stream
 
@@ -61,6 +61,17 @@ class BSM1Totalizer:
     @property
     def input_ports(self) -> tuple[str, ...]:
         return (*tuple(f"kla_{index}" for index in range(1, 6)), "q_a", "q_r", "q_w", "influent_flow", "temperature")
+
+    @property
+    def input_fields(self) -> Mapping[str, InputFieldSpec]:
+        return {
+            **{f"kla_{index}": InputFieldSpec((), "h-1") for index in range(1, 6)},
+            "q_a": InputFieldSpec((), "m3/h"),
+            "q_r": InputFieldSpec((), "m3/h"),
+            "q_w": InputFieldSpec((), "m3/h"),
+            "influent_flow": InputFieldSpec((), "m3/h"),
+            "temperature": InputFieldSpec((), "degC"),
+        }
 
     @property
     def stateful(self) -> bool:

@@ -10,6 +10,7 @@ from process_control._jax_dataclass import jax_dataclass
 from process_control.binding import Binding, NamedAccess, Requirement
 from process_control.citations import Citation
 from process_control.components import ComponentSchema, Quantity
+from process_control.fields import InputFieldSpec
 
 
 @jax_dataclass
@@ -49,6 +50,10 @@ class StoichiometricDoseSource:
     @property
     def signals(self) -> tuple[str, ...]:
         return (self.signal,)
+
+    @property
+    def signal_fields(self) -> Mapping[str, InputFieldSpec]:
+        return {self.signal: InputFieldSpec((), "mol/h")}
 
     def add_to(
         self,

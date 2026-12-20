@@ -7,7 +7,7 @@ import jax
 import jax.numpy as jnp
 
 from process_control.components import ComponentSchema
-from process_control.fields import EvaluationGroup, GroupResult, LocalField, Phase, PortSpec, PrescribedContext, StreamField
+from process_control.fields import EvaluationGroup, GroupResult, InputFieldSpec, LocalField, Phase, PortSpec, PrescribedContext, StreamField
 from process_control.streams import Stream
 
 FEED_FLOW = LocalField("feed", StreamField.FLOW)
@@ -49,6 +49,14 @@ class IdealClarifier:
     @property
     def input_ports(self) -> tuple[str, ...]:
         return ("q_ras", "q_waste", "temperature_k")
+
+    @property
+    def input_fields(self) -> Mapping[str, InputFieldSpec]:
+        return {
+            "q_ras": InputFieldSpec((), "m3/h"),
+            "q_waste": InputFieldSpec((), "m3/h"),
+            "temperature_k": InputFieldSpec((), "K"),
+        }
 
     @property
     def stateful(self) -> bool:

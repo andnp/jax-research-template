@@ -1,9 +1,9 @@
 from collections.abc import Mapping
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 import jax
 
-from process_control.fields import EvaluationGroup, GroupResult, LocalField, PortSpec, StreamField
+from process_control.fields import EvaluationGroup, GroupResult, InputFieldSpec, LocalField, PortSpec, StreamField
 from process_control.streams import Stream
 
 
@@ -43,6 +43,12 @@ class ContinuousUnit[S, P](Protocol):
     ) -> S: ...
 
     def project(self, state: S, params: P) -> S: ...
+
+
+@runtime_checkable
+class InputFields(Protocol):
+    @property
+    def input_fields(self) -> Mapping[str, InputFieldSpec]: ...
 
 
 def evaluate[S, P](

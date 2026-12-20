@@ -19,6 +19,7 @@ from process_control.fields import (
     EvaluationGroup,
     FieldRef,
     GroupResult,
+    InputFieldSpec,
     LocalField,
     Phase,
     PortSpec,
@@ -43,7 +44,6 @@ from process_control.integration_policy import IntegrationPolicy
 from process_control.integration_records import AdvanceResult, IntegrationContext, check_result, nonfinite_check
 from process_control.ledger import LedgerSpec
 from process_control.streams import Stream, mix_components
-from process_control.unit_registry import validate_unit
 from process_control.units.contract import ContinuousUnit, evaluate, outlet_streams, unit_outlets
 
 type Signals = Mapping[str, jax.Array]
@@ -85,25 +85,12 @@ class DiagnosticLedgers(Protocol):
     def ledger_rates(self) -> Mapping[str, str]: ...
 
 
-@dataclass(frozen=True)
-class SampledInputSpec:
-    """The shape and units of an input port a unit samples itself, one unit per final-dimension column when a tuple."""
-
-    shape: tuple[int, ...]
-    unit: str | tuple[str, ...]
-
-    def __post_init__(self) -> None:
-        validate_unit(self.unit)
-        if isinstance(self.unit, tuple) and (not self.shape or len(self.unit) != self.shape[-1]):
-            raise ValueError("unit labels must match the final signal dimension")
-
-
 @runtime_checkable
 class SampledInputs(Protocol):
     """A unit that fills some of its own input ports once per interval from its boundary state."""
 
     @property
-    def sampled_inputs(self) -> Mapping[str, SampledInputSpec]: ...
+    def sampled_input_ports(self) -> tuple[str, ...]: ...
 
     def sample(self, state: object, inlets: Mapping[str, Stream], inputs: Signals, params: object) -> Mapping[str, jax.Array]: ...
 
@@ -169,6 +156,10 @@ class Mixer:
     @property
     def input_ports(self) -> tuple[str, ...]:
         return (CONTEXT_TEMPERATURE,)
+
+    @property
+    def input_fields(self) -> Mapping[str, InputFieldSpec]:
+        return {CONTEXT_TEMPERATURE: InputFieldSpec((), "K")}
 
     @property
     def stateful(self) -> bool:
@@ -253,6 +244,10 @@ class Splitter:
     @property
     def input_ports(self) -> tuple[str, ...]:
         return self.draws
+
+    @property
+    def input_fields(self) -> Mapping[str, InputFieldSpec]:
+        return {name: InputFieldSpec((), "m3/h") for name in self.draws}
 
     @property
     def stateful(self) -> bool:

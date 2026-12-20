@@ -4,7 +4,7 @@ import jax
 import jax.numpy as jnp
 import pytest
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
-from process_control.fields import Phase, PrescribedContext
+from process_control.fields import InputFieldSpec, Phase, PrescribedContext
 from process_control.inventory import HoldupState
 from process_control.streams import Stream
 from process_control.units.contract import unit_outlets
@@ -97,6 +97,10 @@ def test_reactive_cstr_source_receives_the_inlet_flow() -> None:
         schema = _schema()
         signals: tuple[str, ...] = ()
 
+        @property
+        def signal_fields(self) -> Mapping[str, InputFieldSpec]:
+            return {}
+
         def add_to(
             self,
             total: jax.Array,
@@ -138,6 +142,10 @@ def test_reactive_cstr_converts_temperature_for_bound_sources() -> None:
     class TemperatureSource:
         schema = _schema()
         signals: tuple[str, ...] = ()
+
+        @property
+        def signal_fields(self) -> Mapping[str, InputFieldSpec]:
+            return {}
 
         def add_to(
             self,

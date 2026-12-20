@@ -9,6 +9,7 @@ import jax.numpy as jnp
 from process_control._jax_dataclass import jax_dataclass
 from process_control.citations import Citation
 from process_control.components import ComponentSchema
+from process_control.fields import InputFieldSpec
 from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA
 
 THIOSULFATE_OXIDATION_RATE = "thiosulfate_oxidation_m3_per_mol_h"
@@ -37,6 +38,10 @@ class ThiosulfateOxidation:
 
     schema: ComponentSchema = LIQUID_SCHEMA
     signals: tuple[str, ...] = (THIOSULFATE_OXIDATION_RATE,)
+
+    @property
+    def signal_fields(self) -> Mapping[str, InputFieldSpec]:
+        return {THIOSULFATE_OXIDATION_RATE: InputFieldSpec((), "m3/mol/h")}
 
     def add_to(
         self, total: jax.Array, state: jax.Array, signals: Mapping[str, jax.Array], temperature_k: jax.Array, flow_m3_per_h: jax.Array, volume_m3: jax.Array

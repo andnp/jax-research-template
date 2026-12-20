@@ -8,6 +8,7 @@ import jax.numpy as jnp
 from process_control._jax_dataclass import jax_dataclass
 from process_control.binding import Binding, NamedAccess, Requirement
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
+from process_control.fields import InputFieldSpec
 from process_control.kinetics import ZERO_CELSIUS
 from process_control.temperature.theta_correction import theta_correction
 
@@ -25,6 +26,9 @@ class ExchangeModel[P](Protocol):
 
     @property
     def signals(self) -> tuple[str, ...]: ...
+
+    @property
+    def signal_fields(self) -> Mapping[str, InputFieldSpec]: ...
 
     def rates(self, reads: jax.Array, signals: Mapping[str, jax.Array], temperature_k: jax.Array, params: P) -> jax.Array: ...
 
@@ -61,6 +65,10 @@ class DissolvedGasExchange:
     def signals(self) -> tuple[str, ...]:
         return ("kla",)
 
+    @property
+    def signal_fields(self) -> Mapping[str, InputFieldSpec]:
+        return {"kla": InputFieldSpec((), "h-1")}
+
     def rates(self, reads: jax.Array, signals: Mapping[str, jax.Array], temperature_k: jax.Array, params: DissolvedGasExchangeParams) -> jax.Array:
         temperature = temperature_k - ZERO_CELSIUS
         corrected = theta_correction(signals["kla"], params.kla_theta, temperature, params.kla_reference_temperature)
@@ -84,6 +92,10 @@ class ExchangeSource[P]:
     @property
     def signals(self) -> tuple[str, ...]:
         return self.model.signals
+
+    @property
+    def signal_fields(self) -> Mapping[str, InputFieldSpec]:
+        return self.model.signal_fields
 
     def add_to(
         self,

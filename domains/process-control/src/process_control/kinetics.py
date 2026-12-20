@@ -6,6 +6,7 @@ import jax
 
 from process_control.binding import Binding, NamedAccess
 from process_control.components import ComponentSchema
+from process_control.fields import InputFieldSpec
 
 ZERO_CELSIUS = 273.15  # K
 
@@ -34,6 +35,10 @@ class KineticSource[P]:
     params: P
 
     signals: tuple[str, ...] = ()
+
+    @property
+    def signal_fields(self) -> Mapping[str, InputFieldSpec]:
+        return {}
 
     @classmethod
     def bind(cls, model: KineticsModel[P], params: P, schema: ComponentSchema, channel_map: Mapping[str, str] | None = None) -> "KineticSource[P]":

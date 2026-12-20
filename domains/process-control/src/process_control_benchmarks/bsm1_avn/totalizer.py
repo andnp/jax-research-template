@@ -5,7 +5,7 @@ import jax
 import jax.numpy as jnp
 from process_control._jax_dataclass import jax_dataclass
 from process_control.components import ComponentSchema
-from process_control.fields import EvaluationGroup, GroupResult, LocalField, Phase, PortSpec, StreamField
+from process_control.fields import EvaluationGroup, GroupResult, InputFieldSpec, LocalField, Phase, PortSpec, StreamField
 from process_control.streams import Stream
 from process_control.units.exchange import DissolvedGasExchange, DissolvedGasExchangeParams
 
@@ -45,6 +45,10 @@ class GasFluxCounter:
     @property
     def input_ports(self) -> tuple[str, ...]:
         return ("kla", "temperature_k")
+
+    @property
+    def input_fields(self) -> Mapping[str, InputFieldSpec]:
+        return {"kla": InputFieldSpec((), "h-1"), "temperature_k": InputFieldSpec((), "K")}
 
     @property
     def stateful(self) -> bool:
@@ -121,6 +125,10 @@ class AvNAccounting:
     @property
     def input_ports(self) -> tuple[str, ...]:
         return ("carbon_flow", "influent_n_rate")
+
+    @property
+    def input_fields(self) -> Mapping[str, InputFieldSpec]:
+        return {"carbon_flow": InputFieldSpec((), "m3/h"), "influent_n_rate": InputFieldSpec((), "kg N/h")}
 
     @property
     def stateful(self) -> bool:

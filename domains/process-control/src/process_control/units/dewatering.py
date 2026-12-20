@@ -10,7 +10,7 @@ import jax.numpy as jnp
 from process_control._jax_dataclass import jax_dataclass
 from process_control.citations import Citation
 from process_control.components import ComponentSchema
-from process_control.fields import EvaluationGroup, GroupResult, LocalField, Phase, PortSpec, PrescribedContext, StreamField
+from process_control.fields import EvaluationGroup, GroupResult, InputFieldSpec, LocalField, Phase, PortSpec, PrescribedContext, StreamField
 from process_control.rate_laws.andrews import andrews
 from process_control.rate_laws.monod import monod
 from process_control.streams import Stream
@@ -78,6 +78,15 @@ class DewateringPress:
     @property
     def input_ports(self) -> tuple[str, ...]:
         return (*PRESS_SIGNALS, *self.context.input_signals)
+
+    @property
+    def input_fields(self) -> Mapping[str, InputFieldSpec]:
+        return {
+            "polymer_dose": InputFieldSpec((), "mg/L"),
+            "belt_flow": InputFieldSpec((), "m3/h"),
+            "polymer_demand": InputFieldSpec((), "dimensionless"),
+            **{name: InputFieldSpec((), "K") for name in self.context.input_signals},
+        }
 
     @property
     def stateful(self) -> bool:

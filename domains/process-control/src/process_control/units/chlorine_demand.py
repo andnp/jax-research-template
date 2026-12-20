@@ -9,6 +9,7 @@ import jax.numpy as jnp
 from process_control.chemistry.demand_model import BREAKPOINT_CL2_TO_NH3_N_MASS_RATIO
 from process_control.citations import Citation
 from process_control.components import ComponentSchema
+from process_control.fields import InputFieldSpec
 
 CHLORINE_DEMAND_TAU = "chlorine_demand_tau_h"
 CHLORINE_BULK_DECAY_RATE = "chlorine_bulk_decay_rate_per_h"
@@ -28,6 +29,10 @@ class ChlorineDemandSource:
     @property
     def signals(self) -> tuple[str, ...]:
         return ()
+
+    @property
+    def signal_fields(self) -> Mapping[str, InputFieldSpec]:
+        return {}
 
     @property
     def parameter_names(self) -> tuple[str, ...]:

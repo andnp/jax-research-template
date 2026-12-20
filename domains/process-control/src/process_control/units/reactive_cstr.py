@@ -7,7 +7,7 @@ import jax.numpy as jnp
 
 from process_control._jax_dataclass import jax_dataclass
 from process_control.components import ComponentSchema
-from process_control.fields import ConstantContext, EvaluationGroup, GroupResult, LocalField, Phase, PortSpec, PrescribedContext, StreamField
+from process_control.fields import ConstantContext, EvaluationGroup, GroupResult, InputFieldSpec, LocalField, Phase, PortSpec, PrescribedContext, StreamField
 from process_control.kinetics import ZERO_CELSIUS
 from process_control.streams import Stream
 
@@ -25,6 +25,9 @@ class Source(Protocol):
 
     @property
     def signals(self) -> tuple[str, ...]: ...
+
+    @property
+    def signal_fields(self) -> Mapping[str, InputFieldSpec]: ...
 
     def add_to(
         self,
@@ -112,6 +115,19 @@ class ReactiveCSTR:
         signals = tuple(dict.fromkeys(signal for source in self.sources for signal in source.signals))
         temperature = ("temperature",) if self.temperature_input else ()
         return tuple(dict.fromkeys((*signals, *temperature, *self.context.input_signals)))
+
+    @property
+    def input_fields(self) -> Mapping[str, InputFieldSpec]:
+        fields: dict[str, InputFieldSpec] = {}
+        if self.temperature_input:
+            fields["temperature"] = InputFieldSpec((), "degC")
+        fields.update({name: InputFieldSpec((), "K") for name in self.context.input_signals})
+        for source in self.sources:
+            for name, spec in source.signal_fields.items():
+                if name in fields and fields[name] != spec:
+                    raise ValueError(f"source signal {name!r} has conflicting input field units")
+                fields[name] = spec
+        return fields
 
     @property
     def stateful(self) -> bool:

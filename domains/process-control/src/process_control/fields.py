@@ -7,6 +7,7 @@ import jax
 import jax.numpy as jnp
 
 from process_control.components import ComponentSchema, Quantity
+from process_control.unit_registry import validate_unit
 
 CONTEXT_TEMPERATURE = "temperature_k"
 
@@ -60,6 +61,19 @@ class PortSpec:
         invalid = [name for name, basis in coordinates if basis.quantity is not Quantity.SPECIES or basis.unit != "mol/mol"]
         if invalid:
             raise ValueError(f"gas components must be molecular species in mol/mol, got {invalid}")
+
+
+@dataclass(frozen=True)
+class InputFieldSpec:
+    """Shape and physical units of one named equipment input."""
+
+    shape: tuple[int, ...]
+    unit: str | tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        validate_unit(self.unit)
+        if isinstance(self.unit, tuple) and (not self.shape or len(self.unit) != self.shape[-1]):
+            raise ValueError("unit labels must match the final signal dimension")
 
 
 @dataclass(frozen=True)

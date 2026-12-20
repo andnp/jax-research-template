@@ -19,6 +19,7 @@ from process_control.binding import Binding, NamedAccess, Requirement
 from process_control.chemistry.precipitation import PrecipitationParams, precipitate
 from process_control.citations import Citation
 from process_control.components import ComponentSchema, Quantity
+from process_control.fields import InputFieldSpec
 
 IRON_DOSE = "iron_dose"
 INFLUENT_FLOW = "influent_flow"
@@ -65,6 +66,10 @@ class IronPhosphateSource:
     @property
     def signals(self) -> tuple[str, ...]:
         return IRON_DOSE, INFLUENT_FLOW
+
+    @property
+    def signal_fields(self) -> Mapping[str, InputFieldSpec]:
+        return {IRON_DOSE: InputFieldSpec((), "mg Fe/L"), INFLUENT_FLOW: InputFieldSpec((), "m3/h")}
 
     def add_to(
         self,

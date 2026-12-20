@@ -7,7 +7,7 @@ import jax.numpy as jnp
 import pytest
 from process_control.binding import NamedAccess, Requirement
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
-from process_control.fields import Phase, PrescribedContext
+from process_control.fields import InputFieldSpec, Phase, PrescribedContext
 from process_control.flowsheet import Node, Port, advance_unit, build_flowsheet
 from process_control.integration_policy import finite_only_policy
 from process_control.integration_records import AdvanceResult, AdvanceStatus
@@ -67,6 +67,10 @@ class DeclaredSignalProbe:
     @property
     def signals(self) -> tuple[str, ...]:
         return ("kla",)
+
+    @property
+    def signal_fields(self) -> Mapping[str, InputFieldSpec]:
+        return {"kla": InputFieldSpec((), "h-1")}
 
     def add_to(
         self,

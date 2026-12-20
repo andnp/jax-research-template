@@ -9,7 +9,7 @@ from process_control._jax_dataclass import jax_dataclass
 from process_control.chemistry.coagulation import CoagulationParams
 from process_control.chemistry.drinking_water_quality import coagulate_tss, permeate_doc
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
-from process_control.fields import EvaluationGroup, GroupResult, LocalField, Phase, PortSpec, PrescribedContext, StreamField
+from process_control.fields import EvaluationGroup, GroupResult, InputFieldSpec, LocalField, Phase, PortSpec, PrescribedContext, StreamField
 from process_control.streams import Stream
 
 FEED_FLOW = LocalField("feed", StreamField.FLOW)
@@ -90,6 +90,14 @@ class CoagulationUnit:
     @property
     def input_ports(self) -> tuple[str, ...]:
         return (TURBIDITY_INPUT, COAGULANT_DOSE_INPUT, *self.context.input_signals)
+
+    @property
+    def input_fields(self) -> Mapping[str, InputFieldSpec]:
+        return {
+            TURBIDITY_INPUT: InputFieldSpec((), "NTU"),
+            COAGULANT_DOSE_INPUT: InputFieldSpec((), "mg/L"),
+            **{name: InputFieldSpec((), "K") for name in self.context.input_signals},
+        }
 
     @property
     def stateful(self) -> bool:

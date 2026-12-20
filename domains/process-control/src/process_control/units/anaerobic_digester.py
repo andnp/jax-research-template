@@ -70,7 +70,7 @@ from process_control.chemistry.constants.batstone_2002 import (
 from process_control.chemistry.speciation import fractions
 from process_control.citations import Citation
 from process_control.components import ComponentBasis, ComponentSchema, Quantity
-from process_control.fields import EvaluationGroup, GroupResult, LocalField, Phase, PortSpec, StreamField
+from process_control.fields import EvaluationGroup, GroupResult, InputFieldSpec, LocalField, Phase, PortSpec, StreamField
 from process_control.rate_laws.monod import monod
 from process_control.streams import Stream
 from process_control.temperature.theta_correction import theta_correction
@@ -385,6 +385,10 @@ class AnaerobicDigesterUnit(ContinuousUnit[DigesterState, DigesterParams]):
     @property
     def input_ports(self) -> tuple[str, ...]:
         return ("temperature",)
+
+    @property
+    def input_fields(self) -> Mapping[str, InputFieldSpec]:
+        return {"temperature": InputFieldSpec((), "degC")}
 
     @property
     def stateful(self) -> bool:

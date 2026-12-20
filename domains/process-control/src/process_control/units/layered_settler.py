@@ -14,7 +14,7 @@ import jax.numpy as jnp
 
 from process_control.citations import Citation
 from process_control.components import ComponentSchema
-from process_control.fields import CONTEXT_TEMPERATURE, EvaluationGroup, GroupResult, LocalField, Phase, PortSpec, PrescribedContext, StreamField
+from process_control.fields import CONTEXT_TEMPERATURE, EvaluationGroup, GroupResult, InputFieldSpec, LocalField, Phase, PortSpec, PrescribedContext, StreamField
 from process_control.streams import Stream
 
 OUTLETS = ("effluent", "underflow")
@@ -142,6 +142,10 @@ class LayeredSettler:
     @property
     def input_ports(self) -> tuple[str, ...]:
         return ("q_underflow", CONTEXT_TEMPERATURE)
+
+    @property
+    def input_fields(self) -> Mapping[str, InputFieldSpec]:
+        return {"q_underflow": InputFieldSpec((), "m3/h"), CONTEXT_TEMPERATURE: InputFieldSpec((), "K")}
 
     @property
     def stateful(self) -> bool:

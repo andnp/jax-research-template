@@ -10,6 +10,7 @@ import jax.numpy as jnp
 from process_control._jax_dataclass import jax_dataclass
 from process_control.citations import Citation
 from process_control.components import ComponentSchema
+from process_control.fields import InputFieldSpec
 from process_control.temperature.arrhenius import arrhenius
 from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA
 
@@ -37,6 +38,13 @@ class BulkChlorineDecay:
 
     schema: ComponentSchema = LIQUID_SCHEMA
     signals: tuple[str, ...] = (BULK_CHLORINE_DECAY_RATE, BULK_CHLORINE_DECAY_ACTIVATION)
+
+    @property
+    def signal_fields(self) -> Mapping[str, InputFieldSpec]:
+        return {
+            BULK_CHLORINE_DECAY_RATE: InputFieldSpec((), "h-1"),
+            BULK_CHLORINE_DECAY_ACTIVATION: InputFieldSpec((), "K"),
+        }
 
     def add_to(
         self, total: jax.Array, state: jax.Array, signals: Mapping[str, jax.Array], temperature_k: jax.Array, flow_m3_per_h: jax.Array, volume_m3: jax.Array

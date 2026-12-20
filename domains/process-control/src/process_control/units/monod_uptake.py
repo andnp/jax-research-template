@@ -8,6 +8,7 @@ import jax.numpy as jnp
 
 from process_control.citations import Citation
 from process_control.components import ComponentSchema
+from process_control.fields import InputFieldSpec
 from process_control.rate_laws.monod import monod
 
 
@@ -27,6 +28,10 @@ class MonodUptakeSource:
     @property
     def signals(self) -> tuple[str, ...]:
         return ()
+
+    @property
+    def signal_fields(self) -> Mapping[str, InputFieldSpec]:
+        return {}
 
     @property
     def parameter_names(self) -> tuple[str, ...]:
