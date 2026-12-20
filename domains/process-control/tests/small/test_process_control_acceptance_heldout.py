@@ -3,6 +3,7 @@ from collections.abc import Mapping
 import jax
 import jax.numpy as jnp
 import numpy as np
+import pytest
 from process_control.acceptance import Coordinate, GateResult, ParameterVector, Step, Verdict
 from process_control.acceptance.heldout import SensorThreshold, StateThreshold, heldout_error
 
@@ -107,8 +108,10 @@ def _run(
     *,
     exogenous: Mapping[str, jax.Array] | None = None,
     thresholds: Mapping[str, SensorThreshold] = THRESHOLDS,
+    rows: Mapping[str, jax.Array] | None = None,
     state_rows: Mapping[tuple[str, ...], jax.Array] | None = None,
     state_thresholds: Mapping[tuple[str, ...], StateThreshold] | None = None,
+    state_units: Mapping[tuple[str, ...], str] | None = None,
 ) -> GateResult:
     return heldout_error(
         TankBuild(),
@@ -116,10 +119,11 @@ def _run(
         initial={"level": jnp.array(LEVEL_0)},
         actions={"inflow": jnp.full((INTERVALS,), INFLOW)},
         exogenous={"evap": jnp.zeros((INTERVALS,))} if exogenous is None else exogenous,
-        rows={"level": REFERENCE_LEVELS},
+        rows={"level": REFERENCE_LEVELS} if rows is None else rows,
         thresholds=thresholds,
         state_rows={} if state_rows is None else state_rows,
         state_thresholds={} if state_thresholds is None else state_thresholds,
+        state_units={} if state_units is None else state_units,
         key=jax.random.key(0),
     )
 
@@ -151,7 +155,8 @@ class TestFrozenFitError:
             _vector(OUTLET),
             thresholds={},
             state_rows={path: AREA * REFERENCE_LEVELS},
-            state_thresholds={path: StateThreshold(rmse=0.002, peak=0.005)},
+            state_thresholds={path: StateThreshold(unit="m3", rmse=0.002, peak=0.005)},
+            state_units={path: "m3"},
         )
 
         assert result.verdict is Verdict.PASS
@@ -166,11 +171,26 @@ class TestFrozenFitError:
             _vector(OUTLET),
             thresholds={},
             state_rows={path: rows},
-            state_thresholds={path: StateThreshold(rmse=0.001, peak=0.001)},
+            state_thresholds={path: StateThreshold(unit="m3", rmse=0.001, peak=0.001)},
+            state_units={path: "m3"},
         )
 
         assert result.verdict is Verdict.FAIL
         assert "state A.volume_m3" in result.reason
+
+    def test_state_oracle_in_litres_converts_to_the_native_volume_unit(self) -> None:
+        """A litre-valued state oracle is converted to cubic metres before scoring."""
+        path = ("A", "volume_m3")
+        result = _run(
+            _vector(OUTLET),
+            thresholds={},
+            state_rows={path: 1000.0 * AREA * REFERENCE_LEVELS},
+            state_thresholds={path: StateThreshold(unit="L", rmse=2.0, peak=5.0)},
+            state_units={path: "m3"},
+        )
+
+        assert result.verdict is Verdict.PASS
+        assert result.worst_case is not None and result.worst_case < 1e-4
 
     def test_non_finite_exogenous_input_counts_as_invalid_and_fails(self) -> None:
         """A NaN evaporation reading invalidates its interval and the gate must not pass."""
@@ -201,21 +221,28 @@ class TestUnavailable:
             _vector(OUTLET),
             thresholds={},
             state_rows={path: AREA * REFERENCE_LEVELS},
-            state_thresholds={path: StateThreshold(rmse=0.002, peak=0.005)},
+            state_thresholds={path: StateThreshold(unit="m3", rmse=0.002, peak=0.005)},
+            state_units={path: "m3"},
         )
 
         assert result.verdict is Verdict.UNAVAILABLE
         assert "missing.state" in result.reason
 
-    def test_sensor_unit_differing_from_threshold_unit_is_unavailable(self) -> None:
-        """A threshold stated in millimetres cannot be compared with a build that reports the level in metres."""
+    def test_sensor_oracle_in_millimetres_converts_to_the_build_unit(self) -> None:
+        """Millimetre oracle rows and thresholds are converted once to the build's metre unit."""
         thresholds = {"level": SensorThreshold("mm", rmse=2.0, peak=5.0)}
 
-        result = _run(_vector(OUTLET), thresholds=thresholds)
+        result = _run(_vector(OUTLET), thresholds=thresholds, rows={"level": 1000.0 * REFERENCE_LEVELS})
 
-        assert result.verdict is Verdict.UNAVAILABLE
-        assert result.evaluated == 0
-        assert "units" in result.reason
+        assert result.verdict is Verdict.PASS
+        assert result.worst_case is not None and result.worst_case < 1e-4
+
+    def test_sensor_oracle_dimension_mismatch_raises(self) -> None:
+        """A mass-valued oracle cannot be compared to a length sensor."""
+        thresholds = {"level": SensorThreshold("kg", rmse=2.0, peak=5.0)}
+
+        with pytest.raises(ValueError, match="cannot convert"):
+            _run(_vector(OUTLET), thresholds=thresholds)
 
     def test_zero_coordinate_is_probed_across_its_range(self) -> None:
         """A zero-valued coordinate that the build ignores is probed, so the probe reports it as inert."""

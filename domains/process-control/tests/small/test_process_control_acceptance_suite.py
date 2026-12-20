@@ -229,7 +229,8 @@ def _config(build: TwoTanks, faults_input: FaultInput | None = None) -> Acceptan
                 "lt_b": SensorThreshold("m", rmse=0.002, peak=0.005),
             },
             state_rows={("1",): jnp.asarray(_LEVEL_B) * AREA_B},
-            state_thresholds={("1",): StateThreshold(rmse=0.002, peak=0.005)},
+            state_thresholds={("1",): StateThreshold(unit="m3", rmse=0.002, peak=0.005)},
+            state_units={("1",): "m3"},
         ),
         batched=BatchedInput(lanes=2, changed_lane=1, change_index=0, command="inflow_a", delta=1.0, first_affected=1),
         closure=ClosureInput(scopes=SCOPES, thresholds={"water": 1e-4}),
@@ -310,6 +311,33 @@ def test_accounting_requires_tolerance_for_every_sensor() -> None:
     """Every always-changing sensor has its own explicit motion tolerance."""
     with pytest.raises(ValueError, match="name every always-changing sensor exactly once"):
         AccountingInput(always_changing=("lt_a",), motion_tolerances={})
+
+
+def test_config_rejects_sensor_oracle_unit_with_wrong_dimension() -> None:
+    """A sensor oracle unit must have the same registry dimension as the declared sensor."""
+    config = _config(TwoTanks())
+    assert config.heldout is not None
+    heldout = replace(
+        config.heldout,
+        thresholds={"lt_a": SensorThreshold("kg", rmse=2.0, peak=5.0)},
+    )
+
+    with pytest.raises(ValueError, match="wrong dimension for sensor 'lt_a'"):
+        replace(config, heldout=heldout)
+
+
+def test_config_rejects_state_oracle_unit_with_wrong_dimension() -> None:
+    """A state oracle unit must have the same registry dimension as the declared state target."""
+    config = _config(TwoTanks())
+    assert config.heldout is not None
+    path = ("1",)
+    heldout = replace(
+        config.heldout,
+        state_thresholds={path: StateThreshold(unit="kg", rmse=2.0, peak=5.0)},
+    )
+
+    with pytest.raises(ValueError, match="wrong dimension for state path"):
+        replace(config, heldout=heldout)
 
 
 def test_declared_not_applicable_gate_reports_reason_and_allows_acceptance() -> None:

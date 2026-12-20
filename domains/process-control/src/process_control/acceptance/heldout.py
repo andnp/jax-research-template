@@ -14,6 +14,7 @@ import jax.numpy as jnp
 from process_control.acceptance.adapter import Build, Coordinate, ParameterVector, PyTree
 from process_control.acceptance.report import GateResult, Verdict, unavailable
 from process_control.acceptance.status import interval_counts, interval_failure, missing_status_flags
+from process_control.authoring import convert_unit
 
 GATE = "G2 held-out error"
 DEFAULT_RELATIVE_STEP = 0.05
@@ -22,7 +23,7 @@ PROBE_TOLERANCE = 1e-9
 
 @dataclass(frozen=True, slots=True)
 class SensorThreshold:
-    """Limits for one sensor, stated in the unit the build must declare for it."""
+    """Limits and oracle unit for one sensor."""
 
     unit: str
     rmse: float
@@ -31,10 +32,16 @@ class SensorThreshold:
 
 @dataclass(frozen=True, slots=True)
 class StateThreshold:
-    """Error limits for one dotted state path, in the state's native unit."""
+    """Error limits and oracle unit for one dotted state path."""
 
+    unit: str
     rmse: float
     peak: float
+
+
+def _converted_limit(value: float, source: str, target: str) -> jax.Array:
+    """Convert an error magnitude without applying affine unit offsets."""
+    return convert_unit(value, source, target) - convert_unit(0.0, source, target)
 
 
 def _stepped(coordinate: Coordinate, relative_step: float) -> float | None:
@@ -109,6 +116,7 @@ def heldout_error[ExogenousT](
     thresholds: Mapping[str, SensorThreshold],
     state_rows: Mapping[tuple[str, ...], jax.Array] | None = None,
     state_thresholds: Mapping[tuple[str, ...], StateThreshold] | None = None,
+    state_units: Mapping[tuple[str, ...], str] | None = None,
     key: jax.Array,
     relative_step: float = DEFAULT_RELATIVE_STEP,
     probe_tolerance: float = PROBE_TOLERANCE,
@@ -116,14 +124,12 @@ def heldout_error[ExogenousT](
     """Replay held-out inputs with the frozen vector, then require every coordinate to move a named target."""
     state_rows = {} if state_rows is None else state_rows
     state_thresholds = {} if state_thresholds is None else state_thresholds
+    state_units = {} if state_units is None else state_units
     if not thresholds and not state_thresholds:
         return unavailable(GATE, "no sensors or state paths were named for held-out error")
     undeclared = sorted(name for name in thresholds if name not in build.sensor_units)
     if undeclared:
         return unavailable(GATE, f"build declares no unit for sensors {undeclared}")
-    mismatched = sorted(name for name, limit in thresholds.items() if build.sensor_units[name] != limit.unit)
-    if mismatched:
-        return unavailable(GATE, f"build sensor units differ from threshold units for {mismatched}")
     missing_rows = sorted(name for name in thresholds if name not in rows)
     if missing_rows:
         return unavailable(GATE, f"no reference rows for sensors {missing_rows}")
@@ -142,6 +148,9 @@ def heldout_error[ExogenousT](
     if set(state_thresholds) - set(state_rows):
         missing = sorted(set(state_thresholds) - set(state_rows))
         return unavailable(GATE, f"no reference rows for state paths {missing}")
+    if set(state_thresholds) - set(state_units):
+        missing = sorted(set(state_thresholds) - set(state_units))
+        return unavailable(GATE, f"no native unit for state paths {missing}")
 
     intervals = jax.tree.leaves(actions)[0].shape[0]
     keys = jax.random.split(key, intervals)
@@ -173,8 +182,13 @@ def heldout_error[ExogenousT](
             worst_case=None,
         )
 
-    targets: dict[str, tuple[jax.Array, jax.Array, float, float]] = {
-        f"sensor {name}": (_trajectory(boundary0, sensors, name), rows[name], thresholds[name].rmse, thresholds[name].peak)
+    targets: dict[str, tuple[jax.Array, jax.Array, jax.Array, jax.Array]] = {
+        f"sensor {name}": (
+            _trajectory(boundary0, sensors, name),
+            convert_unit(rows[name], thresholds[name].unit, build.sensor_units[name]),
+            _converted_limit(thresholds[name].rmse, thresholds[name].unit, build.sensor_units[name]),
+            _converted_limit(thresholds[name].peak, thresholds[name].unit, build.sensor_units[name]),
+        )
         for name in names
     }
     for path, limit in state_thresholds.items():
@@ -183,13 +197,18 @@ def heldout_error[ExogenousT](
             actual = _state_trajectory(state0, states, path)
         except KeyError:
             return unavailable(GATE, f"build state has no path {label!r}")
-        targets[f"state {label}"] = (actual, state_rows[path], limit.rmse, limit.peak)
+        targets[f"state {label}"] = (
+            actual,
+            convert_unit(state_rows[path], limit.unit, state_units[path]),
+            _converted_limit(limit.rmse, limit.unit, state_units[path]),
+            _converted_limit(limit.peak, limit.unit, state_units[path]),
+        )
     target_names = sorted(targets)
     errors = {name: targets[name][0] - targets[name][1] for name in target_names}
     rmse = jnp.stack([jnp.sqrt(jnp.mean(errors[name] ** 2)) for name in target_names])
     peak = jnp.stack([jnp.max(jnp.abs(errors[name])) for name in target_names])
-    rmse_limit = jnp.asarray([targets[name][2] for name in target_names])
-    peak_limit = jnp.asarray([targets[name][3] for name in target_names])
+    rmse_limit = jnp.stack([jnp.asarray(targets[name][2]) for name in target_names])
+    peak_limit = jnp.stack([jnp.asarray(targets[name][3]) for name in target_names])
     ratios = jnp.maximum(rmse / rmse_limit, peak / peak_limit)
     worst = int(jnp.argmax(ratios))
     worst_case = float(ratios[worst])

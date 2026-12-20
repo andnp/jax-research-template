@@ -30,6 +30,7 @@ from process_control.acceptance.adapter import Build, ParameterVector
 from process_control.acceptance.faults import FaultCase
 from process_control.acceptance.heldout import SensorThreshold, StateThreshold
 from process_control.acceptance.report import GateResult, Verdict, unavailable
+from process_control.unit_registry import unit_definition
 
 _GATE_BY_ID = {
     "G1": boundary.GATE,
@@ -59,6 +60,11 @@ class HeldoutInput:
     thresholds: Mapping[str, SensorThreshold]
     state_rows: Mapping[tuple[str, ...], jax.Array] = field(default_factory=dict)
     state_thresholds: Mapping[tuple[str, ...], StateThreshold] = field(default_factory=dict)
+    state_units: Mapping[tuple[str, ...], str] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if set(self.state_thresholds) != set(self.state_units):
+            raise ValueError("G2 state units must name every state threshold exactly once")
 
 
 @dataclass(frozen=True, slots=True)
@@ -175,6 +181,15 @@ class AcceptanceConfig[ExogenousT]:
                 raise ValueError(f"{gate_id} not_applicable reason must be non-empty")
             if configured[gate_id]:
                 raise ValueError(f"{gate_id} cannot be configured and not applicable")
+        if self.heldout is not None:
+            for sensor, threshold in self.heldout.thresholds.items():
+                native_unit = self.build.sensor_units.get(sensor)
+                if native_unit is not None and unit_definition(native_unit).dimension != unit_definition(threshold.unit).dimension:
+                    raise ValueError(f"G2 oracle unit {threshold.unit!r} has the wrong dimension for sensor {sensor!r}")
+            for path, threshold in self.heldout.state_thresholds.items():
+                native_unit = self.heldout.state_units[path]
+                if unit_definition(native_unit).dimension != unit_definition(threshold.unit).dimension:
+                    raise ValueError(f"G2 oracle unit {threshold.unit!r} has the wrong dimension for state path {path!r}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -256,6 +271,7 @@ def _heldout[ExogenousT](config: AcceptanceConfig[ExogenousT]) -> GateResult:
         thresholds=config.heldout.thresholds,
         state_rows=config.heldout.state_rows,
         state_thresholds=config.heldout.state_thresholds,
+        state_units=config.heldout.state_units,
         key=config.key,
     )
 
