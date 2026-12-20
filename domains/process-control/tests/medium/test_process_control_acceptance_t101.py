@@ -251,7 +251,10 @@ def _config(
         exogenous=exogenous,
         key=jax.random.key(731),
         boundary=BoundaryInput(rows=rows, tolerance=1e-4),
-        heldout=HeldoutInput(rows=rows, thresholds={"LT101": SensorThreshold("m", rmse=0.002, peak=0.005)}),
+        heldout=HeldoutInput(
+            rows=rows,
+            thresholds={"LT101": SensorThreshold("m", rmse=0.002, peak=0.005)},
+        ),
         batched=BatchedInput(2, 1, 15, "P101_V", 1.0, 16),
         closure=ClosureInput(build.closure_scopes, {"water": 1e-4, "water_marker": 1e-4}),
         delay=DelayInput(
@@ -274,6 +277,7 @@ def _config(
             if include_faults
             else None
         ),
+        not_applicable={"G5": "T-101 has no overflow outlet"},
     )
 
 
@@ -288,10 +292,10 @@ def test_authoring_build_passes_configured_acceptance_gates(acceptance_report: A
     """The SDK plant passes each configured gate using the adapter and one-call runner."""
     results = {result.gate.split()[0]: result for result in acceptance_report.results}
 
-    assert acceptance_report.verdict is Verdict.UNAVAILABLE
+    assert acceptance_report.verdict is Verdict.PASS
     assert all(results[gate].verdict is Verdict.PASS for gate in ("G1", "G2", "G3", "G4", "G6", "G8")), acceptance_report.to_markdown()
-    assert results["G5"].verdict is Verdict.UNAVAILABLE
-    assert "not configured: set AcceptanceConfig.spill (SpillInput)" in results["G5"].reason
+    assert results["G5"].verdict is Verdict.NOT_APPLICABLE
+    assert results["G5"].reason == "T-101 has no overflow outlet"
     assert results["G7"].verdict is Verdict.PASS
     assert results["G7"].reason == "all 3 faults detected and the reference build passes"
 
