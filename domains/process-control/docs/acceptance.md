@@ -258,3 +258,9 @@ Overall: **pass**
 ## G2 start state
 
 G2 starts from `initial`, the same state the other gates use. Boundary 0 is the model's own `sensors(initial_state(...))`, and each later boundary is the model's prediction from its previous state. The recorded rows are compared with this free run; they never reset the state. So `initial` must be the state at boundary 0 of the held-out schedule, and `heldout.rows` must hold N+1 values per sensor for that schedule.
+
+## Numeric precision
+
+The suite does not enable 64-bit floats and does not check the dtype. Runs use JAX's default float32 unless the caller turns on x64. The quickstart passes in float32 because its tolerances are loose. Its G1 worst case is 3e-8 in float32 and 0 with x64, and its G2 worst case is 8e-6 in float32 and 0 with x64. A G1 tolerance of 1e-9 would fail this example in float32.
+
+Recommendation: for tolerances at or below about 1e-6, run the whole check in float64, with `with jax.enable_x64(True):` around building the model, the parameters and `run_acceptance`. Arrays keep the dtype they were created with, so set x64 before creating them. The larger acceptance tests in this package do the same. G3 compares lanes for exact equality, so its 1e-12 limit does not depend on precision.
