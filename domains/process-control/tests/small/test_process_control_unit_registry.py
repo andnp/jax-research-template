@@ -34,6 +34,21 @@ class TestVoltageLabels:
         assert math.isclose(gain_si, 3.3e-6, rel_tol=1e-12)
 
 
+class TestEngineeringLabels:
+    """Plant authoring labels retain distinct physical dimensions and SI scales."""
+
+    def test_declares_flow_area_and_signal_labels(self) -> None:
+        """Current stays distinct from voltage while the requested flow and area labels validate."""
+        assert unit_definition("mA") == ("current", 1e-3, 0.0)
+        assert unit_definition("m2") == ("area", 1.0, 0.0)
+        assert unit_definition("m3/s").dimension == "volume_flow"
+        assert unit_definition("m3/s").scale == 1.0
+        assert unit_definition("mL/s").dimension == "volume_flow"
+        assert unit_definition("mL/s").scale == 1e-6
+        assert unit_definition("m3/min").dimension == "volume_flow"
+        assert unit_definition("m3/min").scale == 1.0 / 60.0
+
+
 class TestMassRateLabels:
     """Gram-per-hour rates share the kilogram-per-hour dimension at gram scale."""
 
