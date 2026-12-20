@@ -252,5 +252,9 @@ Overall: **pass**
 ## Three common mistakes
 
 1. **Units.** A G2 threshold whose unit differs from `sensor_units` makes G2 unavailable with `build sensor units differ from threshold units`, not a FAIL. Declare each threshold with the same label as its sensor.
-2. **Boundary 0.** Return N+1 boundaries: the initial state, then one per interval. G1 reads boundary 0 from `sensors(initial_state)`, so do not supply it separately. A model that returns N boundaries fails with `build returned 11 boundaries but recorded rows are [10]`.
+2. **Boundary 0.** Return N+1 boundaries: the initial state, then one per interval. G1 reads boundary 0 from `sensors(initial_state)`, so do not supply it separately. A recorded array with N rows makes G1 and G2 report FAIL with `build returned 11 boundaries but recorded rows are [10]`. The model always returns N+1 boundaries here, so check the rows.
 3. **Lane coupling.** Each lane must depend only on its own state and actions. A Python `float()` or an `if` on a traced value fails to trace, which G3 reports as a FAIL with `transition did not trace`. A reduction across lanes passes tracing but fails the isolation check.
+
+## G2 start state
+
+G2 starts from `initial`, the same state the other gates use. Boundary 0 is the model's own `sensors(initial_state(...))`, and each later boundary is the model's prediction from its previous state. The recorded rows are compared with this free run; they never reset the state. So `initial` must be the state at boundary 0 of the held-out schedule, and `heldout.rows` must hold N+1 values per sensor for that schedule.
