@@ -401,3 +401,23 @@ artifact. `capacity_m3` is overflow level × tank area; maximum level only bound
 `LevelSensorParams` uses response time `t90`, reporting limits `low` and `high`, and `noise_std`. The
 `initial_modes` keys name the holdup's overflow and draw-interlock states. `substeps` is the number of
 internal integration steps within each control period.
+
+## Forecasting from history
+
+`process_control.estimation.forecast.forecast_from_history` replays a historian trace through a bound model,
+then continues the same model state open loop over future exogenous inputs and actions. It returns the
+future sensors as a `(rows, sensors)` array, `bias=None` without correction, and the corrected forecast.
+Future inputs are used as given; replay clips apply only to the history.
+
+```python
+forecast = forecast_from_history(
+    model, params, key, history, future_exogenous, future_actions, bias_window=60
+)
+forecast.corrected
+```
+
+Set `bias_window` to use the mean recorded-minus-predicted gap over the last that many history rows; the gap
+is aligned as the replay aligns point and bucket samples. Use the correction when the model reproduces the
+dynamics but a measured datum sits at a constant offset from it. The correction removes only that per-sensor
+offset, so it cannot repair wrong dynamics. If the uncorrected replay already diverges from the history,
+fix the model before forecasting. Pass `bias_window=None` to forecast without correction.
