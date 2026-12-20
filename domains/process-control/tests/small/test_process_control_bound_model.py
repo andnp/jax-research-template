@@ -4,6 +4,7 @@ from typing import override
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 import pytest
 from process_control.acceptance.adapter import Exogenous as ExogenousValues
 from process_control.acceptance.adapter import Step
@@ -42,6 +43,7 @@ from process_control.measurements import (
 from process_control.model import BoundModel, Handle, Params, StepStatus
 from process_control.sensors.response_time import SensorState
 from process_control.streams import Stream
+from process_control.sysid.frozen_fit import FrozenFit
 from process_control.sysid.parameter_space import ParameterCoordinate, ParameterSpace
 from process_control.units.contract import ContinuousUnit
 from process_control.units.holdup import CAPACITY_ACTIVE, HoldupParams, OverflowLaw, VariableHoldup, holdup_policy
@@ -826,6 +828,36 @@ def test_bound_model_acceptance_adapter_closes_a_synthetic_holdup() -> None:
 
     assert result.verdict is Verdict.PASS, result.reason
     assert result.evaluated == 2
+
+
+def test_frozen_fit_applies_to_bound_build_and_replays_exactly() -> None:
+    """Apply physical fitted values and accept a named ParameterVector for initialization."""
+    with jax.enable_x64(True):
+        build = _acceptance_holdup_build(initial_volume=100.0)
+        fit = FrozenFit.from_vector(build.parameter_space, jnp.asarray([0.2]))
+        fitted_values = fit.values_for(build.parameter_space)
+        frozen_build = replace(build, frozen_fit=fit)
+        fitted_params = frozen_build.fitted_params()
+        vector = frozen_build.parameter_vector()
+        initial = frozen_build.initial_state(vector, _acceptance_initial(100.0))
+        action = {"outlet": jnp.asarray(75.0)}
+        exogenous = _inlet(0.0)
+        key = jax.random.key(74)
+
+        step = frozen_build.compile(vector)
+        actual = step(initial, action, exogenous, key)
+        reference_params = fit.apply(build.parameter_space, build.model.default_params())
+        reference_handle, _, _ = build.model.init(jax.random.key(0), reference_params, build.initial_exogenous)
+        reference_handle, reference_sensors, _ = build.model.step(
+            reference_handle, action, exogenous, key, reference_params
+        )
+        actual_plant = jax.tree_util.tree_leaves(actual.state.handle._state.plant)
+        expected_plant = jax.tree_util.tree_leaves(reference_handle._state.plant)
+
+    assert jnp.array_equal(actual.sensors["level"], reference_sensors["level"])
+    assert jnp.array_equal(build.parameter_space.encode(fitted_params), fitted_values)
+    assert len(actual_plant) == len(expected_plant)
+    assert all(np.array_equal(actual, expected) for actual, expected in zip(actual_plant, expected_plant, strict=True))
 
 
 def test_bound_model_rejects_holdup_inlet_ledger_missing_component() -> None:

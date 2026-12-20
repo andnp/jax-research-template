@@ -13,6 +13,7 @@ from process_control.flowsheet import Port
 from process_control.integration_records import AdvanceStatus
 from process_control.model import BoundModel, Handle, Params, StepStatus
 from process_control.streams import Stream
+from process_control.sysid.frozen_fit import FrozenFit
 from process_control.sysid.parameter_space import ParameterCoordinate, ParameterSpace
 from process_control.unit_registry import integrated_unit, unit_definition, validate_unit
 from process_control.units.holdup import VariableHoldup
@@ -54,6 +55,7 @@ class BoundModelBuild:
     initial_exogenous: Exogenous
     additional_inventory_specs: Mapping[str, InventorySpec] = field(default_factory=dict)
     additional_transfer_routes: tuple[TransferRoute, ...] = ()
+    frozen_fit: FrozenFit | None = None
     inventory_specs: Mapping[str, InventorySpec] = field(init=False)
     transfer_routes: tuple[TransferRoute, ...] = field(init=False)
 
@@ -66,6 +68,8 @@ class BoundModelBuild:
         transfer_routes = (*_holdup_transfer_routes(self.model), *self.additional_transfer_routes)
         object.__setattr__(self, "inventory_specs", inventory_specs)
         object.__setattr__(self, "transfer_routes", tuple(transfer_routes))
+        if self.frozen_fit is not None:
+            self.frozen_fit.values_for(self.parameter_space)
         for coordinate in self.parameter_space.coordinates:
             _acceptance_metadata(coordinate)
         for spec in self.inventory_specs.values():
@@ -101,7 +105,7 @@ class BoundModelBuild:
 
     def parameter_vector(self) -> ParameterVector:
         space = self.parameter_space
-        values = space.encode(space.template)
+        values = space.encode(space.template) if self.frozen_fit is None else self.frozen_fit.values_for(space)
         metadata = [_acceptance_metadata(coordinate) for coordinate in space.coordinates]
         coordinates = tuple(
             Coordinate(
@@ -118,8 +122,13 @@ class BoundModelBuild:
         )
         return ParameterVector(values, coordinates)
 
-    def initial_state(self, params: jax.Array, initial: Mapping[str, jax.Array]) -> BoundModelState:
-        sdk_params = self._decode(params)
+    def fitted_params(self) -> Params:
+        if self.frozen_fit is None:
+            raise ValueError("bound model build has no frozen fit")
+        return self.frozen_fit.apply(self.parameter_space, self.model.default_params())
+
+    def initial_state(self, params: jax.Array | ParameterVector, initial: Mapping[str, jax.Array]) -> BoundModelState:
+        sdk_params = self._decode(_parameter_values(params))
 
         def explicit_initial_state(
             current_params: Params, inlets: Mapping[str, Stream]
@@ -142,11 +151,11 @@ class BoundModelBuild:
         return BoundModelState(handle, sensors)
 
     def compile(
-        self, params: jax.Array
+        self, params: jax.Array | ParameterVector
     ) -> Callable[
         [BoundModelState, Mapping[str, jax.Array], Exogenous, jax.Array], Step
     ]:
-        sdk_params = self._decode(params)
+        sdk_params = self._decode(_parameter_values(params))
 
         def transition(
             state: BoundModelState,
@@ -209,6 +218,10 @@ def _acceptance_metadata(coordinate: ParameterCoordinate) -> tuple[str, str]:
     if not coordinate.source.strip():
         raise ValueError(f"parameter {coordinate.path!r} needs a nonempty source")
     return coordinate.unit, coordinate.source
+
+
+def _parameter_values(params: jax.Array | ParameterVector) -> jax.Array:
+    return params.values if isinstance(params, ParameterVector) else params
 
 
 def _plant_values(plant: Mapping[str, object]) -> dict[str, jax.Array]:

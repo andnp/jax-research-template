@@ -44,6 +44,9 @@ class FrozenFit:
                 raise ValueError(f"fitted value for {coordinate.name!r} is outside its declared bounds")
         return jnp.asarray(self.values)
 
+    def apply[T](self, space: ParameterSpace, template: T) -> T:
+        return space.decode(template, self.values_for(space))
+
     def to_json(self) -> str:
         return dumps(asdict(self), indent=2, sort_keys=True) + "\n"
 
