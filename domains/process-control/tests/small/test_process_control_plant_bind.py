@@ -486,8 +486,16 @@ def test_fitted_instrument_parameters_join_the_parameter_space() -> None:
     model = plant.bind((60.0, "s"), 4, _initial)
     space = plant.parameter_space()
 
+    with pytest.raises(ValueError, match="unresolved Fitted parameters"):
+        model.default_params()
+
     assert space.names == ("LT.delay_h",)
-    assert float(space.encode(model.default_params())[0]) == pytest.approx(1.0 / 60.0)
+    params = model.default_params(allow_unfitted=True)
+    assert float(space.encode(params)[0]) == pytest.approx(1.0 / 60.0)
+
+    fixed_plant = _plant(_level(instrument=DeadTimeSensor(2), params=DeadTimeParams(0.0)))
+    fixed_model = fixed_plant.bind((60.0, "s"), 4, _initial)
+    assert isinstance(fixed_model.default_params(), Params)
 
 
 

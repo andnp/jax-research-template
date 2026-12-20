@@ -115,7 +115,7 @@ def initial_state(params: Params, inlets: object) -> dict[str, HoldupState]:
 
 
 def plant_rollout(model: BoundModel) -> Callable[[jax.Array, jax.Array, jax.Array], jax.Array]:
-    params = model.default_params()
+    params = model.default_params(allow_unfitted=True)
     key = jax.random.key(0)
 
     def rollout(u: jax.Array, fresh: jax.Array, feed: jax.Array) -> jax.Array:

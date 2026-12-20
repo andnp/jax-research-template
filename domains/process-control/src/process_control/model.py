@@ -173,7 +173,7 @@ class Model(Protocol):
     @property
     def specs(self) -> Interface: ...
 
-    def default_params(self) -> Params: ...
+    def default_params(self, *, allow_unfitted: bool = False) -> Params: ...
 
     def init(self, key: jax.Array, params: Params, exogenous: Mapping[str, object]) -> tuple[Handle, dict[str, jax.Array], StepStatus]: ...
 
@@ -270,8 +270,13 @@ class BoundModel:
     initial_modes: Mapping[str, bool | int]
     budget: AdvanceBudget = DEFAULT_BUDGET
     integrator: Integrator = "rk4"
+    unresolved_fitted: tuple[str, ...] = ()
 
-    def default_params(self) -> Params:
+    def default_params(self, *, allow_unfitted: bool = False) -> Params:
+        if self.unresolved_fitted and not allow_unfitted:
+            raise ValueError(
+                f"model has unresolved Fitted parameters {self.unresolved_fitted}; pass allow_unfitted=True to use their initial values"
+            )
         return Params(
             nodes={name: node.params for name, node in self.flowsheet.nodes.items()},
             instruments=dict(self.instrument_params),
@@ -716,6 +721,7 @@ def _bind(
     initial_modes: Mapping[str, bool | int],
     budget: AdvanceBudget = DEFAULT_BUDGET,
     integrator: Integrator = "rk4",
+    unresolved_fitted: tuple[str, ...] = (),
 ) -> BoundModel:
     """Bind a compiled plant; only `Plant.bind` calls this, with records it derives from the plant's declarations."""
     if control_period <= 0 or substeps <= 0:
@@ -732,6 +738,7 @@ def _bind(
     return BoundModel(
         flowsheet, specs, sensors, actuators, loops, instrument_params, control_period, substeps, initial_state,
         initial_modes, budget, integrator,
+        unresolved_fitted,
     )
 
 

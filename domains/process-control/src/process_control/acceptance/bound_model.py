@@ -125,7 +125,7 @@ class BoundModelBuild:
     def fitted_params(self) -> Params:
         if self.frozen_fit is None:
             raise ValueError("bound model build has no frozen fit")
-        return self.frozen_fit.apply(self.parameter_space, self.model.default_params())
+        return self.frozen_fit.apply(self.parameter_space, self.model.default_params(allow_unfitted=True))
 
     def initial_state(self, params: jax.Array | ParameterVector, initial: Mapping[str, jax.Array]) -> BoundModelState:
         sdk_params = self._decode(_parameter_values(params))
@@ -208,7 +208,7 @@ class BoundModelBuild:
         return state.sensors
 
     def _decode(self, values: jax.Array) -> Params:
-        return self.parameter_space.decode(self.model.default_params(), values)
+        return self.parameter_space.decode(self.model.default_params(allow_unfitted=True), values)
 
 
 def _acceptance_metadata(coordinate: ParameterCoordinate) -> tuple[str, str]:

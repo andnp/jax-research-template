@@ -846,7 +846,7 @@ def test_frozen_fit_applies_to_bound_build_and_replays_exactly() -> None:
 
         step = frozen_build.compile(vector)
         actual = step(initial, action, exogenous, key)
-        reference_params = fit.apply(build.parameter_space, build.model.default_params())
+        reference_params = fit.apply(build.parameter_space, build.model.default_params(allow_unfitted=True))
         reference_handle, _, _ = build.model.init(jax.random.key(0), reference_params, build.initial_exogenous)
         reference_handle, reference_sensors, _ = build.model.step(
             reference_handle, action, exogenous, key, reference_params

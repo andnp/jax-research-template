@@ -209,7 +209,7 @@ def _build(
         return {"T101": tank.initial_state(TANK_AREA_M2 * INITIAL_LEVEL_M, jnp.zeros((1,)))}
 
     model = plant.bind((SAMPLE_PERIOD_S, "s"), SUBSTEPS, initial_state)
-    model_params = model.default_params()
+    model_params = model.default_params(allow_unfitted=True)
     lag_coordinate = ParameterCoordinate(
         "T101.sensor.lag",
         ".instruments['LT101'].t90",

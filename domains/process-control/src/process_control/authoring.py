@@ -533,7 +533,17 @@ class Plant:
                 observations.append(
                     SensorSpec(measurement.name, measurement.shape, measurement.unit, measurement.low, measurement.high, measurement.name)
                 )
-        defaults = {name: _initial_values(params) for name, params in self._instrument_params().items()}
+        instruments = self._instrument_params()
+        raw_params = Params(
+            nodes={item.name: item.params for item in self.equipment},
+            instruments=instruments,
+        )
+        unresolved_fitted = tuple(
+            _parameter_name(path)
+            for path, value in jax.tree_util.tree_leaves_with_path(raw_params)
+            if isinstance(value, Fitted)
+        )
+        defaults = {name: _initial_values(params) for name, params in instruments.items()}
         return _bind(
             flowsheet,
             Interface(tuple(actions), tuple(exogenous), tuple(observations)),
@@ -547,6 +557,7 @@ class Plant:
             {mode: 0 for mode in flowsheet.mode_ports} if initial_modes is None else initial_modes,
             budget,
             integrator,
+            unresolved_fitted,
         )
 
     def _input_signals(self) -> tuple[dict[str, dict[str, str]], dict[str, EquipmentInput], dict[str, str]]:

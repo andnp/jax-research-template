@@ -44,7 +44,7 @@ def initial_state(_params, _inlets):
     return {"Vessel": tank.initial_state(area_m2 * 3.0, jnp.zeros((1,)))}
 
 model = plant.bind((4.0, "s"), 8, initial_state)
-base = model.default_params()
+base = model.default_params(allow_unfitted=True)
 space = plant.parameter_space()
 fit_commands = jnp.array((0.19, 0.91, 0.37, 0.74))
 def levels(coefficient, commands):
@@ -146,7 +146,7 @@ def initial_state(_params, _inlets):
     return {"Vessel": tank.initial_state(area_m2 * 3.0, jnp.zeros((1,)))}
 
 model = plant.bind((4.0, "s"), 8, initial_state)
-base = model.default_params()
+base = model.default_params(allow_unfitted=True)
 space = plant.parameter_space()
 state, sensors, _ = model.init(jax.random.key(0), base, {})
 _, values, _ = model.step(state, {"u_outflow": jnp.asarray(1.0)}, {}, jax.random.key(1), base)
@@ -221,7 +221,7 @@ def drain_initial_state(_params, _inlets):
     return {"Vessel": drain_tank.initial_state(drain_area_m2 * 3.0, jnp.zeros((1,)))}
 
 drain_model = drain_plant.bind((4.0, "s"), 8, drain_initial_state)
-drain_base = drain_model.default_params()
+drain_base = drain_model.default_params(allow_unfitted=True)
 drain_state, drain_sensors, _ = drain_model.init(jax.random.key(0), drain_base, {})
 _, drain_values, _ = drain_model.step(drain_state, {}, {}, jax.random.key(1), drain_base)
 assert float(drain_values["level"]) < float(drain_sensors["level"])
