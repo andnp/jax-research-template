@@ -6,16 +6,16 @@ The example is one tank with an overflow, a gravity drain and a level sensor beh
 
 ## What the suite checks
 
-Each gate reports `pass`, `fail` or `unavailable`. `unavailable` means the gate could not run, and it never counts as a pass.
+Each gate reports `pass`, `fail`, `unavailable` or `not_applicable`. `unavailable` means the configured gate could not run and blocks acceptance. `not_applicable` is an explicit evaluator decision with a nonempty reason; it is not inferred from missing data.
 
 - **G1 Boundary alignment.** A wrong boundary count, or readings shifted in time from the recorded rows, including the initial boundary.
-- **G2 Held-out error.** Predictions outside per-sensor limits, and a fitted parameter that moves no sensor.
+- **G2 Held-out error.** Predictions outside per-sensor and named state-path limits, and a fitted parameter that moves no sensor. Oracle rows and error limits are converted from their declared units to the build's native units.
 - **G3 Compiled and batched transition.** A transition that does not trace under `jit`, `vmap` and `scan`, lanes that depend on each other, and a command with no effect or an effect that arrives too early.
 - **G4 Inventory closure.** Mass created or destroyed by a missing or sign-flipped transfer, or by transfers estimated from endpoint rates.
-- **G5 Spill across a crossing.** Overflow clipped without being booked, or booked at the wrong rate, when the level crosses capacity partway through an interval.
+- **G5 Spill across a crossing.** Overflow clipped without being booked, booked at the wrong rate, or inconsistent with the per-interval or cumulative independent spill oracle.
 - **G6 Sensor-delay isolation.** A change to a sensor lag alone that changes the physical state.
 - **G7 Fault injection.** Deliberately faulted builds must each fail some gate. This tests the suite itself.
-- **G8 Interval accounting.** Held, invalid or failed intervals reported wrongly.
+- **G8 Interval accounting.** Held, invalid or failed intervals reported wrongly. Explicit plateau ranges exempt only the motion check; repeats outside them still count as held.
 
 ## Write the build
 
@@ -124,15 +124,15 @@ The "nearest known unit" in the error is a string match, so it can mislead: `1` 
 | Gate | Name | Field | Input type | What it needs |
 |---|---|---|---|---|
 | G1 | boundary alignment | `boundary` | `BoundaryInput` | recorded `rows` (N+1 per sensor) and a `tolerance` |
-| G2 | held-out error | `heldout` | `HeldoutInput` | held-out `rows` (N+1 per sensor) and named state rows, with per-target limits and registry units converted to the target units |
+| G2 | held-out error | `heldout` | `HeldoutInput` | held-out sensor and named state rows (N+1 boundaries), per-target units and limits; state paths are tuples of tree keys |
 | G3 | batched transition | `batched` | `BatchedInput` | `lanes` (at least 2), `changed_lane`, `change_index`, `command`, `delta`, `first_affected` (boundary index; 0 is the initial state) |
 | G4 | inventory closure | `closure` | `ClosureInput` | `scopes` mapping each inventory to its transfer keys, and `thresholds` keyed by basis |
-| G5 | mid-interval spill | `spill` | `SpillInput` | a crossing schedule and half-open interval range, plus per-interval spill values or one cumulative value from an independent oracle |
+| G5 | mid-interval spill | `spill` | `SpillInput` | a crossing schedule, half-open interval range, and either per-interval spill values or one cumulative oracle value |
 | G6 | sensor-delay isolation | `delay` | `DelayInput` | `delayed`, a vector that differs only in sensor coordinates, plus `sensor_paths` and `measurement_sensors` |
 | G7 | fault injection | `faults` | `FaultInput` | `cases`: `FaultCase(name, run)` objects, each returning the gate results of a faulted build |
-| G8 | interval accounting | `accounting` | `AccountingInput` | `always_changing`: sensors that must move in every interval |
+| G8 | interval accounting | `accounting` | `AccountingInput` | `always_changing` sensors, positive per-sensor motion tolerances, and optional declared plateau ranges |
 
-A `None` input makes its gate `unavailable` with `not configured: set AcceptanceConfig.<field> (<InputType>)`. Acceptance requires every gate to pass, so any unconfigured gate leaves the overall verdict UNAVAILABLE rather than PASS. G7 checks that every available reference gate passes and every injected fault fails at least one gate; unavailable gates remain unavailable in the overall report but do not block this self-test.
+A `None` input makes its gate `unavailable` with `not configured: set AcceptanceConfig.<field> (<InputType>)`. Use `not_applicable={"G5": "reason"}` only when the evaluator declares that a gate does not apply. The overall verdict is PASS when every gate passes or is explicitly not applicable; an unavailable gate yields UNAVAILABLE. G7 checks that every available reference gate passes and every injected fault fails at least one gate; unavailable gates do not block this self-test.
 
 The example configures all eight gates. Its recorded rows come from `replay`, a NumPy replay of the same equations that stands in for plant or historian data. Real G2 runs need a held-out schedule the fit did not see; this example reuses one for brevity.
 
@@ -199,16 +199,16 @@ def configure(build: Tank, faults: FaultInput | None = None) -> AcceptanceConfig
         heldout=HeldoutInput(rows=rows, thresholds={"level": SensorThreshold("m", rmse=0.002, peak=0.005)}),
         batched=BatchedInput(lanes=2, changed_lane=1, change_index=0, command="inflow", delta=1.0, first_affected=1),
         closure=ClosureInput(scopes={"tank.water": TANK_TRANSFERS}, thresholds={"water": 1e-4}),
-spill=SpillInput(
+        spill=SpillInput(
             initial={"level": jnp.asarray(CROSSING_LEVEL)},
-    actions={"inflow": jnp.asarray([CROSSING_INFLOW])},
+            actions={"inflow": jnp.asarray([CROSSING_INFLOW])},
             exogenous={},
             inventory="tank.water",
             transfer_keys=TANK_TRANSFERS,
             spill_key="tank.spill",
-    interval_range=(0, 1),
+            interval_range=(0, 1),
             threshold=0.002,
-    expected_spills=(expected_spill,),
+            expected_spills=(expected_spill,),
         ),
         delay=DelayInput(delayed=delayed, sensor_paths=["sensor.lag"], measurement_sensors=["level"]),
         accounting=AccountingInput(always_changing=["level"], motion_tolerances={"level": 1e-12}),
@@ -246,19 +246,19 @@ Overall: **pass**
 | G8 interval accounting | pass | - | - | 10 evaluated, 0 held, 0 invalid, 0 failed | all 10 intervals agree with the readings; reported and recomputed held/invalid/failed are (0, 0, 0) and (0, 0, 0) |
 ```
 
-- **Overall** is FAIL if any gate fails, otherwise UNAVAILABLE if any gate is unavailable, otherwise PASS.
+- **Overall** is FAIL if any gate fails, otherwise UNAVAILABLE if any gate is unavailable, otherwise PASS. Explicitly not-applicable gates do not block PASS.
 - **Worst case** and **Threshold** are the measure and its limit. G2 reports the worst ratio of error to limit, where 1 or less passes.
 - **Reason** is the first thing to read when a gate fails: it names the disagreeing interval, the worst error, or the undetected fault.
 
 ## Three common mistakes
 
-1. **Units.** A G2 threshold whose unit differs from `sensor_units` makes G2 unavailable with `build sensor units differ from threshold units`, not a FAIL. Declare each threshold with the same label as its sensor.
+1. **Units.** G2 thresholds and oracle rows carry units and are converted to each build target's native unit. Declare state units in `HeldoutInput.state_units`; incompatible dimensions make G2 unavailable.
 2. **Boundary 0.** Return N+1 boundaries: the initial state, then one per interval. G1 reads boundary 0 from `sensors(initial_state)`, so do not supply it separately. A recorded array with N rows makes G1 and G2 report FAIL with `build returned 11 boundaries but recorded rows are [10]`. The model always returns N+1 boundaries here, so check the rows.
 3. **Lane coupling.** Each lane must depend only on its own state and actions. A Python `float()` or an `if` on a traced value fails to trace, which G3 reports as a FAIL with `transition did not trace`. A reduction across lanes passes tracing but fails the isolation check.
 
 ## G2 start state
 
-G2 starts from `initial`, the same state the other gates use. Boundary 0 is the model's own `sensors(initial_state(...))`, and each later boundary is the model's prediction from its previous state. The recorded rows are compared with this free run; they never reset the state. So `initial` must be the state at boundary 0 of the held-out schedule, and `heldout.rows` must hold N+1 values per sensor for that schedule.
+G2 starts from `initial`, the same state the other gates use. Boundary 0 is the model's own `sensors(initial_state(...))`, and each later boundary is the model's prediction from its previous state. The recorded rows are compared with this free run; they never reset the state. So `initial` must be the state at boundary 0 of the held-out schedule, and sensor and state rows must hold N+1 values for that schedule. State paths are tuples of keys into the state pytree, and `state_units` maps each path to the build's native unit. Oracle rows and limits are converted from the threshold unit to that native unit before scoring.
 
 ## Numeric precision
 
