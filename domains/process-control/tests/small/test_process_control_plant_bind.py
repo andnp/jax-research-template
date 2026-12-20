@@ -123,6 +123,42 @@ def test_setting_values_convert_to_the_target_input_field_unit() -> None:
     assert float(sensors["LT"]) == pytest.approx((4.0 + 0.06) / AREA_M2)
 
 
+def test_exogenous_values_convert_to_the_target_input_field_unit() -> None:
+    """A feed schedule in L/min reaches the plant as m³/h.
+
+    One hour at 1 L/min adds 0.06 m³ to the tank.
+    """
+    plant = _plant(_level())
+    feed = replace(
+        plant.equipment[0],
+        inputs={**plant.equipment[0].inputs, "flow": Exogenous("feed_flow", "L/min", 0.0, 60.0)},
+    )
+    plant = replace(plant, equipment=(feed, plant.equipment[1]))
+    model = plant.bind((1.0, "h"), 1, _initial)
+    spec = next(spec for spec in model.specs.exogenous if spec.name == "feed_flow")
+    params = model.default_params()
+    exogenous = {"feed_flow": jnp.asarray(1.0)}
+    handle, _, _ = model.init(jax.random.key(0), params, exogenous)
+
+    _, sensors, _ = model.step(handle, {"drain": jnp.asarray(0.0)}, exogenous, jax.random.key(1), params)
+
+    assert (spec.unit, spec.field_unit) == ("L/min", "m3/h")
+    assert float(sensors["LT"]) == pytest.approx((4.0 + 0.06) / AREA_M2)
+
+
+def test_exogenous_unit_must_match_its_input_field_dimension() -> None:
+    """A mass-flow schedule cannot bind to a volume-flow field."""
+    plant = _plant(_level())
+    feed = replace(
+        plant.equipment[0],
+        inputs={**plant.equipment[0].inputs, "flow": Exogenous("feed_flow", "kg/h", 0.0, 60.0)},
+    )
+    plant = replace(plant, equipment=(feed, plant.equipment[1]))
+
+    with pytest.raises(ValueError, match="input 'F.flow' declares 'kg/h' but its field expects 'm3/h'"):
+        plant.bind((60.0, "s"), 1, _initial)
+
+
 def test_action_bounds_and_values_convert_to_the_target_input_field_unit() -> None:
     """A drain action declared in L/min is converted to the tank's m³/h input."""
     plant = _plant(_level(), Action("drain", "L/min", 60.0, 600.0))
@@ -218,6 +254,10 @@ def test_a_loop_without_a_setpoint_action_follows_its_local_setpoint() -> None:
 class _OnOff:
     """Close (output 0) at or above the threshold in its parameters; otherwise open (output 1)."""
 
+    def parameter_units(self, output_unit: str, setpoint_unit: str) -> Mapping[str, str]:
+        del output_unit, setpoint_unit
+        return {}
+
     def reset(self, key: jax.Array, params: jax.Array) -> jax.Array:
         del key, params
         return jnp.asarray(False)
@@ -240,23 +280,53 @@ def test_a_loop_can_use_any_controller(close_at: float, drain: float) -> None:
 
 
 @pytest.mark.parametrize(("mode", "drain"), [(0, 35.0), (1, 40.0)])
-def test_a_loop_parameter_can_follow_a_boundary_signal(mode: int, drain: float) -> None:
-    """A mode input switches the loop between its 1.5 m local setpoint and the 1.0 m setpoint action."""
+def test_a_loop_mode_parameter_follows_its_controller_unit(mode: int, drain: float) -> None:
+    """A controller-owned dimensionless mode schedule selects the configured loop setpoint."""
     loop = replace(_level_loop(Action("LIC_SP", "m", 0.0, 10.0)), param_inputs={"mode": Exogenous("LIC_mode", "dimensionless", 0.0, 2.0)})
 
     assert _drain_after_one_step(loop, {"LIC_SP": jnp.asarray(1.0)}, {"LIC_mode": jnp.asarray(mode)}) == pytest.approx(drain, rel=1e-12)
 
 
-def test_a_loop_parameter_input_shares_a_port_input_of_the_same_name() -> None:
+def test_controller_parameter_schedules_convert_to_the_parameter_unit() -> None:
+    """A setpoint schedule in centimeters reaches a meter-valued controller parameter."""
+    loop = replace(_level_loop(None), param_inputs={"local_setpoint": Exogenous("LIC_local_setpoint", "cm", 0.0, 300.0)})
+
+    assert _drain_after_one_step(loop, {}, {"LIC_local_setpoint": jnp.asarray(150.0)}) == pytest.approx(35.0, rel=1e-12)
+
+
+def test_manual_output_schedule_converts_to_the_loop_output_unit() -> None:
+    """A manual command in L/min reaches the loop actuator in m³/h."""
+    loop = replace(
+        _level_loop(None),
+        param_inputs={
+            "mode": Exogenous("LIC_mode", "dimensionless", 0.0, 2.0),
+            "manual_output": Exogenous("LIC_manual", "L/min", 0.0, 600.0),
+        },
+    )
+
+    drain = _drain_after_one_step(loop, {}, {"LIC_mode": jnp.asarray(2.0), "LIC_manual": jnp.asarray(120.0)})
+
+    assert drain == pytest.approx(7.2, rel=1e-12)
+
+
+def test_controller_parameter_without_unit_metadata_fails_at_bind() -> None:
+    """An undeclared controller parameter unit is rejected instead of assumed."""
+    loop = replace(_level_loop(None), param_inputs={"mystery": Exogenous("LIC_mystery", "dimensionless", 0.0, 1.0)})
+
+    with pytest.raises(ValueError, match="controller for loop 'LIC' has no unit for parameter 'mystery'"):
+        _plant(_level(), loop).bind((60.0, "s"), 4, _initial)
+
+
+def test_a_loop_parameter_cannot_share_a_port_input_with_a_different_unit() -> None:
+    """A shared external signal must have a unit compatible with both destinations."""
     mode = Exogenous("LIC_mode", "dimensionless", 0.0, 2.0)
     plant = _plant(_level(), replace(_level_loop(None), param_inputs={"mode": mode}))
     feed = plant.equipment[0]
     mixer = Equipment(feed.name, feed.unit, feed.params, feed.policy, {**feed.inputs, "flow": mode})
-    model = Plant((mixer, *plant.equipment[1:]), plant.transfers, plant.inlets, plant.outlets, plant.measurements).bind(
-        (60.0, "s"), 1, _initial
-    )
+    plant = Plant((mixer, *plant.equipment[1:]), plant.transfers, plant.inlets, plant.outlets, plant.measurements)
 
-    assert [spec.target for spec in model.specs.exogenous if spec.name == "LIC_mode"] == ["F.flow"]
+    with pytest.raises(ValueError, match="exogenous input 'F.flow' has incompatible target field units"):
+        plant.bind((60.0, "s"), 1, _initial)
 
 
 @pytest.mark.parametrize(("initial", "drain"), [(None, 0.0), (20.0, 20.0)])
@@ -381,8 +451,8 @@ def test_a_measurement_reads_an_interval_integral() -> None:
     assert float(sensors["drained"]) == pytest.approx(50.0 / 60.0, rel=1e-12)
 
 
-def test_a_component_input_must_use_its_port_basis_unit() -> None:
-    """A feed concentration declared in g/m3 cannot set a stream whose tracer basis is kg/m3."""
+def test_component_exogenous_rejects_a_unit_not_owned_by_its_stream_schema() -> None:
+    """A feed schedule in g/m3 cannot drive a stream component whose basis is kg/m3."""
     feed = FeedSource(SCHEMA, 293.15, 101_325.0)
 
     with pytest.raises(ValueError, match="F.components is declared in 'g/m3' but sets 'out' components in \\['kg/m3'\\]"):

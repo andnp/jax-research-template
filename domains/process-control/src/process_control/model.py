@@ -61,6 +61,7 @@ class ActionSpec:
 class ExogenousSpec:
     name: str
     target: str
+    field_unit: str | None
     shape: tuple[int, ...] | None = None
     unit: str | None = None
     low: float | tuple[float, ...] | None = None
@@ -75,10 +76,17 @@ class ExogenousSpec:
             raise ValueError("exogenous spec must declare either signal fields or stream fields")
         if is_signal:
             if self.shape is None or self.unit is None or self.low is None or self.high is None:
-                raise ValueError("signal exogenous specs need shape, unit, low, and high")
+                raise ValueError("signal exogenous specs need shape, unit, and bounds")
+            if self.field_unit is None:
+                raise ValueError("signal exogenous specs need a field unit")
             FieldSpec(self.shape, self.unit, self.low, self.high)
-        elif set(self.fields or {}) != {"flow", "components", "temperature_k", "pressure_pa"}:
-            raise ValueError("stream exogenous fields must be flow, components, temperature_k, and pressure_pa")
+            if unit_definition(self.unit).dimension != unit_definition(self.field_unit).dimension:
+                raise ValueError(f"exogenous {self.name!r} unit {self.unit!r} does not match field unit {self.field_unit!r}")
+        else:
+            if self.field_unit is not None:
+                raise ValueError("stream exogenous specs derive field units from their fields")
+            if set(self.fields or {}) != {"flow", "components", "temperature_k", "pressure_pa"}:
+                raise ValueError("stream exogenous fields must be flow, components, temperature_k, and pressure_pa")
 
 
 @dataclass(frozen=True)
@@ -683,11 +691,13 @@ class BoundModel:
                     raise ValueError(f"exogenous signal {spec.name!r} must have shape {spec.shape}, got {signal.shape}")
                 if spec.shape is None or spec.unit is None or spec.low is None or spec.high is None:
                     raise ValueError(f"exogenous signal {spec.name!r} requires bounds")
+                if spec.field_unit is None:
+                    raise ValueError(f"exogenous signal {spec.name!r} requires a field unit")
                 signal, signal_valid = _bounded_exogenous_value(
                     signal, FieldSpec(spec.shape, spec.unit, spec.low, spec.high)
                 )
                 validity.append(signal_valid)
-                inputs[spec.target] = signal
+                inputs[spec.target] = convert_unit(signal, spec.unit, spec.field_unit)
         exogenous_valid = jnp.all(jnp.stack(validity)) if validity else jnp.asarray(True)
         return inlets, inputs, exogenous_valid
 

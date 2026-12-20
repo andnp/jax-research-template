@@ -10,7 +10,7 @@ def _interface() -> Interface:
     return Interface(
         actions=(ActionSpec("pump", (), "m3/h", 0.0, 100.0, "m3/h", 0.0, 100.0),),
         exogenous=(
-            ExogenousSpec("inlet", "stream.inlet", fields={
+            ExogenousSpec("inlet", "stream.inlet", None, fields={
                 "flow": FieldSpec((), "m3/h", 0.0, 100.0),
                 "components": FieldSpec((2,), ("mol/m3", "mol/m3"), (0.0, 0.0), (10.0, 10.0)),
                 "temperature_k": FieldSpec((), "K", 250.0, 350.0),
@@ -122,7 +122,7 @@ def test_mapping_resolves_dotted_interface_names() -> None:
     """
     interface = Interface(
         actions=(),
-        exogenous=(ExogenousSpec("plant.inlet", "stream.inlet", shape=(), unit="m3/h", low=0.0, high=100.0),),
+        exogenous=(ExogenousSpec("plant.inlet", "stream.inlet", "m3/h", shape=(), unit="m3/h", low=0.0, high=100.0),),
         sensors=(),
     )
 
@@ -140,7 +140,7 @@ def test_mapping_allows_explicit_source_to_target_unit_conversion() -> None:
     """
     interface = Interface(
         actions=(),
-        exogenous=(ExogenousSpec("flow", "signal.flow", shape=(), unit="m3/h", low=0.0, high=100.0),),
+        exogenous=(ExogenousSpec("flow", "signal.flow", "m3/h", shape=(), unit="m3/h", low=0.0, high=100.0),),
         sensors=(),
     )
 
@@ -197,7 +197,7 @@ def test_mapping_requires_element_index_for_singleton_array_targets() -> None:
     """Treat every non-scalar shape as an indexed target, including shape one."""
     interface = Interface(
         actions=(),
-        exogenous=(ExogenousSpec("vector", "signal.vector", shape=(1,), unit="dimensionless", low=(0.0,), high=(1.0,)),),
+        exogenous=(ExogenousSpec("vector", "signal.vector", "dimensionless", shape=(1,), unit="dimensionless", low=(0.0,), high=(1.0,)),),
         sensors=(),
     )
 

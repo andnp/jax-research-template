@@ -30,6 +30,7 @@ def _interface() -> Interface:
             ExogenousSpec(
                 "feed",
                 "signal.feed",
+                "mol/m3",
                 shape=(),
                 unit="mol/m3",
                 low=0.0,
@@ -377,7 +378,7 @@ def test_loader_fills_gaps_and_flags_out_of_bounds_values() -> None:
     )
     interface = Interface(
         actions=(),
-        exogenous=(ExogenousSpec("feed", "signal.feed", shape=(), unit="m3/h", low=0.0, high=10.0),),
+        exogenous=(ExogenousSpec("feed", "signal.feed", "m3/h", shape=(), unit="m3/h", low=0.0, high=10.0),),
         sensors=(),
     )
 

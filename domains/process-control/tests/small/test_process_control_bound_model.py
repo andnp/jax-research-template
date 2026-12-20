@@ -173,7 +173,7 @@ class _LoopProbeUnit(ContinuousUnit[jax.Array, None]):
         return {
             "q_outlet": InputFieldSpec((), "m3/h"),
             "mode": InputFieldSpec((), "dimensionless"),
-            "local_setpoint": InputFieldSpec((), "m"),
+            "local_setpoint": InputFieldSpec((), "m3/h"),
             "manual_output": InputFieldSpec((), "m3/h"),
             "setpoint_weight": InputFieldSpec((), "dimensionless"),
             "temperature": InputFieldSpec((), "K"),

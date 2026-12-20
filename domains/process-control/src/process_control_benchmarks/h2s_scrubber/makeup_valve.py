@@ -1,5 +1,6 @@
 """Sampled makeup-valve hysteresis control."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 import jax
@@ -16,6 +17,14 @@ class MakeupValveParams:
 
 @dataclass(frozen=True)
 class MakeupValveController:
+    def parameter_units(self, output_unit: str, setpoint_unit: str) -> Mapping[str, str]:
+        del output_unit, setpoint_unit
+        return {
+            "close_level_mm": "mm",
+            "reopen_level_mm": "mm",
+            "initially_closed": "dimensionless",
+        }
+
     def reset(self, key: jax.Array, params: MakeupValveParams) -> jax.Array:
         del key
         return jnp.asarray(params.initially_closed)

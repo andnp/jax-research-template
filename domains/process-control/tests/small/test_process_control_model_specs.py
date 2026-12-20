@@ -28,8 +28,8 @@ def test_interface_accepts_named_signal_and_stream_specs():
     interface = Interface(
         actions=(ActionSpec("outlet", (), "m3/h", 0.0, 150.0, "m3/h", 0.0, 150.0),),
         exogenous=(
-            ExogenousSpec("inlet", "inlet", fields=inlet_fields),
-            ExogenousSpec("temperature", "temperature_k", (), "K", 250.0, 350.0),
+            ExogenousSpec("inlet", "inlet", None, fields=inlet_fields),
+            ExogenousSpec("temperature", "temperature_k", "K", (), "K", 250.0, 350.0),
         ),
         sensors=(SensorSpec("level", (), "m", 0.0, 5.0, "tank.level"),),
     )
@@ -47,7 +47,13 @@ def test_field_bounds_are_checked_elementwise():
 def test_stream_exogenous_requires_all_stream_fields():
     """An inlet mapping cannot omit physical fields from the stream contract."""
     with pytest.raises(ValueError, match="flow, components"):
-        ExogenousSpec("inlet", "feed", fields={"flow": FieldSpec((), "m3/h", 0.0, 1.0)})
+        ExogenousSpec("inlet", "feed", None, fields={"flow": FieldSpec((), "m3/h", 0.0, 1.0)})
+
+
+def test_signal_exogenous_requires_its_target_field_unit() -> None:
+    """A signal schedule cannot silently treat its source unit as the target field unit."""
+    with pytest.raises(ValueError, match="signal exogenous specs need a field unit"):
+        ExogenousSpec("feed", "signal.feed", None, shape=(), unit="L/min", low=0.0, high=100.0)
 
 
 def test_interface_rejects_duplicate_names_within_a_category():

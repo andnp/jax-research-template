@@ -351,6 +351,31 @@ class Plant:
         exogenous = [_inlet_spec(name, inlet, flowsheet) for name, inlet in self.inlets.items()]
         _, declarations, shared = self._input_signals()
         input_fields = self._input_fields()
+        active_signals = {
+            shared[declared.active.name]
+            for declared in declarations.values()
+            if isinstance(declared, (Action, PIDLoop)) and declared.active is not None
+        }
+        parameter_units: dict[str, str] = {}
+        measurement_units = {measurement.name: measurement.unit for measurement in self.measurements}
+        for declared in declarations.values():
+            if not isinstance(declared, PIDLoop):
+                continue
+            if declared.measurement not in measurement_units:
+                raise ValueError(f"loop {declared.name!r} measures undeclared {declared.measurement!r}")
+            parameter_units_for_loop = declared.controller.parameter_units(
+                declared.unit, measurement_units[declared.measurement]
+            )
+            for parameter, exogenous_input in declared.param_inputs.items():
+                if parameter not in parameter_units_for_loop:
+                    raise ValueError(
+                        f"controller for loop {declared.name!r} has no unit for parameter {parameter!r}"
+                    )
+                signal = shared[exogenous_input.name]
+                unit = parameter_units_for_loop[parameter]
+                previous = parameter_units.setdefault(signal, unit)
+                if previous != unit:
+                    raise ValueError(f"exogenous input {signal!r} targets controller parameters with different units")
         written = set(declarations)
         for signal, declared in declarations.items():
             match declared:
@@ -377,7 +402,25 @@ class Plant:
                     )
                     actions.append(ActionSpec(name, (), unit, low, high, field_unit, field_low, field_high))
                 case Exogenous(name=name, unit=unit, low=low, high=high, shape=shape):
-                    exogenous.append(ExogenousSpec(name, signal, shape, unit, low, high))
+                    target_units: list[str] = []
+                    if signal in input_fields:
+                        target_units.append(_exogenous_input_unit(input_fields[signal], signal))
+                    if signal in parameter_units:
+                        target_units.append(parameter_units[signal])
+                    if signal in active_signals:
+                        target_units.append("fraction")
+                    if not target_units:
+                        raise ValueError(f"exogenous input {signal!r} has no SDK-owned field unit")
+                    field_unit = target_units[0]
+                    if any(target_unit != field_unit for target_unit in target_units[1:]):
+                        raise ValueError(f"exogenous input {signal!r} has incompatible target field units {target_units}")
+                    try:
+                        convert_unit(0.0, unit, field_unit)
+                    except ValueError as error:
+                        raise ValueError(
+                            f"input {signal!r} declares {unit!r} but its field expects {field_unit!r}"
+                        ) from error
+                    exogenous.append(ExogenousSpec(name, signal, field_unit, shape, unit, low, high))
                 case Setting():
                     field_unit = _scalar_input_unit(input_fields[signal], signal)
                     actuators[signal] = _Actuator(_realized(None), unit=field_unit, field_unit=field_unit)
@@ -572,7 +615,7 @@ def _inlet_spec(name: str, inlet: Inlet, flowsheet: Flowsheet) -> ExogenousSpec:
         "temperature_k": FieldSpec((), "K", *inlet.temperature_k),
         "pressure_pa": FieldSpec((), "Pa", *inlet.pressure_pa),
     }
-    return ExogenousSpec(name, name, fields=fields)
+    return ExogenousSpec(name, name, None, fields=fields)
 
 
 def _realized(actuator: IntervalActuator | IntegratedActuator | None) -> IntervalActuator | IntegratedActuator:
@@ -647,3 +690,11 @@ def _scalar_input_unit(field: InputFieldSpec, signal: str) -> str:
             raise ValueError(f"input {signal!r} needs a scalar field unit")
         return field.unit[0]
     return field.unit
+
+
+def _exogenous_input_unit(field: InputFieldSpec, signal: str) -> str:
+    if isinstance(field.unit, str):
+        return field.unit
+    if not field.unit or len(set(field.unit)) != 1 or len(field.unit) != field.shape[-1]:
+        raise ValueError(f"exogenous input {signal!r} needs one unit across its final dimension")
+    return field.unit[0]

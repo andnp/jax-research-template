@@ -243,7 +243,7 @@ def build_bsm1_avn_model(
         accounting,
         None,
         finite_only_policy(),
-        {"carbon_flow": carbon_flow, "influent_n_rate": Exogenous("influent_n_rate", "kg/h", 0.0, 1e6)},
+        {"carbon_flow": carbon_flow, "influent_n_rate": Exogenous("influent_n_rate", "kg N/h", 0.0, 1e6)},
     )
     transfers.extend(
         (

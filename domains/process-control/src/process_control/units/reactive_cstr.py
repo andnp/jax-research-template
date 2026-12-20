@@ -121,7 +121,8 @@ class ReactiveCSTR:
         fields: dict[str, InputFieldSpec] = {}
         if self.temperature_input:
             fields["temperature"] = InputFieldSpec((), "degC")
-        fields.update({name: InputFieldSpec((), "K") for name in self.context.input_signals})
+        for name in self.context.input_signals:
+            fields.setdefault(name, InputFieldSpec((), "K"))
         for source in self.sources:
             for name, spec in source.signal_fields.items():
                 if name in fields and fields[name] != spec:

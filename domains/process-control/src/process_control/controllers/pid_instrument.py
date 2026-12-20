@@ -1,5 +1,6 @@
 """PID loop adapter for the bound instrumentation model."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 import jax
@@ -45,6 +46,14 @@ class PIDLoopInstrument:
     """
 
     modes: LoopModeCodes = LoopModeCodes(remote=1, local=0, manual=(2,))
+
+    def parameter_units(self, output_unit: str, setpoint_unit: str) -> Mapping[str, str]:
+        return {
+            "mode": "dimensionless",
+            "local_setpoint": setpoint_unit,
+            "setpoint_weight": "dimensionless",
+            "manual_output": output_unit,
+        }
 
     def reset(self, key: jax.Array, params: PIDLoopParams) -> PIDLoopState:
         return PIDLoopState(pi=pi_reset(key), derivative=derivative_reset(key), output=params.feedforward)

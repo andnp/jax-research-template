@@ -53,6 +53,10 @@ class IntegratedActuator[S, P](Protocol):
 
 
 class ControllerInstrument[S, P](Protocol):
+    """Controller whose externally driven parameter units are defined by the controller."""
+
+    def parameter_units(self, output_unit: str, setpoint_unit: str) -> Mapping[str, str]: ...
+
     def reset(self, key: jax.Array, params: P) -> S: ...
 
     def update(self, state: S, measurement: jax.Array, setpoint: jax.Array, params: P, dt: jax.Array) -> tuple[S, jax.Array]: ...
