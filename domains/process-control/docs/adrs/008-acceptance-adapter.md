@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed (2026-12-17). Open questions below must be settled before implementation.
+Accepted (2026-12-20).
 
 ## Context
 
@@ -119,7 +119,7 @@ Thresholds are inherited from the trials as proposals (level RMSE 2 mm, peak 5 m
 ### 3. Out of scope
 
 - Controllers, RL, controller ranking and site fidelity (roadmap milestones 5 and 6).
-- Equipment catalog, authoring layer and unit conversion (M5e).
+- Equipment catalog and authoring layer (M5e). G2 oracle conversion into build-native units is part of this acceptance contract.
 - Fixing the defects the gates expose (M5d); this ADR only requires that their reproductions fail.
 - Performance and benchmark validation suites.
 - The blind-trial protocol itself (roadmap milestone 4).
@@ -140,6 +140,14 @@ Thresholds are inherited from synthetic trials and apply to those fixtures only.
 4. Should the suite require explicit initial conditions in the adapter, or accept them only through parameters, as the SDK does today?
 5. The tank and recycle thresholds were proposed by their evaluators. Should they be replaced by physical tolerances, such as the instrument resolution?
 6. Oracle generators use scipy. Does the rule "build in pure JAX" apply to oracles as well? Current answer: no, oracles may use scipy, but must not share code with the build.
+
+## Accepted decisions (2026-12-20)
+
+- A gate is `not_applicable` only when the evaluator explicitly declares it with a nonempty reason. It conflicts with configuring that gate. The suite never infers it from absent data. Overall PASS requires every gate to pass or be explicitly not applicable; an unavailable gate remains blocking.
+- G2 scores sensor rows and named state paths at all N+1 boundaries. State paths are tuples of pytree keys. `HeldoutInput.state_units` gives each state's build-native unit; sensor and state oracle rows, RMSE limits and peak limits are converted from declared threshold units through the unit registry. Unknown or dimensionally incompatible units raise `ValueError` when `AcceptanceConfig` is built.
+- G5 accepts independent spill values for each interval or one total over a half-open interval range. It still checks spill transfer closure and status for every selected interval.
+- G8 requires a positive motion tolerance for each always-changing sensor. A declared plateau range exempts motion scoring and held inference when every always-changing sensor is in a declared plateau for that interval; repeats elsewhere remain held.
+- G7's public API accepts named fault cases. A standard SDK fault library is a follow-up and is not part of this accepted implementation.
 
 ## Runner (2026-12-18)
 
