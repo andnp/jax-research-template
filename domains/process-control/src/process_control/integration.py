@@ -472,6 +472,7 @@ def advance[S](
     Captured substep histories are auxiliary diagnostic outputs; the custom replay derivative applies to
     the final advance result, while history arrays have zero tangents.
     """
+    system = replace(system, stage=jax.jit(system.stage))
     duration = jnp.asarray(dt)
     capacity = substeps * (budget.attempts + budget.events + 1)
     tape_template = _empty_replay_tape(context, duration, capacity, len(system.registry.events))
