@@ -1,9 +1,12 @@
 """Contracts for mapping calibration coordinates into Params pytrees."""
 
+from pathlib import Path
+
 import jax
 import jax.numpy as jnp
 import pytest
 from process_control.model import Params
+from process_control.sysid.frozen_fit import FrozenFit
 from process_control.sysid.parameter_space import ParameterCoordinate, ParameterSpace
 
 
@@ -148,6 +151,38 @@ def test_space_selects_groups_without_reordering_coordinates() -> None:
     indices = _calibration_space().indices_for_groups(("process",))
 
     assert jnp.array_equal(indices, jnp.array([1], dtype=jnp.int32))
+
+
+def test_frozen_fit_round_trips_json_and_keeps_physical_values(tmp_path: Path) -> None:
+    """Persist an ordered physical vector without applying coordinate normalization scales."""
+    space = ParameterSpace(
+        (ParameterCoordinate("gain", "['gain']", 0.0, 4.0, scale=100.0, unit="dimensionless"),),
+        {"gain": 2.0},
+    )
+    fit = FrozenFit.from_vector(space, jnp.asarray([3.25]))
+    path = tmp_path / "fit.json"
+
+    fit.save(path)
+    loaded = FrozenFit.load(path)
+    rescaled_space = ParameterSpace(
+        (ParameterCoordinate("gain", "['gain']", 0.0, 4.0, scale=0.01, unit="dimensionless"),),
+        {"gain": 2.0},
+    )
+
+    assert loaded == fit
+    assert fit.values == (3.25,)
+    assert jnp.array_equal(loaded.values_for(space), jnp.asarray([3.25]))
+    assert jnp.array_equal(loaded.values_for(rescaled_space), jnp.asarray([3.25]))
+
+
+def test_frozen_fit_rejects_a_different_parameter_space() -> None:
+    """Require a frozen vector to retain the fitted coordinate identities and units."""
+    space = ParameterSpace((ParameterCoordinate("gain", "['gain']", 0.0, 4.0, unit="dimensionless"),), {"gain": 2.0})
+    fit = FrozenFit.from_vector(space, jnp.asarray([3.0]))
+    changed_space = ParameterSpace((ParameterCoordinate("gain", "['gain']", 0.0, 4.0, unit="m"),), {"gain": 2.0})
+
+    with pytest.raises(ValueError, match="does not match the parameter space"):
+        fit.values_for(changed_space)
 
 
 def test_coordinate_rejects_invalid_bounds_and_scale() -> None:
