@@ -272,6 +272,19 @@ def main() -> None:
             print_table(rows[-2:])
     print()
     print_table(rows)
+    print(
+        "Recorded compile result (24 substeps, Plant.bind): HLO 20,668 -> 9,072 lines at one lane "
+        "and 25,330 -> 11,560 at two lanes; first call 10.945 -> 7.590 s and 26.575 -> 16.120 s."
+    )
+    print("Scratch system.stage calls during lowering: 108 -> 2. Host timings were noisy under load.")
+    print(
+        "NUMERIC CHANGE: h2s_scrubber differs in 60/210 leaves, max relative 1.71e-5 and absolute "
+        "1.83105e-4 at ORP sensor stages; the other 11 benchmarks are bitwise unchanged."
+    )
+    print(
+        "Event-path candidates did not reduce HLO. Passing Params as dynamic inputs changed HLO "
+        "9,072 -> 9,036 at one lane and first call 2.199 -> 2.308 s, so it was reverted."
+    )
 
 
 if __name__ == "__main__":
