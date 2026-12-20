@@ -3,7 +3,14 @@
 import math
 
 import pytest
-from process_control.unit_registry import SECONDS_PER_HOUR, UNIT_REGISTRY, integrated_unit, label_for, unit_definition, validate_unit
+from process_control.unit_registry import (
+    SECONDS_PER_HOUR,
+    UNIT_REGISTRY,
+    integrated_unit,
+    label_for,
+    unit_definition,
+    validate_unit,
+)
 
 
 class TestSecondsPerHour:
@@ -86,6 +93,12 @@ class TestIntegratedUnit:
     def test_hourly_rate_integrates_to_its_amount(self, rate: str, amount: str) -> None:
         """Volume, plain mass and basis-qualified mass rates each name their integrated amount."""
         assert integrated_unit(rate) == amount
+
+    def test_fractional_time_and_power_integrate_to_time_and_energy(self) -> None:
+        """Dimensionless activity integrates to hours and power integrates to energy."""
+        assert integrated_unit("dimensionless") == "h"
+        assert integrated_unit("kW") == "kWh"
+
 
     @pytest.mark.parametrize(
         ("rate", "message"),

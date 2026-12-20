@@ -495,7 +495,7 @@ def _build_model(config: EqualizationTankConfig) -> BoundModel:
     measurements = (
         Measurement(
             "level",
-            ScaleReference(StateReference("tank", ("volume_m3",)), 1.0 / config.tank_area),
+            ScaleReference(StateReference("tank", None, ("volume_m3",)), 1.0 / config.tank_area, "m"),
             "m",
             config.tank_min_level,
             config.tank_max_level,

@@ -9,6 +9,7 @@ from typing import Protocol, runtime_checkable
 import jax
 import jax.numpy as jnp
 
+from process_control.components import ComponentSchema
 from process_control.controllers.pid_instrument import PIDLoopInstrument
 from process_control.fields import InputFieldSpec, Phase, StreamField
 from process_control.flowsheet import Flowsheet, Node, Port, RhsEvaluation, SampledInputs, build_flowsheet
@@ -21,8 +22,26 @@ from process_control.instrumentation import (
 )
 from process_control.integration import DEFAULT_BUDGET, AdvanceBudget, Integrator
 from process_control.integration_policy import IntegrationPolicy
+from process_control.inventory import IdentityChart
 from process_control.ledger import LedgerSpec
-from process_control.measurements import IntervalIntegral, MeasurementReference, ScaleReference, StateReference
+from process_control.measurements import (
+    ActuatorOutput,
+    ConstantReference,
+    DiagnosticReference,
+    IndexReference,
+    IntervalIntegral,
+    MeasurementReference,
+    RatioReference,
+    ScaleReference,
+    SignalReference,
+    StateReference,
+    StreamLocation,
+    StreamReference,
+    SumReference,
+    TotalSolidsReference,
+    TupleReference,
+    UnitBearingReference,
+)
 from process_control.model import (
     ActionSpec,
     BoundModel,
@@ -39,8 +58,14 @@ from process_control.model import (
 )
 from process_control.streams import Stream
 from process_control.sysid.parameter_space import ParameterCoordinate, ParameterSpace
-from process_control.unit_registry import convert_unit, unit_definition
+from process_control.unit_registry import convert_unit, integrated_unit, label_for, unit_definition
 from process_control.units.contract import ContinuousUnit, InputFields
+from process_control.units.holdup import VariableHoldup
+
+
+@runtime_checkable
+class _ComponentSchemaOwner(Protocol):
+    schema: ComponentSchema
 
 
 @dataclass(frozen=True)
@@ -483,7 +508,25 @@ class Plant:
         sensors: dict[str, _Sensor] = {}
         observations: list[SensorSpec] = []
         for measurement in self.measurements:
-            sensors[measurement.name] = _Sensor(measurement.instrument, measurement.shape, measurement.unit, measurement.reference)
+            reference_unit = _measurement_reference_unit(
+                measurement.reference,
+                flowsheet,
+                {item.name: item.unit for item in self.equipment},
+                input_fields,
+                actuators,
+                self.inlets,
+                self.outlets,
+            )
+            if reference_unit is not None:
+                try:
+                    convert_unit(0.0, reference_unit, measurement.unit)
+                except ValueError as error:
+                    raise ValueError(
+                        f"measurement {measurement.name!r} declares {measurement.unit!r} but its reference uses {reference_unit!r}"
+                    ) from error
+            sensors[measurement.name] = _Sensor(
+                measurement.instrument, measurement.shape, measurement.unit, measurement.reference, reference_unit
+            )
             if measurement.observed:
                 if measurement.low is None or measurement.high is None:
                     raise ValueError(f"observed measurement {measurement.name!r} needs low and high to bind")
@@ -698,3 +741,151 @@ def _exogenous_input_unit(field: InputFieldSpec, signal: str) -> str:
     if not field.unit or len(set(field.unit)) != 1 or len(field.unit) != field.shape[-1]:
         raise ValueError(f"exogenous input {signal!r} needs one unit across its final dimension")
     return field.unit[0]
+
+
+def _measurement_reference_unit(
+    reference: MeasurementReference | IntervalIntegral,
+    flowsheet: Flowsheet,
+    equipment: Mapping[str, ContinuousUnit],
+    input_fields: Mapping[str, InputFieldSpec],
+    actuators: Mapping[str, _Actuator],
+    inlets: Mapping[str, Inlet],
+    outlets: Mapping[str, EquipmentPort],
+) -> str | None:
+    if isinstance(reference, StateReference):
+        return _single_reference_unit(_state_reference_units(reference, equipment))
+    if isinstance(reference, ScaleReference):
+        return reference.output_unit
+    if isinstance(reference, (ConstantReference, DiagnosticReference)):
+        return reference.unit
+    if isinstance(reference, SignalReference):
+        field = input_fields.get(reference.signal)
+        if field is None:
+            raise ValueError(f"measurement references input {reference.signal!r} with no declared field unit")
+        return _single_reference_unit(field.unit)
+    if isinstance(reference, ActuatorOutput):
+        try:
+            return actuators[reference.signal].unit
+        except KeyError as error:
+            raise ValueError(f"measurement references unknown actuator output {reference.signal!r}") from error
+    if isinstance(reference, StreamReference):
+        if reference.location is StreamLocation.INLET:
+            if not isinstance(reference.key, str):
+                raise ValueError("inlet stream measurement references need a string key")
+            inlet = inlets[reference.key]
+            node, port, direction = inlet.port.equipment, inlet.port.port, "inlet"
+        elif reference.location is StreamLocation.OUTLET:
+            if not isinstance(reference.key, str):
+                raise ValueError("outlet stream measurement references need a string key")
+            target = outlets[reference.key]
+            node, port, direction = target.equipment, target.port, "outlet"
+        else:
+            if not isinstance(reference.key, Port):
+                raise ValueError("flowsheet stream measurement references need a Port key")
+            node, port, direction = reference.key.node, reference.key.port, "outlet"
+        unit = flowsheet.nodes[node].unit
+        spec = (unit.inlet_ports if direction == "inlet" else unit.outlet_ports)[port]
+        match reference.field:
+            case StreamField.FLOW:
+                return "m3/h"
+            case StreamField.COMPONENTS:
+                units = tuple(_component_unit(basis.unit, basis.reference) for basis in spec.schema.bases)
+                if reference.component is None:
+                    return _single_reference_unit(units)
+                index = spec.schema.index(reference.component) if isinstance(reference.component, str) else reference.component
+                return units[index]
+            case StreamField.TEMPERATURE:
+                return "K"
+            case StreamField.PRESSURE:
+                return "Pa"
+    if isinstance(reference, IntervalIntegral):
+        ledger = next((item for item in flowsheet.ledgers if item.name == reference.ledger), None)
+        if ledger is None or reference.rate not in ledger.units:
+            raise ValueError(f"interval measurement targets unknown ledger rate {reference.ledger}.{reference.rate}")
+        return integrated_unit(ledger.units[reference.rate])
+    if isinstance(reference, IndexReference):
+        if isinstance(reference.source, StateReference):
+            units = _state_reference_units(reference.source, equipment)
+            owner = equipment[reference.source.equipment]
+            unit = units[reference.index] if isinstance(units, tuple) else units
+            if isinstance(owner, _ComponentSchemaOwner):
+                return _component_unit(unit, owner.schema.bases[reference.index].reference)
+            return unit
+        return _measurement_reference_unit(reference.source, flowsheet, equipment, input_fields, actuators, inlets, outlets)
+    if isinstance(reference, TotalSolidsReference):
+        if isinstance(reference.source, StreamReference) and reference.source.field is StreamField.COMPONENTS:
+            return "g/m3"
+        return _measurement_reference_unit(reference.source, flowsheet, equipment, input_fields, actuators, inlets, outlets)
+    if isinstance(reference, SumReference):
+        units = tuple(
+            _measurement_reference_unit(term, flowsheet, equipment, input_fields, actuators, inlets, outlets)
+            for term in reference.terms
+        )
+        if not units or any(unit != units[0] for unit in units[1:]):
+            raise ValueError("sum measurement references must use one identical unit")
+        return units[0]
+    if isinstance(reference, RatioReference):
+        numerator = _measurement_reference_unit(reference.numerator, flowsheet, equipment, input_fields, actuators, inlets, outlets)
+        denominator = _measurement_reference_unit(reference.denominator, flowsheet, equipment, input_fields, actuators, inlets, outlets)
+        if numerator is None or denominator is None:
+            raise ValueError("ratio measurement references need source units")
+        numerator_definition = unit_definition(numerator)
+        denominator_definition = unit_definition(denominator)
+        if numerator_definition.dimension == denominator_definition.dimension:
+            if numerator != denominator:
+                raise ValueError("ratio measurement references must use identical source units")
+            dimension = "dimensionless"
+        elif denominator_definition.dimension == "volume" and numerator_definition.dimension.startswith("mass"):
+            basis = numerator_definition.dimension.partition("[")[2]
+            dimension = f"mass_concentration[{basis}" if basis else "mass_concentration"
+        else:
+            raise ValueError("ratio measurement reference output dimension is not registered")
+        scale = numerator_definition.scale / denominator_definition.scale
+        if dimension == "dimensionless":
+            return "dimensionless"
+        if dimension == "mass_concentration" and scale == 1e-3:
+            return "g/m3"
+        return label_for(dimension, scale)
+    if isinstance(reference, TupleReference):
+        # A sensor instrument consumes these heterogeneous inputs and defines the scalar output unit.
+        return None
+    if isinstance(reference, UnitBearingReference):
+        return reference.unit
+    raise ValueError(f"measurement reference {type(reference).__name__} must declare or derive a unit")
+
+
+def _single_reference_unit(unit: str | tuple[str, ...]) -> str:
+    if isinstance(unit, str):
+        return unit
+    if not unit or len(set(unit)) != 1:
+        raise ValueError("one measurement cannot declare multiple reference field units")
+    return unit[0]
+
+
+def _component_unit(unit: str, reference: str) -> str:
+    definition = unit_definition(unit)
+    if definition.dimension != "mass_concentration":
+        return unit
+    qualified_dimension = f"mass_concentration[{reference}]"
+    try:
+        return label_for(qualified_dimension, definition.scale)
+    except ValueError:
+        return unit
+
+
+def _state_reference_units(reference: StateReference, equipment: Mapping[str, ContinuousUnit]) -> str | tuple[str, ...]:
+    owner = equipment[reference.equipment]
+    if reference.unit is not None:
+        if isinstance(reference.unit, tuple) and isinstance(owner, _ComponentSchemaOwner):
+            return tuple(
+                _component_unit(unit, basis.reference)
+                for unit, basis in zip(reference.unit, owner.schema.bases, strict=True)
+            )
+        return reference.unit
+    if isinstance(owner, VariableHoldup) and reference.path == ("volume_m3",):
+        return "m3"
+    if isinstance(owner, VariableHoldup) and reference.path == ("amount_coordinates",) and isinstance(owner.chart, IdentityChart):
+        units = tuple(basis.unit.removesuffix("/m3") for basis in owner.schema.bases)
+        if units and all("/m3" in basis.unit for basis in owner.schema.bases):
+            return units
+    raise ValueError(f"state {reference.equipment}.{reference.path!r} needs an explicit unit")

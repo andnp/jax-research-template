@@ -306,14 +306,14 @@ def _measurements(config: BSM1Config, schema: ComponentSchema) -> dict[str, Meas
         return Measurement(name, read, unit, 0.0, 1e12, *analyzer(name, order))
 
     def reactor(index: int, component: str) -> MeasurementReference:
-        return IndexReference(StateReference(f"reactor_{index}"), schema.index(component))
+        return IndexReference(StateReference(f"reactor_{index}", "g/m3"), schema.index(component))
 
     temperature_params = ResponseAnalyzerParams(
         jnp.asarray(1.0 / 60.0), jnp.asarray(5.0), jnp.asarray(35.0), jnp.asarray(0.5 if config.sensor_noise else 0.0), jnp.asarray(0.0)
     )
     measurements = [
         *(
-            Measurement(f"reactor_{index}_state", StateReference(f"reactor_{index}"), "g/m3", 0.0, 1e12, shape=(len(schema.names),))
+            Measurement(f"reactor_{index}_state", StateReference(f"reactor_{index}", "g/m3"), "g/m3", 0.0, 1e12, shape=(len(schema.names),))
             for index in range(1, 6)
         ),
         observed("oxygen_3", "mg O2/L", reactor(3, "s_o")),
@@ -327,14 +327,14 @@ def _measurements(config: BSM1Config, schema: ComponentSchema) -> dict[str, Meas
         observed("effluent_flow", "m3/h", outlet_flow_reference("effluent")),
         observed("influent_flow", "m3/h", inlet_flow_reference("influent")),
         observed("influent_s_nh", "mg N/L", inlet_component_reference("influent", schema.index("s_nh"))),
-        observed("mlss", "mg/L", TotalSolidsReference(StateReference("reactor_5"), schema)),
+        observed("mlss", "mg/L", TotalSolidsReference(StateReference("reactor_5", "g/m3"), schema)),
         observed("underflow_tss", "mg/L", total_solids_reference(StreamLocation.FLOWSHEET_PORT, Port("settler", "underflow"), schema)),
         observed(
             "blanket_height",
             "m",
-            BlanketHeightReference(TotalSolidsReference(StateReference("settler"), schema), BSM1_LAYOUT.settler, 1500.0),
+            BlanketHeightReference(TotalSolidsReference(StateReference("settler", "g/m3"), schema), BSM1_LAYOUT.settler, 1500.0, "m"),
         ),
-        observed("solids_inventory_kg", "kg", BSM1SolidsInventoryReference(schema, BSM1_LAYOUT.volumes, BSM1_LAYOUT.settler)),
+        observed("solids_inventory_kg", "kg", BSM1SolidsInventoryReference(schema, BSM1_LAYOUT.volumes, BSM1_LAYOUT.settler, "kg")),
         _totalizer_measurement("temperature_h", schema),
         Measurement(
             "temperature",
@@ -376,7 +376,7 @@ def _totalizer_measurement(name: str, schema: ComponentSchema) -> Measurement:
         "temperature_h": "°C·h",
     }
     shape = (len(schema.names),) if name == "effluent_load_g" else (5,) if name == "kla_h" else ()
-    return Measurement(name, StateReference("performance", (name,)), units[name], 0.0, 1e12, shape=shape)
+    return Measurement(name, StateReference("performance", units[name], (name,)), units[name], 0.0, 1e12, shape=shape)
 
 
 @dataclass(frozen=True)
@@ -384,6 +384,7 @@ class BlanketHeightReference:
     source: MeasurementReference
     settler: SettlerParams
     threshold: float
+    unit: str
 
     def resolve(
         self,
@@ -401,6 +402,7 @@ class BSM1SolidsInventoryReference:
     schema: ComponentSchema
     volumes: tuple[float, ...]
     settler: SettlerParams
+    unit: str
 
     def resolve(
         self,

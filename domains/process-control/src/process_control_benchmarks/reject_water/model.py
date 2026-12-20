@@ -107,7 +107,7 @@ def build_reject_water_model(config: RejectWaterConfig) -> BoundModel:
     measurements = (
         Measurement("nh4", effluent_ammonia, "mg N/L", 0.0, nh4_high, analyzer, analyzer_params),
         Measurement("nh4_ideal", effluent_ammonia, "mg N/L", 0.0, nh4_high),
-        Measurement("tank_volume", StateReference("reject_tank", ("volume_m3",)), "m3", 0.0, config.reject_tank_max),
+        Measurement("tank_volume", StateReference("reject_tank", None, ("volume_m3",)), "m3", 0.0, config.reject_tank_max),
         Measurement("main_flow", inlet_flow_reference("main"), "m3/h", config.min_flow, main_flow_high),
         Measurement("reject_flow", port_flow_reference(Port("reject_tank", RETURN_DRAW)), "m3/h", 0.0, config.q_reject_max),
         Measurement(

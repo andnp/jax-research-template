@@ -68,7 +68,7 @@ def test_plant_compiles_equipment_and_explicit_shared_action_routes() -> None:
         )
         for name in ("M1", "M2")
     )
-    measurements = (Measurement("LT1", StateReference("M1", ("level",)), "m"),)
+    measurements = (Measurement("LT1", StateReference("M1", "m", ("level",)), "m"),)
     transfers = (Transfer(EquipmentPort("M1", "out"), EquipmentPort("M2", "left")),)
     plant = Plant(
         mixers,
@@ -227,7 +227,7 @@ def test_measurement_must_reference_declared_equipment() -> None:
         bases=(ComponentBasis("kg/m3", Quantity.SPECIES, "tracer"),),
     )
     mixer = Mixer(PortSpec(schema, Phase.LIQUID), ("left", "right"), PrescribedContext(101325.0))
-    level = Measurement("LT", ScaleReference(StateReference("tank", ("volume_m3",)), 0.5), "m", 0.0, 1.0)
+    level = Measurement("LT", ScaleReference(StateReference("tank", "m3", ("volume_m3",)), 0.5, "m"), "m", 0.0, 1.0)
 
     with pytest.raises(ValueError, match="unknown equipment 'tank'"):
         Plant((Equipment("M", mixer, None, finite_only_policy()),), (), {}, {}, (level,))
@@ -235,4 +235,4 @@ def test_measurement_must_reference_declared_equipment() -> None:
 
 def test_measurement_bounds_come_in_pairs() -> None:
     with pytest.raises(ValueError, match="both low and high"):
-        Measurement("LT", StateReference("M", ("volume_m3",)), "m", low=0.0)
+        Measurement("LT", StateReference("M", "m3", ("volume_m3",)), "m", low=0.0)

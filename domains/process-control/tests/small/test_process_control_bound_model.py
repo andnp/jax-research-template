@@ -110,7 +110,7 @@ def _equalization_model(
         },
         (
             Measurement(
-                "level", ScaleReference(StateReference("tank", ("volume_m3",)), 1.0 / 60.0), "m", 0.0, 5.0, sensor, level_params
+                "level", ScaleReference(StateReference("tank", "m3", ("volume_m3",)), 1.0 / 60.0, "m"), "m", 0.0, 5.0, sensor, level_params
             ),
             Measurement("inlet_flow", inlet_flow_reference("inlet"), "m3/h", 0.0, 150.0, sensor, flow_params),
             Measurement("outlet_flow", outlet_flow_reference("outlet"), "m3/h", 0.0, 150.0, sensor, flow_params),
@@ -257,7 +257,7 @@ def _dynamic_loop_model(unit: _LoopProbeUnit | None = None, substeps: int = 1):
         {},
         {"out": EquipmentPort("probe", "out")},
         (
-            Measurement("pv", ConstantReference(0.0), "m3/h", 0.0, 100.0),
+            Measurement("pv", ConstantReference(0.0, "m3/h"), "m3/h", 0.0, 100.0),
             Measurement("output", input_signal_reference("probe.q_outlet"), "m3/h", 0.0, 100.0),
         ),
     )

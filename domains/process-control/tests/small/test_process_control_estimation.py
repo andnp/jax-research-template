@@ -56,7 +56,7 @@ def _model(initial_concentration: float = 1.0) -> BoundModel:
         (),
         {"feed": Inlet(EquipmentPort("reactor", "in"), (0.0, 10.0), ((0.0,), (10.0,)), (273.0, 330.0), (80_000.0, 120_000.0))},
         {"product": EquipmentPort("reactor", "out")},
-        (Measurement("concentration", StateReference("reactor"), "kg/m3", 0.0, 10.0, _IdentitySensor(), shape=(1,)),),
+        (Measurement("concentration", StateReference("reactor", "kg/m3"), "kg/m3", 0.0, 10.0, _IdentitySensor(), shape=(1,)),),
     )
 
     def initial_state(params: Params, inlets: Mapping[str, object]) -> Mapping[str, object]:

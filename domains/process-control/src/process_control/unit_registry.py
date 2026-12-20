@@ -133,7 +133,11 @@ def label_for(dimension: str, scale: float) -> str:
 
 
 def integrated_unit(rate: str) -> str:
-    """Return the amount label that an hourly rate label integrates to, checking the dimensions agree."""
+    """Return the amount label produced by integrating one hourly rate."""
+    if rate == "dimensionless":
+        return "h"
+    if rate == "kW":
+        return "kWh"
     if not rate.endswith("/h"):
         raise ValueError(f"rate label {rate!r} must be an hourly rate ending in '/h'")
     amount = rate.removesuffix("/h")

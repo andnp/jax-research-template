@@ -175,7 +175,7 @@ def _vessel_params(*, held: bool, capacity_m3: float | None = None) -> HoldupPar
 
 
 def _level(name: str, vessel: str, delay: DeadTimeParams) -> Measurement:
-    depth = ScaleReference(StateReference(vessel, ("volume_m3",)), 1.0 / AREA_M2)
+    depth = ScaleReference(StateReference(vessel, "m3", ("volume_m3",)), 1.0 / AREA_M2, "m")
     return Measurement(name, depth, "m", 0.0, 10.0, DeadTimeSensor(2), delay)
 
 

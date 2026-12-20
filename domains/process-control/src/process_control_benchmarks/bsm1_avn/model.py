@@ -375,14 +375,14 @@ def _measurements(
         measurements.append(Measurement(name, read, unit, 0.0, 1e12, instrument, params))
 
     def reactor(name: str, component: str) -> SensorRead:
-        return IndexReference(StateReference(name), schema.index(component))
+        return IndexReference(StateReference(name, "g/m3"), schema.index(component))
 
     add("oxygen_5", "mg O2/L", reactor("reactor_5", "s_o"), (1.0 / 60.0, 0.0, 10.0, 0.25))
     add("s_no3_2", "mg N/L", reactor("reactor_2", "s_no3"))
     add(
         "s_nox_2_controller",
         "mg N/L",
-        SumReference(tuple(IndexReference(StateReference("reactor_2"), schema.index(component)) for component in ("s_no2", "s_no3"))),
+        SumReference(tuple(IndexReference(StateReference("reactor_2", "g/m3"), schema.index(component)) for component in ("s_no2", "s_no3"))),
         (10.0 / 60.0, 0.0, 20.0, 0.5),
     )
     add("s_nh4_5", "mg N/L", reactor("reactor_5", "s_nh4"), (1.0 / 6.0, 0.0, 20.0, 0.5))
@@ -408,12 +408,12 @@ def _measurements(
         "q_w_m3": "m3", "influent_flow_m3": "m3", "temperature_h": "°C·h",
     }
     for field, unit in performance_units.items():
-        add(field, unit, StateReference("performance", (field,)))
-    add("carbon_volume_m3", "m3", StateReference("avn_accounting", ("carbon_volume_m3",)))
-    add("influent_n_kg", "kg N", StateReference("avn_accounting", ("influent_n_kg",)))
+        add(field, unit, StateReference("performance", unit, (field,)))
+    add("carbon_volume_m3", "m3", StateReference("avn_accounting", "m3", ("carbon_volume_m3",)))
+    add("influent_n_kg", "kg N", StateReference("avn_accounting", "kg N", ("influent_n_kg",)))
     add(
         "stripped_n2o_n_kg",
         "kg N",
-        SumReference(tuple(StateReference(f"gas_counter_{index}", ("stripped_n2o_n_kg",)) for index in range(1, 6))),
+        SumReference(tuple(StateReference(f"gas_counter_{index}", "kg N", ("stripped_n2o_n_kg",)) for index in range(1, 6))),
     )
     return tuple(measurements)

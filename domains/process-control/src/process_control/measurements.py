@@ -12,6 +12,7 @@ from process_control.components import ComponentSchema
 from process_control.fields import StreamField
 from process_control.flowsheet import FlowsheetReport, Port
 from process_control.streams import Stream
+from process_control.unit_registry import validate_unit
 
 
 def inlet_flow_reference(name: str = "influent") -> StreamReference:
@@ -65,6 +66,11 @@ class MeasurementReference(Protocol):
     ) -> jax.Array: ...
 
 
+@runtime_checkable
+class UnitBearingReference(Protocol):
+    unit: str
+
+
 @dataclass(frozen=True)
 class SignalReference:
     signal: str
@@ -106,6 +112,10 @@ class ActuatorOutput:
 @dataclass(frozen=True)
 class ConstantReference:
     value: float
+    unit: str
+
+    def __post_init__(self) -> None:
+        validate_unit(self.unit)
 
     def resolve(
         self,
@@ -121,7 +131,12 @@ class ConstantReference:
 @dataclass(frozen=True)
 class StateReference:
     equipment: str
+    unit: str | tuple[str, ...] | None
     path: tuple[str | int, ...] = ()
+
+    def __post_init__(self) -> None:
+        if self.unit is not None:
+            validate_unit(self.unit)
 
     def resolve(
         self,
@@ -152,6 +167,10 @@ def _state_key_matches(key: object, part: str | int) -> bool:
 class DiagnosticReference:
     equipment: str
     diagnostic: str
+    unit: str
+
+    def __post_init__(self) -> None:
+        validate_unit(self.unit)
 
     def resolve(
         self,
@@ -219,7 +238,11 @@ class StreamReference:
 class ScaleReference:
     source: MeasurementReference
     scale: float
+    output_unit: str
     offset: float = 0.0
+
+    def __post_init__(self) -> None:
+        validate_unit(self.output_unit)
 
     def resolve(
         self,

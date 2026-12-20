@@ -64,7 +64,7 @@ def _plant(level: Measurement, drain: Action | PIDLoop = DRAIN) -> Plant:
         (Transfer(EquipmentPort("F", "out"), EquipmentPort("T", "feed")),),
         {},
         {"out": EquipmentPort("T", "out")},
-        (level, Measurement("volume", StateReference("T", ("volume_m3",)), "m3", observed=False)),
+        (level, Measurement("volume", StateReference("T", None, ("volume_m3",)), "m3", observed=False)),
     )
 
 
@@ -74,7 +74,7 @@ def _level(
     instrument: DeadTimeSensor | None = None,
     params: DeadTimeParams | None = None,
 ) -> Measurement:
-    depth = ScaleReference(StateReference("T", ("volume_m3",)), 1.0 / AREA_M2)
+    depth = ScaleReference(StateReference("T", None, ("volume_m3",)), 1.0 / AREA_M2, "m")
     if instrument is None:
         return Measurement("LT", depth, "m", low, high)
     return Measurement("LT", depth, "m", low, high, instrument, params)
@@ -95,6 +95,26 @@ def test_bind_declares_actions_exogenous_and_observed_measurements_in_order() ->
     assert [spec.name for spec in model.specs.sensors] == ["LT"]
     assert {"LT", "volume"} <= set(model.default_params().instruments)
     assert model.control_period == pytest.approx(1.0 / 60.0)
+
+
+def test_measurement_values_convert_from_reference_unit() -> None:
+    """A measurement declared in centimetres converts a metre-valued state before sampling."""
+    volume = Measurement("volume_l", StateReference("T", None, ("volume_m3",)), "L", 0.0, 10_000.0)
+    plant = replace(_plant(_level()), measurements=(volume,))
+    model = plant.bind((60.0, "s"), 1, _initial)
+
+    _, sensors, _ = model.init(jax.random.key(0), model.default_params(), {"feed_flow": jnp.asarray(0.0)})
+
+    assert float(sensors["volume_l"]) == pytest.approx(4000.0)
+
+
+def test_measurement_reference_with_incompatible_dimension_fails_at_bind() -> None:
+    """A time-valued state reference cannot be labelled as a level measurement."""
+    time_measurement = Measurement("bad", StateReference("T", "s", ("volume_m3",)), "m3", 0.0, 1000.0)
+    plant = replace(_plant(_level()), measurements=(time_measurement,))
+
+    with pytest.raises(ValueError, match="measurement 'bad' declares 'm3' but its reference uses 's'"):
+        plant.bind((60.0, "s"), 1, _initial)
 
 
 def test_input_signals_are_named_after_their_equipment_port() -> None:
@@ -410,7 +430,7 @@ def test_control_period_keeps_double_precision_without_x64() -> None:
 def test_a_measurement_can_read_a_vector() -> None:
     """A shaped measurement reads every amount coordinate and declares its shape in the interface."""
     plant = _plant(_level())
-    amounts = Measurement("amounts", StateReference("T", ("amount_coordinates",)), "kg", 0.0, 100.0, shape=(1,))
+    amounts = Measurement("amounts", StateReference("T", None, ("amount_coordinates",)), "kg", 0.0, 100.0, shape=(1,))
     plant = Plant(plant.equipment, plant.transfers, plant.inlets, plant.outlets, (*plant.measurements, amounts))
     model = plant.bind((60.0, "s"), 1, _initial)
     _, sensors, _ = model.init(jax.random.key(0), model.default_params(), {"feed_flow": jnp.asarray(0.0)})
@@ -440,7 +460,7 @@ def test_a_measurement_reads_an_interval_integral() -> None:
     plant = _plant(_level())
     plant = Plant(
         plant.equipment, plant.transfers, plant.inlets, plant.outlets,
-        (*plant.measurements, Measurement("drained", IntervalIntegral("T.out", "volume"), "m3", 0.0, 1.0)),
+        (*plant.measurements, Measurement("drained", IntervalIntegral("T.out", "volume"), "L", 0.0, 1000.0)),
     )
     with jax.enable_x64(True):
         model = plant.bind((60.0, "s"), 4, _initial)
@@ -448,7 +468,7 @@ def test_a_measurement_reads_an_interval_integral() -> None:
         handle, _, _ = model.init(jax.random.key(0), params, {"feed_flow": jnp.asarray(30.0)})
         _, sensors, _ = model.step(handle, {"drain": jnp.asarray(80.0)}, {"feed_flow": jnp.asarray(30.0)}, jax.random.key(1), params)
 
-    assert float(sensors["drained"]) == pytest.approx(50.0 / 60.0, rel=1e-12)
+    assert float(sensors["drained"]) == pytest.approx(50.0 / 60.0 * 1000.0, rel=1e-12)
 
 
 def test_component_exogenous_rejects_a_unit_not_owned_by_its_stream_schema() -> None:

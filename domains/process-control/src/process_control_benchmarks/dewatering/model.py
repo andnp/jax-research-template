@@ -173,7 +173,7 @@ def build_dewatering_model(config: DewateringConfig) -> BoundModel:
         Measurement("filtrate_flow", _filtrate_flow(), "m3/h", 0.0, throughput_high),
         Measurement("polymer_dose", input_signal_reference(POLYMER_DOSE), "mg/L", 0.0, config.dose_max),
         Measurement("tank_tss", _tank_tss(), "g/m3", 0.0, config.feed_tss_max),
-        Measurement("tank_volume", StateReference("tank", ("volume_m3",)), "m3", 0.0, config.tank_volume_max),
+        Measurement("tank_volume", StateReference("tank", None, ("volume_m3",)), "m3", 0.0, config.tank_volume_max),
         Measurement("overflow", port_flow_reference(Port("tank", "overflow")), "m3/h", 0.0, config.q_in_max),
         Measurement(
             "polymer_mass", IntervalIntegral("dewatering", "polymer_mass_kg"), "kg",
@@ -224,12 +224,12 @@ def build_dewatering_model(config: DewateringConfig) -> BoundModel:
 
 def _cake_dryness():
     return TupleReference(
-        (ScaleReference(port_component_reference(Port("press", "cake"), 0), 1e-6), port_flow_reference(Port("press", "cake")))
+        (ScaleReference(port_component_reference(Port("press", "cake"), 0), 1e-6, "fraction"), port_flow_reference(Port("press", "cake")))
     )
 
 
 def _cake_dryness_ideal():
-    return ScaleReference(port_component_reference(Port("press", "cake"), 0), 1e-6)
+    return ScaleReference(port_component_reference(Port("press", "cake"), 0), 1e-6, "fraction")
 
 
 def _filtrate_tss():
@@ -256,8 +256,8 @@ def _filtrate_flow():
 
 def _tank_tss():
     return RatioReference(
-        IndexReference(StateReference("tank", ("amount_coordinates",)), 0),
-        StateReference("tank", ("volume_m3",)),
+        IndexReference(StateReference("tank", None, ("amount_coordinates",)), 0),
+        StateReference("tank", None, ("volume_m3",)),
     )
 
 

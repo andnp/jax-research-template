@@ -204,14 +204,14 @@ def _measurements(config: H2SScrubberConfig) -> tuple[Measurement, ...]:
     orp = config.bleach
     analyzer = ResponseAnalyzerInstrument(noise_period_h=config.dt)
     return (
-        Measurement("true_ph", _diagnostic("ph"), "pH", 0.0, 14.0),
-        Measurement("true_orp", _diagnostic("orp"), "mV", -1000.0, 1000.0),
-        Measurement("ph", _diagnostic("ph"), "pH", 0.0, 14.0, analyzer, _response_params(ph.sensor_t90, ph.sensor_noise, 14.0)),
+        Measurement("true_ph", _diagnostic("ph", "pH"), "pH", 0.0, 14.0),
+        Measurement("true_orp", _diagnostic("orp", "mV"), "mV", -1000.0, 1000.0),
+        Measurement("ph", _diagnostic("ph", "pH"), "pH", 0.0, 14.0, analyzer, _response_params(ph.sensor_t90, ph.sensor_noise, 14.0)),
         Measurement(
-            "orp", _diagnostic("orp"), "mV", -1000.0, 1000.0, analyzer, _response_params(orp.sensor_t90, orp.sensor_noise, 1000.0)
+            "orp", _diagnostic("orp", "mV"), "mV", -1000.0, 1000.0, analyzer, _response_params(orp.sensor_t90, orp.sensor_noise, 1000.0)
         ),
         Measurement(
-            "outlet_h2s", _diagnostic("outlet_h2s"), "ppmv", 0.0, config.analyzers.outlet_max_ppm, analyzer,
+            "outlet_h2s", _diagnostic("outlet_h2s", "ppmv"), "ppmv", 0.0, config.analyzers.outlet_max_ppm, analyzer,
             _analyzer_params(config.analyzers.outlet_min_ppm, config.analyzers.outlet_max_ppm),
         ),
         Measurement(
@@ -219,16 +219,16 @@ def _measurements(config: H2SScrubberConfig) -> tuple[Measurement, ...]:
             _analyzer_params(config.analyzers.inlet_min_ppm, config.analyzers.inlet_max_ppm),
         ),
         Measurement("gas_flow", input_signal_reference(_signal(GAS_FLOW)), "m3/h", 0.0, config.gas_source.max_gas_flow),
-        Measurement("removal", _diagnostic("removal_efficiency"), "fraction", 0.0, 1.0),
-        Measurement("level", _diagnostic("level_m"), "m", 0.0, config.sump.level_max_m),
-        Measurement("caustic_flow", _diagnostic("caustic_flow_l_h"), "L/h", 0.0, 1000.0),
-        Measurement("bleach_flow", _diagnostic("bleach_flow_l_h"), "L/h", 0.0, 1000.0),
-        Measurement("makeup_flow", _diagnostic("makeup_flow_l_min"), "L/min", 0.0, config.makeup.flow_max_l_per_min),
-        Measurement("caustic_volume_total", _diagnostic("caustic_volume_l"), "L", 0.0, 1.0e12),
-        Measurement("bleach_volume_total", _diagnostic("bleach_volume_l"), "L", 0.0, 1.0e12),
-        Measurement("makeup_volume_total", _diagnostic("makeup_volume_l"), "L", 0.0, 1.0e12),
-        Measurement("energy_total", _diagnostic("energy_kwh"), "kWh", 0.0, 1.0e12),
-        Measurement("sump_temperature", _diagnostic("sump_temperature_c"), "degC", -50.0, 100.0),
+        Measurement("removal", _diagnostic("removal_efficiency", "fraction"), "fraction", 0.0, 1.0),
+        Measurement("level", _diagnostic("level_m", "m"), "m", 0.0, config.sump.level_max_m),
+        Measurement("caustic_flow", _diagnostic("caustic_flow_l_h", "L/h"), "L/h", 0.0, 1000.0),
+        Measurement("bleach_flow", _diagnostic("bleach_flow_l_h", "L/h"), "L/h", 0.0, 1000.0),
+        Measurement("makeup_flow", _diagnostic("makeup_flow_l_min", "L/min"), "L/min", 0.0, config.makeup.flow_max_l_per_min),
+        Measurement("caustic_volume_total", _diagnostic("caustic_volume_l", "L"), "L", 0.0, 1.0e12),
+        Measurement("bleach_volume_total", _diagnostic("bleach_volume_l", "L"), "L", 0.0, 1.0e12),
+        Measurement("makeup_volume_total", _diagnostic("makeup_volume_l", "L"), "L", 0.0, 1.0e12),
+        Measurement("energy_total", _diagnostic("energy_kwh", "kWh"), "kWh", 0.0, 1.0e12),
+        Measurement("sump_temperature", _diagnostic("sump_temperature_c", "degC"), "degC", -50.0, 100.0),
         Measurement("caustic_pump", ActuatorOutput(_signal(CAUSTIC_FLOW)), "rpm", 0.0, 125.0),
         Measurement("bleach_pump", ActuatorOutput(_signal(BLEACH_FLOW)), "rpm", 0.0, 125.0),
         Measurement("time_fraction", input_signal_reference(_signal(TIME_FRACTION)), "fraction", 0.0, 1.0),
@@ -243,8 +243,8 @@ def _signal(port: str) -> str:
     return f"{SCRUBBER}.{port}"
 
 
-def _diagnostic(name: str) -> DiagnosticReference:
-    return DiagnosticReference(SCRUBBER, name)
+def _diagnostic(name: str, unit: str) -> DiagnosticReference:
+    return DiagnosticReference(SCRUBBER, name, unit)
 
 
 def _response_params(t90: float, noise_std: float, high: float) -> ResponseAnalyzerParams:

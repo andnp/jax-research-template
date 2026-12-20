@@ -184,11 +184,13 @@ def _effluent_component(name: str):
 
 
 def _zone_component(zone: str, name: str):
-    return IndexReference(StateReference(zone), ASM2D_SCHEMA.index(name))
+    units = tuple(basis.unit for basis in ASM2D_SCHEMA.bases)
+    return IndexReference(StateReference(zone, units), ASM2D_SCHEMA.index(name))
 
 
 def _zone_ratio(zone: str, numerator: str, denominator: str):
+    units = tuple(basis.unit for basis in ASM2D_SCHEMA.bases)
     return RatioReference(
-        IndexReference(StateReference(zone), ASM2D_SCHEMA.index(numerator)),
-        ScaleReference(IndexReference(StateReference(zone), ASM2D_SCHEMA.index(denominator)), 1.0, 1e-10),
+        IndexReference(StateReference(zone, units), ASM2D_SCHEMA.index(numerator)),
+        ScaleReference(IndexReference(StateReference(zone, units), ASM2D_SCHEMA.index(denominator)), 1.0, "mg COD/L", 1e-10),
     )

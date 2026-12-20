@@ -22,12 +22,12 @@ from process_control.streams import Stream
 def test_state_and_signal_measurements_resolve_values() -> None:
     """Typed state paths, routed signals, and constants resolve declared values."""
     report = FlowsheetReport({}, {}, {}, {})
-    state = IndexReference(StateReference("tank", ("amounts",)), 1)
+    state = IndexReference(StateReference("tank", "kg", ("amounts",)), 1)
     signal = SignalReference("pump.output", 2.0)
 
     state_value = state.resolve({"tank": {"amounts": jnp.asarray((1.0, 4.0))}}, {}, {}, report)
     signal_value = signal.resolve({}, {}, {"pump.output": jnp.asarray(3.0)}, report)
-    constant_value = ConstantReference(7.0).resolve({}, {}, {}, report)
+    constant_value = ConstantReference(7.0, "dimensionless").resolve({}, {}, {}, report)
 
     assert jnp.array_equal(state_value, 4.0)
     assert jnp.array_equal(signal_value, 6.0)
@@ -60,10 +60,10 @@ def test_stream_and_composed_measurements_resolve_values() -> None:
     total_solids = TotalSolidsReference(
         StreamReference(StreamLocation.FLOWSHEET_PORT, port, StreamField.COMPONENTS), schema
     )
-    state_sum = SumReference((IndexReference(StateReference("tank"), 0), IndexReference(StateReference("tank"), 1)))
-    pair = TupleReference((ScaleReference(SignalReference("q"), 0.5), RatioReference(state_sum, ConstantReference(4.0))))
+    state_sum = SumReference((IndexReference(StateReference("tank", "kg"), 0), IndexReference(StateReference("tank", "kg"), 1)))
+    pair = TupleReference((ScaleReference(SignalReference("q"), 0.5, "m3/h"), RatioReference(state_sum, ConstantReference(4.0, "kg"))))
 
     assert jnp.array_equal(component.resolve(plant, inlets, inputs, report), 3.0)
     assert jnp.array_equal(total_solids.resolve(plant, inlets, inputs, report), 3.0)
-    assert jnp.array_equal(DiagnosticReference("membrane", "tmp_pa").resolve(plant, inlets, inputs, report), 42.0)
+    assert jnp.array_equal(DiagnosticReference("membrane", "tmp_pa", "Pa").resolve(plant, inlets, inputs, report), 42.0)
     assert jnp.array_equal(pair.resolve(plant, inlets, inputs, report), jnp.asarray((2.0, 2.0)))

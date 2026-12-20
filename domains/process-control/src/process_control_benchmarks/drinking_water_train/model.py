@@ -144,9 +144,9 @@ def build_drinking_water_model(config: DrinkingWaterTrainConfig) -> BoundModel:
         Measurement("post_coag_tss", _stream_component(Port("coagulation", "out"), tss), "g/m3", 0.0, tss_high),
         Measurement("post_coag_doc", _stream_component(Port("coagulation", "out"), doc), "mg/L", 0.0, 10.0),
         Measurement(
-            "tmp", _diagnostic_read("tmp_pa"), "Pa", 0.0, max_tmp, *analyzer(config.tmp_t90_h, max_tmp, config.tmp_noise_std)
+            "tmp", _diagnostic_read("tmp_pa", "Pa"), "Pa", 0.0, max_tmp, *analyzer(config.tmp_t90_h, max_tmp, config.tmp_noise_std)
         ),
-        Measurement("tmp_ideal", _diagnostic_read("tmp_pa"), "Pa", 0.0, max_tmp),
+        Measurement("tmp_ideal", _diagnostic_read("tmp_pa", "Pa"), "Pa", 0.0, max_tmp),
         Measurement("permeate_flow", _stream_flow(Port("membrane", "permeate")), "m3/h", 0.0, flow_high),
         Measurement("permeate_tss", _stream_component(Port("membrane", "permeate"), tss), "g/m3", 0.0, tss_high),
         Measurement("permeate_doc", _stream_component(Port("membrane", "permeate"), doc), "mg/L", 0.0, 10.0),
@@ -211,8 +211,8 @@ def _initial_state(params: Params, inlets: Mapping[str, Stream]) -> Mapping[str,
     return {"membrane": initial_unit_state(), "chlorine": chlorine}
 
 
-def _diagnostic_read(name: str):
-    return DiagnosticReference("membrane", name)
+def _diagnostic_read(name: str, unit: str):
+    return DiagnosticReference("membrane", name, unit)
 
 
 def _outlet_component(name: str, index: int):

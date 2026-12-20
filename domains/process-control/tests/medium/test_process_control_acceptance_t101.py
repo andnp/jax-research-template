@@ -189,7 +189,7 @@ def _build(
         measurements=(
             Measurement(
                 "LT101",
-                ScaleReference(StateReference("T101", ("volume_m3",)), sensor_scale / TANK_AREA_M2),
+                ScaleReference(StateReference("T101", "m3", ("volume_m3",)), sensor_scale / TANK_AREA_M2, "m"),
                 "m",
                 0.0,
                 1.0,

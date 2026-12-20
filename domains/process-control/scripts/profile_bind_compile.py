@@ -100,8 +100,8 @@ def build_plant() -> pc.Plant:
         {},
         {"product": pc.EquipmentPort("South", "product"), "spill": pc.EquipmentPort("North", "spill")},
         (
-            pc.Measurement("level_north", pc.ScaleReference(pc.StateReference("North", ("volume_m3",)), 1 / AREA_M2), "m", 0.0, 8.0),
-            pc.Measurement("level_south", pc.ScaleReference(pc.StateReference("South", ("volume_m3",)), 1 / AREA_M2), "m", 0.0, 8.0),
+            pc.Measurement("level_north", pc.ScaleReference(pc.StateReference("North", None, ("volume_m3",)), 1 / AREA_M2, "m"), "m", 0.0, 8.0),
+            pc.Measurement("level_south", pc.ScaleReference(pc.StateReference("South", None, ("volume_m3",)), 1 / AREA_M2, "m"), "m", 0.0, 8.0),
         ),
     )
 

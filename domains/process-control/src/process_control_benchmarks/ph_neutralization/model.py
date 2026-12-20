@@ -14,7 +14,7 @@ from process_control.instrumentation import (
 )
 from process_control.integration_policy import finite_only_policy
 from process_control.kinetics import ZERO_CELSIUS
-from process_control.measurements import ActuatorOutput, inlet_flow_reference
+from process_control.measurements import ActuatorOutput, ScaleReference, inlet_flow_reference
 from process_control.model import BoundModel, Params
 from process_control.streams import Stream
 from process_control.units.reactive_cstr import ReactiveCSTR, ReactiveCSTRParams
@@ -122,10 +122,10 @@ def _build_model(config: PhNeutralizationConfig) -> BoundModel:
             ph("ph_2_reference", 0, 0.0, 0.0, "stage_2"),
             Measurement("flow", inlet_flow_reference(), "m3/h", 0.0, flow_high, FlowMeterInstrument(), flow_params),
             Measurement(
-                "pump_1", ActuatorOutput(f"stage_1.{pump_1_signal}", HOURS_PER_MINUTE), "mol/min", 0.0, config.pump_1_max
+                "pump_1", ScaleReference(ActuatorOutput(f"stage_1.{pump_1_signal}"), HOURS_PER_MINUTE, "mol/min"), "mol/min", 0.0, config.pump_1_max
             ),
             Measurement(
-                "pump_2", ActuatorOutput(f"stage_2.{pump_2_signal}", HOURS_PER_MINUTE), "mol/min", 0.0, config.pump_2_max
+                "pump_2", ScaleReference(ActuatorOutput(f"stage_2.{pump_2_signal}"), HOURS_PER_MINUTE, "mol/min"), "mol/min", 0.0, config.pump_2_max
             ),
         ),
     )

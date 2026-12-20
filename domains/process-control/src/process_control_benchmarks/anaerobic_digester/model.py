@@ -87,8 +87,8 @@ def build_anaerobic_digester_model(config: AnaerobicDigesterConfig) -> BoundMode
             analyzer, _response_params(config.vfa_t90_h, 0.0, 10_000.0, config.vfa_noise_std),
         ),
         Measurement("vfa_ideal", outlet_component_reference("effluent", 3), "mg COD/L", 0.0, 10_000.0),
-        Measurement("ph", DigesterPHReference(), "pH", 5.0, 9.0, analyzer, _response_params(config.ph_t90_h, 5.0, 9.0, config.ph_noise_std)),
-        Measurement("ph_ideal", DigesterPHReference(), "pH", 5.0, 9.0),
+        Measurement("ph", DigesterPHReference("pH"), "pH", 5.0, 9.0, analyzer, _response_params(config.ph_t90_h, 5.0, 9.0, config.ph_noise_std)),
+        Measurement("ph_ideal", DigesterPHReference("pH"), "pH", 5.0, 9.0),
         Measurement(
             "alkalinity", outlet_component_reference("effluent", 7), "mg-CaCO3/L", 0.0, config.alkalinity_range_high,
             analyzer, _response_params(config.vfa_t90_h, 0.0, config.alkalinity_range_high, config.alk_noise_std),
@@ -117,6 +117,8 @@ def _response_params(t90_h: float, low: float, high: float, noise_std: float) ->
 
 @dataclass(frozen=True)
 class DigesterPHReference:
+    unit: str
+
     def resolve(
         self,
         plant: Mapping[str, object],

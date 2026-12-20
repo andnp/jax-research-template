@@ -207,6 +207,7 @@ class _Sensor:
     shape: tuple[int, ...]
     unit: str
     reference: MeasurementReference | IntervalIntegral
+    reference_unit: str | None = None
 
 
 @dataclass(frozen=True)
@@ -760,10 +761,14 @@ def _sensor_truth(
         if reader.ledger not in quadratures:
             raise ValueError(f"unknown sensor ledger {reader.ledger!r}")
         try:
-            return quadratures[reader.ledger][reader.rate]
+            value = quadratures[reader.ledger][reader.rate]
         except KeyError as error:
             raise ValueError(f"unknown sensor ledger rate {reader.rate!r}") from error
-    return reader.resolve(plant, inlets, inputs, report)
+    else:
+        value = reader.resolve(plant, inlets, inputs, report)
+    if sensor.reference_unit is not None:
+        return convert_unit(value, sensor.reference_unit, sensor.unit)
+    return value
 
 
 def _estimation_tree_values(prefix: str, tree: object) -> dict[str, jax.Array]:

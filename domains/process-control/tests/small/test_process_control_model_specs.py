@@ -97,7 +97,7 @@ def test_declarations_reject_unknown_units_with_nearest_known_label() -> None:
 
 def test_measurement_references_resolve_typed_state_and_signal_values() -> None:
     """State paths and routed signals resolve to the declared physical values."""
-    state = StateReference("tank", ("volume_m3",))
+    state = StateReference("tank", "m3", ("volume_m3",))
     signal = SignalReference("pump.output", scale=2.0)
 
     report = FlowsheetReport({}, {}, {}, {})

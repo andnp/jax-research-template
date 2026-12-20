@@ -82,6 +82,7 @@ TEMPERATURE = "stage_1.temperature"
 class CarbonatePHReference:
     analyzer: CarbonatePHAnalyzer
     node: str
+    unit: str
 
     def resolve(
         self,
@@ -107,4 +108,4 @@ class CarbonatePHReference:
 
 
 def _ph_read(analyzer: CarbonatePHAnalyzer, node: str) -> MeasurementReference:
-    return CarbonatePHReference(analyzer, node)
+    return CarbonatePHReference(analyzer, node, "pH")

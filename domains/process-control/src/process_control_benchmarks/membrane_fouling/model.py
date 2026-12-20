@@ -64,8 +64,8 @@ def build_membrane_model(config: MembraneFoulingConfig) -> BoundModel:
         jnp.asarray(config.tmp_t90_h), jnp.asarray(0.0), jnp.asarray(tmp_high), jnp.asarray(config.tmp_noise_std), jnp.asarray(0.0)
     )
     measurements = (
-        Measurement("tmp", DiagnosticReference("membrane", "tmp_pa"), "Pa", 0.0, tmp_high, tmp_analyzer, tmp_params),
-        Measurement("tmp_ideal", DiagnosticReference("membrane", "tmp_pa"), "Pa", 0.0, tmp_high),
+        Measurement("tmp", DiagnosticReference("membrane", "tmp_pa", "Pa"), "Pa", 0.0, tmp_high, tmp_analyzer, tmp_params),
+        Measurement("tmp_ideal", DiagnosticReference("membrane", "tmp_pa", "Pa"), "Pa", 0.0, tmp_high),
         Measurement("permeate_flow", outlet_flow_reference("permeate"), "m3/h", 0.0, flow_high),
         Measurement("feed_tss", total_solids_reference(StreamLocation.INLET, "feed", schema), "g/m3", config.feed_tss_min, tss_high),
         Measurement("permeate_tss", outlet_component_reference("permeate", "tss"), "g/m3", 0.0, tss_high),
