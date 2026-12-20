@@ -71,6 +71,21 @@ batched_levels = jax.jit(jax.vmap(lambda commands: levels(fitted_coefficient, co
 `ParameterSpace.encode` and `decode` against a short level trace, then checks recovery of the synthetic
 coefficient. The batched rollout starts each command sequence from the same vessel state.
 
+### Commanded throttled draw
+
+The `outflow` draw uses `ThrottledDraw`, a valve or pump set by the command `u_outflow` once per interval.
+Its `ThrottledDrawParams` has three fields:
+
+- `coefficient` (`k`, dimensionless): the fraction of rated flow passed at full opening and reference head. It is
+  a `Fitted` value in the example.
+- `rated_flow_m3_per_s` (`Q_r`, m³/s): the flow limit.
+- `reference_head_m` (`h_r`, m): the head at which the coefficient applies.
+
+Each interval the flow in m³/s is `Q = Q_r × clip(k × x × sqrt(max(h, 0) / h_r), 0, 1)`. Here `x` is the command
+and `h` is the boundary head above the draw, in m. The clip caps the result at the rated flow and keeps it at zero
+or above. Command 0 closes the valve, so the flow is zero. Command 1 is full opening, so the flow is
+`Q_r × clip(k × sqrt(h / h_r), 0, 1)`.
+
 ## Free gravity drain
 
 Use `draw_laws` with `OrificeDraw` for an uncommanded orifice or gravity drain, because it follows the stage
