@@ -19,7 +19,7 @@
         ),
         delay=DelayInput(delayed=slower_lag, sensor_paths=("sensor.lag_a",), measurement_sensors=("lt_a",)),
         accounting=AccountingInput(always_changing=("lt_a", "lt_b")),
-        faults=FaultInput(cases=(FaultCase("swapped sensors", run_swapped),)),
+        faults=FaultInput(mutations=(FaultMutation("swapped sensors", swap_build),)),
     )
     report = run_acceptance(config)
     print(report.to_markdown())
@@ -29,13 +29,13 @@ No published source: implements ADR 008.
 """
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import jax
 
 from process_control.acceptance import accounting, batched, boundary, closure, delay, faults, heldout, spill
 from process_control.acceptance.adapter import Build, ParameterVector
-from process_control.acceptance.faults import FaultCase
+from process_control.acceptance.faults import FaultInput
 from process_control.acceptance.heldout import SensorThreshold, StateThreshold
 from process_control.acceptance.report import GateResult, Verdict, unavailable
 from process_control.unit_registry import unit_definition
@@ -159,13 +159,6 @@ class AccountingInput:
 
 
 @dataclass(frozen=True, slots=True)
-class FaultInput:
-    """G7: faulted runs that must each produce a FAIL; each run is a FaultCase callable."""
-
-    cases: Sequence[FaultCase]
-
-
-@dataclass(frozen=True, slots=True)
 class AcceptanceConfig[ExogenousT]:
     """Everything an author supplies once. Each optional input enables its gate; None leaves the gate UNAVAILABLE."""
 
@@ -182,7 +175,7 @@ class AcceptanceConfig[ExogenousT]:
     spill: SpillInput[ExogenousT] | None = None
     delay: DelayInput | None = None
     accounting: AccountingInput | None = None
-    faults: FaultInput | None = None
+    faults: FaultInput[ExogenousT] | None = None
     not_applicable: Mapping[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -390,7 +383,13 @@ def _accounting[ExogenousT](config: AcceptanceConfig[ExogenousT]) -> GateResult:
 def _faults[ExogenousT](config: AcceptanceConfig[ExogenousT], reference: tuple[GateResult, ...]) -> GateResult:
     if config.faults is None:
         return _not_configured(faults.GATE, "faults", FaultInput)
-    return faults.fault_injection(config.faults.cases, reference=lambda: reference)
+    outcomes = {
+        mutation.name: run_acceptance(
+            replace(config, build=mutation.transform(config.build), faults=None)
+        ).results
+        for mutation in config.faults.mutations
+    }
+    return faults.fault_injection(config.faults.mutations, reference=reference, outcomes=outcomes)
 
 
 def run_acceptance[ExogenousT](config: AcceptanceConfig[ExogenousT]) -> AcceptanceReport:

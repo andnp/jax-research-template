@@ -9,7 +9,6 @@ code with the oracle.
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from functools import partial
 from typing import NamedTuple
 
 import jax
@@ -22,17 +21,19 @@ from process_control.acceptance import (
     AccountingInput,
     BatchedInput,
     BoundaryInput,
+    Build,
     ClosureInput,
     DelayInput,
-    FaultCase,
     FaultInput,
-    GateResult,
+    FaultMutation,
     HeldoutInput,
     SensorThreshold,
     SpillInput,
     Verdict,
+    drop_spill,
     run_acceptance,
 )
+from process_control.acceptance.adapter import Exogenous as AdapterExogenous
 from process_control.acceptance.bound_model import BoundModelBuild, InventorySpec, InventoryTerm, TransferRoute
 from process_control.authoring import (
     Action,
@@ -339,21 +340,24 @@ def _config(fault: Fault = Fault(), case: int = SCORED_CASE, faults: FaultInput 
 FAULTS = {
     "LT-11 and LT-12 on each other's vessel": Fault(swapped_levels=True),
     "recycle pumped from A to B": Fault(recycle_from_a=True),
-    "A without its overflow": Fault(no_overflow=True),
 }
 
 
-def _faulted(fault: Fault) -> tuple[GateResult, ...]:
-    """The data and conservation gates on a faulted plant; lane, delay and accounting gates are left to the reference."""
-    return run_acceptance(replace(_config(fault), batched=None, delay=None, accounting=None)).results
+def _mutation(name: str, fault: Fault) -> FaultMutation[Build[AdapterExogenous]]:
+    def transform(_build: Build[AdapterExogenous]) -> Build[AdapterExogenous]:
+        return build(fault)
+
+    return FaultMutation(name, transform)
 
 
 @pytest.fixture(scope="module")
 def acceptance_report() -> AcceptanceReport:
     """Score the authored plant once; G7 rebuilds the same declaration under each authoring fault."""
-    cases = tuple(FaultCase(name, partial(_faulted, fault)) for name, fault in FAULTS.items())
+    base = build()
+    spill_key = next(key for key in base.closure_scopes["A.water"] if key.endswith(".out.spill"))
+    mutations = (*(_mutation(name, fault) for name, fault in FAULTS.items()), drop_spill(base, spill_key))
     with jax.enable_x64(True):
-        return run_acceptance(_config(faults=FaultInput(cases)))
+        return run_acceptance(_config(faults=FaultInput(mutations=mutations)))
 
 
 def test_authored_plant_passes_every_gate(acceptance_report: AcceptanceReport) -> None:

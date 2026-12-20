@@ -14,11 +14,12 @@ from process_control.acceptance import (
     AccountingInput,
     BatchedInput,
     BoundaryInput,
+    Build,
     ClosureInput,
     Coordinate,
     DelayInput,
-    FaultCase,
     FaultInput,
+    FaultMutation,
     GateResult,
     HeldoutInput,
     ParameterVector,
@@ -31,10 +32,16 @@ from process_control.acceptance import (
     boundary,
     closure,
     delay,
+    drop_spill,
     faults,
     heldout,
     run_acceptance,
+    sensor_gain,
+    sensor_offset,
+    sensor_to_action,
+    shift_sensor_boundary,
     spill,
+    transfer_sign,
 )
 from process_control.acceptance.heldout import StateThreshold
 
@@ -213,7 +220,9 @@ _ROWS = {"lt_a": jnp.asarray(_LAGGED), "lt_b": jnp.asarray(_LEVEL_B)}
 _CROSSING_SPILL = _oracle(CROSSING_LEVEL_A, LEVEL_0, INFLOW_A, INFLOW_B, AMBIENT_B, 1)[2][0]
 
 
-def _config(build: TwoTanks, faults_input: FaultInput | None = None) -> AcceptanceConfig[Mapping[str, jax.Array]]:
+def _config(
+    build: TwoTanks, faults_input: FaultInput[Mapping[str, jax.Array]] | None = None
+) -> AcceptanceConfig[Mapping[str, jax.Array]]:
     return AcceptanceConfig(
         build=build,
         params=_params(),
@@ -257,12 +266,15 @@ def _config(build: TwoTanks, faults_input: FaultInput | None = None) -> Acceptan
     )
 
 
-def _swapped_sensors_run() -> tuple[GateResult, ...]:
-    return run_acceptance(_config(TwoTanks(swap_sensors=True))).results
+def _with_swap_fault() -> FaultInput[Mapping[str, jax.Array]]:
+    def swap_build(_build: Build[Mapping[str, jax.Array]]) -> Build[Mapping[str, jax.Array]]:
+        return TwoTanks(swap_sensors=True)
 
-
-def _with_swap_fault() -> FaultInput:
-    return FaultInput(cases=(FaultCase("level sensors swapped", _swapped_sensors_run),))
+    return FaultInput[Mapping[str, jax.Array]](
+        mutations=(
+            FaultMutation("level sensors swapped", swap_build),
+        )
+    )
 
 
 @pytest.fixture(scope="module")
@@ -280,6 +292,43 @@ def test_fully_configured_reference_build_passes_every_gate(configured_report: A
     assert [result.gate for result in configured_report.results] == list(GATES)
     assert [result.verdict for result in configured_report.results] == [Verdict.PASS] * len(GATES)
     assert configured_report.verdict is Verdict.PASS
+
+
+def test_standard_fault_mutations_use_the_build_transform_path() -> None:
+    """All standard mutations are Build transforms and each is caught by the configured gates."""
+    mutations = (
+        sensor_gain(TwoTanks(), "lt_a", 2.0),
+        sensor_offset(TwoTanks(), "lt_a", 0.1),
+        transfer_sign(TwoTanks(), "a.outflow"),
+        drop_spill(TwoTanks(), "a.spill"),
+        sensor_to_action(TwoTanks(), "lt_a", "inflow_a"),
+        shift_sensor_boundary(TwoTanks(), "lt_a"),
+    )
+    config = replace(_config(TwoTanks()), faults=FaultInput(mutations=mutations))
+
+    report = run_acceptance(config)
+    g7 = _result(report, faults.GATE)
+
+    assert g7.verdict is Verdict.PASS, report.to_markdown()
+    assert g7.evaluated == len(mutations)
+
+
+def test_sensor_feedback_mutation_requires_matching_action_shape() -> None:
+    """A sensor cannot replace an action with an incompatible pytree leaf shape."""
+    reference = TwoTanks()
+    build = sensor_to_action(reference, "lt_a", "inflow_a").transform(reference)
+    params = _params()
+    initial = {"level_a": jnp.asarray(LEVEL_0), "level_b": jnp.asarray(LEVEL_0)}
+    state = build.initial_state(params.values, initial)
+    transition = build.compile(params.values)
+
+    with pytest.raises(ValueError, match="must have the same shape"):
+        transition(
+            state,
+            {"inflow_a": jnp.asarray([INFLOW_A])},
+            {"ambient_b": jnp.asarray(AMBIENT_B)},
+            jax.random.key(0),
+        )
 
 
 @pytest.mark.parametrize("field", OPTIONAL_FIELDS)

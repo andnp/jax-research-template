@@ -17,7 +17,7 @@ def _run_documented_example() -> dict[str, object]:
 
 
 def test_documented_example_passes_every_gate() -> None:
-    """All eight gates pass on the reference tank, and the three documented faults are each detected."""
+    """All eight gates pass on the reference tank, and the seven documented faults are each detected."""
     report = _run_documented_example()["report"]
     assert isinstance(report, AcceptanceReport)
 
@@ -25,4 +25,4 @@ def test_documented_example_passes_every_gate() -> None:
     assert [result.verdict for result in report.results] == [Verdict.PASS] * 8
     assert report.verdict is Verdict.PASS
     fault_result = next(result for result in report.results if result.gate == faults.GATE)
-    assert fault_result.reason == "all 3 faults detected and the reference build passes"
+    assert fault_result.reason == "all 7 faults detected and the reference build passes"

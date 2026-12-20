@@ -147,7 +147,7 @@ Thresholds are inherited from synthetic trials and apply to those fixtures only.
 - G2 scores sensor rows and named state paths at all N+1 boundaries. State paths are tuples of pytree keys. `HeldoutInput.state_units` gives each state's build-native unit; sensor and state oracle rows, RMSE limits and peak limits are converted from declared threshold units through the unit registry. Unknown or dimensionally incompatible units raise `ValueError` when `AcceptanceConfig` is built.
 - G5 accepts independent spill values for each interval or one total over a half-open interval range. It still checks spill transfer closure and status for every selected interval.
 - G8 requires a positive motion tolerance for each always-changing sensor. A declared plateau range exempts motion scoring and held inference when every always-changing sensor is in a declared plateau for that interval; repeats elsewhere remain held.
-- G7's public API accepts named fault cases. A standard SDK fault library is a follow-up and is not part of this accepted implementation.
+- G7 uses one `FaultMutation` specification for built-in and custom faults. A custom fault is a named `Build -> Build` transform; the standard helpers cover sensor gain and offset, transfer sign, dropped spill, sensor feedback into an action and a one-boundary sensor shift. The runner applies each mutation to the configured build and reruns its configured gates.
 
 ## Runner (2026-12-18)
 

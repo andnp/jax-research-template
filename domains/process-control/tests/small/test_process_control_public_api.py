@@ -63,7 +63,13 @@ def test_package_root_exports_match_their_implementation_modules() -> None:
     assert process_control.ParameterVector is adapter.ParameterVector
     assert process_control.PyTree is adapter.PyTree
     assert process_control.Step is adapter.Step
-    assert process_control.FaultCase is faults.FaultCase
+    assert process_control.FaultMutation is faults.FaultMutation
+    assert process_control.sensor_gain is faults.sensor_gain
+    assert process_control.sensor_offset is faults.sensor_offset
+    assert process_control.transfer_sign is faults.transfer_sign
+    assert process_control.drop_spill is faults.drop_spill
+    assert process_control.sensor_to_action is faults.sensor_to_action
+    assert process_control.shift_sensor_boundary is faults.shift_sensor_boundary
     assert process_control.SensorThreshold is heldout.SensorThreshold
     assert process_control.GateResult is report.GateResult
     assert process_control.Verdict is report.Verdict

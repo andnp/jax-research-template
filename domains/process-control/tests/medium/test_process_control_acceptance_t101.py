@@ -1,8 +1,8 @@
 """T-101 authoring trial with an independent synthetic trace and SDK acceptance build."""
 
 import math
-from collections.abc import Mapping
-from dataclasses import replace
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 
 import jax
 import jax.numpy as jnp
@@ -13,14 +13,18 @@ from process_control.acceptance import (
     AccountingInput,
     BatchedInput,
     BoundaryInput,
+    Build,
     ClosureInput,
     DelayInput,
-    FaultCase,
     FaultInput,
+    FaultMutation,
     HeldoutInput,
+    PyTree,
     SensorThreshold,
+    Step,
     Verdict,
     run_acceptance,
+    sensor_gain,
 )
 from process_control.acceptance.bound_model import BoundModelBuild
 from process_control.actuators.calibrated_flow import CalibratedFlowActuator
@@ -130,7 +134,9 @@ def _schema() -> ComponentSchema:
     )
 
 
-def _build(*, sensor_scale: float = 1.0, area_scale: float = 1.0) -> BoundModelBuild:
+def _build(
+    *, sensor_scale: float = 1.0, area_scale: float = 1.0
+) -> BoundModelBuild:
     schema = _schema()
     pump_curve = CalibratedFlowActuator(
         names=("P101",),
@@ -220,18 +226,46 @@ def _build(*, sensor_scale: float = 1.0, area_scale: float = 1.0) -> BoundModelB
     )
 
 
+def _double_area(_build_base: Build[Mapping[str, jax.Array]]) -> Build[Mapping[str, jax.Array]]:
+    return _build(area_scale=2.0)
+
+
+@dataclass(frozen=True)
+class _DischargeFaultBuild:
+    build: Build[Mapping[str, jax.Array]]
+    value: float
+
+    @property
+    def sensor_units(self) -> Mapping[str, str]:
+        return self.build.sensor_units
+
+    @property
+    def transfer_units(self) -> Mapping[str, str]:
+        return self.build.transfer_units
+
+    def initial_state(self, params: jax.Array, initial: Mapping[str, jax.Array]) -> PyTree:
+        return self.build.initial_state(params.at[0].set(self.value), initial)
+
+    def sensors(self, state: PyTree) -> Mapping[str, jax.Array]:
+        return self.build.sensors(state)
+
+    def inventories(self, state: PyTree) -> Mapping[str, jax.Array]:
+        return self.build.inventories(state)
+
+    def compile(
+        self, params: jax.Array
+    ) -> Callable[[PyTree, Mapping[str, jax.Array], Mapping[str, jax.Array], jax.Array], Step]:
+        return self.build.compile(params.at[0].set(self.value))
+
+
+def _lower_discharge_coefficient(
+    _build_base: Build[Mapping[str, jax.Array]],
+) -> Build[Mapping[str, jax.Array]]:
+    return _DischargeFaultBuild(_build(), 0.3)
+
+
 def _initial() -> dict[str, jax.Array]:
     return {"T101.volume_m3": jnp.asarray(TANK_AREA_M2 * INITIAL_LEVEL_M), "T101.amount_coordinates": jnp.zeros((1,))}
-
-
-def _faulted_results(build: BoundModelBuild, *, discharge_coefficient: float | None = None):
-    config = _config(build, include_faults=False)
-    if discharge_coefficient is not None:
-        config = replace(
-            config,
-            params=type(config.params)(config.params.values.at[0].set(discharge_coefficient), config.params.coordinates),
-        )
-    return run_acceptance(config).results
 
 
 def _config(
@@ -242,7 +276,7 @@ def _config(
     actions = {"P101_V": jnp.asarray(hidden_commands_v())}
     rows = {"LT101": hidden_levels_m()}
     actions["T101.temperature_k"] = jnp.full((len(hidden_commands_v()),), 293.15)
-    exogenous = {}
+    exogenous: Mapping[str, jax.Array] = {}
     return AcceptanceConfig(
         build=build,
         params=params,
@@ -265,13 +299,10 @@ def _config(
         accounting=AccountingInput(always_changing=("LT101",), motion_tolerances={"LT101": 1e-12}),
         faults=(
             FaultInput(
-                cases=(
-                    FaultCase("LT101 scale doubled", lambda: _faulted_results(_build(sensor_scale=2.0))),
-                    FaultCase("tank area doubled", lambda: _faulted_results(_build(area_scale=2.0))),
-                    FaultCase(
-                        "orifice Cd set too low",
-                        lambda: _faulted_results(_build(), discharge_coefficient=0.3),
-                    ),
+                mutations=(
+                    sensor_gain(build, "LT101", 2.0),
+                    FaultMutation("tank area doubled", _double_area),
+                    FaultMutation("orifice Cd set too low", _lower_discharge_coefficient),
                 )
             )
             if include_faults

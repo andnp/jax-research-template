@@ -129,7 +129,7 @@ The "nearest known unit" in the error is a string match, so it can mislead: `1` 
 | G4 | inventory closure | `closure` | `ClosureInput` | `scopes` mapping each inventory to its transfer keys, and `thresholds` keyed by basis |
 | G5 | mid-interval spill | `spill` | `SpillInput` | a crossing schedule, half-open interval range, and either per-interval spill values or one cumulative oracle value |
 | G6 | sensor-delay isolation | `delay` | `DelayInput` | `delayed`, a vector that differs only in sensor coordinates, plus `sensor_paths` and `measurement_sensors` |
-| G7 | fault injection | `faults` | `FaultInput` | `cases`: `FaultCase(name, run)` objects, each returning the gate results of a faulted build |
+| G7 | fault injection | `faults` | `FaultInput` | named `FaultMutation` build transforms; each faulted build must fail at least one available gate |
 | G8 | interval accounting | `accounting` | `AccountingInput` | `always_changing` sensors, positive per-sensor motion tolerances, and optional declared plateau ranges |
 
 A `None` input makes its gate `unavailable` with `not configured: set AcceptanceConfig.<field> (<InputType>)`. Use `not_applicable={"G5": "reason"}` only when the evaluator declares that a gate does not apply. The overall verdict is PASS when every gate passes or is explicitly not applicable; an unavailable gate yields UNAVAILABLE. G7 checks that every available reference gate passes and every injected fault fails at least one gate; unavailable gates do not block this self-test.
@@ -142,8 +142,9 @@ import jax.numpy as jnp
 import numpy as np
 
 from process_control.acceptance import (
-    AcceptanceConfig, AccountingInput, BatchedInput, BoundaryInput, ClosureInput, Coordinate, DelayInput,
-    FaultCase, FaultInput, HeldoutInput, ParameterVector, SensorThreshold, SpillInput, run_acceptance,
+    AcceptanceConfig, AccountingInput, BatchedInput, BoundaryInput, Build, ClosureInput, Coordinate, DelayInput,
+    FaultInput, FaultMutation, HeldoutInput, ParameterVector, SensorThreshold, SpillInput, run_acceptance,
+    drop_spill, sensor_gain, sensor_offset, sensor_to_action, shift_sensor_boundary, transfer_sign,
 )
 
 HORIZON = 10
@@ -216,14 +217,23 @@ def configure(build: Tank, faults: FaultInput | None = None) -> AcceptanceConfig
     )
 
 
+def double_area(_build: Build[dict[str, jax.Array]]) -> Build[dict[str, jax.Array]]:
+    return Tank(area_scale=2.0)
+
+
+reference_build = Tank()
 faults = FaultInput(
-    cases=(
-        FaultCase("level sensor in millimetres", lambda: run_acceptance(configure(Tank(sensor_scale=1000.0))).results),
-        FaultCase("drain fed from lagged sensor", lambda: run_acceptance(configure(Tank(drain_from_sensor=True))).results),
-        FaultCase("area doubled in level calculation", lambda: run_acceptance(configure(Tank(area_scale=2.0))).results),
+    mutations=(
+        sensor_gain(reference_build, "level", 1000.0),
+        sensor_offset(reference_build, "level", 0.1),
+        transfer_sign(reference_build, "tank.spill"),
+        drop_spill(reference_build, "tank.spill"),
+        sensor_to_action(reference_build, "level", "inflow"),
+        shift_sensor_boundary(reference_build, "level"),
+        FaultMutation("area doubled in level calculation", double_area),
     )
 )
-report = run_acceptance(configure(Tank(), faults))
+report = run_acceptance(configure(reference_build, faults))
 print(report.to_markdown())
 ```
 
@@ -242,7 +252,7 @@ Overall: **pass**
 | G4 inventory closure | pass | 1.13e-07 | 0.0001 | 10 evaluated, 0 held, 0 invalid, 0 failed | 1 scopes close over 10 intervals; worst 1.13e-07 in tank.water at interval 8 |
 | G5 mid-interval spill | pass | 8.57e-08 | 0.002 | 1 evaluated, 0 held, 0 invalid, 0 failed | spill 0.0210767 matches oracle 0.0210767 and closes within 0.002 |
 | G6 sensor-delay isolation | pass | 0 | 1e-05 | 20 evaluated, 0 held, 0 invalid, 0 failed | 4 physical quantities agree within 1e-05; sensors ['level'] moved |
-| G7 fault injection | pass | - | - | 3 evaluated, 0 held, 0 invalid, 0 failed | all 3 faults detected and the reference build passes |
+| G7 fault injection | pass | - | - | 7 evaluated, 0 held, 0 invalid, 0 failed | all 7 faults detected and the reference build passes |
 | G8 interval accounting | pass | - | - | 10 evaluated, 0 held, 0 invalid, 0 failed | all 10 intervals agree with the readings; reported and recomputed held/invalid/failed are (0, 0, 0) and (0, 0, 0) |
 ```
 
@@ -277,6 +287,8 @@ Recommendation: for tolerances at or below about 1e-6, run the whole check in fl
 
 To read the derived scopes, use `build.closure_scopes` and `build.transfer_units`, and pass the scopes to `ClosureInput`. Extra scopes or transfer routes go in `additional_inventory_specs` and `additional_transfer_routes`. They cannot redefine a holdup's scope, and transfer keys must be unique.
 
-## Fault cases
+## Fault mutations
 
-Each `FaultCase(name, run)` takes a zero-argument callable. The callable builds the faulted model, runs `run_acceptance` on it with the same inputs as the reference and no `faults`, and returns `.results`. No wrapper class is needed. The minimal form is `FaultInput(cases=(FaultCase("name", lambda: run_acceptance(configure(FaultedBuild())).results),))`, as in the example above. Leave `faults` out of the inner config, or the check recurses. Fault names must be unique.
+G7 applies each `FaultMutation(name, transform)` to the configured build and runs the same configured gates against the result. A custom fault is a named `Build -> Build` transform, just like a built-in mutation; it does not run the suite itself. The helpers `sensor_gain`, `sensor_offset`, `transfer_sign`, `drop_spill`, `sensor_to_action` and `shift_sensor_boundary` create standard mutations. Mutation names must be unique.
+
+`transfer_sign` and `drop_spill` change only the reported `Step.transfers` value. They leave the transition state and sensors unchanged, so they test whether G4 or G5 detects a ledger error rather than a physical-model error.

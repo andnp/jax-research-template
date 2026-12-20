@@ -13,7 +13,10 @@ from process_control.acceptance.batched import batched_transition
 from process_control.acceptance.boundary import boundary_alignment
 from process_control.acceptance.closure import inventory_closure
 from process_control.acceptance.delay import delay_isolation
-from process_control.acceptance.faults import FaultCase, fault_injection
+from process_control.acceptance.faults import (
+    FaultMutation,
+    fault_injection,
+)
 from process_control.acceptance.heldout import SensorThreshold, heldout_error
 from process_control.acceptance.spill import spill_across_crossing
 
@@ -314,27 +317,31 @@ def _reference_results(build: TankPairBuild) -> list[GateResult]:
     return [_run(build, gate) for gate in ALL_GATES]
 
 
-def _fault(build: TankPairBuild, *gates: Callable[[TankPairBuild], GateResult]) -> Callable[[], list[GateResult]]:
-    return lambda: [_run(build, gate) for gate in gates]
+def _fault(name: str, build: TankPairBuild) -> FaultMutation[TankPairBuild]:
+    return FaultMutation(name, lambda _: build)
 
 
 REFERENCE = TankPairBuild()
 SWAPPED = TankPairBuild(swap_sensors=True)
-FAULT_CASES = (
-    FaultCase("depth returned as volume", _fault(TankPairBuild(depth_as_volume=True), _g2)),
-    FaultCase("control period 120 s instead of 2 s", _fault(TankPairBuild(interval_seconds=120.0), _g1, _g2)),
-    FaultCase("L/min used for m3/h", _fault(TankPairBuild(flow_scale=1000.0 / 60.0), _g2)),
-    FaultCase("level sensors swapped", _fault(SWAPPED, _g2)),
-    FaultCase("command scaled 10x", _fault(TankPairBuild(command_scale=10.0), _g2)),
-    FaultCase("sensor lag in seconds where hours expected", _fault(TankPairBuild(lag_seconds_per_unit=1.0), _g2)),
-    FaultCase("outflow drawn from the lagged sensor", _fault(TankPairBuild(outflow_from_lag=True), _g6)),
-    FaultCase("spill clipped without booking", _fault(TankPairBuild(book_spill=False), _g4, _g5)),
-    FaultCase("hold reports held=False", _fault(TankPairBuild(hold_reports_held=False), _g8)),
+FAULT_MUTATIONS = (
+    _fault("depth returned as volume", TankPairBuild(depth_as_volume=True)),
+    _fault("control period 120 s instead of 2 s", TankPairBuild(interval_seconds=120.0)),
+    _fault("L/min used for m3/h", TankPairBuild(flow_scale=1000.0 / 60.0)),
+    _fault("level sensors swapped", SWAPPED),
+    _fault("command scaled 10x", TankPairBuild(command_scale=10.0)),
+    _fault("sensor lag in seconds where hours expected", TankPairBuild(lag_seconds_per_unit=1.0)),
+    _fault("outflow drawn from the lagged sensor", TankPairBuild(outflow_from_lag=True)),
+    _fault("spill clipped without booking", TankPairBuild(book_spill=False)),
+    _fault("hold reports held=False", TankPairBuild(hold_reports_held=False)),
 )
 
 
-def _suite(cases: Sequence[FaultCase] = FAULT_CASES, reference: TankPairBuild = REFERENCE) -> GateResult:
-    return fault_injection(cases, reference=lambda: _reference_results(reference))
+def _suite(
+    mutations: Sequence[FaultMutation[TankPairBuild]] = FAULT_MUTATIONS,
+    reference: TankPairBuild = REFERENCE,
+) -> GateResult:
+    outcomes = {mutation.name: _reference_results(mutation.transform(reference)) for mutation in mutations}
+    return fault_injection(mutations, reference=_reference_results(reference), outcomes=outcomes)
 
 
 class TestStandaloneBuilds:
@@ -343,16 +350,17 @@ class TestStandaloneBuilds:
         result = _suite()
 
         assert result.verdict is Verdict.PASS
-        assert result.evaluated == len(FAULT_CASES) == 9
+        assert result.evaluated == len(FAULT_MUTATIONS) == 9
         assert result.reason == "all 9 faults detected and the reference build passes"
 
     def test_fault_that_only_an_untried_gate_would_catch_is_named_undetected(self) -> None:
         """Running only the batched-transition gate on the swapped-sensor build passes it, so G7 fails and names that fault."""
-        cases = tuple(
-            FaultCase(case.name, _fault(SWAPPED, _g3)) if case.name == "level sensors swapped" else case for case in FAULT_CASES
+        mutation = _fault("level sensors swapped", SWAPPED)
+        result = fault_injection(
+            (mutation,),
+            reference=_reference_results(REFERENCE),
+            outcomes={mutation.name: [_g3(SWAPPED)]},
         )
-
-        result = _suite(cases)
 
         assert result.verdict is Verdict.FAIL
         assert result.reason == "undetected faults: level sensors swapped"
@@ -369,21 +377,29 @@ def _result(verdict: Verdict) -> GateResult:
     return GateResult("synthetic", verdict, "", 0, 0, 0, 0, None, None)
 
 
+def _identity_build(build: str) -> str:
+    return build
+
+
 class TestVerdictRules:
     def test_unavailable_gate_does_not_detect_a_fault(self) -> None:
         """An UNAVAILABLE result is not evidence that a fault was rejected."""
-        cases = (FaultCase("missing evidence", lambda: [_result(Verdict.UNAVAILABLE)]),)
+        mutation = FaultMutation[str]("missing evidence", _identity_build)
 
-        result = fault_injection(cases, reference=lambda: [_result(Verdict.PASS)])
+        result = fault_injection((mutation,), reference=[_result(Verdict.PASS)], outcomes={mutation.name: [_result(Verdict.UNAVAILABLE)]})
 
         assert result.verdict is Verdict.FAIL
         assert result.reason == "undetected faults: missing evidence"
 
     def test_fault_detected_by_any_one_of_its_gates_counts(self) -> None:
         """A fault is detected when at least one of its gate results fails, even if the others pass."""
-        cases = (FaultCase("one of two", lambda: [_result(Verdict.PASS), _result(Verdict.FAIL)]),)
+        mutation = FaultMutation[str]("one of two", _identity_build)
 
-        result = fault_injection(cases, reference=lambda: [_result(Verdict.PASS)])
+        result = fault_injection(
+            (mutation,),
+            reference=[_result(Verdict.PASS)],
+            outcomes={mutation.name: [_result(Verdict.PASS), _result(Verdict.FAIL)]},
+        )
 
         assert result.verdict is Verdict.PASS
         assert result.evaluated == 1
@@ -393,9 +409,13 @@ class TestVerdictRules:
 
         Every available reference gate must still pass.
         """
-        cases = (FaultCase("any", lambda: [_result(Verdict.FAIL)]),)
+        mutation = FaultMutation[str]("any", _identity_build)
 
-        result = fault_injection(cases, reference=lambda: [_result(Verdict.PASS), _result(Verdict.UNAVAILABLE)])
+        result = fault_injection(
+            (mutation,),
+            reference=[_result(Verdict.PASS), _result(Verdict.UNAVAILABLE)],
+            outcomes={mutation.name: [_result(Verdict.FAIL)]},
+        )
 
         assert result.verdict is Verdict.PASS
         assert result.reason == "all 1 faults detected and the reference build passes"
@@ -405,26 +425,31 @@ class TestVerdictRules:
 
         Unavailable results alone cannot validate a fault suite.
         """
-        cases = (FaultCase("any", lambda: [_result(Verdict.FAIL)]),)
+        mutation = FaultMutation[str]("any", _identity_build)
 
-        result = fault_injection(cases, reference=lambda: [_result(Verdict.UNAVAILABLE)])
+        result = fault_injection(
+            (mutation,), reference=[_result(Verdict.UNAVAILABLE)], outcomes={mutation.name: [_result(Verdict.FAIL)]}
+        )
 
         assert result.verdict is Verdict.FAIL
         assert result.reason == "reference build does not pass: no available gate results"
 
     def test_no_faults_is_unavailable(self) -> None:
         """A suite with no faults has nothing to prove and must not pass."""
-        result = fault_injection((), reference=lambda: [_result(Verdict.PASS)])
+        result = fault_injection((), reference=[_result(Verdict.PASS)], outcomes={})
 
         assert result.verdict is Verdict.UNAVAILABLE
         assert result.evaluated == 0
 
     def test_duplicate_fault_names_are_rejected(self) -> None:
         """Repeated names would collapse two faults into one entry in the verdict."""
-        cases = (FaultCase("same", lambda: [_result(Verdict.FAIL)]), FaultCase("same", lambda: [_result(Verdict.FAIL)]))
+        mutations = (
+            FaultMutation[str]("same", _identity_build),
+            FaultMutation[str]("same", _identity_build),
+        )
 
         try:
-            fault_injection(cases, reference=lambda: [_result(Verdict.PASS)])
+            fault_injection(mutations, reference=[_result(Verdict.PASS)], outcomes={"same": [_result(Verdict.FAIL)]})
         except ValueError as error:
             assert "unique" in str(error)
         else:

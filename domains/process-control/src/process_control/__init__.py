@@ -13,8 +13,8 @@ from process_control.acceptance import Build as Build
 from process_control.acceptance import ClosureInput as ClosureInput
 from process_control.acceptance import Coordinate as Coordinate
 from process_control.acceptance import DelayInput as DelayInput
-from process_control.acceptance import FaultCase as FaultCase
 from process_control.acceptance import FaultInput as FaultInput
+from process_control.acceptance import FaultMutation as FaultMutation
 from process_control.acceptance import GateResult as GateResult
 from process_control.acceptance import HeldoutInput as HeldoutInput
 from process_control.acceptance import ParameterVector as ParameterVector
@@ -23,7 +23,13 @@ from process_control.acceptance import SensorThreshold as SensorThreshold
 from process_control.acceptance import SpillInput as SpillInput
 from process_control.acceptance import Step as Step
 from process_control.acceptance import Verdict as Verdict
+from process_control.acceptance import drop_spill as drop_spill
 from process_control.acceptance import run_acceptance as run_acceptance
+from process_control.acceptance import sensor_gain as sensor_gain
+from process_control.acceptance import sensor_offset as sensor_offset
+from process_control.acceptance import sensor_to_action as sensor_to_action
+from process_control.acceptance import shift_sensor_boundary as shift_sensor_boundary
+from process_control.acceptance import transfer_sign as transfer_sign
 from process_control.acceptance.bound_model import BoundModelBuild as BoundModelBuild
 from process_control.acceptance.bound_model import BoundModelState as BoundModelState
 from process_control.acceptance.bound_model import InventorySpec as InventorySpec
