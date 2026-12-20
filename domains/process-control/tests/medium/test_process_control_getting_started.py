@@ -33,6 +33,28 @@ def test_getting_started_neutral_vessel_example_executes() -> None:
     assert bool(jnp.all(jnp.isfinite(levels)))
 
 
+def test_getting_started_sensor_lag_example_trails_and_exposes_delay_coordinate() -> None:
+    """The guide's lagged level trails the passthrough level, and G6 accepts its lag coordinate on a Plant.bind model."""
+    guide = Path(__file__).parents[2] / "docs" / "getting-started.md"
+    blocks = re.findall(r"```python\n(.*?)\n```", guide.read_text(), re.DOTALL)
+
+    namespace: dict[str, object] = {}
+    exec(compile(blocks[1], str(guide), "exec"), namespace)
+
+    space = namespace["space"]
+    values = namespace["values"]
+    sensors = namespace["sensors"]
+    report = namespace["report"]
+    assert isinstance(space, ParameterSpace)
+    assert "lagged_level.t90" in space.names
+    assert isinstance(values, dict)
+    assert isinstance(sensors, dict)
+    assert float(values["level"]) < float(values["lagged_level"]) < float(sensors["level"])
+    assert isinstance(report, AcceptanceReport)
+    delay = next(result for result in report.results if result.gate.startswith("G6"))
+    assert delay.verdict is Verdict.PASS, delay.reason
+
+
 def test_getting_started_guide_is_neutral_to_reference_trials() -> None:
     """The public guide contains no identifiers or exact values from the reference trials."""
     guide = Path(__file__).parents[2] / "docs" / "getting-started.md"
@@ -48,7 +70,7 @@ def test_getting_started_gravity_drain_example_drains_without_command() -> None:
     blocks = re.findall(r"```python\n(.*?)\n```", guide.read_text(), re.DOTALL)
 
     namespace: dict[str, object] = {}
-    exec(compile(blocks[1], str(guide), "exec"), namespace)
+    exec(compile(blocks[2], str(guide), "exec"), namespace)
 
     before = namespace["drain_sensors"]
     after = namespace["drain_values"]
@@ -64,10 +86,10 @@ def test_getting_started_recycle_example_reports_derived_holdup_closure() -> Non
     """
     guide = Path(__file__).parents[2] / "docs" / "getting-started.md"
     blocks = re.findall(r"```python\n(.*?)\n```", guide.read_text(), re.DOTALL)
-    assert len(blocks) == 3
+    assert len(blocks) == 4
 
     namespace: dict[str, object] = {}
-    exec(compile(blocks[2], str(guide), "exec"), namespace)
+    exec(compile(blocks[3], str(guide), "exec"), namespace)
 
     build = namespace["build"]
     report = namespace["report"]

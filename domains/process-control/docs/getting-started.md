@@ -86,6 +86,91 @@ and `h` is the boundary head above the draw, in m. The clip caps the result at t
 or above. Command 0 closes the valve, so the flow is zero. Command 1 is full opening, so the flow is
 `Q_r × clip(k × sqrt(h / h_r), 0, 1)`.
 
+## Sensor lag on a level measurement
+
+A `Measurement` reads the plant through an instrument. The default `PassthroughInstrument` reports the true value.
+`ResponseAnalyzerInstrument` adds a first-order lag, configured by `ResponseAnalyzerParams`. Its `t90` field is the
+time in hours to reach 90 % of a step. The `Fitted` value of `t90` becomes a parameter coordinate named
+`lagged_level.t90`, so `plant.parameter_space()` lists it beside the outflow coefficient.
+
+The block repeats the vessel from the first example and adds a lagged level beside the passthrough level.
+
+```python
+import jax
+import jax.numpy as jnp
+import process_control as pc
+from process_control.components import ComponentBasis, ComponentSchema, Quantity
+from process_control.fields import PrescribedContext
+from process_control.integration_policy import finite_only_policy
+from process_control.instrumentation import ResponseAnalyzerInstrument, ResponseAnalyzerParams
+from process_control.units.feed_source import FeedSource
+from process_control.units.holdup import HoldupParams, ThrottledDraw, ThrottledDrawParams, VariableHoldup, holdup_policy
+from process_control.units.hydraulics import PrismaticGeometry
+
+schema = ComponentSchema(("marker",), (False,), (0.0,), (ComponentBasis("g/m3", Quantity.PROXY, "marker"),))
+area_m2 = 0.42
+tank = VariableHoldup(
+    schema, inlets=("inlet",), draws=("outflow",), held_draw_laws={"outflow": ThrottledDraw()},
+    context=PrescribedContext(pressure_pa=101325.0),
+)
+draw = ThrottledDrawParams(
+    pc.Fitted(0.38, (0.1, 1.4), unit="dimensionless", source="synthetic level trace"), 0.009, 2.5,
+)
+params = HoldupParams(0.0, PrismaticGeometry(area_m2), draw_law_params={"outflow": draw})
+feed = pc.Equipment("Feed", FeedSource(schema, 293.15, 101325.0), None, finite_only_policy(), {
+    "flow": pc.Setting(0.0, "m3/h"), "components": pc.Setting(1.0, "g/m3"),
+})
+equipment = pc.Equipment(
+    "Vessel", tank, params, holdup_policy(tank),
+    {"u_outflow": pc.Action("u_outflow", "dimensionless", 0.0, 1.0), "temperature_k": pc.Setting(293.15, "K")},
+)
+level = pc.ScaleReference(pc.StateReference("Vessel", ("volume_m3",)), 1 / area_m2)
+plant = pc.Plant(
+    (feed, equipment),
+    (pc.Transfer(pc.EquipmentPort("Feed", "out"), pc.EquipmentPort("Vessel", "inlet")),), {},
+    {"outflow": pc.EquipmentPort("Vessel", "outflow")},
+    (
+        pc.Measurement("level", level, "m", 0.0, 8.0),
+        pc.Measurement(
+            "lagged_level", level, "m", 0.0, 8.0, instrument=ResponseAnalyzerInstrument(),
+            params=ResponseAnalyzerParams(
+                t90=pc.Fitted(0.01, (0.001, 0.1), unit="h", source="synthetic step test"),
+                low=0.0, high=8.0, noise_std=0.0, drift_std_per_sqrt_h=0.0,
+            ),
+        ),
+    ),
+)
+def initial_state(_params, _inlets):
+    return {"Vessel": tank.initial_state(area_m2 * 3.0, jnp.zeros((1,)))}
+
+model = plant.bind((4.0, "s"), 8, initial_state)
+base = model.default_params()
+space = plant.parameter_space()
+state, sensors, _ = model.init(jax.random.key(0), base, {})
+_, values, _ = model.step(state, {"u_outflow": jnp.asarray(1.0)}, {}, jax.random.key(1), base)
+assert float(values["level"]) < float(values["lagged_level"]) < float(sensors["level"])
+
+build = pc.BoundModelBuild(model, space, {})
+params_vector = build.parameter_vector()
+lag = space.names.index("lagged_level.t90")
+delayed = pc.ParameterVector(params_vector.values.at[lag].set(0.02), params_vector.coordinates)
+report = pc.run_acceptance(pc.AcceptanceConfig(
+    build=build, params=params_vector,
+    initial={"Vessel.volume_m3": jnp.asarray(area_m2 * 3.0), "Vessel.amount_coordinates": jnp.zeros((1,))},
+    actions={"u_outflow": jnp.full((8,), 1.0)}, exogenous={}, key=jax.random.key(0),
+    delay=pc.DelayInput(
+        delayed=delayed, sensor_paths=[params_vector.coordinates[lag].path], measurement_sensors=["lagged_level"],
+    ),
+))
+print(report.to_markdown())
+```
+
+After a draw step, the lagged reading stays between the passthrough reading and the previous level, as the
+assertion shows. The acceptance sensor-delay gate (G6) varies the lag through `DelayInput`. Its `sensor_paths`
+takes the coordinate's `path`, here `.instruments['lagged_level'].t90`. `BoundModelBuild` provides the parameter
+vector for a `Plant.bind` model, and `delayed` changes only that value. The example configures G6 alone, so the
+other gates stay unavailable.
+
 ## Free gravity drain
 
 Use `draw_laws` with `OrificeDraw` for an uncommanded orifice or gravity drain, because it follows the stage
