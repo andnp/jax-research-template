@@ -98,7 +98,7 @@ drain_tank = VariableHoldup(
 drain_params = HoldupParams(
     0.0, PrismaticGeometry(drain_area_m2),
     draw_law_params={"outflow": OrificeDrawParams(
-        pc.Fitted(0.6, (0.3, 1.0), unit="dimensionless", source="synthetic level trace"), 0.02,
+        pc.Fitted(0.7, (0.25, 1.2), unit="dimensionless", source="synthetic level trace"), 0.02,
     )},
 )
 drain_feed = pc.Equipment("Feed", FeedSource(drain_schema, 293.15, 101325.0), None, finite_only_policy(), {
