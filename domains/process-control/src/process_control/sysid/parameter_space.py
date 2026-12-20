@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass, field
 from difflib import get_close_matches
+from hashlib import sha256
+from json import dumps
 from math import isfinite
 from typing import Any
 
@@ -65,6 +67,12 @@ class ParameterSpace:
     def names(self) -> tuple[str, ...]:
         """Return coordinate names in vector order."""
         return tuple(item.name for item in self.coordinates)
+
+    @property
+    def digest(self) -> str:
+        """Identify the ordered coordinate schema independently of its template values."""
+        payload = [{"name": item.name, "path": item.path, "unit": item.unit} for item in self.coordinates]
+        return sha256(dumps(payload, separators=(",", ":")).encode()).hexdigest()
 
     @property
     def groups(self) -> tuple[str, ...]:

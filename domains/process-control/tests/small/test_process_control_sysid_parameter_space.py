@@ -124,6 +124,25 @@ def test_space_exposes_names_initial_values_bounds_and_scales_in_order() -> None
     assert jnp.array_equal(space.scales, jnp.array([2.0, 1.0]))
 
 
+def test_parameter_space_digest_tracks_coordinate_identity_only() -> None:
+    """Ignore search bounds while distinguishing coordinate paths and units."""
+    coordinate = ParameterCoordinate("gain", "['gain']", 0.0, 4.0, unit="dimensionless")
+    same_space = ParameterSpace((coordinate,), {"gain": 2.0})
+    wider_bounds = ParameterSpace((ParameterCoordinate("gain", "['gain']", -1.0, 5.0, unit="dimensionless"),), {"gain": 2.0})
+    changed_search_metadata = ParameterSpace(
+        (ParameterCoordinate("gain", "['gain']", 0.0, 4.0, scale=50.0, group="retuned", unit="dimensionless", source="updated note"),),
+        {"gain": 2.0},
+    )
+    renamed_path = ParameterSpace((ParameterCoordinate("gain", "['coefficient']", 0.0, 4.0, unit="dimensionless"),), {"coefficient": 2.0})
+    changed_unit = ParameterSpace((ParameterCoordinate("gain", "['gain']", 0.0, 4.0, unit="m"),), {"gain": 2.0})
+
+    assert same_space.digest == ParameterSpace((coordinate,), {"gain": 3.0}).digest
+    assert same_space.digest == wider_bounds.digest
+    assert same_space.digest == changed_search_metadata.digest
+    assert same_space.digest != renamed_path.digest
+    assert same_space.digest != changed_unit.digest
+
+
 def test_space_selects_groups_without_reordering_coordinates() -> None:
     """Select staged-fit coordinates while retaining their declaration order."""
     indices = _calibration_space().indices_for_groups(("process",))
