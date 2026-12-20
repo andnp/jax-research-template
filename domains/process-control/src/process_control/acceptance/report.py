@@ -13,6 +13,7 @@ class Verdict(StrEnum):
     PASS = "pass"
     FAIL = "fail"
     UNAVAILABLE = "unavailable"
+    NOT_APPLICABLE = "not_applicable"
 
 
 @dataclass(frozen=True, slots=True)

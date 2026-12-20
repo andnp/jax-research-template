@@ -28,7 +28,9 @@ def fault_injection(cases: Sequence[FaultCase], *, reference: Callable[[], Seque
         raise ValueError("fault case names must be unique")
 
     reference_results = reference()
-    available_reference = [result for result in reference_results if result.verdict is not Verdict.UNAVAILABLE]
+    available_reference = [
+        result for result in reference_results if result.verdict not in (Verdict.UNAVAILABLE, Verdict.NOT_APPLICABLE)
+    ]
     not_passing = [f"{result.gate} ({result.verdict})" for result in available_reference if result.verdict is not Verdict.PASS]
     outcomes = {case.name: case.run() for case in cases}
     undetected = [name for name in names if not any(result.verdict is Verdict.FAIL for result in outcomes[name])]

@@ -21,7 +21,7 @@ No published source: implements ADR 008.
 """
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import jax
 
@@ -30,6 +30,17 @@ from process_control.acceptance.adapter import Build, ParameterVector
 from process_control.acceptance.faults import FaultCase
 from process_control.acceptance.heldout import SensorThreshold
 from process_control.acceptance.report import GateResult, Verdict, unavailable
+
+_GATE_BY_ID = {
+    "G1": boundary.GATE,
+    "G2": heldout.GATE,
+    "G3": batched.GATE,
+    "G4": closure.GATE,
+    "G5": spill.GATE,
+    "G6": delay.GATE,
+    "G7": faults.GATE,
+    "G8": accounting.GATE,
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,6 +134,27 @@ class AcceptanceConfig[ExogenousT]:
     delay: DelayInput | None = None
     accounting: AccountingInput | None = None
     faults: FaultInput | None = None
+    not_applicable: Mapping[str, str] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        """Validate explicit gate exclusions against the configured gate inputs."""
+        configured = {
+            "G1": self.boundary is not None,
+            "G2": self.heldout is not None,
+            "G3": self.batched is not None,
+            "G4": self.closure is not None,
+            "G5": self.spill is not None,
+            "G6": self.delay is not None,
+            "G7": self.faults is not None,
+            "G8": self.accounting is not None,
+        }
+        for gate_id, reason in self.not_applicable.items():
+            if gate_id not in _GATE_BY_ID:
+                raise ValueError(f"unknown acceptance gate: {gate_id}")
+            if not isinstance(reason, str) or not reason.strip():
+                raise ValueError(f"{gate_id} not_applicable reason must be non-empty")
+            if configured[gate_id]:
+                raise ValueError(f"{gate_id} cannot be configured and not applicable")
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,7 +165,7 @@ class AcceptanceReport:
 
     @property
     def verdict(self) -> Verdict:
-        """FAIL if any gate fails, otherwise UNAVAILABLE if any gate is unavailable, otherwise PASS."""
+        """FAIL wins; unavailable blocks PASS; NOT_APPLICABLE counts as satisfied."""
         verdicts = {result.verdict for result in self.results}
         if Verdict.FAIL in verdicts:
             return Verdict.FAIL
@@ -167,6 +199,13 @@ def _number(value: float | None) -> str:
 
 def _not_configured(gate: str, field: str, input_type: type) -> GateResult:
     return unavailable(gate, f"not configured: set AcceptanceConfig.{field} ({input_type.__name__})")
+
+
+def _not_applicable[ExogenousT](config: AcceptanceConfig[ExogenousT], gate_id: str) -> GateResult | None:
+    reason = config.not_applicable.get(gate_id)
+    if reason is None:
+        return None
+    return GateResult(_GATE_BY_ID[gate_id], Verdict.NOT_APPLICABLE, reason, 0, 0, 0, 0, None, None)
 
 
 def _boundary[ExogenousT](config: AcceptanceConfig[ExogenousT]) -> GateResult:
@@ -292,13 +331,13 @@ def _faults[ExogenousT](config: AcceptanceConfig[ExogenousT], reference: tuple[G
 def run_acceptance[ExogenousT](config: AcceptanceConfig[ExogenousT]) -> AcceptanceReport:
     """Run every gate whose input is configured; G7 checks its faults against the other gates' results on this build."""
     measured = (
-        _boundary(config),
-        _heldout(config),
-        _batched(config),
-        _closure(config),
-        _spill(config),
-        _delay(config),
+        _not_applicable(config, "G1") or _boundary(config),
+        _not_applicable(config, "G2") or _heldout(config),
+        _not_applicable(config, "G3") or _batched(config),
+        _not_applicable(config, "G4") or _closure(config),
+        _not_applicable(config, "G5") or _spill(config),
+        _not_applicable(config, "G6") or _delay(config),
     )
-    accounting_result = _accounting(config)
-    fault_result = _faults(config, (*measured, accounting_result))
+    accounting_result = _not_applicable(config, "G8") or _accounting(config)
+    fault_result = _not_applicable(config, "G7") or _faults(config, (*measured, accounting_result))
     return AcceptanceReport((*measured, fault_result, accounting_result))

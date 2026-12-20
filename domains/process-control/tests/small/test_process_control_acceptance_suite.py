@@ -289,6 +289,43 @@ def test_omitting_a_gate_input_leaves_that_gate_unavailable_and_blocks_acceptanc
     assert report.verdict is not Verdict.PASS
 
 
+def test_declared_not_applicable_gate_reports_reason_and_allows_acceptance() -> None:
+    """A gate omitted with an explicit reason is satisfied and includes that reason in the report."""
+    config = replace(
+        _config(TwoTanks(), _with_swap_fault()),
+        spill=None,
+        not_applicable={"G5": "plant has no overflow outlet"},
+    )
+
+    report = run_acceptance(config)
+    result = _result(report, spill.GATE)
+
+    assert result.verdict is Verdict.NOT_APPLICABLE
+    assert result.reason == "plant has no overflow outlet"
+    assert report.verdict is Verdict.PASS
+    assert "| G5 mid-interval spill | not_applicable |" in report.to_markdown()
+    assert "plant has no overflow outlet" in report.to_markdown()
+
+
+@pytest.mark.parametrize("reason", ["", "   "])
+def test_not_applicable_requires_a_non_empty_reason(reason: str) -> None:
+    """Blank exclusion reasons fail config validation."""
+    with pytest.raises(ValueError, match="G5 not_applicable reason must be non-empty"):
+        replace(_config(TwoTanks()), spill=None, not_applicable={"G5": reason})
+
+
+def test_configured_gate_cannot_be_declared_not_applicable() -> None:
+    """A gate cannot have both an evaluator input and a NOT_APPLICABLE declaration."""
+    with pytest.raises(ValueError, match="G5 cannot be configured and not applicable"):
+        replace(_config(TwoTanks()), not_applicable={"G5": "no overflow outlet"})
+
+
+def test_unknown_not_applicable_gate_is_rejected() -> None:
+    """Only the suite's named gates can be declared not applicable."""
+    with pytest.raises(ValueError, match="unknown acceptance gate: G9"):
+        replace(_config(TwoTanks()), not_applicable={"G9": "not a suite gate"})
+
+
 def test_faulty_build_fails_and_names_the_gates_that_catch_it() -> None:
     """A build that never books spill fails the closure and spill gates, and the report names both."""
     report = run_acceptance(_config(TwoTanks(book_spill=False)))
