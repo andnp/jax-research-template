@@ -245,7 +245,9 @@ def _config(build: TwoTanks, faults_input: FaultInput | None = None) -> Acceptan
             sensor_paths=["sensor.lag_a"],
             measurement_sensors=["lt_a"],
         ),
-        accounting=AccountingInput(always_changing=["lt_a", "lt_b"]),
+        accounting=AccountingInput(
+            always_changing=["lt_a", "lt_b"], motion_tolerances={"lt_a": 1e-12, "lt_b": 1e-12}
+        ),
         faults=faults_input,
     )
 
@@ -287,6 +289,24 @@ def test_omitting_a_gate_input_leaves_that_gate_unavailable_and_blocks_acceptanc
     assert result.verdict is Verdict.UNAVAILABLE
     assert result.reason == f"not configured: set AcceptanceConfig.{field} ({INPUT_BY_FIELD[field].__name__})"
     assert report.verdict is not Verdict.PASS
+
+
+def test_accounting_requires_at_least_one_always_changing_sensor() -> None:
+    """An empty G8 sensor declaration is a configuration error."""
+    with pytest.raises(ValueError, match="G8 requires at least one always-changing sensor"):
+        AccountingInput(always_changing=(), motion_tolerances={})
+
+
+def test_accounting_requires_positive_motion_tolerances() -> None:
+    """A zero motion threshold would disable the G8 motion check."""
+    with pytest.raises(ValueError, match="G8 motion tolerances must be positive"):
+        AccountingInput(always_changing=("lt_a",), motion_tolerances={"lt_a": 0.0})
+
+
+def test_accounting_requires_tolerance_for_every_sensor() -> None:
+    """Every always-changing sensor has its own explicit motion tolerance."""
+    with pytest.raises(ValueError, match="name every always-changing sensor exactly once"):
+        AccountingInput(always_changing=("lt_a",), motion_tolerances={})
 
 
 def test_declared_not_applicable_gate_reports_reason_and_allows_acceptance() -> None:

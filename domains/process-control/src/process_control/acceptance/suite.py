@@ -104,9 +104,27 @@ class DelayInput:
 
 @dataclass(frozen=True, slots=True)
 class AccountingInput:
-    """G8: sensors whose bitwise repeat marks an interval as held."""
+    """G8 sensor motion limits and half-open intervals where plateaus are allowed."""
 
     always_changing: Sequence[str]
+    motion_tolerances: Mapping[str, float]
+    plateau_intervals: Mapping[str, Sequence[tuple[int, int]]] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if not self.always_changing:
+            raise ValueError("G8 requires at least one always-changing sensor")
+        if set(self.motion_tolerances) != set(self.always_changing):
+            raise ValueError("G8 motion tolerances must name every always-changing sensor exactly once")
+        if set(self.plateau_intervals) - set(self.always_changing):
+            raise ValueError("G8 plateau intervals must name only always-changing sensors")
+        if any(tolerance <= 0 for tolerance in self.motion_tolerances.values()):
+            raise ValueError("G8 motion tolerances must be positive")
+        for sensor, intervals in self.plateau_intervals.items():
+            previous_end = 0
+            for start, end in intervals:
+                if start < previous_end or start < 0 or end <= start:
+                    raise ValueError(f"G8 plateau intervals for {sensor} must be ordered non-empty [a, b) ranges")
+                previous_end = end
 
 
 @dataclass(frozen=True, slots=True)
@@ -319,6 +337,8 @@ def _accounting[ExogenousT](config: AcceptanceConfig[ExogenousT]) -> GateResult:
         exogenous=config.exogenous,
         key=config.key,
         always_changing=config.accounting.always_changing,
+        motion_tolerances=config.accounting.motion_tolerances,
+        plateau_intervals=config.accounting.plateau_intervals,
     )
 
 

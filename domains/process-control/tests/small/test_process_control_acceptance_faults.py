@@ -295,6 +295,8 @@ def _g8(build: TankPairBuild) -> GateResult:
         exogenous=_NAN_EXOGENOUS,
         key=_KEY,
         always_changing=["lt_a", "lt_b"],
+        motion_tolerances={"lt_a": 1e-12, "lt_b": 1e-12},
+        plateau_intervals={},
     )
 
 

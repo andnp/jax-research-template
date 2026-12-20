@@ -50,16 +50,23 @@ def interval_accounting[ExogenousT](
     exogenous: ExogenousT,
     key: jax.Array,
     always_changing: Sequence[str],
+    motion_tolerances: Mapping[str, float],
+    plateau_intervals: Mapping[str, Sequence[tuple[int, int]]],
 ) -> GateResult:
     """Run N intervals under lax.scan and audit each interval's status flags against the raw readings.
 
-    always_changing names the sensors that must move under any input; a bitwise repeat of all of them
-    at a boundary is a held interval. Flags disagree when exogenous_valid is not the finiteness of the
+    always_changing names the sensors that must move at least their tolerance on each interval, except
+    in the declared half-open plateau ranges. A bitwise repeat of all of them at a boundary is a held
+    interval. Flags disagree when exogenous_valid is not the finiteness of the
     exogenous inputs, sensors_valid is not the finiteness of the sensors, plant_valid is not the
     finiteness of the sensors and state, or held is not a bitwise repeat of the always-changing sensors.
     """
     if not always_changing:
         return unavailable(GATE, "no always-changing sensors were named")
+    if set(motion_tolerances) != set(always_changing):
+        return unavailable(GATE, "motion tolerances must name every always-changing sensor exactly once")
+    if set(plateau_intervals) - set(always_changing):
+        return unavailable(GATE, "plateau intervals name sensors that are not always-changing")
     undeclared = sorted(name for name in always_changing if name not in build.sensor_units)
     if undeclared:
         return unavailable(GATE, f"build declares no sensors {undeclared}")
@@ -92,24 +99,42 @@ def interval_accounting[ExogenousT](
         name: jnp.concatenate((jnp.expand_dims(jnp.asarray(boundary0[name]), 0), sensors[name]))
         for name in always_changing
     }
+    plateaus: dict[str, jax.Array] = {}
+    for name in always_changing:
+        allowed = jnp.zeros(intervals, dtype=bool)
+        for start, end in plateau_intervals.get(name, ()):
+            if end > intervals:
+                return unavailable(GATE, f"plateau interval [{start}, {end}) exceeds {intervals} intervals")
+            allowed = allowed.at[start:end].set(True)
+        plateaus[name] = allowed
+    motion_mismatch = {
+        name: jnp.any(jnp.abs(boundaries[name][1:] - boundaries[name][:-1]) < tolerance, axis=tuple(range(1, boundaries[name].ndim)))
+        if boundaries[name].ndim > 1
+        else jnp.abs(boundaries[name][1:] - boundaries[name][:-1]) < tolerance
+        for name, tolerance in motion_tolerances.items()
+    }
+    too_still = jnp.stack([motion_mismatch[name] & ~plateaus[name] for name in always_changing])
+    motion_bad = jnp.any(too_still, axis=0)
     repeated = jnp.all(
         jnp.stack([_repeated_rows(boundaries[name]) for name in always_changing]), axis=0
     )
+    all_plateau = jnp.all(jnp.stack([plateaus[name] for name in always_changing]), axis=0)
     exogenous_bad = _nonfinite_rows(exogenous, intervals)
     sensor_bad = _nonfinite_rows(sensors, intervals)
     state_bad = ~state_finite
+    motion_bad = motion_bad & ~(exogenous_bad | sensor_bad | state_bad)
 
     expected = {
         "exogenous_valid": ~exogenous_bad,
         "sensors_valid": ~sensor_bad,
         "plant_valid": ~(state_bad | sensor_bad),
-        "held": repeated,
+        "held": repeated & ~all_plateau,
     }
     mismatch = jnp.stack([jnp.asarray(status[flag]) != expected[flag] for flag in FLAG_ORDER])
     mismatch_np = np.asarray(mismatch)
 
     recomputed = (
-        int(jnp.sum(repeated)),
+        int(jnp.sum(repeated & ~all_plateau)),
         int(jnp.sum(exogenous_bad | sensor_bad)),
         int(jnp.sum(state_bad | sensor_bad)),
     )
@@ -120,6 +145,11 @@ def interval_accounting[ExogenousT](
         first_flag = FLAG_ORDER[int(np.argmax(mismatch_np[:, first_interval]))]
         verdict = Verdict.FAIL
         reason = f"interval {first_interval} disagrees on {first_flag}"
+    elif bool(jnp.any(motion_bad)):
+        first_interval = int(jnp.argmax(motion_bad))
+        sensors_below = [name for name in always_changing if bool(motion_mismatch[name][first_interval])]
+        verdict = Verdict.FAIL
+        reason = f"interval {first_interval} moved less than tolerance for sensors {sensors_below} outside declared plateaus"
     else:
         verdict = Verdict.PASS
         reason = (

@@ -210,7 +210,7 @@ def configure(build: Tank, faults: FaultInput | None = None) -> AcceptanceConfig
             threshold=0.002,
         ),
         delay=DelayInput(delayed=delayed, sensor_paths=["sensor.lag"], measurement_sensors=["level"]),
-        accounting=AccountingInput(always_changing=["level"]),
+        accounting=AccountingInput(always_changing=["level"], motion_tolerances={"level": 1e-12}),
         faults=faults,
     )
 

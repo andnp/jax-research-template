@@ -259,7 +259,7 @@ def _config(
             sensor_paths=(params.coordinates[1].path,),
             measurement_sensors=("LT101",),
         ),
-        accounting=AccountingInput(always_changing=("LT101",)),
+        accounting=AccountingInput(always_changing=("LT101",), motion_tolerances={"LT101": 1e-12}),
         faults=(
             FaultInput(
                 cases=(

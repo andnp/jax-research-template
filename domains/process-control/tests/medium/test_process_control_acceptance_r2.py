@@ -328,7 +328,9 @@ def _config(fault: Fault = Fault(), case: int = SCORED_CASE, faults: FaultInput 
         closure=ClosureInput(scopes, {"water": 1e-4, "tracer": 1e-4}),
         spill=spill,
         delay=DelayInput(delayed=immediate, sensor_paths=(params.coordinates[1].path,), measurement_sensors=("LT11",)),
-        accounting=AccountingInput(always_changing=("CA", "CB")),
+        accounting=AccountingInput(
+            always_changing=("CA", "CB"), motion_tolerances={"CA": 1e-12, "CB": 1e-12}
+        ),
         faults=faults,
     )
 

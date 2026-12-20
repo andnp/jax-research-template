@@ -75,15 +75,24 @@ def _params() -> ParameterVector:
     return ParameterVector(jnp.array([1.0]), coordinates)
 
 
-def _run(build: Tank, *, feed: list[float] = FEED, always_changing: tuple[str, ...] = ("level",)):
+def _run(
+    build: Tank,
+    *,
+    feed: list[float] = FEED,
+    pump: float = PUMP,
+    always_changing: tuple[str, ...] = ("level",),
+    plateau_intervals: Mapping[str, tuple[tuple[int, int], ...]] = {},
+):
     return interval_accounting(
         build,
         _params(),
         initial={"V": jnp.array(1.0)},
-        actions={"pump": jnp.full(INTERVALS, PUMP)},
+        actions={"pump": jnp.full(INTERVALS, pump)},
         exogenous={"feed": jnp.array(feed)},
         key=jax.random.key(0),
         always_changing=always_changing,
+        motion_tolerances={name: 0.01 for name in always_changing},
+        plateau_intervals=plateau_intervals,
     )
 
 
@@ -138,3 +147,19 @@ def test_undeclared_always_changing_sensor_is_unavailable_with_the_name_given() 
 
     assert result.verdict is Verdict.UNAVAILABLE
     assert "pressure" in result.reason
+
+
+def test_motion_below_tolerance_fails_outside_a_declared_plateau() -> None:
+    """A constant sensor outside any declared plateau fails the motion and held audit."""
+    result = _run(Tank(), feed=[0.0] * INTERVALS, pump=0.0, plateau_intervals={})
+
+    assert result.verdict is Verdict.FAIL
+    assert "interval 0" in result.reason
+
+
+def test_motion_below_tolerance_is_allowed_in_declared_plateau() -> None:
+    """A constant sensor inside [1, 2) is a declared plateau rather than a held interval."""
+    result = _run(Tank(), feed=[0.2, 0.0, 0.2, 0.2], pump=0.0, plateau_intervals={"level": ((1, 2),)})
+
+    assert result.verdict is Verdict.PASS
+    assert result.held == 0
