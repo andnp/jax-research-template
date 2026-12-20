@@ -349,16 +349,20 @@ def test_equalization_held_first_interval_continues_with_zero_reward() -> None:
 
 def test_equalization_held_later_interval_keeps_only_valid_reward_and_metrics() -> None:
     """A failed second interval neither duplicates reward nor replaces valid telemetry."""
-    shared = dict(
-        level_noise_std=0.0,
-        diurnal_amplitude=0.0,
-        demand_noise_std=0.0,
-        drift_scale=0.0,
+    reference = make_equalization_environment(
+        EqualizationTankConfig(
+            level_noise_std=0.0,
+            diurnal_amplitude=0.0,
+            demand_noise_std=0.0,
+            drift_scale=0.0,
+        )
     )
-    reference = make_equalization_environment(EqualizationTankConfig(**shared))
     failed = make_equalization_environment(
         EqualizationTankConfig(
-            **shared,
+            level_noise_std=0.0,
+            diurnal_amplitude=0.0,
+            demand_noise_std=0.0,
+            drift_scale=0.0,
             decision_intervals=2,
             disturbance_specs=(DisturbanceSpec(DISTURBANCE_RAIN_STORM, 0.5, OVERFLOWING_MAGNITUDE, 1.0),),
         )
