@@ -264,3 +264,14 @@ G2 starts from `initial`, the same state the other gates use. Boundary 0 is the 
 The suite does not enable 64-bit floats and does not check the dtype. Runs use JAX's default float32 unless the caller turns on x64. The quickstart passes in float32 because its tolerances are loose. Its G1 worst case is 3e-8 in float32 and 0 with x64, and its G2 worst case is 8e-6 in float32 and 0 with x64. A G1 tolerance of 1e-9 would fail this example in float32.
 
 Recommendation: for tolerances at or below about 1e-6, run the whole check in float64, with `with jax.enable_x64(True):` around building the model, the parameters and `run_acceptance`. Arrays keep the dtype they were created with, so set x64 before creating them. The larger acceptance tests in this package do the same. G3 compares lanes for exact equality, so its 1e-12 limit does not depend on precision.
+
+## Closure scopes from a bound model
+
+`BoundModelBuild`, in `process_control.acceptance.bound_model`, derives closure scopes and transfer keys from the flowsheet, so they do not need to be listed by hand. For each variable holdup:
+
+- The water scope `<holdup>.water` is in m3. Each component whose basis is a concentration gets its own scope, `<holdup>.<component>`, in the amount unit of its ledger rate.
+- Each inlet port adds a positive transfer for every scope, keyed `<scope>.in.<port>`. It reads the rate from the upstream ledger: `volume` for water, the component name otherwise. A missing rate raises when the build is made.
+- Each outlet port adds a negative transfer for every scope whose rate the outlet ledger has, keyed `<scope>.out.<port>`. A scope with no outlet rate gets nothing from that port. A scope with no transfers at all is unavailable at G4.
+- Recycle and spill need no special handling. A recycle is an inlet port fed from another node's outlet, and a spill is an outlet port. Both become transfers under the holdup's scopes, so they close automatically.
+
+To read the derived scopes, use `build.closure_scopes` and `build.transfer_units`, and pass the scopes to `ClosureInput`. Extra scopes or transfer routes go in `additional_inventory_specs` and `additional_transfer_routes`. They cannot redefine a holdup's scope, and transfer keys must be unique.
