@@ -1503,7 +1503,7 @@ def test_clipped_action_is_reported_without_holding_the_step() -> None:
     The actuator should receive the clipped value and status should identify the action.
     """
     original = _equalization_model()
-    action_spec = replace(original.specs.actions[0], high=10.0)
+    action_spec = replace(original.specs.actions[0], high=10.0, field_high=10.0)
     model = replace(original, specs=replace(original.specs, actions=(action_spec,)))
     params = model.default_params()
     key = jax.random.key(141)

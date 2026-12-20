@@ -8,7 +8,7 @@ from process_control.sysid.resampling import ResamplingMethod
 
 def _interface() -> Interface:
     return Interface(
-        actions=(ActionSpec("pump", (), "m3/h", 0.0, 100.0),),
+        actions=(ActionSpec("pump", (), "m3/h", 0.0, 100.0, "m3/h", 0.0, 100.0),),
         exogenous=(
             ExogenousSpec("inlet", "stream.inlet", fields={
                 "flow": FieldSpec((), "m3/h", 0.0, 100.0),

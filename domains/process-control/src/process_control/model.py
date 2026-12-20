@@ -18,7 +18,7 @@ from process_control.integration import DEFAULT_BUDGET, PROJECTION, AdvanceBudge
 from process_control.integration_records import AdvanceStatus, IntegrationContext
 from process_control.measurements import ActuatorOutput, IntervalIntegral, MeasurementReference
 from process_control.streams import Stream
-from process_control.unit_registry import validate_unit
+from process_control.unit_registry import convert_unit, unit_definition, validate_unit
 
 
 @dataclass(frozen=True)
@@ -45,10 +45,16 @@ class ActionSpec:
     unit: str
     low: float | tuple[float, ...]
     high: float | tuple[float, ...]
+    field_unit: str
+    field_low: float | tuple[float, ...]
+    field_high: float | tuple[float, ...]
 
     def __post_init__(self) -> None:
         _validate_name(self.name, "action")
         FieldSpec(self.shape, self.unit, self.low, self.high)
+        FieldSpec(self.shape, self.field_unit, self.field_low, self.field_high)
+        if unit_definition(self.unit).dimension != unit_definition(self.field_unit).dimension:
+            raise ValueError(f"action {self.name!r} unit {self.unit!r} does not match field unit {self.field_unit!r}")
 
 
 @dataclass(frozen=True)
@@ -219,6 +225,8 @@ class _Actuator:
     """An actuator realizing a routed signal, commanded by an action, a loop or neither (held at its output)."""
 
     actuator: IntervalActuator | IntegratedActuator
+    unit: str
+    field_unit: str
     action: str | None = None
     active_signal: str | None = None
 
@@ -274,7 +282,8 @@ class BoundModel:
                 actuator_params = _with_signals(actuator_params, {"active": inputs[actuator.active_signal] >= 0.5})
             actuator_states[name] = actuator.actuator.reset(actuator_params)
         for name, actuator in self.actuators.items():
-            inputs[name] = actuator.actuator.output(actuator_states[name])
+            output = actuator.actuator.output(actuator_states[name])
+            inputs[name] = convert_unit(output, actuator.unit, actuator.field_unit)
         sensor_inputs = inputs | _actuator_output_values(self.actuators, actuator_states)
         parameterized = _parameterized_flowsheet(self.flowsheet, params)
         initial_checks = parameterized._guarded_system(inlets, inputs | context.modes).check(plant, context)
@@ -353,15 +362,23 @@ class BoundModel:
             action_value = jnp.asarray(action[spec.name])
             if action_value.shape != spec.shape:
                 raise ValueError(f"action {spec.name!r} must have shape {spec.shape}, got {action_value.shape}")
+        raw_field_actions = {
+            spec.name: convert_unit(action[spec.name], spec.unit, spec.field_unit) for spec in self.specs.actions
+        }
+        source_actions = {
+            spec.name: jnp.clip(jnp.asarray(action[spec.name]), jnp.asarray(spec.low), jnp.asarray(spec.high))
+            for spec in self.specs.actions
+        }
+        field_actions = {spec.name: convert_unit(source_actions[spec.name], spec.unit, spec.field_unit) for spec in self.specs.actions}
         action_clipped = {
             spec.name: jnp.any(
-                (jnp.asarray(action[spec.name]) < jnp.asarray(spec.low))
-                | (jnp.asarray(action[spec.name]) > jnp.asarray(spec.high))
+                (raw_field_actions[spec.name] < jnp.asarray(spec.field_low))
+                | (raw_field_actions[spec.name] > jnp.asarray(spec.field_high))
             )
             for spec in self.specs.actions
         }
         action = {
-            spec.name: jnp.clip(jnp.asarray(action[spec.name]), jnp.asarray(spec.low), jnp.asarray(spec.high))
+            spec.name: jnp.clip(field_actions[spec.name], jnp.asarray(spec.field_low), jnp.asarray(spec.field_high))
             for spec in self.specs.actions
         }
         inlets, inputs, exogenous_valid = self._resolve_exogenous(exogenous)
@@ -385,7 +402,7 @@ class BoundModel:
             commands[loop.actuator] = command
         for name, actuator in self.actuators.items():
             if actuator.action is not None:
-                commands[name] = action[actuator.action]
+                commands[name] = source_actions[actuator.action]
         actuators_valid = (
             jnp.all(jnp.stack([jnp.all(jnp.isfinite(command)) for command in commands.values()]))
             if commands
@@ -409,13 +426,13 @@ class BoundModel:
                     raise ValueError(f"continuous actuator {name!r} returned mismatched state or signal names")
                 continuous_inputs[state_name] = signal
                 continuous_actuators[name] = signal
-                inputs[name] = signal.output(signal.state)
+                inputs[name] = convert_unit(signal.output(signal.state), actuator.unit, actuator.field_unit)
             else:
                 new_state, realized = adapter.apply(
                     actuator_states[name], command, actuator_params, jnp.asarray(self.control_period)
                 )
                 actuator_states[name] = new_state
-                inputs[name] = realized
+                inputs[name] = convert_unit(realized, actuator.unit, actuator.field_unit)
         parameterized = _parameterized_flowsheet(self.flowsheet, params)
         advanced = parameterized.advance(
             handle._state.plant,
@@ -447,7 +464,10 @@ class BoundModel:
                 advanced.state[continuous.state_name],
                 handle._state.actuator_states[name],
             )
-            inputs[continuous.signal] = self.actuators[name].actuator.output(actuator_states[name])
+            actuator = self.actuators[name]
+            inputs[continuous.signal] = convert_unit(
+                actuator.actuator.output(actuator_states[name]), actuator.unit, actuator.field_unit
+            )
         sensor_inputs = inputs | _actuator_output_values(self.actuators, actuator_states)
         report = parameterized.report(report_state, inlets, inputs | report_context.modes)
         for name, actuator in self.actuators.items():

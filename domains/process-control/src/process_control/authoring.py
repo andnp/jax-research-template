@@ -91,11 +91,14 @@ class Action:
     actuator: IntervalActuator | IntegratedActuator | None = None
     params: object = None
     active: Exogenous | None = None
+    output_unit: str | None = None
 
     def __post_init__(self) -> None:
         if not self.name:
             raise ValueError("action name must not be empty")
         unit_definition(self.unit)
+        if self.output_unit is not None:
+            unit_definition(self.output_unit)
         _check_bounds(f"action {self.name!r}", self.low, self.high)
         _check_active(f"action {self.name!r}", self.active)
 
@@ -347,21 +350,41 @@ class Plant:
         actions: list[ActionSpec] = []
         exogenous = [_inlet_spec(name, inlet, flowsheet) for name, inlet in self.inlets.items()]
         _, declarations, shared = self._input_signals()
+        input_fields = self._input_fields()
         written = set(declarations)
         for signal, declared in declarations.items():
             match declared:
-                case Action(name=name, unit=unit, low=low, high=high, actuator=actuator, active=active):
+                case Action(name=name, unit=unit, low=low, high=high, actuator=actuator, active=active, output_unit=output_unit):
                     if low is None or high is None:
                         raise ValueError(f"action {name!r} needs low and high to bind")
-                    actuators[signal] = _Actuator(_realized(actuator), name, _signal_of(active, shared))
-                    actions.append(ActionSpec(name, (), unit, low, high))
+                    field_unit = _scalar_input_unit(input_fields[signal], signal)
+                    try:
+                        field_low = float(convert_unit(low, unit, field_unit))
+                        field_high = float(convert_unit(high, unit, field_unit))
+                    except ValueError as error:
+                        raise ValueError(
+                            f"input {signal!r} for action {name!r} declares {unit!r} but its field expects {field_unit!r}"
+                        ) from error
+                    actuator_unit = unit if output_unit is None else output_unit
+                    try:
+                        convert_unit(0.0, actuator_unit, field_unit)
+                    except ValueError as error:
+                        raise ValueError(
+                            f"actuator output for input {signal!r} uses {actuator_unit!r} but its field expects {field_unit!r}"
+                        ) from error
+                    actuators[signal] = _Actuator(
+                        _realized(actuator), actuator_unit, field_unit, name, _signal_of(active, shared)
+                    )
+                    actions.append(ActionSpec(name, (), unit, low, high, field_unit, field_low, field_high))
                 case Exogenous(name=name, unit=unit, low=low, high=high, shape=shape):
                     exogenous.append(ExogenousSpec(name, signal, shape, unit, low, high))
                 case Setting():
-                    actuators[signal] = _Actuator(_realized(None))
+                    field_unit = _scalar_input_unit(input_fields[signal], signal)
+                    actuators[signal] = _Actuator(_realized(None), unit=field_unit, field_unit=field_unit)
                 case PIDLoop(
                     name=name,
                     measurement=measurement,
+                    unit=unit,
                     actuator=actuator,
                     setpoint=setpoint,
                     controller=controller,
@@ -370,7 +393,16 @@ class Plant:
                 ):
                     if measurement not in measured:
                         raise ValueError(f"loop {name!r} measures undeclared {measurement!r}")
-                    actuators[signal] = _Actuator(_realized(actuator), active_signal=_signal_of(active, shared))
+                    field_unit = _scalar_input_unit(input_fields[signal], signal)
+                    try:
+                        convert_unit(0.0, unit, field_unit)
+                    except ValueError as error:
+                        raise ValueError(
+                            f"input {signal!r} for loop {name!r} declares {unit!r} but its field expects {field_unit!r}"
+                        ) from error
+                    actuators[signal] = _Actuator(
+                        _realized(actuator), active_signal=_signal_of(active, shared), unit=unit, field_unit=field_unit
+                    )
                     setpoint_name = None if setpoint is None else setpoint.name
                     param_signals = {param: shared[exogenous.name] for param, exogenous in param_inputs.items()}
                     loops[name] = _Loop(controller, measurement, signal, setpoint_name, param_signals)
@@ -378,7 +410,26 @@ class Plant:
                         continue
                     if setpoint.low is None or setpoint.high is None:
                         raise ValueError(f"loop {name!r} setpoint needs low and high to bind")
-                    actions.append(ActionSpec(setpoint.name, (), setpoint.unit, setpoint.low, setpoint.high))
+                    measurement_unit = next(item.unit for item in self.measurements if item.name == measurement)
+                    try:
+                        field_low = float(convert_unit(setpoint.low, setpoint.unit, measurement_unit))
+                        field_high = float(convert_unit(setpoint.high, setpoint.unit, measurement_unit))
+                    except ValueError as error:
+                        raise ValueError(
+                            f"setpoint action {setpoint.name!r} declares {setpoint.unit!r} but measurement expects {measurement_unit!r}"
+                        ) from error
+                    actions.append(
+                        ActionSpec(
+                            setpoint.name,
+                            (),
+                            setpoint.unit,
+                            setpoint.low,
+                            setpoint.high,
+                            measurement_unit,
+                            field_low,
+                            field_high,
+                        )
+                    )
         for item in self.equipment:
             sampled = (*_held_outlets(item.unit).values(), *_sampled_inputs(item.unit))
             written.update(flowsheet.routes[item.name][port] for port in sampled)

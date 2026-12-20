@@ -74,7 +74,15 @@ def _build_model(config: PhNeutralizationConfig) -> BoundModel:
 
     def pump(name: str, high: float) -> Action:
         params = PumpInstrumentParams(jnp.asarray(high), jnp.asarray(config.turndown), jnp.asarray(config.dose_line_delay))
-        return Action(name, "mol/min", 0.0, high, MeteringPumpInstrument(config.dt, config.dose_line_delay), params)
+        return Action(
+            name,
+            "mol/min",
+            0.0,
+            high,
+            MeteringPumpInstrument(config.dt, config.dose_line_delay),
+            params,
+            output_unit="mol/h",
+        )
 
     def stage(name: str, unit: ReactiveCSTR, volume: float, signal: str, dose: Action) -> Equipment:
         return Equipment(

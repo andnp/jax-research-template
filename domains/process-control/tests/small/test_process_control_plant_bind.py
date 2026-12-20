@@ -123,6 +123,29 @@ def test_setting_values_convert_to_the_target_input_field_unit() -> None:
     assert float(sensors["LT"]) == pytest.approx((4.0 + 0.06) / AREA_M2)
 
 
+def test_action_bounds_and_values_convert_to_the_target_input_field_unit() -> None:
+    """A drain action declared in L/min is converted to the tank's m³/h input."""
+    plant = _plant(_level(), Action("drain", "L/min", 60.0, 600.0))
+    model = plant.bind((60.0, "s"), 1, _initial)
+    spec = model.specs.actions[0]
+    params = model.default_params()
+    handle, _, _ = model.init(jax.random.key(0), params, {"feed_flow": jnp.asarray(0.0)})
+
+    _, sensors, _ = model.step(handle, {"drain": jnp.asarray(120.0)}, {"feed_flow": jnp.asarray(0.0)}, jax.random.key(1), params)
+
+    assert (spec.unit, spec.field_unit) == ("L/min", "m3/h")
+    assert (spec.low, spec.high, spec.field_low, spec.field_high) == pytest.approx((60.0, 600.0, 3.6, 36.0))
+    assert float(sensors["LT"]) == pytest.approx((4.0 - 7.2 / 60.0) / AREA_M2)
+
+
+def test_action_unit_must_match_its_input_field_dimension() -> None:
+    """A mass flow command cannot bind to a volume flow field."""
+    plant = _plant(_level(), Action("drain", "kg/h", 0.0, 10.0))
+
+    with pytest.raises(ValueError, match="input 'T.q_out' for action 'drain' declares 'kg/h' but its field expects 'm3/h'"):
+        plant.bind((60.0, "s"), 1, _initial)
+
+
 def test_bound_plant_steps_with_settings_held_and_actions_clipped() -> None:
     """Feed 30 m3/h less a drain clipped to 50 m3/h for one minute lowers 4 m3 by 1/3 m3."""
     with jax.enable_x64(True):
@@ -447,8 +470,8 @@ class _SampledTemperatureReactor(ReactiveCSTR):
     """A reactor that samples its own 300 K context temperature once per interval."""
 
     @property
-    def sampled_inputs(self) -> Mapping[str, SampledInputSpec]:
-        return {"temperature_k": SampledInputSpec((), "K")}
+    def sampled_input_ports(self) -> tuple[str, ...]:
+        return ("temperature_k",)
 
     def sample(self, state: object, inlets: Mapping[str, Stream], inputs: Mapping[str, jax.Array], params: object) -> Mapping[str, jax.Array]:
         del state, inlets, inputs, params

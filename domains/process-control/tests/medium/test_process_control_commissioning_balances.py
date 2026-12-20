@@ -68,27 +68,27 @@ def _build_constant_flow_recycle(
     params_a = HoldupParams(
         0.0,
         PrismaticGeometry(1.0),
-        draw_law_params={"p12": 1.0},
+        draw_law_params={"p12": 100.0},
     )
     params_b = HoldupParams(
         0.0,
         PrismaticGeometry(1.0),
         draw_law_params={
-            "recycle": 1.0,
-            "product": 1.0,
+            "recycle": 100.0,
+            "product": 100.0,
         },
     )
     equipment = (
         source,
         Equipment(
             "A", vessel_a, params_a, holdup_policy(vessel_a),
-            {"u_p12": Action("p12", "m3/h", 0.0, 100.0), "temperature_k": temperature},
+            {"u_p12": Action("p12", "dimensionless", 0.0, 1.0), "temperature_k": temperature},
         ),
         Equipment(
             "B", vessel_b, params_b, holdup_policy(vessel_b),
             {
-                "u_recycle": Action("recycle", "m3/h", 0.0, 100.0),
-                "u_product": Action("product", "m3/h", 0.0, 100.0),
+                "u_recycle": Action("recycle", "dimensionless", 0.0, 1.0),
+                "u_product": Action("product", "dimensionless", 0.0, 1.0),
                 "temperature_k": temperature,
             },
         ),
@@ -138,7 +138,12 @@ def _build_constant_flow_recycle(
         ),
     )
     hourly = {name: rate * 60.0 for name, rate in FLOW_M3_PER_MIN.items()}
-    actions = {name: jnp.full((INTERVALS,), hourly[name]) for name in hourly}
+    actions = {
+        "fresh": jnp.full((INTERVALS,), hourly["fresh"]),
+        "p12": jnp.full((INTERVALS,), hourly["p12"] / 100.0),
+        "recycle": jnp.full((INTERVALS,), hourly["recycle"] / 100.0),
+        "product": jnp.full((INTERVALS,), hourly["product"] / 100.0),
+    }
     initial = {
         "A.volume_m3": jnp.asarray(10.0),
         "A.amount_coordinates": jnp.asarray([10.0 * tracer_concentration]),
