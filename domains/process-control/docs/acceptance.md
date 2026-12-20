@@ -27,7 +27,7 @@ No base class is needed. `run_acceptance` uses:
 - `sensors(state)`: readings at a boundary, without advancing.
 - `inventories(state)`: the inventory per scope, such as `tank.water`.
 
-A `Step` holds the next state, the sensor readings, the signed transfers over the interval (positive into the scope), and the status flags `held`, `sensors_valid`, `exogenous_valid` and `plant_valid`. A missing flag makes the gate unavailable.
+A `Step` holds the next state, the sensor readings, the signed transfers over the interval (positive into the scope), and the status flags `held`, `sensors_valid`, `exogenous_valid` and `plant_valid`. A missing flag makes the gate unavailable. Bound-model steps also report `exogenous_in_range` as a plausibility diagnostic; it does not make a finite input invalid.
 
 The keyword arguments of `Tank` inject the faults G7 uses; the defaults are the reference model.
 

@@ -114,7 +114,7 @@ Thresholds are inherited from the trials as proposals (level RMSE 2 mm, peak 5 m
 
 **G7 Fault injection (suite self-test).** Run on the reference build with deliberate faults, each of which must be rejected at build or must fail a gate: depth returned as volume (Iris); period 2 minutes against 2 s data (roadmap M5d item 7); L/min used for m³/h; LT11 and LT12 swapped; two nodes reading `q_outlet`; a mistyped fit path; command in V with a 10x scale error; sensor delay given in seconds where hours are expected. The gate passes only if every fault is detected. An undetected fault fails the gate and blocks the suite, not just the build.
 
-**G8 Interval accounting.** Counts pass, held, invalid, failed and unavailable intervals per gate. The counts are recomputed independently from raw per-step status. Negative controls: injected NaN exogenous must count as invalid, not pass; a build that holds the last good sensor while reporting `held=False` must be counted as held.
+**G8 Interval accounting.** Counts pass, held, invalid, failed and unavailable intervals per gate. The counts are recomputed independently from raw per-step status. `exogenous_valid` means finite input; the optional `exogenous_in_range` plausibility diagnostic does not count a finite range excursion as invalid. Negative controls: injected NaN exogenous must count as invalid, not pass; a build that holds the last good sensor while reporting `held=False` must be counted as held.
 
 ### 3. Out of scope
 

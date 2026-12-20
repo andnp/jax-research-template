@@ -71,20 +71,12 @@ batched_levels = jax.jit(jax.vmap(lambda commands: levels(fitted_coefficient, co
 `ParameterSpace.encode` and `decode` against a short level trace, then checks recovery of the synthetic
 coefficient. The batched rollout starts each command sequence from the same vessel state.
 
-Save fitted results as physical parameter values. `FrozenFit` binds the ordered names, paths and units to
-the values; it does not store optimizer normalization scales. A later wider search bound or changed scale
-therefore keeps the same fit identity, while a changed path or unit requires a new fit.
-
-```python
-from pathlib import Path
-from process_control.sysid.frozen_fit import FrozenFit
-
-frozen = FrozenFit.from_vector(space, jnp.asarray([fitted_coefficient]))
-frozen.save(Path("vessel-fit.json"))
-loaded = FrozenFit.load(Path("vessel-fit.json"))
-fit_params = loaded.apply(space, base)
-build = pc.BoundModelBuild(model, space, {}, frozen_fit=loaded)
-```
+Save fitted results as physical parameter values. Import `FrozenFit` from
+`process_control.sysid.frozen_fit`, then call `FrozenFit.from_vector(space, jnp.asarray([fitted_coefficient]))`,
+save it with `save(Path(...))`, and later restore it with `FrozenFit.load(Path(...))`. Apply it to `base` with
+`loaded.apply(space, base)` or pass it to `BoundModelBuild(..., frozen_fit=loaded)`. The fit records ordered
+names, paths and units; it does not store optimizer normalization scales. A wider search bound or changed
+scale therefore keeps the same fit identity, while a changed path or unit requires a new fit.
 
 `from_vector` takes decoded physical values, not normalized optimizer coordinates. `BoundModelBuild` applies
 the frozen values to its parameter vector and can use that vector for `initial_state` or compilation.
@@ -378,9 +370,10 @@ those candidates from elite updates. A finite score still requires a separate ac
 not commit a valid step: it held the last good state, produced an invalid sensor, or received invalid
 exogenous input. Overflow itself is expected plant behavior and does not count as a failed row. Inspect
 `replay.arrays.status.reason`, `event_index`, `retries`, `completed_time_h`, `plant_valid`,
-`sensors_valid`, and `exogenous_valid` to find the cause. Exogenous rows outside their declared bounds
-are invalid and appear in `replay.arrays.status.exogenous_valid`; the inlet bound must cover the cited
-inlet envelope, not the pump's separate operating range.
+`sensors_valid`, and `exogenous_valid` to find the cause. Nonfinite exogenous rows are invalid and safely
+substituted. Finite rows outside their declared plausibility bounds remain valid and appear as
+`exogenous_in_range=False`; they do not hold the plant state. Use that diagnostic to review the declared
+input envelope separately from model validity.
 
 In a separate 96 m², 3.6 m overflow reproduction, same-row comparison peaked at 0.5396 m. Aligning
 point samples to the next boundary while leaving the recorded balance clipped at zero still left a
