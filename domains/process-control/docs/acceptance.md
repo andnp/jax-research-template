@@ -275,3 +275,7 @@ Recommendation: for tolerances at or below about 1e-6, run the whole check in fl
 - Recycle and spill need no special handling. A recycle is an inlet port fed from another node's outlet, and a spill is an outlet port. Both become transfers under the holdup's scopes, so they close automatically.
 
 To read the derived scopes, use `build.closure_scopes` and `build.transfer_units`, and pass the scopes to `ClosureInput`. Extra scopes or transfer routes go in `additional_inventory_specs` and `additional_transfer_routes`. They cannot redefine a holdup's scope, and transfer keys must be unique.
+
+## Fault cases
+
+Each `FaultCase(name, run)` takes a zero-argument callable. The callable builds the faulted model, runs `run_acceptance` on it with the same inputs as the reference and no `faults`, and returns `.results`. No wrapper class is needed. The minimal form is `FaultInput(cases=(FaultCase("name", lambda: run_acceptance(configure(FaultedBuild())).results),))`, as in the example above. Leave `faults` out of the inner config, or the check recurses. Fault names must be unique.
