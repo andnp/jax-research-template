@@ -52,6 +52,7 @@ def test_shared_status_helpers_report_initial_status_fields() -> None:
         "plant_valid",
         "sensors_valid",
         "exogenous_valid",
+        "exogenous_in_range",
     }
 
 
@@ -150,5 +151,6 @@ def _status(code: AdvanceStatus | jax.Array = AdvanceStatus.SUCCESS, held: bool 
         plant_valid=jnp.asarray(code == AdvanceStatus.SUCCESS),
         sensors_valid=jnp.asarray(True),
         exogenous_valid=jnp.asarray(True),
+        exogenous_in_range=jnp.asarray(True),
         held_last_good=jnp.asarray(held),
     )

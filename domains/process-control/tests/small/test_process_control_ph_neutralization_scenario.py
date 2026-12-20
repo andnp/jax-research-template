@@ -59,6 +59,7 @@ def test_scenario_key_reproduces_one_stream_draw_and_changes_another() -> None:
             plant_valid=jnp.asarray(True),
             sensors_valid=jnp.asarray(True),
             exogenous_valid=jnp.asarray(True),
+            exogenous_in_range=jnp.asarray(True),
             held_last_good=jnp.asarray(False),
         ),
         last_observation=jnp.zeros((5,)),

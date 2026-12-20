@@ -15,6 +15,9 @@ from process_control_benchmarks.equalization_tank import (
     make_equalization_environment,
 )
 
+# A finite storm mean whose sampled float32 inflow overflows to inf, so the interval it lands in is invalid.
+OVERFLOWING_MAGNITUDE = float(jnp.finfo(jnp.float32).max)
+
 
 def _state_with_rain_storm(
     state: EnvState[Handle, EqualizationScenarioState], magnitude: float, duration: int
@@ -157,9 +160,10 @@ def test_equalization_continues_past_old_episode_boundary() -> None:
 
 
 def test_equalization_held_failure_continues_mid_decision() -> None:
-    """Invalid exogenous input holds later decision intervals and returns finite telemetry.
+    """A non-finite exogenous input holds later decision intervals and returns finite telemetry.
 
-    A two-interval decision verifies the failed first interval prevents the second advance.
+    A two-interval decision verifies the failed first interval prevents the second advance. Only non-finite
+    inputs are invalid; a finite value outside its declared range is reported but still advances the plant.
     """
     env = make_equalization_environment(
         EqualizationTankConfig(
@@ -170,7 +174,7 @@ def test_equalization_held_failure_continues_mid_decision() -> None:
     )
     params = env.default_params()
     _, state = env.reset(jax.random.key(91), params)
-    state = _state_with_rain_storm(state, magnitude=100.0, duration=3)
+    state = _state_with_rain_storm(state, magnitude=float("nan"), duration=3)
 
     observation, _, reward, done, info = env.step(
         jax.random.key(92), state, jnp.asarray((75.0,)), params
@@ -356,7 +360,7 @@ def test_equalization_held_later_interval_keeps_only_valid_reward_and_metrics() 
         EqualizationTankConfig(
             **shared,
             decision_intervals=2,
-            disturbance_specs=(DisturbanceSpec(DISTURBANCE_RAIN_STORM, 0.5, 20.0, 1.0),),
+            disturbance_specs=(DisturbanceSpec(DISTURBANCE_RAIN_STORM, 0.5, OVERFLOWING_MAGNITUDE, 1.0),),
         )
     )
     key = jax.random.PRNGKey(3)

@@ -59,6 +59,8 @@ class ActionSpec:
 
 @dataclass(frozen=True)
 class ExogenousSpec:
+    """An input declaration whose low/high values describe plausibility, not a hard validity gate."""
+
     name: str
     target: str
     field_unit: str | None
@@ -155,6 +157,7 @@ class StepStatus:
     plant_valid: jax.Array
     sensors_valid: jax.Array
     exogenous_valid: jax.Array
+    exogenous_in_range: jax.Array
     held_last_good: jax.Array
     substep_sensors: Mapping[str, jax.Array] = field(default_factory=dict)
     action_clipped: Mapping[str, jax.Array] = field(default_factory=dict)
@@ -286,7 +289,7 @@ class BoundModel:
         self, key: jax.Array, params: Params, exogenous: Mapping[str, object]
     ) -> tuple[Handle, dict[str, jax.Array], StepStatus]:
         self._validate_params(params)
-        inlets, inputs, exogenous_valid = self._resolve_exogenous(exogenous)
+        inlets, inputs, exogenous_valid, exogenous_in_range = self._resolve_exogenous(exogenous)
         plant = self.initial_state(params, inlets)
         context = self.flowsheet.initial_context(self.initial_modes)
         actuator_states: dict[str, object] = {}
@@ -341,6 +344,7 @@ class BoundModel:
             plant_valid=plant_valid,
             sensors_valid=sensors_valid,
             exogenous_valid=exogenous_valid,
+            exogenous_in_range=exogenous_in_range,
             reason=initial_checks.reason,
             action_clipped={spec.name: jnp.asarray(False) for spec in self.specs.actions},
             projection_delta=jax.tree.map(jnp.zeros_like, plant),
@@ -395,7 +399,7 @@ class BoundModel:
             spec.name: jnp.clip(field_actions[spec.name], jnp.asarray(spec.field_low), jnp.asarray(spec.field_high))
             for spec in self.specs.actions
         }
-        inlets, inputs, exogenous_valid = self._resolve_exogenous(exogenous)
+        inlets, inputs, exogenous_valid, exogenous_in_range = self._resolve_exogenous(exogenous)
         commands: dict[str, jax.Array] = {}
         controller_states = dict(handle._state.controller_states)
         for name, loop in self.loops.items():
@@ -595,6 +599,7 @@ class BoundModel:
             plant_valid=advanced.status == AdvanceStatus.SUCCESS,
             sensors_valid=sensors_valid,
             exogenous_valid=exogenous_valid,
+            exogenous_in_range=exogenous_in_range,
             held_last_good=~success,
             substep_sensors=substep_sensors,
             action_clipped=action_clipped,
@@ -658,13 +663,14 @@ class BoundModel:
 
     def _resolve_exogenous(
         self, values: Mapping[str, object]
-    ) -> tuple[dict[str, Stream], dict[str, jax.Array], jax.Array]:
+    ) -> tuple[dict[str, Stream], dict[str, jax.Array], jax.Array, jax.Array]:
         expected = {spec.name for spec in self.specs.exogenous}
         if set(values) != expected:
             raise ValueError(f"exogenous values must be exactly {sorted(expected)}, got {sorted(values)}")
         inlets: dict[str, Stream] = {}
         inputs: dict[str, jax.Array] = {}
         validity: list[jax.Array] = []
+        in_range: list[jax.Array] = []
         for spec in self.specs.exogenous:
             value = values[spec.name]
             if spec.fields is not None:
@@ -678,9 +684,10 @@ class BoundModel:
                         raise ValueError(
                             f"stream {spec.name!r} field {field_name!r} must have shape {field_spec.shape}, got {field_value.shape}"
                         )
-                    field_value, field_valid = _bounded_exogenous_value(field_value, field_spec)
+                    field_value, field_valid, field_in_range = _bounded_exogenous_value(field_value, field_spec)
                     resolved_fields[field_name] = field_value
                     validity.append(field_valid)
+                    in_range.append(field_in_range)
                 port = self.flowsheet.external_inlets[spec.target]
                 port_spec = self.flowsheet.nodes[port.node].unit.inlet_ports[port.port]
                 inlets[spec.target] = Stream(
@@ -699,13 +706,15 @@ class BoundModel:
                     raise ValueError(f"exogenous signal {spec.name!r} requires bounds")
                 if spec.field_unit is None:
                     raise ValueError(f"exogenous signal {spec.name!r} requires a field unit")
-                signal, signal_valid = _bounded_exogenous_value(
+                signal, signal_valid, signal_in_range = _bounded_exogenous_value(
                     signal, FieldSpec(spec.shape, spec.unit, spec.low, spec.high)
                 )
                 validity.append(signal_valid)
+                in_range.append(signal_in_range)
                 inputs[spec.target] = convert_unit(signal, spec.unit, spec.field_unit)
         exogenous_valid = jnp.all(jnp.stack(validity)) if validity else jnp.asarray(True)
-        return inlets, inputs, exogenous_valid
+        exogenous_in_range = jnp.all(jnp.stack(in_range)) if in_range else jnp.asarray(True)
+        return inlets, inputs, exogenous_valid, exogenous_in_range
 
 
 def _bind(
@@ -816,6 +825,7 @@ def _status(
     plant_valid: jax.Array,
     sensors_valid: jax.Array,
     exogenous_valid: jax.Array,
+    exogenous_in_range: jax.Array,
     reason: jax.Array,
     action_clipped: Mapping[str, jax.Array],
     projection_delta: Mapping[str, object],
@@ -833,6 +843,7 @@ def _status(
         plant_valid=jnp.asarray(plant_valid),
         sensors_valid=jnp.asarray(sensors_valid),
         exogenous_valid=jnp.asarray(exogenous_valid),
+        exogenous_in_range=jnp.asarray(exogenous_in_range),
         held_last_good=jnp.asarray(held),
         action_clipped=action_clipped,
         projection_delta=projection_delta,
@@ -844,7 +855,7 @@ def _observe_projection(raw: Mapping[str, object], projected: Mapping[str, objec
     return jax.tree.map(jnp.subtract, projected, raw)
 
 
-def _bounded_exogenous_value(value: jax.Array, spec: FieldSpec) -> tuple[jax.Array, jax.Array]:
+def _bounded_exogenous_value(value: jax.Array, spec: FieldSpec) -> tuple[jax.Array, jax.Array, jax.Array]:
     low = jnp.asarray(spec.low)
     high = jnp.asarray(spec.high)
     dtype = jnp.result_type(value, low, high)
@@ -852,9 +863,10 @@ def _bounded_exogenous_value(value: jax.Array, spec: FieldSpec) -> tuple[jax.Arr
     low = low.astype(dtype)
     high = high.astype(dtype)
     finite = jnp.isfinite(value)
-    valid = jnp.all(finite & (value >= low) & (value <= high))
-    safe = jnp.clip(jnp.where(finite, value, low), low, high)
-    return jnp.where(valid, value, jax.lax.stop_gradient(safe)), valid
+    valid = jnp.all(finite)
+    in_range = jnp.all(finite & (value >= low) & (value <= high))
+    safe = jnp.where(finite, value, jax.lax.stop_gradient(low))
+    return safe, valid, in_range
 
 
 def _parameterized_flowsheet(flowsheet: Flowsheet, params: Params):

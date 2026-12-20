@@ -1343,6 +1343,7 @@ def test_bound_model_holds_last_good_state_for_invalid_exogenous_input():
     assert status.held_last_good
     assert status.integration_status == AdvanceStatus.SUCCESS
     assert not bool(status.exogenous_valid)
+    assert not bool(status.exogenous_in_range)
     assert status.sensors_valid
     assert jnp.isfinite(sensors["level"])
     assert jnp.array_equal(sensors["level"], initial_sensors["level"])
@@ -1351,6 +1352,7 @@ def test_bound_model_holds_last_good_state_for_invalid_exogenous_input():
     )
     assert compiled_status.held_last_good
     assert not bool(compiled_status.exogenous_valid)
+    assert not bool(compiled_status.exogenous_in_range)
     assert compiled_status.sensors_valid
     assert jnp.isfinite(compiled_sensors["level"])
     assert jnp.array_equal(compiled_sensors["level"], initial_sensors["level"])
@@ -1362,8 +1364,8 @@ def test_bound_model_holds_last_good_state_for_invalid_exogenous_input():
     assert jnp.array_equal(failed_count, initial_count)
 
 
-def test_bound_model_holds_last_good_state_for_out_of_bounds_signal():
-    """A finite signal outside its declared range is clipped for evaluation and reported as invalid."""
+def test_bound_model_reports_out_of_range_signal_without_invalidating_it():
+    """A finite signal outside its plausibility range remains valid and reaches the model."""
     model = _equalization_model()
     params = model.default_params()
     key = jax.random.key(108)
@@ -1375,11 +1377,30 @@ def test_bound_model_holds_last_good_state_for_out_of_bounds_signal():
         handle, {"outlet": jnp.asarray(50.0)}, invalid, key, params
     )
 
-    assert status.held_last_good
-    assert not bool(status.exogenous_valid)
+    assert not status.held_last_good
+    assert bool(status.exogenous_valid)
+    assert not bool(status.exogenous_in_range)
     assert status.sensors_valid
-    assert jnp.array_equal(sensors["level"], initial_sensors["level"])
-    assert model.inspect(next_handle)["step_count"].value == 0
+    assert sensors["level"] > initial_sensors["level"]
+    assert model.inspect(next_handle)["step_count"].value == 1
+
+
+def test_bound_model_advances_on_out_of_range_stream_flow():
+    """A finite stream flow above its plausibility bound does not freeze the vessel."""
+    model = _equalization_model()
+    params = model.default_params()
+    key = jax.random.key(109)
+    handle, initial_sensors, _ = model.init(key, params, _inlet())
+
+    next_handle, sensors, status = model.step(
+        handle, {"outlet": jnp.asarray(50.0)}, _inlet(151.0), key, params
+    )
+
+    assert not status.held_last_good
+    assert bool(status.exogenous_valid)
+    assert not bool(status.exogenous_in_range)
+    assert sensors["level"] > initial_sensors["level"]
+    assert model.inspect(next_handle)["step_count"].value == 1
 
 
 def test_held_failed_capacity_step_has_finite_gradients_through_previous_state():

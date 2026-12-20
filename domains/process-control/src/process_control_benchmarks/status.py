@@ -17,6 +17,7 @@ def initial_status() -> StepStatus:
         plant_valid=jnp.asarray(True),
         sensors_valid=jnp.asarray(True),
         exogenous_valid=jnp.asarray(True),
+        exogenous_in_range=jnp.asarray(True),
         held_last_good=jnp.asarray(False),
     )
 
@@ -35,5 +36,6 @@ def status_info(status: StepStatus) -> dict[str, jax.Array]:
         "plant_valid": status.plant_valid,
         "sensors_valid": status.sensors_valid,
         "exogenous_valid": status.exogenous_valid,
+        "exogenous_in_range": status.exogenous_in_range,
         **{f"action_clipped/{name}": clipped for name, clipped in status.action_clipped.items()},
     }

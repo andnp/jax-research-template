@@ -272,6 +272,7 @@ def _status_flags(status: StepStatus) -> Mapping[str, jax.Array]:
         "held": status.held_last_good,
         "sensors_valid": status.sensors_valid,
         "exogenous_valid": status.exogenous_valid,
+        "exogenous_in_range": status.exogenous_in_range,
         "plant_valid": status.plant_valid,
     }
 

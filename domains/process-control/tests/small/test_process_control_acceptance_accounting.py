@@ -50,6 +50,7 @@ class Tank:
                 "held": jnp.array(False) if never_held else ~valid,
                 "sensors_valid": jnp.isfinite(new_reading),
                 "exogenous_valid": jnp.array(True) if self.fault == "nan_as_valid" else valid,
+                "exogenous_in_range": jnp.isfinite(feed) & (feed >= 0.0) & (feed <= 0.25),
                 "plant_valid": jnp.array(True) if self.fault == "nan_state" else jnp.isfinite(new_level),
             }
             if self.fault == "missing_flag":
@@ -103,6 +104,14 @@ def test_honest_build_passes_with_one_injected_nan_exogenous() -> None:
     assert result.verdict is Verdict.PASS
     assert result.evaluated == INTERVALS
     assert (result.held, result.invalid, result.failed) == (1, 1, 0)
+
+
+def test_range_diagnostic_does_not_make_finite_exogenous_invalid() -> None:
+    """G8 treats a plausible-range warning as diagnostic when the finite input advances the state."""
+    result = _run(Tank(), feed=[0.4, 0.2, 0.2, 0.2])
+
+    assert result.verdict is Verdict.PASS
+    assert (result.held, result.invalid, result.failed) == (0, 0, 0)
 
 
 def test_nan_exogenous_passed_as_valid_fails_on_exogenous_flag() -> None:

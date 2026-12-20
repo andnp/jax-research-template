@@ -113,10 +113,11 @@ def test_historian_round_trip_matches_bound_model_scan() -> None:
 
     result = replay_bound_model(model, params, trace, key)
     level = result.arrays.predicted_sensors["level"]
-    assert result.arrays.failure_count > 0
-    assert jnp.any(result.arrays.status.held_last_good)
+    assert result.arrays.failure_count == 0
+    assert not jnp.any(result.arrays.status.held_last_good)
+    assert not bool(result.arrays.status.exogenous_in_range[2])
     assert jnp.all(jnp.isfinite(level))
-    assert jnp.isnan(
+    assert jnp.isfinite(
         replay_rmse_sum(
             level[:, None],
             jnp.ones((level.shape[0], 1), dtype=bool),

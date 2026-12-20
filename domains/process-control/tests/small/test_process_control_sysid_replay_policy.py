@@ -90,6 +90,7 @@ def test_replay_failure_count_unions_overlapping_status_failures() -> None:
         plant_valid=jnp.ones(4, dtype=bool),
         sensors_valid=jnp.array([True, False, True, True]),
         exogenous_valid=jnp.array([True, True, False, True]),
+        exogenous_in_range=jnp.ones(4, dtype=bool),
         held_last_good=jnp.array([True, False, False, False]),
     )
     counts = count_replay_failures(status)
