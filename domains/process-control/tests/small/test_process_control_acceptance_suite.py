@@ -36,6 +36,7 @@ from process_control.acceptance import (
     run_acceptance,
     spill,
 )
+from process_control.acceptance.heldout import StateThreshold
 
 AREA_A = 2.0
 AREA_B = 1.5
@@ -227,6 +228,8 @@ def _config(build: TwoTanks, faults_input: FaultInput | None = None) -> Acceptan
                 "lt_a": SensorThreshold("m", rmse=0.002, peak=0.005),
                 "lt_b": SensorThreshold("m", rmse=0.002, peak=0.005),
             },
+            state_rows={("1",): jnp.asarray(_LEVEL_B) * AREA_B},
+            state_thresholds={("1",): StateThreshold(rmse=0.002, peak=0.005)},
         ),
         batched=BatchedInput(lanes=2, changed_lane=1, change_index=0, command="inflow_a", delta=1.0, first_affected=1),
         closure=ClosureInput(scopes=SCOPES, thresholds={"water": 1e-4}),

@@ -4,7 +4,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 from process_control.acceptance import Coordinate, GateResult, ParameterVector, Step, Verdict
-from process_control.acceptance.heldout import SensorThreshold, heldout_error
+from process_control.acceptance.heldout import SensorThreshold, StateThreshold, heldout_error
 
 AREA = 2.0
 DT = 1.0
@@ -25,40 +25,41 @@ class TankBuild:
     sensor_units: Mapping[str, str] = {"level": "m"}
     transfer_units: Mapping[str, str] = {"tank.water": "m3"}
 
-    def initial_state(self, params: jax.Array, initial: Mapping[str, jax.Array]) -> jax.Array:
-        return initial["level"]
+    def initial_state(self, params: jax.Array, initial: Mapping[str, jax.Array]) -> Mapping[str, Mapping[str, jax.Array]]:
+        return {"A": {"volume_m3": AREA * initial["level"]}}
 
     def compile(self, params: jax.Array):
         outflow_per_root_m = params[0] / 3600.0
 
         def transition(
-            level: jax.Array,
+            state: Mapping[str, Mapping[str, jax.Array]],
             action: Mapping[str, jax.Array],
             exogenous: Mapping[str, jax.Array],
             key: jax.Array,
         ) -> Step:
             del key
+            volume = state["A"]["volume_m3"]
 
             def rate(height: jax.Array) -> jax.Array:
                 outflow = outflow_per_root_m * jnp.sqrt(jnp.maximum(height, 0.0))
-                return (action["inflow"] - exogenous["evap"] - outflow) / AREA
+                return action["inflow"] - exogenous["evap"] - outflow
 
             step = DT / SUBSTEPS
-            new_level = level
+            new_volume = volume
             for _ in range(SUBSTEPS):
-                k1 = rate(new_level)
-                k2 = rate(new_level + 0.5 * step * k1)
-                k3 = rate(new_level + 0.5 * step * k2)
-                k4 = rate(new_level + step * k3)
-                new_level = new_level + step * (k1 + 2 * k2 + 2 * k3 + k4) / 6
+                k1 = rate(new_volume / AREA)
+                k2 = rate((new_volume + 0.5 * step * k1) / AREA)
+                k3 = rate((new_volume + 0.5 * step * k2) / AREA)
+                k4 = rate((new_volume + step * k3) / AREA)
+                new_volume = new_volume + step * (k1 + 2 * k2 + 2 * k3 + k4) / 6
 
             return Step(
-                state=new_level,
-                sensors={"level": new_level},
+                state={"A": {"volume_m3": new_volume}},
+                sensors={"level": new_volume / AREA},
                 transfers={"tank.water": action["inflow"] * DT},
                 status={
                     "held": jnp.array(False),
-                    "sensors_valid": jnp.isfinite(new_level),
+                    "sensors_valid": jnp.isfinite(new_volume),
                     "exogenous_valid": jnp.isfinite(exogenous["evap"]),
                     "plant_valid": jnp.array(True),
                 },
@@ -66,11 +67,11 @@ class TankBuild:
 
         return transition
 
-    def inventories(self, state: jax.Array) -> dict[str, jax.Array]:
-        return {"tank.water": AREA * state}
+    def inventories(self, state: Mapping[str, Mapping[str, jax.Array]]) -> dict[str, jax.Array]:
+        return {"tank.water": state["A"]["volume_m3"]}
 
-    def sensors(self, state: jax.Array) -> Mapping[str, jax.Array]:
-        return {"level": state}
+    def sensors(self, state: Mapping[str, Mapping[str, jax.Array]]) -> Mapping[str, jax.Array]:
+        return {"level": state["A"]["volume_m3"] / AREA}
 
 
 def _reference_levels(outflow_m3h: float) -> jax.Array:
@@ -106,6 +107,8 @@ def _run(
     *,
     exogenous: Mapping[str, jax.Array] | None = None,
     thresholds: Mapping[str, SensorThreshold] = THRESHOLDS,
+    state_rows: Mapping[tuple[str, ...], jax.Array] | None = None,
+    state_thresholds: Mapping[tuple[str, ...], StateThreshold] | None = None,
 ) -> GateResult:
     return heldout_error(
         TankBuild(),
@@ -115,6 +118,8 @@ def _run(
         exogenous={"evap": jnp.zeros((INTERVALS,))} if exogenous is None else exogenous,
         rows={"level": REFERENCE_LEVELS},
         thresholds=thresholds,
+        state_rows={} if state_rows is None else state_rows,
+        state_thresholds={} if state_thresholds is None else state_thresholds,
         key=jax.random.key(0),
     )
 
@@ -139,6 +144,34 @@ class TestFrozenFitError:
         assert "level" in result.reason
         assert result.worst_case is not None and result.worst_case > 1.0
 
+    def test_named_state_path_passes_with_its_own_boundary_rows_and_limits(self) -> None:
+        """A named nested state path is scored at all N+1 boundaries with its own limits."""
+        path = ("A", "volume_m3")
+        result = _run(
+            _vector(OUTLET),
+            thresholds={},
+            state_rows={path: AREA * REFERENCE_LEVELS},
+            state_thresholds={path: StateThreshold(rmse=0.002, peak=0.005)},
+        )
+
+        assert result.verdict is Verdict.PASS
+        assert result.evaluated == INTERVALS
+        assert result.worst_case is not None and result.worst_case < 1e-4
+
+    def test_named_state_path_uses_its_own_threshold(self) -> None:
+        """A state path outside its own threshold fails even when the sensor gate is omitted."""
+        path = ("A", "volume_m3")
+        rows = (AREA * REFERENCE_LEVELS).at[0].add(0.01)
+        result = _run(
+            _vector(OUTLET),
+            thresholds={},
+            state_rows={path: rows},
+            state_thresholds={path: StateThreshold(rmse=0.001, peak=0.001)},
+        )
+
+        assert result.verdict is Verdict.FAIL
+        assert "state A.volume_m3" in result.reason
+
     def test_non_finite_exogenous_input_counts_as_invalid_and_fails(self) -> None:
         """A NaN evaporation reading invalidates its interval and the gate must not pass."""
         evaporation = jnp.zeros((INTERVALS,)).at[2].set(jnp.nan)
@@ -161,6 +194,19 @@ class TestSensitivityProbe:
 
 
 class TestUnavailable:
+    def test_missing_state_path_is_unavailable(self) -> None:
+        """A requested state path absent from the build cannot receive a held-out verdict."""
+        path = ("missing", "state")
+        result = _run(
+            _vector(OUTLET),
+            thresholds={},
+            state_rows={path: AREA * REFERENCE_LEVELS},
+            state_thresholds={path: StateThreshold(rmse=0.002, peak=0.005)},
+        )
+
+        assert result.verdict is Verdict.UNAVAILABLE
+        assert "missing.state" in result.reason
+
     def test_sensor_unit_differing_from_threshold_unit_is_unavailable(self) -> None:
         """A threshold stated in millimetres cannot be compared with a build that reports the level in metres."""
         thresholds = {"level": SensorThreshold("mm", rmse=2.0, peak=5.0)}

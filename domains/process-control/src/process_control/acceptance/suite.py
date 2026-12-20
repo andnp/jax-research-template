@@ -28,7 +28,7 @@ import jax
 from process_control.acceptance import accounting, batched, boundary, closure, delay, faults, heldout, spill
 from process_control.acceptance.adapter import Build, ParameterVector
 from process_control.acceptance.faults import FaultCase
-from process_control.acceptance.heldout import SensorThreshold
+from process_control.acceptance.heldout import SensorThreshold, StateThreshold
 from process_control.acceptance.report import GateResult, Verdict, unavailable
 
 _GATE_BY_ID = {
@@ -53,10 +53,12 @@ class BoundaryInput:
 
 @dataclass(frozen=True, slots=True)
 class HeldoutInput:
-    """Held-out recorded rows for G2 and the per-sensor limits they must meet."""
+    """Held-out sensor and state rows with their independent error limits."""
 
     rows: Mapping[str, jax.Array]
     thresholds: Mapping[str, SensorThreshold]
+    state_rows: Mapping[tuple[str, ...], jax.Array] = field(default_factory=dict)
+    state_thresholds: Mapping[tuple[str, ...], StateThreshold] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -252,6 +254,8 @@ def _heldout[ExogenousT](config: AcceptanceConfig[ExogenousT]) -> GateResult:
         exogenous=config.exogenous,
         rows=config.heldout.rows,
         thresholds=config.heldout.thresholds,
+        state_rows=config.heldout.state_rows,
+        state_thresholds=config.heldout.state_thresholds,
         key=config.key,
     )
 

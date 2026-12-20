@@ -29,6 +29,14 @@ class SensorThreshold:
     peak: float
 
 
+@dataclass(frozen=True, slots=True)
+class StateThreshold:
+    """Error limits for one dotted state path, in the state's native unit."""
+
+    rmse: float
+    peak: float
+
+
 def _stepped(coordinate: Coordinate, relative_step: float) -> float | None:
     """Value one step away that stays in range; a zero value steps across its range instead."""
     magnitude = relative_step * abs(coordinate.value)
@@ -44,6 +52,29 @@ def _trajectory(boundary: Mapping[str, jax.Array], sensors: Mapping[str, jax.Arr
     return jnp.concatenate((jnp.expand_dims(jnp.asarray(boundary[name]), 0), sensors[name]))
 
 
+def _state_leaf(state: PyTree, path: tuple[str, ...]) -> jax.Array:
+    """Resolve a state path using BoundModelBuild's dotted dict, attribute and sequence convention."""
+    for tree_path, leaf in jax.tree_util.tree_flatten_with_path(state)[0]:
+        parts: list[str] = []
+        for key in tree_path:
+            if isinstance(key, jax.tree_util.DictKey):
+                parts.append(str(key.key))
+            elif isinstance(key, jax.tree_util.GetAttrKey):
+                parts.append(key.name)
+            elif isinstance(key, jax.tree_util.SequenceKey):
+                parts.append(str(key.idx))
+            else:
+                raise ValueError(f"unsupported state path component {key!r}")
+        if tuple(parts) == path:
+            return jnp.asarray(leaf)
+    raise KeyError(".".join(path))
+
+
+def _state_trajectory(state0: PyTree, states: PyTree, path: tuple[str, ...]) -> jax.Array:
+    """Return one named state value at boundary 0 and after each interval."""
+    return jnp.concatenate((jnp.expand_dims(_state_leaf(state0, path), 0), _state_leaf(states, path)))
+
+
 def _replay[ExogenousT](
     build: Build[ExogenousT],
     values: jax.Array,
@@ -51,20 +82,20 @@ def _replay[ExogenousT](
     actions: Mapping[str, jax.Array],
     exogenous: ExogenousT,
     keys: jax.Array,
-) -> tuple[Mapping[str, jax.Array], Mapping[str, jax.Array], Mapping[str, jax.Array]]:
-    """Boundary-0 sensors, per-interval sensors and per-interval status for one parameter vector."""
+) -> tuple[PyTree, PyTree, Mapping[str, jax.Array], Mapping[str, jax.Array], Mapping[str, jax.Array]]:
+    """Initial state, state trajectory, boundary-0 sensors, interval sensors and status."""
     transition = build.compile(values)
     state0 = build.initial_state(values, initial)
 
     def advance(
         state: PyTree, inputs: tuple[Mapping[str, jax.Array], ExogenousT, jax.Array]
-    ) -> tuple[PyTree, tuple[Mapping[str, jax.Array], Mapping[str, jax.Array]]]:
+    ) -> tuple[PyTree, tuple[PyTree, Mapping[str, jax.Array], Mapping[str, jax.Array]]]:
         action, exogenous_step, step_key = inputs
         step = transition(state, action, exogenous_step, step_key)
-        return step.state, (step.sensors, step.status)
+        return step.state, (step.state, step.sensors, step.status)
 
-    _, (sensors, status) = jax.lax.scan(advance, state0, (actions, exogenous, keys))
-    return build.sensors(state0), sensors, status
+    _, (states, sensors, status) = jax.lax.scan(advance, state0, (actions, exogenous, keys))
+    return state0, states, build.sensors(state0), sensors, status
 
 
 def heldout_error[ExogenousT](
@@ -76,13 +107,17 @@ def heldout_error[ExogenousT](
     exogenous: ExogenousT,
     rows: Mapping[str, jax.Array],
     thresholds: Mapping[str, SensorThreshold],
+    state_rows: Mapping[tuple[str, ...], jax.Array] | None = None,
+    state_thresholds: Mapping[tuple[str, ...], StateThreshold] | None = None,
     key: jax.Array,
     relative_step: float = DEFAULT_RELATIVE_STEP,
     probe_tolerance: float = PROBE_TOLERANCE,
 ) -> GateResult:
-    """Replay held-out inputs with the frozen vector, then require every coordinate to move a named sensor."""
-    if not thresholds:
-        return unavailable(GATE, "no sensors were named for held-out error")
+    """Replay held-out inputs with the frozen vector, then require every coordinate to move a named target."""
+    state_rows = {} if state_rows is None else state_rows
+    state_thresholds = {} if state_thresholds is None else state_thresholds
+    if not thresholds and not state_thresholds:
+        return unavailable(GATE, "no sensors or state paths were named for held-out error")
     undeclared = sorted(name for name in thresholds if name not in build.sensor_units)
     if undeclared:
         return unavailable(GATE, f"build declares no unit for sensors {undeclared}")
@@ -104,9 +139,13 @@ def heldout_error[ExogenousT](
     if unperturbable:
         return unavailable(GATE, f"coordinates {unperturbable} cannot take a relative step inside their range")
 
+    if set(state_thresholds) - set(state_rows):
+        missing = sorted(set(state_thresholds) - set(state_rows))
+        return unavailable(GATE, f"no reference rows for state paths {missing}")
+
     intervals = jax.tree.leaves(actions)[0].shape[0]
     keys = jax.random.split(key, intervals)
-    boundary0, sensors, status = _replay(build, params.values, initial, actions, exogenous, keys)
+    state0, states, boundary0, sensors, status = _replay(build, params.values, initial, actions, exogenous, keys)
     unread = sorted(name for name in thresholds if name not in boundary0 or name not in sensors)
     if unread:
         return unavailable(GATE, f"build reads no sensors {unread}")
@@ -115,7 +154,10 @@ def heldout_error[ExogenousT](
         return unavailable(GATE, f"step status has no flags {missing_flags}")
 
     boundaries = intervals + 1
-    row_counts = sorted({jnp.shape(rows[name])[0] for name in thresholds})
+    row_counts = sorted(
+        {jnp.shape(rows[name])[0] for name in thresholds}
+        | {jnp.shape(state_rows[path])[0] for path in state_thresholds}
+    )
     held, invalid, failed = interval_counts(status)
     names = sorted(thresholds)
     if row_counts != [boundaries]:
@@ -131,11 +173,23 @@ def heldout_error[ExogenousT](
             worst_case=None,
         )
 
-    errors = {name: _trajectory(boundary0, sensors, name) - rows[name] for name in names}
-    rmse = jnp.stack([jnp.sqrt(jnp.mean(errors[name] ** 2)) for name in names])
-    peak = jnp.stack([jnp.max(jnp.abs(errors[name])) for name in names])
-    rmse_limit = jnp.asarray([thresholds[name].rmse for name in names])
-    peak_limit = jnp.asarray([thresholds[name].peak for name in names])
+    targets: dict[str, tuple[jax.Array, jax.Array, float, float]] = {
+        f"sensor {name}": (_trajectory(boundary0, sensors, name), rows[name], thresholds[name].rmse, thresholds[name].peak)
+        for name in names
+    }
+    for path, limit in state_thresholds.items():
+        label = ".".join(path)
+        try:
+            actual = _state_trajectory(state0, states, path)
+        except KeyError:
+            return unavailable(GATE, f"build state has no path {label!r}")
+        targets[f"state {label}"] = (actual, state_rows[path], limit.rmse, limit.peak)
+    target_names = sorted(targets)
+    errors = {name: targets[name][0] - targets[name][1] for name in target_names}
+    rmse = jnp.stack([jnp.sqrt(jnp.mean(errors[name] ** 2)) for name in target_names])
+    peak = jnp.stack([jnp.max(jnp.abs(errors[name])) for name in target_names])
+    rmse_limit = jnp.asarray([targets[name][2] for name in target_names])
+    peak_limit = jnp.asarray([targets[name][3] for name in target_names])
     ratios = jnp.maximum(rmse / rmse_limit, peak / peak_limit)
     worst = int(jnp.argmax(ratios))
     worst_case = float(ratios[worst])
@@ -147,17 +201,27 @@ def heldout_error[ExogenousT](
     elif not worst_case <= 1.0:
         verdict = Verdict.FAIL
         reason = (
-            f"{names[worst]} rmse {float(rmse[worst]):.3g} (limit {float(rmse_limit[worst]):.3g}), "
-            f"peak {float(peak[worst]):.3g} (limit {float(peak_limit[worst]):.3g}) exceeds its threshold"
+            f"{target_names[worst]} rmse {float(rmse[worst]):.3g} (limit {float(rmse_limit[worst]):.3g}), "
+                f"peak {float(peak[worst]):.3g} (limit {float(peak_limit[worst]):.3g}) exceeds its threshold"
         )
     else:
         movement = {}
         for path, index, stepped in steps:
             values = params.values.at[index].set(stepped)
-            perturbed_boundary0, perturbed_sensors, _ = _replay(build, values, initial, actions, exogenous, keys)
+            perturbed_state0, perturbed_states, perturbed_boundary0, perturbed_sensors, _ = _replay(
+                build, values, initial, actions, exogenous, keys
+            )
+            movement_targets = {
+                f"sensor {name}": _trajectory(perturbed_boundary0, perturbed_sensors, name) for name in names
+            }
+            for state_path in state_thresholds:
+                label = ".".join(state_path)
+                try:
+                    movement_targets[f"state {label}"] = _state_trajectory(perturbed_state0, perturbed_states, state_path)
+                except KeyError:
+                    return unavailable(GATE, f"build state has no path {label!r}")
             movement[path] = max(
-                float(jnp.max(jnp.abs(_trajectory(perturbed_boundary0, perturbed_sensors, name) - _trajectory(boundary0, sensors, name))))
-                for name in names
+                float(jnp.max(jnp.abs(movement_targets[name] - targets[name][0]))) for name in target_names
             )
         weakest = min(movement, key=lambda path: movement[path])
         inert = sorted(path for path, moved in movement.items() if moved <= probe_tolerance)
@@ -170,8 +234,8 @@ def heldout_error[ExogenousT](
         else:
             verdict = Verdict.PASS
             reason = (
-                f"all {boundaries} boundaries within limits; worst {names[worst]} at {worst_case:.2f} of its limit; "
-                f"every coordinate moves a named sensor (weakest {weakest} by {movement[weakest]:.3g})"
+                f"all {boundaries} boundaries within limits; worst {target_names[worst]} at {worst_case:.2f} of its limit; "
+                f"every coordinate moves a named target (weakest {weakest} by {movement[weakest]:.3g})"
             )
 
     return GateResult(
