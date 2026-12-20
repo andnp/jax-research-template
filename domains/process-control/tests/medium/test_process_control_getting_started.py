@@ -42,6 +42,21 @@ def test_getting_started_guide_is_neutral_to_reference_trials() -> None:
     assert all(term not in text for term in forbidden)
 
 
+def test_getting_started_gravity_drain_example_drains_without_command() -> None:
+    """The guide's uncommanded orifice drain lowers the level in one interval with no draw action."""
+    guide = Path(__file__).parents[2] / "docs" / "getting-started.md"
+    blocks = re.findall(r"```python\n(.*?)\n```", guide.read_text(), re.DOTALL)
+
+    namespace: dict[str, object] = {}
+    exec(compile(blocks[1], str(guide), "exec"), namespace)
+
+    before = namespace["drain_sensors"]
+    after = namespace["drain_values"]
+    assert isinstance(before, dict)
+    assert isinstance(after, dict)
+    assert float(after["level"]) < float(before["level"])
+
+
 def test_getting_started_recycle_example_reports_derived_holdup_closure() -> None:
     """The guide's alternate recycle layout closes its automatically derived holdup scopes.
 
@@ -49,10 +64,10 @@ def test_getting_started_recycle_example_reports_derived_holdup_closure() -> Non
     """
     guide = Path(__file__).parents[2] / "docs" / "getting-started.md"
     blocks = re.findall(r"```python\n(.*?)\n```", guide.read_text(), re.DOTALL)
-    assert len(blocks) == 2
+    assert len(blocks) == 3
 
     namespace: dict[str, object] = {}
-    exec(compile(blocks[1], str(guide), "exec"), namespace)
+    exec(compile(blocks[2], str(guide), "exec"), namespace)
 
     build = namespace["build"]
     report = namespace["report"]

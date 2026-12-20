@@ -71,6 +71,63 @@ batched_levels = jax.jit(jax.vmap(lambda commands: levels(fitted_coefficient, co
 `ParameterSpace.encode` and `decode` against a short level trace, then checks recovery of the synthetic
 coefficient. The batched rollout starts each command sequence from the same vessel state.
 
+## Free gravity drain
+
+Use `draw_laws` with `OrificeDraw` for an uncommanded orifice or gravity drain, because it follows the stage
+head continuously inside each control interval. Use `held_draw_laws` with `ThrottledDraw` for a commanded valve
+or pump flow that is set once per interval; a held law needs a `u_<draw>` command and does not respond to the
+head within the interval.
+
+```python
+import jax
+import jax.numpy as jnp
+import process_control as pc
+from process_control.components import ComponentBasis, ComponentSchema, Quantity
+from process_control.fields import PrescribedContext
+from process_control.integration_policy import finite_only_policy
+from process_control.units.feed_source import FeedSource
+from process_control.units.holdup import HoldupParams, OrificeDraw, OrificeDrawParams, VariableHoldup, holdup_policy
+from process_control.units.hydraulics import PrismaticGeometry
+
+drain_schema = ComponentSchema(("marker",), (False,), (0.0,), (ComponentBasis("g/m3", Quantity.PROXY, "marker"),))
+drain_area_m2 = 0.42
+drain_tank = VariableHoldup(
+    drain_schema, inlets=("inlet",), draws=("outflow",), draw_laws={"outflow": OrificeDraw()},
+    context=PrescribedContext(pressure_pa=101325.0),
+)
+drain_params = HoldupParams(
+    0.0, PrismaticGeometry(drain_area_m2),
+    draw_law_params={"outflow": OrificeDrawParams(
+        pc.Fitted(0.6, (0.3, 1.0), unit="dimensionless", source="synthetic level trace"), 0.02,
+    )},
+)
+drain_feed = pc.Equipment("Feed", FeedSource(drain_schema, 293.15, 101325.0), None, finite_only_policy(), {
+    "flow": pc.Setting(0.0, "m3/h"), "components": pc.Setting(1.0, "g/m3"),
+})
+drain_equipment = pc.Equipment(
+    "Vessel", drain_tank, drain_params, holdup_policy(drain_tank), {"temperature_k": pc.Setting(293.15, "K")},
+)
+drain_plant = pc.Plant(
+    (drain_feed, drain_equipment),
+    (pc.Transfer(pc.EquipmentPort("Feed", "out"), pc.EquipmentPort("Vessel", "inlet")),), {},
+    {"outflow": pc.EquipmentPort("Vessel", "outflow")},
+    (pc.Measurement(
+        "level", pc.ScaleReference(pc.StateReference("Vessel", ("volume_m3",)), 1 / drain_area_m2), "m", 0.0, 8.0,
+    ),),
+)
+def drain_initial_state(_params, _inlets):
+    return {"Vessel": drain_tank.initial_state(drain_area_m2 * 3.0, jnp.zeros((1,)))}
+
+drain_model = drain_plant.bind((4.0, "s"), 8, drain_initial_state)
+drain_base = drain_model.default_params()
+drain_state, drain_sensors, _ = drain_model.init(jax.random.key(0), drain_base, {})
+_, drain_values, _ = drain_model.step(drain_state, {}, {}, jax.random.key(1), drain_base)
+assert float(drain_values["level"]) < float(drain_sensors["level"])
+```
+
+The block needs no `u_outflow` action: the orifice draw reads the vessel head at every integration step, and the
+zero feed lets the level fall.
+
 ## Recycle through two vessels
 
 This neutral example recycles liquid from one vessel to another at each interval start. The receiving
