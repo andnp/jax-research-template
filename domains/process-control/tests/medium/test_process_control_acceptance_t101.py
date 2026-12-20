@@ -291,7 +291,7 @@ def test_authoring_build_passes_configured_acceptance_gates(acceptance_report: A
     assert acceptance_report.verdict is Verdict.UNAVAILABLE
     assert all(results[gate].verdict is Verdict.PASS for gate in ("G1", "G2", "G3", "G4", "G6", "G8")), acceptance_report.to_markdown()
     assert results["G5"].verdict is Verdict.UNAVAILABLE
-    assert "not configured: spill" in results["G5"].reason
+    assert "not configured: set AcceptanceConfig.spill (SpillInput)" in results["G5"].reason
     assert results["G7"].verdict is Verdict.PASS
     assert results["G7"].reason == "all 3 faults detected and the reference build passes"
 

@@ -16,7 +16,7 @@
     report = run_acceptance(config)
     print(report.to_markdown())
 
-A gate whose input is None reports UNAVAILABLE with "not configured: <field>". Acceptance requires every gate to PASS.
+A gate whose input is None reports UNAVAILABLE with "not configured: set AcceptanceConfig.<field> (<InputType>)". Acceptance requires every gate to PASS.
 No published source: implements ADR 008.
 """
 
@@ -165,13 +165,13 @@ def _number(value: float | None) -> str:
     return "-" if value is None else f"{value:.3g}"
 
 
-def _not_configured(gate: str, field: str) -> GateResult:
-    return unavailable(gate, f"not configured: {field}")
+def _not_configured(gate: str, field: str, input_type: type) -> GateResult:
+    return unavailable(gate, f"not configured: set AcceptanceConfig.{field} ({input_type.__name__})")
 
 
 def _boundary[ExogenousT](config: AcceptanceConfig[ExogenousT]) -> GateResult:
     if config.boundary is None:
-        return _not_configured(boundary.GATE, "boundary")
+        return _not_configured(boundary.GATE, "boundary", BoundaryInput)
     return boundary.boundary_alignment(
         config.build,
         config.params,
@@ -186,7 +186,7 @@ def _boundary[ExogenousT](config: AcceptanceConfig[ExogenousT]) -> GateResult:
 
 def _heldout[ExogenousT](config: AcceptanceConfig[ExogenousT]) -> GateResult:
     if config.heldout is None:
-        return _not_configured(heldout.GATE, "heldout")
+        return _not_configured(heldout.GATE, "heldout", HeldoutInput)
     return heldout.heldout_error(
         config.build,
         config.params,
@@ -201,7 +201,7 @@ def _heldout[ExogenousT](config: AcceptanceConfig[ExogenousT]) -> GateResult:
 
 def _batched[ExogenousT](config: AcceptanceConfig[ExogenousT]) -> GateResult:
     if config.batched is None:
-        return _not_configured(batched.GATE, "batched")
+        return _not_configured(batched.GATE, "batched", BatchedInput)
     lane = config.batched
     return batched.batched_transition(
         config.build,
@@ -221,7 +221,7 @@ def _batched[ExogenousT](config: AcceptanceConfig[ExogenousT]) -> GateResult:
 
 def _closure[ExogenousT](config: AcceptanceConfig[ExogenousT]) -> GateResult:
     if config.closure is None:
-        return _not_configured(closure.GATE, "closure")
+        return _not_configured(closure.GATE, "closure", ClosureInput)
     return closure.inventory_closure(
         config.build,
         config.params,
@@ -236,7 +236,7 @@ def _closure[ExogenousT](config: AcceptanceConfig[ExogenousT]) -> GateResult:
 
 def _spill[ExogenousT](config: AcceptanceConfig[ExogenousT]) -> GateResult:
     if config.spill is None:
-        return _not_configured(spill.GATE, "spill")
+        return _not_configured(spill.GATE, "spill", SpillInput)
     crossing = config.spill
     return spill.spill_across_crossing(
         config.build,
@@ -255,7 +255,7 @@ def _spill[ExogenousT](config: AcceptanceConfig[ExogenousT]) -> GateResult:
 
 def _delay[ExogenousT](config: AcceptanceConfig[ExogenousT]) -> GateResult:
     if config.delay is None:
-        return _not_configured(delay.GATE, "delay")
+        return _not_configured(delay.GATE, "delay", DelayInput)
     return delay.delay_isolation(
         config.build,
         config.params,
@@ -271,7 +271,7 @@ def _delay[ExogenousT](config: AcceptanceConfig[ExogenousT]) -> GateResult:
 
 def _accounting[ExogenousT](config: AcceptanceConfig[ExogenousT]) -> GateResult:
     if config.accounting is None:
-        return _not_configured(accounting.GATE, "accounting")
+        return _not_configured(accounting.GATE, "accounting", AccountingInput)
     return accounting.interval_accounting(
         config.build,
         config.params,
@@ -285,7 +285,7 @@ def _accounting[ExogenousT](config: AcceptanceConfig[ExogenousT]) -> GateResult:
 
 def _faults[ExogenousT](config: AcceptanceConfig[ExogenousT], reference: tuple[GateResult, ...]) -> GateResult:
     if config.faults is None:
-        return _not_configured(faults.GATE, "faults")
+        return _not_configured(faults.GATE, "faults", FaultInput)
     return faults.fault_injection(config.faults.cases, reference=lambda: reference)
 
 

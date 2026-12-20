@@ -143,7 +143,7 @@ Thresholds are inherited from synthetic trials and apply to those fixtures only.
 
 ## Runner (2026-12-18)
 
-`process_control.acceptance.run_acceptance` runs all eight gates from one `AcceptanceConfig`. The shared inputs (build, parameter vector, initial values, actions, exogenous schedule, key) are required. Each gate's own inputs are an optional field: `boundary`, `heldout`, `batched`, `closure`, `spill`, `delay`, `accounting` and `faults`. A gate whose field is `None` reports UNAVAILABLE with `not configured: <field>`. The runner adds no gate logic, and it defines no defaults for per-gate thresholds or oracles. The overall verdict is FAIL if any gate fails, otherwise UNAVAILABLE if any gate is unavailable, otherwise PASS. `AcceptanceReport.to_markdown()` renders the table for REPORT.md.
+`process_control.acceptance.run_acceptance` runs all eight gates from one `AcceptanceConfig`. The shared inputs (build, parameter vector, initial values, actions, exogenous schedule, key) are required. Each gate's own inputs are an optional field: `boundary`, `heldout`, `batched`, `closure`, `spill`, `delay`, `accounting` and `faults`. A gate whose field is `None` reports UNAVAILABLE with `not configured: set AcceptanceConfig.<field> (<InputType>)`. The runner adds no gate logic, and it defines no defaults for per-gate thresholds or oracles. The overall verdict is FAIL if any gate fails, otherwise UNAVAILABLE if any gate is unavailable, otherwise PASS. `AcceptanceReport.to_markdown()` renders the table for REPORT.md.
 
 ```python
 report = run_acceptance(

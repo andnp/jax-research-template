@@ -73,6 +73,16 @@ GATE_BY_FIELD = {
     "accounting": accounting.GATE,
 }
 OPTIONAL_FIELDS = tuple(GATE_BY_FIELD)
+INPUT_BY_FIELD = {
+    "boundary": BoundaryInput,
+    "heldout": HeldoutInput,
+    "batched": BatchedInput,
+    "closure": ClosureInput,
+    "spill": SpillInput,
+    "delay": DelayInput,
+    "faults": FaultInput,
+    "accounting": AccountingInput,
+}
 
 
 class TwoTanks:
@@ -267,7 +277,7 @@ def test_fully_configured_reference_build_passes_every_gate(configured_report: A
 
 @pytest.mark.parametrize("field", OPTIONAL_FIELDS)
 def test_omitting_a_gate_input_leaves_that_gate_unavailable_and_blocks_acceptance(field: str) -> None:
-    """A gate without its input is UNAVAILABLE with the field named, and the overall verdict is not PASS."""
+    """A gate without its input is UNAVAILABLE, names the config attribute and input type, and blocks acceptance."""
     changes: dict[str, Any] = {field: None}
     config = replace(_config(TwoTanks(), _with_swap_fault()), **changes)
 
@@ -275,7 +285,7 @@ def test_omitting_a_gate_input_leaves_that_gate_unavailable_and_blocks_acceptanc
 
     result = _result(report, GATE_BY_FIELD[field])
     assert result.verdict is Verdict.UNAVAILABLE
-    assert result.reason == f"not configured: {field}"
+    assert result.reason == f"not configured: set AcceptanceConfig.{field} ({INPUT_BY_FIELD[field].__name__})"
     assert report.verdict is not Verdict.PASS
 
 
