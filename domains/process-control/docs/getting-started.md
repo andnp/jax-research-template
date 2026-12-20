@@ -37,7 +37,7 @@ plant = pc.Plant(
     (pc.Transfer(pc.EquipmentPort("Feed", "out"), pc.EquipmentPort("Vessel", "inlet")),), {},
     {"outflow": pc.EquipmentPort("Vessel", "outflow")},
     (pc.Measurement(
-        "level", pc.ScaleReference(pc.StateReference("Vessel", ("volume_m3",)), 1 / area_m2), "m", 0.0, 8.0,
+        "level", pc.ScaleReference(pc.StateReference("Vessel", None, ("volume_m3",)), 1 / area_m2, "m"), "m", 0.0, 8.0,
     ),),
 )
 def initial_state(_params, _inlets):
@@ -70,6 +70,8 @@ batched_levels = jax.jit(jax.vmap(lambda commands: levels(fitted_coefficient, co
 `Plant.parameter_space()` collects each `Fitted` value with its bounds and source. The grid fit uses
 `ParameterSpace.encode` and `decode` against a short level trace, then checks recovery of the synthetic
 coefficient. The batched rollout starts each command sequence from the same vessel state.
+
+`Plant.bind` checks a single-valued measurement reference against the declared measurement unit and converts compatible readings at that boundary. `StateReference` requires an explicit unit for state paths without a schema; `VariableHoldup` derives `volume_m3` as `m3` and identity-chart amount coordinates from the component basis. `ScaleReference` always names its output unit. `IntervalIntegral` derives its amount unit from the referenced ledger rate. A `TupleReference` gives a sensor instrument multiple inputs, so that instrument defines the scalar reading unit.
 
 ### Commanded throttled draw
 
@@ -124,7 +126,7 @@ equipment = pc.Equipment(
     "Vessel", tank, params, holdup_policy(tank),
     {"u_outflow": pc.Action("u_outflow", "dimensionless", 0.0, 1.0), "temperature_k": pc.Setting(293.15, "K")},
 )
-level = pc.ScaleReference(pc.StateReference("Vessel", ("volume_m3",)), 1 / area_m2)
+level = pc.ScaleReference(pc.StateReference("Vessel", None, ("volume_m3",)), 1 / area_m2, "m")
 plant = pc.Plant(
     (feed, equipment),
     (pc.Transfer(pc.EquipmentPort("Feed", "out"), pc.EquipmentPort("Vessel", "inlet")),), {},
@@ -212,7 +214,7 @@ drain_plant = pc.Plant(
     (pc.Transfer(pc.EquipmentPort("Feed", "out"), pc.EquipmentPort("Vessel", "inlet")),), {},
     {"outflow": pc.EquipmentPort("Vessel", "outflow")},
     (pc.Measurement(
-        "level", pc.ScaleReference(pc.StateReference("Vessel", ("volume_m3",)), 1 / drain_area_m2), "m", 0.0, 8.0,
+        "level", pc.ScaleReference(pc.StateReference("Vessel", None, ("volume_m3",)), 1 / drain_area_m2, "m"), "m", 0.0, 8.0,
     ),),
 )
 def drain_initial_state(_params, _inlets):
@@ -301,8 +303,8 @@ plant = pc.Plant(
     {},
     {"product": pc.EquipmentPort("South", "product"), "spill": pc.EquipmentPort("North", "spill")},
     (
-        pc.Measurement("level_north", pc.ScaleReference(pc.StateReference("North", ("volume_m3",)), 1 / AREA_M2), "m", 0.0, 8.0),
-        pc.Measurement("level_south", pc.ScaleReference(pc.StateReference("South", ("volume_m3",)), 1 / AREA_M2), "m", 0.0, 8.0),
+        pc.Measurement("level_north", pc.ScaleReference(pc.StateReference("North", None, ("volume_m3",)), 1 / AREA_M2, "m"), "m", 0.0, 8.0),
+        pc.Measurement("level_south", pc.ScaleReference(pc.StateReference("South", None, ("volume_m3",)), 1 / AREA_M2, "m"), "m", 0.0, 8.0),
     ),
 )
 def initial_state(params, inlets) -> dict[str, HoldupState]:

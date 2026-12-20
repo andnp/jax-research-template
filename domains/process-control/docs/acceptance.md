@@ -112,8 +112,12 @@ Each parameter is a `Coordinate(path, value, unit, low, high, source)`. A `Param
 Unit labels are the keys of `UNIT_REGISTRY` in `process_control.unit_registry`. List them with `sorted(UNIT_REGISTRY)`, or check one with `unit_definition(label)`, which raises on an unknown label. The registry's spellings:
 
 - Volume is `m3`, not `m^3`.
-- Flow is `m3/h`, `m3/d`, `L/h` or `L/min`. There is no `m3/min` or `m3/s`; multiply a per-minute value by 60 to get `m3/h`.
+- Area is `m2`.
+- Flow includes `m3/h`, `m3/d`, `m3/min`, `m3/s`, `L/h`, `L/min` and `mL/s`.
+- Current is `mA`, with its own current dimension; it cannot be used as a level without an explicit measurement transform.
 - Dimensionless values are `dimensionless`, `fraction`, `%`, `mol/mol` or `ppmv`, not `1`.
+
+For SDK `Plant` measurements with a single-valued reference, the reference owns the source unit. `Plant.bind` rejects a dimension mismatch and converts a compatible reading into the measurement's declared unit. State references require a unit when their equipment has no state schema; holdup volume and identity-chart amount coordinates derive theirs from the equipment and component schema. Scale references require an output unit, while interval integrals derive their unit from the ledger rate. A `TupleReference` feeds multiple values to a sensor instrument, which defines the scalar reading unit.
 
 The "nearest known unit" in the error is a string match, so it can mislead: `1` suggests `h-1`.
 

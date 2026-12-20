@@ -86,13 +86,15 @@ plant = Plant(
     (feed, vessel),
     (Transfer(EquipmentPort("Feed", "out"), EquipmentPort("Vessel", "inlet")),), {},
     {"outflow": EquipmentPort("Vessel", "outflow")},
-    (Measurement("level", ScaleReference(StateReference("Vessel", ("volume_m3",)), 1 / area_m2),
+    (Measurement("level", ScaleReference(StateReference("Vessel", None, ("volume_m3",)), 1 / area_m2, "m"),
                  "m", 0.0, 8.0),),
 )
 model = plant.bind((4.0, "s"), 8, initial_state)
 ```
 
 **Amendment (2026-12-19):** this example replaces the M2 interface example; its `ActionSpec.target` is historical.
+
+**Amendment (2026-12-20):** measurement references carry or derive a source unit. `Plant.bind` rejects incompatible measurement dimensions and converts compatible readings to `Measurement.unit`. State fields with no equipment state schema require an explicit unit; `VariableHoldup` volume and identity-chart amount fields derive units from their fields and component bases. `ScaleReference` requires its output unit, and `IntervalIntegral` derives an amount unit from its ledger rate.
 
 The optional built-in level loop maps a level setpoint action through the PI controller to the same outlet-pump actuator; the direct-flow action above matches the current default `Open("outlet", ...)` drive. The current benchmark's normalized four-element observation and level-error feature belong to the benchmark adapter, not SDK `Sensors`. Its diurnal source, demand noise/drift, and scheduled disturbances are scenario code that produces the explicit inlet `Stream` value for each control interval. A fixed-trace comparison can therefore feed the same inlet/action sequence to the existing benchmark and bound model without moving reward or episode logic into the SDK.
 
