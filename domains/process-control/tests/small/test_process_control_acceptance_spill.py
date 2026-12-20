@@ -104,14 +104,15 @@ def _run(build: Build, *, threshold: float = THRESHOLD) -> GateResult:
         build,
         _params(),
         initial={"volume": jnp.array(VOLUME_0)},
-        action={"inflow": jnp.array(INFLOW)},
+        actions={"inflow": jnp.full((1,), INFLOW)},
         exogenous={},
         key=jax.random.key(0),
         inventory=INVENTORY,
         transfer_keys=TRANSFER_KEYS,
         spill_key=SPILL,
-        expected_spill=ORACLE_SPILL,
+        interval_range=(0, 1),
         threshold=threshold,
+        expected_spills=(ORACLE_SPILL,),
     )
 
 
@@ -130,13 +131,35 @@ def test_correct_crossing_build_passes_with_spill_and_closure() -> None:
     assert result.worst_case is not None and result.worst_case < THRESHOLD
 
 
+def test_cumulative_oracle_scores_the_stated_interval_range() -> None:
+    """A cumulative spill oracle scores the sum across the stated half-open interval range."""
+    result = spill_across_crossing(
+        CrossingTank(),
+        _params(),
+        initial={"volume": jnp.array(VOLUME_0)},
+        actions={"inflow": jnp.full((2,), INFLOW)},
+        exogenous={},
+        key=jax.random.key(0),
+        inventory=INVENTORY,
+        transfer_keys=TRANSFER_KEYS,
+        spill_key=SPILL,
+        interval_range=(4, 6),
+        threshold=THRESHOLD,
+        expected_total_spill=0.8,
+    )
+
+    assert result.verdict is Verdict.PASS
+    assert result.evaluated == 2
+    assert "intervals [4, 6)" in result.reason
+
+
 def test_clipping_without_booking_spill_fails_closure() -> None:
     """Negative control: clipping at capacity with no spill leaves the inventory unclosed by 0.3 m3."""
     result = _run(ClippingTank())
 
     assert result.verdict is Verdict.FAIL
     assert result.worst_case is not None and result.worst_case > THRESHOLD
-    assert "closure residual -0.3" in result.reason
+    assert "closure residual 0.3" in result.reason
 
 
 def test_end_of_interval_overflow_rate_fails_spill_against_oracle() -> None:
@@ -146,7 +169,7 @@ def test_end_of_interval_overflow_rate_fails_spill_against_oracle() -> None:
     assert result.verdict is Verdict.FAIL
     assert result.worst_case is not None
     assert abs(result.worst_case - 0.2) < 1e-5
-    assert "spill 0.5 vs oracle 0.3" in result.reason
+    assert "interval 0 spill 0.5 vs oracle 0.3" in result.reason
 
 
 def test_build_without_a_spill_key_is_unavailable() -> None:
@@ -164,14 +187,15 @@ def test_non_finite_inflow_counts_as_invalid_and_fails() -> None:
         CrossingTank(),
         _params(),
         initial={"volume": jnp.array(VOLUME_0)},
-        action={"inflow": jnp.array(jnp.nan)},
+        actions={"inflow": jnp.asarray([jnp.nan])},
         exogenous={},
         key=jax.random.key(0),
         inventory=INVENTORY,
         transfer_keys=TRANSFER_KEYS,
         spill_key=SPILL,
-        expected_spill=ORACLE_SPILL,
+        interval_range=(0, 1),
         threshold=THRESHOLD,
+        expected_spills=(ORACLE_SPILL,),
     )
 
     assert result.verdict is Verdict.FAIL

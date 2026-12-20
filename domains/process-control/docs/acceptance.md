@@ -124,10 +124,10 @@ The "nearest known unit" in the error is a string match, so it can mislead: `1` 
 | Gate | Name | Field | Input type | What it needs |
 |---|---|---|---|---|
 | G1 | boundary alignment | `boundary` | `BoundaryInput` | recorded `rows` (N+1 per sensor) and a `tolerance` |
-| G2 | held-out error | `heldout` | `HeldoutInput` | held-out `rows` (N+1 per sensor), and `thresholds` whose units equal `sensor_units` |
+| G2 | held-out error | `heldout` | `HeldoutInput` | held-out `rows` (N+1 per sensor) and named state rows, with per-target limits and registry units converted to the target units |
 | G3 | batched transition | `batched` | `BatchedInput` | `lanes` (at least 2), `changed_lane`, `change_index`, `command`, `delta`, `first_affected` (boundary index; 0 is the initial state) |
 | G4 | inventory closure | `closure` | `ClosureInput` | `scopes` mapping each inventory to its transfer keys, and `thresholds` keyed by basis |
-| G5 | mid-interval spill | `spill` | `SpillInput` | an interval that crosses capacity, its initial state and action, the inventory and transfer keys, and `expected_spill` from an independent oracle |
+| G5 | mid-interval spill | `spill` | `SpillInput` | a crossing schedule and half-open interval range, plus per-interval spill values or one cumulative value from an independent oracle |
 | G6 | sensor-delay isolation | `delay` | `DelayInput` | `delayed`, a vector that differs only in sensor coordinates, plus `sensor_paths` and `measurement_sensors` |
 | G7 | fault injection | `faults` | `FaultInput` | `cases`: `FaultCase(name, run)` objects, each returning the gate results of a faulted build |
 | G8 | interval accounting | `accounting` | `AccountingInput` | `always_changing`: sensors that must move in every interval |
@@ -199,15 +199,16 @@ def configure(build: Tank, faults: FaultInput | None = None) -> AcceptanceConfig
         heldout=HeldoutInput(rows=rows, thresholds={"level": SensorThreshold("m", rmse=0.002, peak=0.005)}),
         batched=BatchedInput(lanes=2, changed_lane=1, change_index=0, command="inflow", delta=1.0, first_affected=1),
         closure=ClosureInput(scopes={"tank.water": TANK_TRANSFERS}, thresholds={"water": 1e-4}),
-        spill=SpillInput(
+spill=SpillInput(
             initial={"level": jnp.asarray(CROSSING_LEVEL)},
-            action={"inflow": jnp.asarray(CROSSING_INFLOW)},
+    actions={"inflow": jnp.asarray([CROSSING_INFLOW])},
             exogenous={},
             inventory="tank.water",
             transfer_keys=TANK_TRANSFERS,
             spill_key="tank.spill",
-            expected_spill=expected_spill,
+    interval_range=(0, 1),
             threshold=0.002,
+    expected_spills=(expected_spill,),
         ),
         delay=DelayInput(delayed=delayed, sensor_paths=["sensor.lag"], measurement_sensors=["level"]),
         accounting=AccountingInput(always_changing=["level"], motion_tolerances={"level": 1e-12}),

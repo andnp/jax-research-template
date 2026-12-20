@@ -14,7 +14,7 @@ import jax.numpy as jnp
 from process_control.acceptance.adapter import Build, Coordinate, ParameterVector, PyTree
 from process_control.acceptance.report import GateResult, Verdict, unavailable
 from process_control.acceptance.status import interval_counts, interval_failure, missing_status_flags
-from process_control.authoring import convert_unit
+from process_control.unit_registry import convert_unit
 
 GATE = "G2 held-out error"
 DEFAULT_RELATIVE_STEP = 0.05

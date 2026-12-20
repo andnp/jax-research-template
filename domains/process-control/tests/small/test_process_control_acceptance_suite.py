@@ -236,13 +236,14 @@ def _config(build: TwoTanks, faults_input: FaultInput | None = None) -> Acceptan
         closure=ClosureInput(scopes=SCOPES, thresholds={"water": 1e-4}),
         spill=SpillInput(
             initial={"level_a": jnp.asarray(CROSSING_LEVEL_A), "level_b": jnp.asarray(LEVEL_0)},
-            action={"inflow_a": jnp.asarray(INFLOW_A), "inflow_b": jnp.asarray(INFLOW_B)},
-            exogenous={"ambient_b": jnp.asarray(AMBIENT_B)},
+            actions={"inflow_a": jnp.asarray([INFLOW_A]), "inflow_b": jnp.asarray([INFLOW_B])},
+            exogenous={"ambient_b": jnp.asarray([AMBIENT_B])},
             inventory="tank_a.water",
             transfer_keys=SCOPES["tank_a.water"],
             spill_key="a.spill",
-            expected_spill=_CROSSING_SPILL,
+            interval_range=(0, 1),
             threshold=0.002,
+            expected_spills=(_CROSSING_SPILL,),
         ),
         delay=DelayInput(
             delayed=_params(lag_hours=2 * LAG_HOURS),

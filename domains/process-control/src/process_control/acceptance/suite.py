@@ -6,9 +6,17 @@
         heldout=HeldoutInput(rows=held_out, thresholds={"lt_a": SensorThreshold("m", rmse=0.002, peak=0.005)}),
         batched=BatchedInput(lanes=2, changed_lane=1, change_index=0, command="inflow_a", delta=1.0, first_affected=1),
         closure=ClosureInput(scopes={"tank_a.water": ("a.inflow", "a.outflow", "a.spill")}, thresholds={"water": 1e-4}),
-        spill=SpillInput(initial=crossing, action=action, exogenous=step_exogenous, inventory="tank_a.water",
-                         transfer_keys=("a.inflow", "a.outflow", "a.spill"), spill_key="a.spill",
-                         expected_spill=0.3, threshold=0.002),
+        spill=SpillInput(
+            initial=crossing,
+            actions={name: jnp.expand_dims(value, 0) for name, value in action.items()},
+            exogenous=jax.tree.map(lambda value: jnp.expand_dims(value, 0), step_exogenous),
+            inventory="tank_a.water",
+            transfer_keys=("a.inflow", "a.outflow", "a.spill"),
+            spill_key="a.spill",
+            interval_range=(0, 1),
+            threshold=0.002,
+            expected_spills=(0.3,),
+        ),
         delay=DelayInput(delayed=slower_lag, sensor_paths=("sensor.lag_a",), measurement_sensors=("lt_a",)),
         accounting=AccountingInput(always_changing=("lt_a", "lt_b")),
         faults=FaultInput(cases=(FaultCase("swapped sensors", run_swapped),)),
@@ -89,16 +97,31 @@ class ClosureInput:
 
 @dataclass(frozen=True, slots=True)
 class SpillInput[ExogenousT]:
-    """G5 single interval that crosses capacity, with the oracle's spill volume."""
+    """G5 schedule and half-open interval range with a per-interval or cumulative oracle."""
 
     initial: Mapping[str, jax.Array]
-    action: Mapping[str, jax.Array]
+    actions: Mapping[str, jax.Array]
     exogenous: ExogenousT
     inventory: str
     transfer_keys: Sequence[str]
     spill_key: str
-    expected_spill: float
+    interval_range: tuple[int, int]
     threshold: float
+    expected_spills: Sequence[float] | None = None
+    expected_total_spill: float | None = None
+
+    def __post_init__(self) -> None:
+        start, stop = self.interval_range
+        if start < 0 or stop <= start:
+            raise ValueError("G5 interval range must be a non-empty half-open range")
+        if (self.expected_spills is None) == (self.expected_total_spill is None):
+            raise ValueError("G5 requires exactly one per-interval or cumulative spill oracle")
+        if self.expected_spills is not None and len(self.expected_spills) != stop - start:
+            raise ValueError("G5 per-interval oracle length must match the interval range")
+        if self.spill_key not in self.transfer_keys:
+            raise ValueError("G5 transfer keys must include the spill key")
+        if self.threshold <= 0:
+            raise ValueError("G5 threshold must be positive")
 
 
 @dataclass(frozen=True, slots=True)
@@ -319,13 +342,15 @@ def _spill[ExogenousT](config: AcceptanceConfig[ExogenousT]) -> GateResult:
         config.build,
         config.params,
         initial=crossing.initial,
-        action=crossing.action,
+        actions=crossing.actions,
         exogenous=crossing.exogenous,
         key=config.key,
         inventory=crossing.inventory,
         transfer_keys=crossing.transfer_keys,
         spill_key=crossing.spill_key,
-        expected_spill=crossing.expected_spill,
+        interval_range=crossing.interval_range,
+        expected_spills=crossing.expected_spills,
+        expected_total_spill=crossing.expected_total_spill,
         threshold=crossing.threshold,
     )
 

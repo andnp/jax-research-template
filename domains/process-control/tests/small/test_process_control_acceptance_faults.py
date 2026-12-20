@@ -261,13 +261,14 @@ def _g5(build: TankPairBuild) -> GateResult:
         build,
         _PARAMS,
         initial=_CROSSING_INITIAL,
-        action={"inflow_a": jnp.asarray(INFLOW_A), "inflow_b": jnp.asarray(INFLOW_B)},
-        exogenous={"ambient_b": jnp.asarray(AMBIENT_B)},
+        actions={"inflow_a": jnp.asarray([INFLOW_A]), "inflow_b": jnp.asarray([INFLOW_B])},
+        exogenous={"ambient_b": jnp.asarray([AMBIENT_B])},
         key=_KEY,
         inventory="tank_a.water",
         transfer_keys=SCOPES["tank_a.water"],
         spill_key="a.spill",
-        expected_spill=_CROSSING_SPILL,
+        interval_range=(0, 1),
+        expected_spills=(_CROSSING_SPILL,),
         threshold=0.002,
     )
 

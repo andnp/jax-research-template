@@ -307,13 +307,14 @@ def _config(fault: Fault = Fault(), case: int = SCORED_CASE, faults: FaultInput 
         spill_key = next(key for key in scopes["A.water"] if key.endswith(".out.spill"))
         spill = SpillInput(
             initial=_initial(before),
-            action={"u": jnp.asarray(crossing[2])},
-            exogenous=_exogenous(crossing),
+            actions={"u": jnp.asarray([crossing[2]])},
+            exogenous=_exogenous(crossing[np.newaxis, :]),
             inventory="A.water",
             transfer_keys=scopes["A.water"],
             spill_key=spill_key,
-            expected_spill=float(after[6] - before[6]),
+            interval_range=(CROSSING_INTERVAL, CROSSING_INTERVAL + 1),
             threshold=1e-4,
+            expected_spills=(float(after[6] - before[6]),),
         )
     return AcceptanceConfig(
         build=built,
