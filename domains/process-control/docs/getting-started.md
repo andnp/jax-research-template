@@ -71,6 +71,27 @@ batched_levels = jax.jit(jax.vmap(lambda commands: levels(fitted_coefficient, co
 `ParameterSpace.encode` and `decode` against a short level trace, then checks recovery of the synthetic
 coefficient. The batched rollout starts each command sequence from the same vessel state.
 
+Save fitted results as physical parameter values. `FrozenFit` binds the ordered names, paths and units to
+the values; it does not store optimizer normalization scales. A later wider search bound or changed scale
+therefore keeps the same fit identity, while a changed path or unit requires a new fit.
+
+```python
+from pathlib import Path
+from process_control.sysid.frozen_fit import FrozenFit
+
+frozen = FrozenFit.from_vector(space, jnp.asarray([fitted_coefficient]))
+frozen.save(Path("vessel-fit.json"))
+loaded = FrozenFit.load(Path("vessel-fit.json"))
+fit_params = loaded.apply(space, base)
+build = pc.BoundModelBuild(model, space, {}, frozen_fit=loaded)
+```
+
+`from_vector` takes decoded physical values, not normalized optimizer coordinates. `BoundModelBuild` applies
+the frozen values to its parameter vector and can use that vector for `initial_state` or compilation.
+`BoundModel.default_params()` refuses to return unresolved `Fitted` initial guesses; use
+`default_params(allow_unfitted=True)` only when intentionally starting from those guesses. Models without
+`Fitted` values keep the ordinary `default_params()` behavior.
+
 `Plant.bind` checks a single-valued measurement reference against the declared measurement unit and converts compatible readings at that boundary. `StateReference` requires an explicit unit for state paths without a schema; `VariableHoldup` derives `volume_m3` as `m3` and identity-chart amount coordinates from the component basis. `ScaleReference` always names its output unit. `IntervalIntegral` derives its amount unit from the referenced ledger rate. A `TupleReference` gives a sensor instrument multiple inputs, so that instrument defines the scalar reading unit.
 
 ### Commanded throttled draw
