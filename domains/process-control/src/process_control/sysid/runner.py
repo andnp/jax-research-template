@@ -163,9 +163,7 @@ def replay_bound_model(
     )
     selected_actions = replay_inputs.actions
     exogenous = replay_inputs.exogenous
-    capture_substeps = any(
-        signal.sampling_kind is SamplingKind.BUCKET for signal in trace.schema.measurements
-    )
+    capture_substeps = captures_substeps(trace)
 
     initial_sensors, predicted, status, final_handle = _replay_scan(
         model,
@@ -197,23 +195,23 @@ def replay_bound_model(
     return BoundReplayResult(arrays=arrays, final_handle=final_handle)
 
 
-@partial(jax.jit, static_argnames=("model", "n_steps", "capture_substeps"))
-def _replay_scan(
+def captures_substeps(trace: UniformTrace) -> bool:
+    """Whether bucket measurements need nominal-substep sensor readings."""
+    return any(signal.sampling_kind is SamplingKind.BUCKET for signal in trace.schema.measurements)
+
+
+def _scan_rows(
     model: BoundModel,
     params: Params,
     key: jax.Array,
+    handle: Handle,
     exogenous: dict[str, object],
     actions: dict[str, jax.Array],
+    start: int,
     n_steps: int,
     capture_substeps: bool,
-) -> tuple[dict[str, jax.Array], dict[str, jax.Array], StepStatus, Handle]:
-    """Compile the replay scan once per model, shape and capture mode; models hash by identity."""
-    def first_row(value: jax.Array) -> jax.Array:
-        return value[0]
-
-    first_exogenous = jax.tree.map(first_row, exogenous)
-    handle, initial_sensors, _ = model.init(jax.random.fold_in(key, 0), params, first_exogenous)
-    indices = jnp.arange(n_steps, dtype=jnp.int32)
+) -> tuple[dict[str, jax.Array], StepStatus, Handle]:
+    indices = start + jnp.arange(n_steps, dtype=jnp.int32)
 
     def scan_step(
         current: Handle,
@@ -231,7 +229,46 @@ def _replay_scan(
         return next_handle, (sensors, status)
 
     final_handle, (predicted, status) = jax.lax.scan(scan_step, handle, (indices, exogenous, actions))
+    return predicted, status, final_handle
+
+
+@partial(jax.jit, static_argnames=("model", "n_steps", "capture_substeps"))
+def _replay_scan(
+    model: BoundModel,
+    params: Params,
+    key: jax.Array,
+    exogenous: dict[str, object],
+    actions: dict[str, jax.Array],
+    n_steps: int,
+    capture_substeps: bool,
+) -> tuple[dict[str, jax.Array], dict[str, jax.Array], StepStatus, Handle]:
+    """Compile the replay scan once per model, shape and capture mode; models hash by identity."""
+
+    def first_row(value: jax.Array) -> jax.Array:
+        return value[0]
+
+    first_exogenous = jax.tree.map(first_row, exogenous)
+    handle, initial_sensors, _ = model.init(jax.random.fold_in(key, 0), params, first_exogenous)
+    predicted, status, final_handle = _scan_rows(
+        model, params, key, handle, exogenous, actions, 0, n_steps, capture_substeps
+    )
     return initial_sensors, predicted, status, final_handle
+
+
+@partial(jax.jit, static_argnames=("model", "n_steps", "capture_substeps"))
+def continue_bound_model(
+    model: BoundModel,
+    params: Params,
+    key: jax.Array,
+    handle: Handle,
+    exogenous: dict[str, object],
+    actions: dict[str, jax.Array],
+    start: int,
+    n_steps: int,
+    capture_substeps: bool,
+) -> tuple[dict[str, jax.Array], StepStatus, Handle]:
+    """Step an existing handle over new rows, keying each row as if it followed `start` history rows."""
+    return _scan_rows(model, params, key, handle, exogenous, actions, start, n_steps, capture_substeps)
 
 
 def prepare_replay_inputs(
