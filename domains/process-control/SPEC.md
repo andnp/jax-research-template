@@ -46,6 +46,10 @@ build them and no one will review its output, consumers must assume every model 
 4. **White-box system identification.** Learn unknown physical parameters from data: identify blocks in order,
    search parameters, score fidelity against the plant's own behaviour, and adopt through gates fixed before the
    run. Black-box models do not belong here.
+   Where the physics leaves a gap the data shows, a model may add declared residual rates: an empirical rate
+   along a stated stoichiometric vector, linear in declared features that are held at their fitted range. These
+   terms are fitted after the physical parameters are frozen, under a penalty, and reported alongside them. Free
+   function approximators (networks and the like) stay out.
 5. **Uncertainty.** Each model ships with its plausible range: near-optimal parameter sets, randomization ranges
    and slow drift.
 6. **State estimation.** A generic ensemble filter that tracks any model alongside its plant from the existing
@@ -161,7 +165,8 @@ another company monorepo and later open-sourced as an RL benchmark suite.
 
 - RL and machine learning in the SDK, except white-box system identification. The benchmarks package defines its
   environments' rewards but contains no learning.
-- Grey-box correction (residual networks and the like): the consumer's problem.
+- Grey-box correction by free function approximators (residual networks and the like): the consumer's problem.
+  Declared residual rates (capability 4) are in scope.
 - Integration with particular RL frameworks and agents. Adapters live in `domains/rl/envs`, which consumes the
   benchmarks package; neither the SDK nor the benchmarks package imports it.
 - Data connectors and loaders.
