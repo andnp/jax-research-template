@@ -6,6 +6,7 @@ that narrow band, not an operator service shortfall.
 """
 
 from collections.abc import Mapping
+from dataclasses import replace
 from functools import cache, partial
 from math import pi
 from typing import NamedTuple
@@ -14,6 +15,7 @@ import jax
 import jax.numpy as jnp
 from jax.typing import ArrayLike
 
+from process_control._jax_dataclass import jax_dataclass
 from process_control.chemistry.thermo import GAS_CONSTANT_J_PER_MOL_K, STANDARD_PRESSURE_PA
 from process_control.citations import Citation
 from process_control.fields import CONTEXT_TEMPERATURE, Phase, PrescribedContext
@@ -61,6 +63,69 @@ def sump_params(
             discharge_coefficient=overflow_discharge_coefficient,
         ),
     )
+
+
+@jax_dataclass
+class ActiveZoneGeometry:
+    """Level of the active zone, whose volume is the total volume less the reserve's share at the same level."""
+
+    total: LevelGeometry
+    active_fraction: jax.Array | float
+
+    def level_m(self, volume_m3: jax.Array) -> jax.Array:
+        return self.total.level_m(volume_m3 / self.active_fraction)
+
+    def volume_m3(self, level_m: jax.Array | float) -> jax.Array:
+        return self.active_fraction * self.total.volume_m3(level_m)
+
+
+def active_sump_params(params: HoldupParams, reserve_fraction: jax.Array | float) -> HoldupParams:
+    """Holdup params for the active zone, whose wet floor and level follow the total liquid volume."""
+    if params.geometry is None:
+        raise ValueError("scrubber sump requires level geometry")
+    active_fraction = 1.0 - reserve_fraction
+    return replace(
+        params,
+        v_min_m3=active_fraction * params.v_min_m3,
+        geometry=ActiveZoneGeometry(params.geometry, active_fraction),
+    )
+
+
+@jax_dataclass
+class SumpReserveParams:
+    """Stagnant reserve plan-area fraction and exchange rate (m³/h); gas-side terms keep the active volume."""
+
+    fraction: jax.Array | float = 0.0
+    exchange_m3_per_h: jax.Array | float = 0.0
+
+
+class ReserveExchange(NamedTuple):
+    removed_flow_m3_per_h: jax.Array
+    active_amount_rate: jax.Array
+    reserve_amount_rate: jax.Array
+
+
+def reserve_exchange(
+    reserve: SumpReserveParams,
+    net_flow_m3_per_h: jax.Array,
+    active_volume_m3: jax.Array,
+    active_concentrations: jax.Array,
+    reserve_amounts: jax.Array,
+) -> ReserveExchange:
+    """Level-following and exchange transfers between the active zone and the inert stagnant reserve.
+
+    The reserve takes its plan-area share of the net volume change, carrying active liquor when filling and
+    reserve liquor when draining; exchange is off while the reserve has no volume.
+    """
+    fraction = reserve.fraction
+    reserve_volume = fraction / (1.0 - fraction) * active_volume_m3
+    has_reserve = reserve_volume > 0.0
+    reserve_concentrations = reserve_amounts / jnp.where(has_reserve, reserve_volume, 1.0)
+    exchange_flow = jnp.where(has_reserve, reserve.exchange_m3_per_h, 0.0)
+    level_flow = fraction * net_flow_m3_per_h
+    carried = jnp.where(level_flow > 0.0, active_concentrations, reserve_concentrations)
+    active_rate = exchange_flow * (reserve_concentrations - active_concentrations) - level_flow * carried
+    return ReserveExchange(level_flow, active_rate, -active_rate)
 
 
 @cache
@@ -159,6 +224,20 @@ def sump_concentrations(sump: HoldupState, sulfate_fraction: float) -> jax.Array
     return reconstruct(oxidation(sulfate_fraction), sump).concentrations
 
 
+def initial_liquor_amounts(
+    volume_m3: jax.Array | float,
+    free_chlorine_mol_per_m3: ArrayLike,
+    chloride_mol_per_m3: ArrayLike,
+    excess_base_mol_per_m3: ArrayLike,
+) -> jax.Array:
+    concentrations = {
+        "sodium": free_chlorine_mol_per_m3 + chloride_mol_per_m3 + excess_base_mol_per_m3,
+        "chloride": chloride_mol_per_m3,
+        "free_chlorine": free_chlorine_mol_per_m3,
+    }
+    return jnp.array([concentrations.get(name, 0.0) for name in LIQUID_SCHEMA.names]) * volume_m3
+
+
 def initial_sump(
     volume_m3: jax.Array | float,
     sulfate_fraction: float,
@@ -166,12 +245,7 @@ def initial_sump(
     chloride_mol_per_m3: ArrayLike,
     excess_base_mol_per_m3: ArrayLike,
 ) -> HoldupState:
-    concentrations = {
-        "sodium": free_chlorine_mol_per_m3 + chloride_mol_per_m3 + excess_base_mol_per_m3,
-        "chloride": chloride_mol_per_m3,
-        "free_chlorine": free_chlorine_mol_per_m3,
-    }
-    amounts = jnp.array([concentrations.get(name, 0.0) for name in LIQUID_SCHEMA.names]) * volume_m3
+    amounts = initial_liquor_amounts(volume_m3, free_chlorine_mol_per_m3, chloride_mol_per_m3, excess_base_mol_per_m3)
     return HoldupState(jnp.asarray(volume_m3), oxidation(sulfate_fraction).coordinates(amounts))
 
 
@@ -241,5 +315,13 @@ CITATIONS: tuple[Citation, ...] = (
         venue='NIST Standard Reference Database 69',
         url='https://webbook.nist.gov/chemistry/fluid/',
         note='Standard liquid-water heat-capacity basis.',
+    ),
+    Citation(
+        authors=('Cholette, A.', 'Cloutier, L.'),
+        year=1959,
+        title='Mixing efficiency determinations for continuous flow systems',
+        venue='The Canadian Journal of Chemical Engineering',
+        doi='10.1002/cjce.5450370305',
+        note='Active-plus-stagnant-reserve mixing model for the scrubber sump.',
     ),
 )

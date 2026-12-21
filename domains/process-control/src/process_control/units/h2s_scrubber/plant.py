@@ -21,9 +21,13 @@ from process_control.units.h2s_scrubber.contactor import ContactorParams, GasInl
 from process_control.units.h2s_scrubber.liquor import LIQUID_SCHEMA
 from process_control.units.h2s_scrubber.stocks import caustic_stock, hypochlorite_stock
 from process_control.units.h2s_scrubber.sump import (
+    SumpReserveParams,
     absorbed_gas_load,
+    active_sump_params,
+    initial_liquor_amounts,
     initial_sump,
     makeup_and_evaporation_streams,
+    reserve_exchange,
     sump_concentrations,
     sump_unit,
 )
@@ -79,12 +83,15 @@ MAKEUP_MANUAL_OUTPUT = "makeup_manual_output"
 
 
 class ScrubberPlantState(NamedTuple):
+    """`sump` is the active zone; `reserve_amounts` (mol) are the inert stagnant reserve, which does not react."""
+
     sump: HoldupState
     temperature_c: jax.Array
     caustic_volume_l: jax.Array
     bleach_volume_l: jax.Array
     makeup_volume_l: jax.Array
     energy_kwh: jax.Array
+    reserve_amounts: jax.Array
 
 
 class ScrubberPlantParams(NamedTuple):
@@ -96,6 +103,7 @@ class ScrubberPlantParams(NamedTuple):
     makeup_flow_knots_l_per_min: jax.Array
     energy_kwh_per_m3: jax.Array
     energy_kwh_per_l_dose: jax.Array
+    reserve: SumpReserveParams = SumpReserveParams()
 
 
 class ScrubberPlantUnit(ContinuousUnit[ScrubberPlantState, ScrubberPlantParams]):
@@ -215,7 +223,7 @@ class ScrubberPlantUnit(ContinuousUnit[ScrubberPlantState, ScrubberPlantParams])
             inputs[RECIRC_FLOW], liquor, state.temperature_c + 273.15, jnp.asarray(STANDARD_PRESSURE_PA), LIQUID_SCHEMA, Phase.LIQUID
         )
         feeds = self._floor_limited_feeds(
-            state.sump, self._feed_streams(state, inputs, params, state.temperature_c + 273.15), params.sump
+            state.sump, self._feed_streams(state, inputs, params, state.temperature_c + 273.15), self._active(params)
         )
         overflow = Stream(
             self._overflow_flow(state, feeds, params), liquor, state.temperature_c + 273.15,
@@ -250,7 +258,11 @@ class ScrubberPlantUnit(ContinuousUnit[ScrubberPlantState, ScrubberPlantParams])
         temperature_k = state.temperature_c + 273.15
         column = inputs[STEP_COLUMN]
         feeds = self._feed_streams(state, inputs, params, temperature_k)
-        streams = self._floor_limited_feeds(state.sump, feeds, params.sump)
+        active = self._active(params)
+        streams = self._floor_limited_feeds(state.sump, feeds, active)
+        liquor = sump_concentrations(state.sump, self.sulfate_fraction)
+        net_flow = sum((stream.flow for stream in streams.values()), jnp.zeros(())) - outlets["overflow"].flow
+        exchange = reserve_exchange(params.reserve, net_flow, state.sump.volume_m3, liquor, state.reserve_amounts)
         sump_inputs = {
             "temperature_k": temperature_k,
             "n_absorbed": column[4 : 4 + len(LIQUID_SCHEMA.names)],
@@ -261,8 +273,13 @@ class ScrubberPlantUnit(ContinuousUnit[ScrubberPlantState, ScrubberPlantParams])
             ).signals(),
             **ThiosulfateOxidationParams(params.liquid.thiosulfate_oxidation.rate_m3_per_mol_h).signals(),
         }
-        sump_derivative = self._sump.derivatives(state.sump, streams, sump_inputs, params.sump, {"overflow": outlets["overflow"]})
-        heat_capacity = state.sump.volume_m3 * 998.0 * 4184.0
+        sump_derivative = self._sump.derivatives(state.sump, streams, sump_inputs, active, {"overflow": outlets["overflow"]})
+        sump_derivative = HoldupState(
+            sump_derivative.volume_m3 - exchange.removed_flow_m3_per_h,
+            sump_derivative.amount_coordinates + self._sump.chart.coordinate_rate(exchange.active_amount_rate),
+        )
+        total_volume_m3 = state.sump.volume_m3 / (1.0 - params.reserve.fraction)
+        heat_capacity = total_volume_m3 * 998.0 * 4184.0
         heat_flow = inputs[GAS_FLOW] * STANDARD_PRESSURE_PA * 0.02897 / (8.314462618 * (inputs[GAS_TEMPERATURE] + 273.15)) * 1006.0
         temperature_rate = heat_flow * (inputs[GAS_TEMPERATURE] - state.temperature_c) / jnp.maximum(heat_capacity, 1e-9)
         caustic_l_h, bleach_l_h = self._dosing_flows(inputs, params)
@@ -277,6 +294,7 @@ class ScrubberPlantUnit(ContinuousUnit[ScrubberPlantState, ScrubberPlantParams])
             bleach_l_h,
             makeup_l_h,
             energy_rate,
+            exchange.reserve_amount_rate,
         )
 
     def project(self, state: ScrubberPlantState, params: ScrubberPlantParams) -> ScrubberPlantState:
@@ -307,8 +325,11 @@ class ScrubberPlantUnit(ContinuousUnit[ScrubberPlantState, ScrubberPlantParams])
         return {STEP_COLUMN: column_signal}
 
     @staticmethod
-    def _level_m(volume_m3: jax.Array, params: ScrubberPlantParams) -> jax.Array:
-        geometry = params.sump.geometry
+    def _active(params: ScrubberPlantParams) -> HoldupParams:
+        return active_sump_params(params.sump, params.reserve.fraction)
+
+    def _level_m(self, volume_m3: jax.Array, params: ScrubberPlantParams) -> jax.Array:
+        geometry = self._active(params).geometry
         if geometry is None:
             raise ValueError("scrubber sump requires level geometry")
         return geometry.level_m(volume_m3)
@@ -397,21 +418,27 @@ class ScrubberPlantUnit(ContinuousUnit[ScrubberPlantState, ScrubberPlantParams])
 
     def _overflow_flow(self, state: ScrubberPlantState, feeds: Mapping[str, Stream], params: ScrubberPlantParams) -> jax.Array:
         inlet_flows = jnp.stack(tuple(feeds[name].flow for name in self._sump.inlets))
-        return self._sump.hydraulics(state.sump, inlet_flows, {}, params.sump).overflow
+        return self._sump.hydraulics(state.sump, inlet_flows, {}, self._active(params)).overflow
 
 
 def initial_plant_state(
-    volume_m3: jax.Array,
+    total_volume_m3: jax.Array,
     temperature_c: jax.Array,
     sulfate_fraction: float,
     free_chlorine_mol_m3: jax.Array,
     chloride_mol_m3: jax.Array,
     excess_base_mol_m3: jax.Array,
+    reserve_fraction: jax.Array | float,
 ) -> ScrubberPlantState:
+    """Start the reserve at the active zone's liquor; `total_volume_m3` is the liquid in both zones."""
+    reserve_volume_m3 = reserve_fraction * total_volume_m3
     return ScrubberPlantState(
-        initial_sump(volume_m3, sulfate_fraction, free_chlorine_mol_m3, chloride_mol_m3, excess_base_mol_m3),
+        initial_sump(
+            (1.0 - reserve_fraction) * total_volume_m3, sulfate_fraction, free_chlorine_mol_m3, chloride_mol_m3, excess_base_mol_m3
+        ),
         temperature_c,
         jnp.asarray(0.0), jnp.asarray(0.0), jnp.asarray(0.0), jnp.asarray(0.0),
+        initial_liquor_amounts(reserve_volume_m3, free_chlorine_mol_m3, chloride_mol_m3, excess_base_mol_m3),
     )
 
 

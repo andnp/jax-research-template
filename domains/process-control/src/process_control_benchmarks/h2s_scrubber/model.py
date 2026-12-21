@@ -88,6 +88,7 @@ def build_h2s_scrubber_model(config: H2SScrubberConfig) -> BoundModel:
                 jnp.asarray(config.sump.initial_free_chlorine_mol_per_m3),
                 jnp.asarray(config.sump.initial_chloride_mol_per_m3),
                 jnp.asarray(config.sump.initial_excess_base_mol_per_m3),
+                node.reserve.fraction,
             )
         }
 
