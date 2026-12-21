@@ -43,7 +43,9 @@ def _add(
     temperature_k: float = 293.15,
 ) -> jax.Array:
     total = jnp.zeros_like(state)
-    return rate.add_to(total, state, params.signals(rate) | (features or {}), jnp.asarray(temperature_k), jnp.zeros(()), jnp.ones(()))
+    signals: dict[str, jax.Array] = params.signals(rate)
+    signals.update(features or {})
+    return rate.add_to(total, state, signals, jnp.asarray(temperature_k), jnp.zeros(()), jnp.ones(()))
 
 
 def test_zero_weights_add_exactly_nothing() -> None:
