@@ -421,3 +421,5 @@ is aligned as the replay aligns point and bucket samples. Use the correction whe
 dynamics but a measured datum sits at a constant offset from it. The correction removes only that per-sensor
 offset, so it cannot repair wrong dynamics. If the uncorrected replay already diverges from the history,
 fix the model before forecasting. Pass `bias_window=None` to forecast without correction.
+
+For diagnosing dynamics errors against plant data, see [diagnosing-dynamics.md](diagnosing-dynamics.md).
