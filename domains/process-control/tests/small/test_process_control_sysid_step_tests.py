@@ -2,7 +2,7 @@
 
 import jax.numpy as jnp
 import numpy as np
-from process_control.sysid.step_tests import setpoint_steps
+from process_control.sysid.step_tests import median_step_response, setpoint_steps, step_responses
 
 
 def _flagged(
@@ -78,3 +78,63 @@ class TestStepAtArrayEdges:
     def test_never_flags_the_first_row(self) -> None:
         """Keep row 0 unflagged because it has no previous setpoint to step from."""
         assert _flagged([5.0] * 10, hold_before=0, hold_after=0) == []
+
+
+STEP_ROWS = (10, 50, 90)
+STEP_SIZES = (2.0, -4.0, 1.0)
+TIME_CONSTANT = 3.0
+LEADS = (1, 2, 5)
+
+
+def _first_order_trace(n: int) -> tuple[jnp.ndarray, jnp.ndarray]:
+    """Return a setpoint and first-order response to its steps, with each step's effect settled before the next."""
+    rows = np.arange(n)
+    setpoint = np.zeros(n)
+    response = np.zeros(n)
+    for row, size in zip(STEP_ROWS, STEP_SIZES, strict=True):
+        setpoint[row:] += size
+        lag = rows - row + 1
+        response += np.where(lag > 0, size * (1.0 - np.exp(-lag / TIME_CONSTANT)), 0.0)
+    return jnp.asarray(response), jnp.asarray(setpoint)
+
+
+def _step_mask(n: int) -> jnp.ndarray:
+    return jnp.zeros(n, dtype=bool).at[jnp.asarray(STEP_ROWS)].set(True)
+
+
+def _expected_curve() -> np.ndarray:
+    return np.asarray([1.0 - np.exp(-(lead + 1) / TIME_CONSTANT) for lead in LEADS])
+
+
+class TestStepResponses:
+    def test_steps_of_different_size_and_sign_share_one_normalised_curve(self) -> None:
+        """Give every step the same first-order curve after dividing by its own setpoint change."""
+        n = 130
+        response, setpoint = _first_order_trace(n)
+        normalised = np.asarray(step_responses(response, setpoint, _step_mask(n), LEADS))
+        for row in STEP_ROWS:
+            assert np.allclose(normalised[row], _expected_curve(), atol=1e-4)
+
+    def test_rows_that_are_not_steps_are_nan(self) -> None:
+        """Leave every non-step row NaN so medians ignore them."""
+        n = 130
+        response, setpoint = _first_order_trace(n)
+        normalised = np.asarray(step_responses(response, setpoint, _step_mask(n), LEADS))
+        non_steps = np.setdiff1d(np.arange(n), STEP_ROWS)
+        assert np.all(np.isnan(normalised[non_steps]))
+
+    def test_leads_past_the_end_of_the_trace_are_nan(self) -> None:
+        """Return NaN for a lead that falls beyond the last row."""
+        n = 12
+        response, setpoint = _first_order_trace(n)
+        steps = jnp.zeros(n, dtype=bool).at[10].set(True)
+        normalised = np.asarray(step_responses(response, setpoint, steps, LEADS))
+        assert np.isfinite(normalised[10, 0])
+        assert np.isnan(normalised[10, 2])
+
+    def test_median_recovers_the_common_curve(self) -> None:
+        """Take the median over steps, giving the same curve as each individual step."""
+        n = 130
+        response, setpoint = _first_order_trace(n)
+        median = np.asarray(median_step_response(response, setpoint, _step_mask(n), LEADS))
+        assert np.allclose(median, _expected_curve(), atol=1e-4)
