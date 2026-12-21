@@ -63,7 +63,7 @@ def test_rate_moves_only_declared_channels_in_declared_ratio() -> None:
     rate = _rate(stoichiometry=((SULFIDE, -1.0), (CARBONATE, 2.0)))
     params = ResidualRateParams(jnp.array([0.5]), jnp.zeros(0), jnp.zeros(0))
 
-    total = _add(rate, params, _state())
+    total = _add(rate, params, _state(**{SULFIDE: 1e6}))
 
     assert jnp.allclose(total[LIQUID_SCHEMA.index(SULFIDE)], -0.5)
     assert jnp.allclose(total[LIQUID_SCHEMA.index(CARBONATE)], 1.0)
@@ -93,6 +93,54 @@ def test_signal_and_temperature_features_enter_linearly() -> None:
     total = _add(rate, params, _state(), features={"flow_signal": jnp.asarray(10.0)}, temperature_k=300.0)
 
     assert jnp.allclose(total[LIQUID_SCHEMA.index(CARBONATE)], 0.1 * 10.0 + 0.01 * 300.0 + 1.0)
+
+
+def test_removal_scales_with_the_monod_factor_of_the_removed_channel() -> None:
+    """Removal halves at the half-saturation concentration and stops at or below zero, for every channel in the vector."""
+    rate = _rate(stoichiometry=((SULFIDE, -1.0), (CARBONATE, 2.0)))
+    params = ResidualRateParams(jnp.array([0.5]), jnp.zeros(0), jnp.zeros(0))
+    indices = jnp.array([LIQUID_SCHEMA.index(SULFIDE), LIQUID_SCHEMA.index(CARBONATE)])
+
+    half = _add(rate, params, _state(**{SULFIDE: rate.half_saturation}))
+    empty = _add(rate, params, _state())
+    negative = _add(rate, params, _state(**{SULFIDE: -1.0}))
+
+    assert jnp.allclose(half[indices], jnp.array([-0.25, 0.5]))
+    assert bool(jnp.all(empty == 0.0))
+    assert bool(jnp.all(negative == 0.0))
+
+
+def test_production_does_not_depend_on_the_produced_channel() -> None:
+    """A residual that only adds a channel runs at its full rate even when none is present."""
+    rate = _rate()
+    params = ResidualRateParams(jnp.array([0.5]), jnp.zeros(0), jnp.zeros(0))
+
+    total = _add(rate, params, _state())
+
+    assert jnp.allclose(total[LIQUID_SCHEMA.index(CARBONATE)], 0.5)
+
+
+def test_sustained_removal_never_drives_a_channel_negative() -> None:
+    """Hours of strong constant removal empty the channel but leave it non-negative."""
+    rate = _rate()
+    params = ResidualRateParams(jnp.array([-16.0]), jnp.zeros(0), jnp.zeros(0))
+    step_h = 1.0 / 192.0
+
+    def advance(state: jax.Array, _: None) -> tuple[jax.Array, jax.Array]:
+        following = state + step_h * _add(rate, params, state)
+        return following, following[LIQUID_SCHEMA.index(CARBONATE)]
+
+    _, carbonate = jax.lax.scan(advance, _state(**{CARBONATE: 4.7}), None, length=192 * 6)
+
+    assert bool(jnp.all(carbonate >= 0.0))
+    assert float(carbonate[-1]) < 1e-3
+
+
+@pytest.mark.parametrize("half_saturation", [0.0, -1.0, float("inf"), float("nan")])
+def test_construction_rejects_unusable_half_saturation(half_saturation: float) -> None:
+    """The availability factor needs a positive finite half-saturation."""
+    with pytest.raises(ValueError, match="half_saturation"):
+        ResidualRate("test", LIQUID_SCHEMA, ((CARBONATE, 1.0),), half_saturation=half_saturation)
 
 
 def test_leading_batch_axes_broadcast_per_row() -> None:

@@ -1,11 +1,13 @@
 """Declared residual rates: an empirical rate along a stated stoichiometric vector, linear in features held at their fitted range.
 
 The physical model is frozen before the residual is fitted; its weights default to zero, so an unfitted residual leaves a
-unit unchanged. Holding each feature within its fitted range stops the correction from extrapolating.
+unit unchanged. Holding each feature within its fitted range stops the correction from extrapolating, and a Monod factor
+stops it from removing a channel that has run out.
 """
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from math import isfinite
 
 import jax
 import jax.numpy as jnp
@@ -48,6 +50,8 @@ class ResidualRate:
     """Rate along `stoichiometry` (per unit volume per hour, as for every source), linear in held features.
 
     Conservation holds only for the declared stoichiometry, so authors must declare a balanced reaction or exchange.
+    The rate is scaled by c / (c + `half_saturation`) of the scarcest channel it removes, in the schema's concentration
+    units, so it vanishes as that channel is depleted.
     """
 
     name: str
@@ -56,8 +60,11 @@ class ResidualRate:
     concentration_features: tuple[str, ...] = ()
     signal_features: tuple[tuple[str, str], ...] = ()
     temperature_feature: bool = False
+    half_saturation: float = 1.0
 
     def __post_init__(self) -> None:
+        if not (isfinite(self.half_saturation) and self.half_saturation > 0.0):
+            raise ValueError(f"residual {self.name!r} needs a positive finite half_saturation, got {self.half_saturation}")
         if not self.stoichiometry:
             raise ValueError(f"residual {self.name!r} needs a non-empty stoichiometric vector")
         channels = tuple(channel for channel, _ in self.stoichiometry)
@@ -128,9 +135,18 @@ class ResidualRate:
             signals[self.upper_signal],
         )
         rate = jnp.sum(weights[:-1] * held, axis=-1) + weights[-1]
+        rate = rate * self._availability(state, rate)
         for channel, coefficient in self.stoichiometry:
             total = total.at[..., self.schema.index(channel)].add(coefficient * rate)
         return total
+
+    def _availability(self, state: jax.Array, rate: jax.Array) -> jax.Array:
+        factor = jnp.ones_like(rate)
+        for channel, coefficient in self.stoichiometry:
+            available = jnp.maximum(state[..., self.schema.index(channel)], 0.0)
+            saturation = available / (available + self.half_saturation)
+            factor = jnp.where(coefficient * rate < 0.0, jnp.minimum(factor, saturation), factor)
+        return factor
 
 
 CITATIONS: tuple[Citation, ...] = (
@@ -147,5 +163,12 @@ CITATIONS: tuple[Citation, ...] = (
         title='Modeling chemical processes using prior knowledge and neural networks',
         venue='AIChE Journal 40(8), 1328–1340',
         doi='10.1002/aic.690400806',
+    ),
+    Citation(
+        authors=('J. Monod',),
+        year=1949,
+        title='The growth of bacterial cultures',
+        venue='Annual Review of Microbiology 3, 371–394',
+        doi='10.1146/annurev.mi.03.100149.002103',
     ),
 )
