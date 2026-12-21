@@ -67,6 +67,9 @@ declared residual rate (`units.residual_rate.ResidualRate`) to the unit where th
 - **Bounds.** Set each feature's `lower`/`upper` from its range in the training replay (`feature_ranges`). The
   residual is held at the bound outside that range, so the correction cannot extrapolate. A controller exploring
   new setpoints then sees the physics, not an extrapolated correction.
+- **Depletion.** Bounds do not stop a held rate from emptying a channel. Removal is scaled by c / (c +
+  `half_saturation`); set that small against the channel's normal range. Replay an outage (pumps off, fan on) before
+  using the model, and check each weight's sign against the physics it stands for.
 - **Report.** Report the residual's size beside the physical rates it corrects. A residual that dominates them
   signals a structural gap, not a small correction.
 
