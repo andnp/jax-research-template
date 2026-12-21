@@ -52,6 +52,7 @@ from process_control.units.h2s_scrubber.plant import (
     initial_plant_state,
 )
 from process_control.units.holdup import HoldupParams
+from process_control.units.residual_rate import zero_residual
 from process_control_benchmarks.h2s_scrubber.config import H2SScrubberConfig
 from process_control_benchmarks.h2s_scrubber.makeup_valve import MakeupValveActuator, MakeupValveController, MakeupValveParams
 
@@ -68,9 +69,10 @@ def build_h2s_scrubber_model(config: H2SScrubberConfig) -> BoundModel:
         makeup_flow_knots_l_per_min=jnp.asarray(config.makeup.flow_knots_l_per_min),
         energy_kwh_per_m3=jnp.asarray(config.costs.recirc_kwh_per_m3),
         energy_kwh_per_l_dose=jnp.asarray(config.costs.pump_kwh_per_l),
+        residuals=tuple(zero_residual(rate) for rate in config.residuals),
     )
     scrubber = Equipment(
-        SCRUBBER, ScrubberPlantUnit(config.sulfate_fraction), node_params, finite_only_policy(), _inputs(config)
+        SCRUBBER, ScrubberPlantUnit(config.sulfate_fraction, config.residuals), node_params, finite_only_policy(), _inputs(config)
     )
 
     def initial_state(params: Params, _inlets: Mapping[str, Stream]) -> Mapping[str, object]:

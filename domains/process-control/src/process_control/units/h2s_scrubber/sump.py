@@ -32,6 +32,7 @@ from process_control.units.h2s_scrubber.sulfide_oxidation import oxidation
 from process_control.units.h2s_scrubber.thiosulfate_oxidation import ThiosulfateOxidation, ThiosulfateOxidationParams
 from process_control.units.holdup import HoldupParams, HoldupTolerance, VariableHoldup, holdup_policy, load_signal
 from process_control.units.hydraulics import LevelGeometry, RectangularWeir
+from process_control.units.residual_rate import ResidualRate
 
 _AIR_KG_PER_MOL = 0.02897
 _WATER_G_PER_M3 = 1e6
@@ -129,13 +130,13 @@ def reserve_exchange(
 
 
 @cache
-def sump_unit(sulfate_fraction: float):
+def sump_unit(sulfate_fraction: float, residuals: tuple[ResidualRate, ...] = ()):
     unit = VariableHoldup(
         LIQUID_SCHEMA,
         ("makeup", "caustic", "bleach", "evaporation"),
         (),
         "overflow",
-        sources=(BulkChlorineDecay(), HypochloriteSelfDecomposition(), FreeChlorineDemand(), ThiosulfateOxidation()),
+        sources=(BulkChlorineDecay(), HypochloriteSelfDecomposition(), FreeChlorineDemand(), ThiosulfateOxidation(), *residuals),
         chart=oxidation(sulfate_fraction),
         loads=("absorbed",),
         context=PrescribedContext(pressure_pa=STANDARD_PRESSURE_PA),

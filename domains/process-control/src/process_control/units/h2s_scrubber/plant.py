@@ -33,6 +33,7 @@ from process_control.units.h2s_scrubber.sump import (
 )
 from process_control.units.h2s_scrubber.thiosulfate_oxidation import ThiosulfateOxidationParams
 from process_control.units.holdup import HoldupParams
+from process_control.units.residual_rate import ResidualRate, ResidualRateParams
 
 RECIRC_FLOW = "recirc_flow"
 CAUSTIC_FLOW = "caustic_flow"
@@ -104,12 +105,18 @@ class ScrubberPlantParams(NamedTuple):
     energy_kwh_per_m3: jax.Array
     energy_kwh_per_l_dose: jax.Array
     reserve: SumpReserveParams = SumpReserveParams()
+    residuals: tuple[ResidualRateParams, ...] = ()
 
 
 class ScrubberPlantUnit(ContinuousUnit[ScrubberPlantState, ScrubberPlantParams]):
-    def __init__(self, sulfate_fraction: float):
+    def __init__(self, sulfate_fraction: float, residuals: tuple[ResidualRate, ...] = ()):
         self.sulfate_fraction = sulfate_fraction
-        self._sump, _ = sump_unit(sulfate_fraction)
+        self.residuals = residuals
+        self._sump, _ = sump_unit(sulfate_fraction, residuals)
+        for rate in residuals:
+            unknown = [name for name, _ in rate.signal_features if name not in self.input_ports]
+            if unknown:
+                raise ValueError(f"residual {rate.name!r} takes signal features that are not scrubber inputs: {unknown}")
 
     @property
     def inlet_ports(self) -> Mapping[str, PortSpec]:
@@ -273,6 +280,9 @@ class ScrubberPlantUnit(ContinuousUnit[ScrubberPlantState, ScrubberPlantParams])
             ).signals(),
             **ThiosulfateOxidationParams(params.liquid.thiosulfate_oxidation.rate_m3_per_mol_h).signals(),
         }
+        for rate, rate_params in zip(self.residuals, params.residuals, strict=True):
+            sump_inputs |= rate_params.signals(rate)
+            sump_inputs |= {name: inputs[name] for name, _ in rate.signal_features}
         sump_derivative = self._sump.derivatives(state.sump, streams, sump_inputs, active, {"overflow": outlets["overflow"]})
         sump_derivative = HoldupState(
             sump_derivative.volume_m3 - exchange.removed_flow_m3_per_h,

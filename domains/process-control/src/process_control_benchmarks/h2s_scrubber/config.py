@@ -15,6 +15,7 @@ from process_control.units.h2s_scrubber.plant import ScrubberLiquidParams
 from process_control.units.h2s_scrubber.sulfide_oxidation import sulfate_yield
 from process_control.units.h2s_scrubber.thiosulfate_oxidation import ThiosulfateOxidationParams
 from process_control.units.hydraulics import LevelGeometry, PrismaticGeometry
+from process_control.units.residual_rate import ResidualRate
 
 CAUSTIC_ML_PER_MIN_PER_RPM = 1.008 * 1000.0 / 60.0
 BLEACH_ML_PER_MIN_PER_RPM = 1.632 * 1000.0 / 60.0
@@ -181,6 +182,7 @@ class H2SScrubberConfig:
     costs: H2SOperatingCosts = H2SOperatingCosts()
     caustic_active: bool = True
     bleach_active: bool = True
+    residuals: tuple[ResidualRate, ...] = ()
 
     def __post_init__(self) -> None:
         if not isfinite(self.dt) or not isfinite(self.supervisory_period_hours):
