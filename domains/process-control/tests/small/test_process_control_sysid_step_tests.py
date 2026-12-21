@@ -2,7 +2,12 @@
 
 import jax.numpy as jnp
 import numpy as np
-from process_control.sysid.step_tests import median_step_response, setpoint_steps, step_responses
+from process_control.sysid.step_tests import (
+    fit_first_order_dead_time,
+    median_step_response,
+    setpoint_steps,
+    step_responses,
+)
 
 
 def _flagged(
@@ -138,3 +143,48 @@ class TestStepResponses:
         response, setpoint = _first_order_trace(n)
         median = np.asarray(median_step_response(response, setpoint, _step_mask(n), LEADS))
         assert np.allclose(median, _expected_curve(), atol=1e-4)
+
+
+class TestFirstOrderDeadTimeFit:
+    LAGS = jnp.arange(0.0, 40.0)
+    TIME_CONSTANTS = jnp.arange(2.0, 10.0, 1.0)
+    DEAD_TIMES = jnp.arange(0.0, 8.0, 1.0)
+
+    def _response(self, gain: float, time_constant: float, dead_time: float) -> jnp.ndarray:
+        elapsed = jnp.maximum(self.LAGS - dead_time, 0.0)
+        return gain * (1.0 - jnp.exp(-elapsed / time_constant))
+
+    def _fit(self, response: jnp.ndarray) -> tuple[float, float, float]:
+        fit = fit_first_order_dead_time(
+            self.LAGS, response, time_constants=self.TIME_CONSTANTS, dead_times=self.DEAD_TIMES
+        )
+        return float(fit.gain), float(fit.time_constant), float(fit.dead_time)
+
+    def test_recovers_known_parameters_from_noiseless_response(self) -> None:
+        """Return the generating gain, time constant and dead time when they lie on the grid."""
+        gain, time_constant, dead_time = self._fit(self._response(2.5, 6.0, 4.0))
+        assert np.allclose([gain, time_constant, dead_time], [2.5, 6.0, 4.0], atol=1e-4)
+
+    def test_recovers_parameters_approximately_under_small_deterministic_noise(self) -> None:
+        """Keep the gain within a few percent and the grid point correct under seeded noise."""
+        noise = np.random.default_rng(0).normal(scale=0.01, size=self.LAGS.shape[0])
+        noisy = self._response(2.5, 6.0, 4.0) + jnp.asarray(noise)
+        gain, time_constant, dead_time = self._fit(noisy)
+        assert np.isclose(gain, 2.5, rtol=0.05)
+        assert time_constant == 6.0
+        assert dead_time == 4.0
+
+    def test_ignores_lags_whose_response_is_nan(self) -> None:
+        """Skip NaN rows, as a median over sparse step data leaves them, and still recover the parameters."""
+        response = np.array(self._response(2.5, 6.0, 4.0))
+        response[::5] = np.nan
+        gain, time_constant, dead_time = self._fit(jnp.asarray(response))
+        assert np.allclose([gain, time_constant, dead_time], [2.5, 6.0, 4.0], atol=1e-4)
+
+    def test_a_dead_time_beyond_every_lag_is_never_selected(self) -> None:
+        """Score a grid point whose response is still zero at every lag as a zero-gain fit, not NaN."""
+        dead_times = jnp.concatenate((self.DEAD_TIMES, jnp.asarray([100.0])))
+        fit = fit_first_order_dead_time(
+            self.LAGS, self._response(2.5, 6.0, 4.0), time_constants=self.TIME_CONSTANTS, dead_times=dead_times
+        )
+        assert np.allclose([float(fit.gain), float(fit.time_constant), float(fit.dead_time)], [2.5, 6.0, 4.0], atol=1e-4)
