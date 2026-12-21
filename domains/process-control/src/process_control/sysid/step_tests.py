@@ -39,6 +39,32 @@ def setpoint_steps(
     return is_step & steady_before & steady_after & window_valid
 
 
+def step_responses(
+    values: jax.Array,
+    setpoint: jax.Array,
+    steps: jax.Array,
+    leads: tuple[int, ...],
+) -> jax.Array:
+    """Normalise the change in values after each setpoint step at the given lags."""
+    sp = setpoint.astype(jnp.result_type(float))
+    signal = values.astype(sp.dtype)
+    setpoint_change = sp - _shift(sp, -1, jnp.nan)
+    baseline = _shift(signal, -1, jnp.nan)
+    columns = [(_shift(signal, lead, jnp.nan) - baseline) / setpoint_change for lead in leads]
+    response = jnp.stack(columns, axis=1)
+    return jnp.where(jnp.asarray(steps, dtype=bool)[:, None], response, jnp.nan)
+
+
+def median_step_response(
+    values: jax.Array,
+    setpoint: jax.Array,
+    steps: jax.Array,
+    leads: tuple[int, ...],
+) -> jax.Array:
+    """Return the median normalised response over all setpoint steps at each lag."""
+    return jnp.nanmedian(step_responses(values, setpoint, steps, leads), axis=0)
+
+
 CITATIONS: tuple[Citation, ...] = (
     Citation(
         authors=("Ljung, L.",),
