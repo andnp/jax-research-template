@@ -422,4 +422,6 @@ dynamics but a measured datum sits at a constant offset from it. The correction 
 offset, so it cannot repair wrong dynamics. If the uncorrected replay already diverges from the history,
 fix the model before forecasting. Pass `bias_window=None` to forecast without correction.
 
-For diagnosing dynamics errors against plant data, see [diagnosing-dynamics.md](diagnosing-dynamics.md).
+For building a model of an operating plant from its documents and historian, see
+[modelling-real-plants.md](modelling-real-plants.md). For diagnosing dynamics errors against plant data, see
+[diagnosing-dynamics.md](diagnosing-dynamics.md).
