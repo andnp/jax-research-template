@@ -43,6 +43,8 @@ _SULFIDE = LIQUID_SCHEMA.index("total_sulfide")
 _THIOSULFATE = LIQUID_SCHEMA.index("thiosulfate")
 _CARBONATE = LIQUID_SCHEMA.index("total_carbonate")
 _SODIUM = LIQUID_SCHEMA.index("sodium")
+# Tapering faster than 20 rates per plant step would leave RK4's stability region at 16 substeps.
+_STRIPPING_TAPER = 0.05
 _NO_DECAY = BulkChlorineDecayParams()
 _NO_DEMAND = FreeChlorineDemandParams()
 _NO_THIOSULFATE_OXIDATION = ThiosulfateOxidationParams()
@@ -146,15 +148,27 @@ def sump_unit(sulfate_fraction: float, residuals: tuple[ResidualRate, ...] = ())
 
 
 def absorbed_load(sulfide_mol_per_h: ArrayLike, co2_mol_per_h: ArrayLike, retained_fraction: ArrayLike) -> jax.Array:
+    retained = retained_fraction * jnp.maximum(sulfide_mol_per_h, 0.0)
     return (
         jnp.zeros(len(LIQUID_SCHEMA.names))
         .at[_SULFIDE]
-        .set((1.0 - retained_fraction) * sulfide_mol_per_h)
+        .set(sulfide_mol_per_h - retained)
         .at[_THIOSULFATE]
-        .set(retained_fraction * sulfide_mol_per_h / 2.0)
+        .set(retained / 2.0)
         .at[_CARBONATE]
         .set(co2_mol_per_h)
     )
+
+
+def available_load(load: jax.Array, concentrations: jax.Array, volume_m3: jax.Array, step_h: jax.Array) -> jax.Array:
+    """Taper each held stripping load over the last `_STRIPPING_TAPER` of what it would strip in the step.
+
+    The loads are sampled at the step start, so another sink could otherwise empty the liquor before the step ends.
+    """
+    taper = _STRIPPING_TAPER * jnp.maximum(-load, 0.0) * step_h / volume_m3
+    strips = taper > 0.0
+    available = jnp.clip(concentrations / jnp.where(strips, taper, 1.0), 0.0, 1.0)
+    return load * jnp.where(strips, available, 1.0)
 
 
 class ScrubberAbsorbedLoad(NamedTuple):

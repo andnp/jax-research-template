@@ -24,6 +24,7 @@ from process_control.units.h2s_scrubber.sump import (
     SumpReserveParams,
     absorbed_gas_load,
     active_sump_params,
+    available_load,
     initial_liquor_amounts,
     initial_sump,
     makeup_and_evaporation_streams,
@@ -272,7 +273,9 @@ class ScrubberPlantUnit(ContinuousUnit[ScrubberPlantState, ScrubberPlantParams])
         exchange = reserve_exchange(params.reserve, net_flow, state.sump.volume_m3, liquor, state.reserve_amounts)
         sump_inputs = {
             "temperature_k": temperature_k,
-            "n_absorbed": column[4 : 4 + len(LIQUID_SCHEMA.names)],
+            "n_absorbed": available_load(
+                column[4 : 4 + len(LIQUID_SCHEMA.names)], liquor, state.sump.volume_m3, inputs[STEP_HOURS]
+            ),
             **params.liquid.bulk_chlorine_decay.signals(),
             **FreeChlorineDemandParams(
                 inputs[GAS_FLOW] * params.liquid.gas_oxidant_demand_mmol_per_m3 / 1000.0 / state.sump.volume_m3,
